@@ -34,7 +34,11 @@ export type MemoryTrackerOptions = {
   faults?: Partial<Record<TrackerOperation, string>>
 }
 
-type StoredTask = Task & { comments: TaskComment[]; events: LabelEvent[] }
+type StoredTask = Omit<Task, 'group' | 'groupRef'> & {
+  groupRef: GroupRef | null
+  comments: TaskComment[]
+  events: LabelEvent[]
+}
 
 /** A tracker that keeps everything in memory: no network call, no child process. */
 export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker {
@@ -63,15 +67,14 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
   })
   for (const label of options.labels ?? []) labels.set(label.name, toLabel(label))
 
-  const copyTask = ({ comments: _comments, events: _events, ...task }: StoredTask): Task => {
-    const group = [...groups.values()].find((known) => known.title === task.group)
-    return {
-      ...task,
-      ...(group === undefined ? {} : { groupRef: group.ref }),
-      labels: [...task.labels],
-      assignees: [...task.assignees]
-    }
-  }
+  const titleOf = (ref: GroupRef | null): string | null => (ref === null ? null : (groups.get(ref)?.title ?? null))
+  const copyTask = ({ comments: _comments, events: _events, groupRef, ...task }: StoredTask): Task => ({
+    ...task,
+    group: titleOf(groupRef),
+    ...(groupRef === null ? {} : { groupRef }),
+    labels: [...task.labels],
+    assignees: [...task.assignees]
+  })
 
   const guard = (operation: TrackerOperation): void => {
     const fault = options.faults?.[operation]
@@ -82,10 +85,12 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     if (!task) throw new TrackerError(operation, `no task ${ref}`)
     return task
   }
-  const checkGroup = (operation: TrackerOperation, group: string | null | undefined): void => {
-    if (group != null && ![...groups.values()].some((known) => known.title === group)) {
-      throw new TrackerError(operation, `no group ${group}`)
-    }
+  /** The first group of a title: a title names a group only as far as it is the one group holding it. */
+  const groupTitled = (operation: TrackerOperation, title: string | null | undefined): GroupRef | null => {
+    if (title == null) return null
+    const found = [...groups.values()].find((known) => known.title === title)
+    if (found === undefined) throw new TrackerError(operation, `no group ${title}`)
+    return found.ref
   }
   const ensureLabels = (names: string[]): void => {
     for (const name of names) if (!labels.has(name)) labels.set(name, toLabel({ name }))
@@ -100,11 +105,12 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       throw new TrackerError(operation, `group title already in use: ${title}`)
     }
   }
-  const moveGroupTasks = (from: string, to: string | null): void => {
+  /** Stamps every member of a group, and takes them out of it when the group is going. */
+  const touchGroupTasks = (ref: GroupRef, leave: boolean): void => {
     const at = now()
     for (const task of tasks.values()) {
-      if (task.group !== from) continue
-      task.group = to
+      if (task.groupRef !== ref) continue
+      if (leave) task.groupRef = null
       task.updatedAt = at
     }
   }
@@ -119,12 +125,12 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       guard('listTasks')
       const state = query.state ?? 'open'
       const text = query.text?.toLowerCase()
-      const referenced = query.groupRef === undefined ? undefined : needGroup('listTasks', query.groupRef).title
+      const referenced = query.groupRef === undefined ? undefined : needGroup('listTasks', query.groupRef).ref
       return [...tasks.values()]
         .filter((task) => state === 'all' || task.state === state)
         .filter((task) => (query.labels ?? []).every((name) => task.labels.includes(name)))
-        .filter((task) => query.group === undefined || task.group === query.group)
-        .filter((task) => referenced === undefined || task.group === referenced)
+        .filter((task) => query.group === undefined || titleOf(task.groupRef) === query.group)
+        .filter((task) => referenced === undefined || task.groupRef === referenced)
         .filter(
           (task) =>
             !text ||
@@ -138,7 +144,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     },
     async createTask(input: NewTask) {
       guard('createTask')
-      checkGroup('createTask', input.group)
+      const groupRef = groupTitled('createTask', input.group)
       const sequence = nextTask++
       const ref = options.reference?.('task', sequence) ?? `memory-${sequence}`
       const at = now()
@@ -152,7 +158,8 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
         state: 'open',
         closeReason: null,
         labels: [...(input.labels ?? [])],
-        group: input.group ?? null,
+        groupRef,
+        author: user,
         assignees: [...(input.assignees ?? [])],
         comments: [],
         events: [...new Set(input.labels)].map((label) => ({ label, actor: user, at }))
@@ -164,7 +171,15 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     async updateTask(ref, update: TaskUpdate) {
       guard('updateTask')
       const task = need('updateTask', ref)
-      checkGroup('updateTask', update.group)
+      if (update.group !== undefined && update.groupRef !== undefined) {
+        throw new TrackerError('updateTask', 'name the group by `group` or by `groupRef`, not both')
+      }
+      const movedTo =
+        update.groupRef !== undefined
+          ? needGroup('updateTask', update.groupRef).ref
+          : update.group !== undefined
+            ? groupTitled('updateTask', update.group)
+            : undefined
       const at = now()
       if (update.title !== undefined) task.title = update.title
       if (update.body !== undefined) task.body = update.body
@@ -177,7 +192,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
         task.labels = next
         ensureLabels(task.labels)
       }
-      if (update.group !== undefined) task.group = update.group
+      if (movedTo !== undefined) task.groupRef = movedTo
       if (update.assignees !== undefined) task.assignees = [...update.assignees]
       if (update.state !== undefined) {
         task.state = update.state
@@ -189,7 +204,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
         update.labels !== undefined ||
         update.addLabels?.length ||
         update.removeLabels?.length ||
-        update.group !== undefined ||
+        movedTo !== undefined ||
         update.assignees !== undefined ||
         update.state !== undefined
       ) {
@@ -251,6 +266,18 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       guard('listLabelEvents')
       return need('listLabelEvents', ref).events.map((event) => ({ ...event }))
     },
+    async listMentions(ref) {
+      guard('listMentions')
+      need('listMentions', ref)
+      const mention = new RegExp(`#${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`)
+      return [...tasks.values()]
+        .filter(
+          (task) =>
+            task.ref !== ref &&
+            [task.body ?? '', ...task.comments.map((comment) => comment.body)].some((text) => mention.test(text))
+        )
+        .map(copyTask)
+    },
     async listGroups() {
       guard('listGroups')
       return [...groups.values()].map((group) => ({ ...group }))
@@ -270,8 +297,8 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       const group = needGroup('updateGroup', ref)
       if (update.title !== undefined && update.title !== group.title) {
         checkTitle('updateGroup', update.title, ref)
-        moveGroupTasks(group.title, update.title)
         group.title = update.title
+        touchGroupTasks(ref, false)
       }
       if (update.description !== undefined) group.description = update.description || null
       if (update.state !== undefined) group.state = update.state
@@ -280,7 +307,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     async deleteGroup(ref) {
       guard('deleteGroup')
       const group = needGroup('deleteGroup', ref)
-      moveGroupTasks(group.title, null)
+      touchGroupTasks(group.ref, true)
       groups.delete(ref)
     },
     async authenticatedUser() {

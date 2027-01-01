@@ -13,7 +13,9 @@ Tasks and status on GitHub Issues. Belongs to the "Any Process, One Harness" pro
 | `TaskRef` | the Issue number in decimal (`"42"`). Anything else is a task that does not exist. |
 | `CommentRef` | the comment's numeric id, read from the `#issuecomment-<id>` end of the comment's own URL |
 | `TaskState`, `TaskCloseReason` | `open` or `closed`; the vendor's `completed` or `not_planned` reason while closed, else `null`. A reopened task has no reason. |
-| `Task.group` | the title of the Issue's milestone |
+| `Task.group`, `Task.groupRef` | the title and the number of the Issue's milestone |
+| `Task.author` | the login that opened the Issue; a GitHub App reads as `<name>[bot]` through either budget |
+| `Task.otherCloseReason` | a `state_reason` that is neither of the two while closed, such as `duplicate` |
 | `GroupRef` and `Group` | the milestone number in decimal, its title, description, state and `html_url` |
 | `Task.body` | the Issue body; an empty body is `null` |
 | `Task.url`, `Task.createdAt`, `Task.updatedAt` | `html_url`, `created_at` and `updated_at` from REST, or `url`, `createdAt` and `updatedAt` from GraphQL |
@@ -47,6 +49,11 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!found.issue_url?.endsWith -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return commentOf(row) -->
 - `postComment` sends one comment `POST`. `editComment` reads the comment to check that it belongs to the task before sending one `PATCH`. Both return the body and URL GitHub supplied.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:patch.push({ name: 'milestone', value: update.groupRef, raw: true }) -->
+- `updateTask` with `groupRef` sends that milestone number and looks up no title. GitHub refuses a number it holds no milestone for.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:'--include', '--jq', MENTION_ROWS -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:event === 'cross-referenced' -->
+- `listMentions` verifies that the reference names an Issue, then pages its timeline, never the search, which lags behind a write. A `cross-referenced` event carries the mentioning Issue whole; pull requests and other repositories are left out. `gh` drops every field no task carries before the response is held, and each page is held under the read ceiling by itself. A history that does not end within a hundred pages fails the read.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:toLabel(await getJson<RestLabel> -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!isNotFound(err)) throw err -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:readPages<RestMilestone> -->

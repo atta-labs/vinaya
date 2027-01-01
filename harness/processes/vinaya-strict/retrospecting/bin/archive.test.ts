@@ -12,8 +12,11 @@ import { ARCHIVIST_WORKFLOW_PATH, buildInitOps } from '../../integration/artifac
 import { PrincipalsUnresolvedError } from '../../integration/config/compose.js'
 import { milestoneCloseDecision } from '../archivist/milestone-close-hold.js'
 import { trancheLabel } from '../../tools/task-contract/forge/labels'
+import { createMemoryTracker, type MemoryTrackerOptions } from '@harness/kernel/adapters/tracker/memory-tracker'
+import type { Task, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import {
   appendRetrospectiveSection,
+  archiveTracker,
   fetchMilestoneIssueStates,
   fetchTrancheIssuesByLabel,
   hasRetrospectiveSection,
@@ -137,6 +140,8 @@ function archiveDeps(overrides: Partial<ArchiveDeps> = {}): ArchiveDeps {
   return {
     detectRepo: async () => ({ repoRoot: '/tmp/does-not-matter', owner: 'acme', repo: 'widget' }),
     meteringCapability: () => INCAPABLE,
+    // The real GitHub tracker, over whatever `gh` a test places first on the path.
+    tracker: archiveTracker,
     // A declared tranche nothing has been cut for yet — the default a test
     // that declares no lifecycles at all should see.
     trancheLifecycle: async () => 'planned',
@@ -213,6 +218,8 @@ describe('renderArchiveTokensLine', () => {
 // module that imports `execFileSync`): this is the sanctioned alternative,
 // deterministic per test and unable to leak into another test file's real
 // subprocess calls.
+type BriefComment = { body: string; url: string; author: { login: string } }
+
 function withFakeGh<T>(
   prView: unknown,
   fn: (calls: () => string[], postedBody: () => string | null) => Promise<T>,
@@ -229,36 +236,42 @@ function withFakeGh<T>(
   writeFileSync(prViewPath, JSON.stringify(prView))
   writeFileSync(logPath, '')
   const commentsPath = join(dir, 'issue-comments.json')
-  writeFileSync(commentsPath, JSON.stringify({ comments: issueComments === 'fail' ? [] : issueComments }))
+  const restComments = (issueComments === 'fail' ? [] : (issueComments as BriefComment[])).map((c) => ({
+    body: c.body,
+    html_url: c.url,
+    user: c.author,
+    created_at: '2026-01-01T00:00:00Z'
+  }))
+  writeFileSync(commentsPath, JSON.stringify(restComments))
   const commentsAnswer = issueComments === 'fail' ? 'exit 1' : `cat "${commentsPath}"`
   const associatedPath = join(dir, 'associated.json')
   writeFileSync(associatedPath, JSON.stringify(forge.associated ?? [{ number: 42 }]))
-  const labelsPath = join(dir, 'labels.json')
-  writeFileSync(labelsPath, JSON.stringify({ labels: (forge.labels ?? []).map((name) => ({ name })) }))
+  const labels = JSON.stringify((forge.labels ?? []).map((name) => ({ name })))
+  const row = (state: string) =>
+    `{"number":'"$n"',"html_url":"https://github.com/acme/widget/issues/'"$n"'","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","title":"t","body":"","state":"${state}","user":{"login":"principal"},"labels":${labels}}`
   const script = `#!/usr/bin/env bash
 echo "$*" >> "${logPath}"
-case "$1 $2" in
+case "$*" in
+  "api -X PATCH repos/acme/widget/issues/"*)
+    n="\${4##*/}"
+    touch "${dir}/closed-$n"
+    echo '${row('closed')}'
+    ;;
+  "api repos/acme/widget/issues/"*"/comments?"*) ${commentsAnswer} ;;
   "api repos/acme/widget/issues/"*)
-    echo '{"number":99,"state":"closed","body":"","user":null,"labels":[]}'
+    n="\${2##*/}"
+    if [ -f "${dir}/closed-$n" ]; then echo '${row('closed')}'; else echo '${row('open')}'; fi
     ;;
   "api "*)
     cat "${associatedPath}"
     ;;
-  "pr view")
+  "pr view"*)
     cat "${prViewPath}"
     ;;
-  "pr comment")
+  "pr comment"*)
     cat > "${postedPath}"
     ;;
-  "issue view")
-    case "$*" in
-      *"--json comments"*) ${commentsAnswer} ;;
-      *"--json labels"*) cat "${labelsPath}" ;;
-      *) echo '{"state":"CLOSED"}' ;;
-    esac
-    ;;
-  "issue close")
-    ;;
+  "pr list"*) echo '[]' ;;
   *)
     exit 1
     ;;
@@ -288,6 +301,9 @@ esac
   })
 }
 
+/** Whether a logged `gh` call closes a task. */
+const isClose = (call: string) => call.startsWith('api -X PATCH repos/acme/widget/issues/')
+
 const PR_WITH_PROVENANCE = {
   number: 42,
   headRefName: 'task/fake-tranche/6',
@@ -313,7 +329,7 @@ describe('vinaya archive — provenance posting (fake `gh` on PATH)', () => {
       )
       expect(exit).toBe(0)
       expect(calls().some((c) => c.startsWith('pr comment'))).toBe(false)
-      expect(calls().some((c) => c.startsWith('issue close'))).toBe(false)
+      expect(calls().some(isClose)).toBe(false)
     })
     expect(meteringCalled).toBe(false)
   })
@@ -351,7 +367,7 @@ describe('vinaya archive — provenance posting (fake `gh` on PATH)', () => {
       expect(body).not.toContain('Tokens: 6: archive')
       expect(body).toContain('DANGLING (tokens): Archivist Tokens: line omitted')
       expect(calls().some((c) => c.startsWith('pr comment'))).toBe(true)
-      expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+      expect(calls().some(isClose)).toBe(true)
     })
   })
 })
@@ -511,9 +527,23 @@ fi
   })
 }
 
+const PAGED_LABEL = 'vinaya/tranche:paged'
+
 function restIssue(number: number, state: 'open' | 'closed', pullRequest = false) {
-  return { number, title: `task ${number}`, state, milestone: null, ...(pullRequest ? { pull_request: {} } : {}) }
+  return {
+    number,
+    html_url: `https://github.com/acme/widget/issues/${number}`,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    title: `task ${number}`,
+    state,
+    labels: [{ name: PAGED_LABEL }],
+    milestone: null as { number: number; title: string } | null,
+    ...(pullRequest ? { pull_request: {} } : {})
+  }
 }
+
+const fetchPaged = () => fetchTrancheIssuesByLabel(archiveTracker('acme/widget'), PAGED_LABEL)
 
 describe('fetchTrancheIssuesByLabel — pagination (task 4)', () => {
   it('walks every page of a Milestone with 250 Issues, never truncating at the first 100-item page', async () => {
@@ -524,9 +554,7 @@ describe('fetchTrancheIssuesByLabel — pagination (task 4)', () => {
     // The 250th Issue is open — proves the tail past two full pages is
     // actually read, not merely counted.
     const page3 = [...Array.from({ length: 49 }, (_, i) => restIssue(i + 201, 'closed')), restIssue(250, 'open')]
-    const issues = await withPaginatedFakeGh([page1, page2, page3], () =>
-      fetchTrancheIssuesByLabel('acme/widget', 'vinaya/tranche:big-tranche')
-    )
+    const issues = await withPaginatedFakeGh([page1, page2, page3], fetchPaged)
     expect(issues).toHaveLength(250)
     expect(issues.filter((i) => i.state === 'OPEN')).toHaveLength(1)
     expect(issues.find((i) => i.number === 250)?.state).toBe('OPEN')
@@ -534,17 +562,15 @@ describe('fetchTrancheIssuesByLabel — pagination (task 4)', () => {
 
   it('excludes pull requests carrying the same label — the REST endpoint returns both', async () => {
     const page1 = [restIssue(1, 'closed'), restIssue(2, 'open', true)]
-    const issues = await withPaginatedFakeGh([page1], () =>
-      fetchTrancheIssuesByLabel('acme/widget', 'vinaya/tranche:small-tranche')
-    )
+    const issues = await withPaginatedFakeGh([page1], fetchPaged)
     expect(issues).toEqual([{ number: 1, title: 'task 1', state: 'CLOSED', milestone: null }])
   })
 
   it('stops at the first short page rather than requesting a page beyond the last one', async () => {
     const page1 = [restIssue(1, 'closed'), restIssue(2, 'closed')]
-    const issues = await withPaginatedFakeGh([page1], (calls) => {
-      const result = fetchTrancheIssuesByLabel('acme/widget', 'vinaya/tranche:tiny-tranche')
-      expect(calls().filter((c) => c.includes('page=2'))).toHaveLength(0)
+    const issues = await withPaginatedFakeGh([page1], async (calls) => {
+      const result = await fetchPaged()
+      expect(calls().filter((c) => /[&?]page=2/.test(c))).toHaveLength(0)
       return result
     })
     expect(issues).toHaveLength(2)
@@ -552,70 +578,36 @@ describe('fetchTrancheIssuesByLabel — pagination (task 4)', () => {
 
   it("maps each REST issue's own milestone into the returned ref, or null when unattached", async () => {
     const page1 = [{ ...restIssue(1, 'open'), milestone: { number: 9, title: 'Beta' } }, restIssue(2, 'closed')]
-    const issues = await withPaginatedFakeGh([page1], () =>
-      fetchTrancheIssuesByLabel('acme/widget', 'vinaya/tranche:milestone-tranche')
-    )
+    const issues = await withPaginatedFakeGh([page1], fetchPaged)
     expect(issues.find((i) => i.number === 1)?.milestone).toEqual({ number: 9, title: 'Beta' })
     expect(issues.find((i) => i.number === 2)?.milestone).toBeNull()
   })
 })
 
-/**
- * Fakes `gh issue list --milestone <n> --json state --limit <n>` the way
- * the real CLI behaves: a single canned Issue-state array, sliced to
- * whatever `--limit` the call under test asked for — so a fixture proves
- * `fetchMilestoneIssueStates` actually grows its `--limit` across rounds
- * rather than trusting one arbitrary cap.
- */
-function withGrowingLimitFakeGh<T>(
-  states: Array<'OPEN' | 'CLOSED'>,
-  fn: (calls: () => string[]) => Promise<T> | T
-): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-milestone-fakegh-'))
-  const dataPath = join(dir, 'states.json')
-  const logPath = join(dir, 'calls.log')
-  writeFileSync(dataPath, JSON.stringify(states.map((state) => ({ state }))))
-  writeFileSync(logPath, '')
-  const script = `#!/usr/bin/env bash
-echo "$*" >> "${logPath}"
-limit="\${@: -1}"
-node -e "const fs=require('fs'); const a=JSON.parse(fs.readFileSync('${dataPath}','utf8')); process.stdout.write(JSON.stringify(a.slice(0, \${limit})))"
-`
-  const ghPath = join(dir, 'gh')
-  writeFileSync(ghPath, script)
-  chmodSync(ghPath, 0o755)
-  const originalPath = process.env.PATH
-  process.env.PATH = `${dir}:${originalPath}`
-  return Promise.resolve(
-    fn(() =>
-      readFileSync(logPath, 'utf8')
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-    )
-  ).finally(() => {
-    process.env.PATH = originalPath
-    rmSync(dir, { recursive: true, force: true })
-  })
-}
-
 describe('fetchMilestoneIssueStates — pagination (O4)', () => {
-  it('walks every round of a Milestone with 250 Issues, never truncating at the first 100-item `--limit`', async () => {
-    // 250 Issues, all closed except the 250th — the exact tail a single
-    // `--limit 500`-style cap that happened to undershoot would drop.
-    const states: Array<'OPEN' | 'CLOSED'> = [...Array.from({ length: 249 }, () => 'CLOSED' as const), 'OPEN']
-    const result = await withGrowingLimitFakeGh(states, () => fetchMilestoneIssueStates('acme/widget', 15))
+  const held = (number: number, state: 'open' | 'closed') => ({
+    ...restIssue(number, state),
+    milestone: { number: 15, title: 'Held' }
+  })
+  const states = () => fetchMilestoneIssueStates(archiveTracker('acme/widget'), 15)
+
+  it('walks every page of a Milestone with 250 Issues, never truncating at the first 100', async () => {
+    const pages = [
+      Array.from({ length: 100 }, (_, i) => held(i + 1, 'closed')),
+      Array.from({ length: 100 }, (_, i) => held(i + 101, 'closed')),
+      [...Array.from({ length: 49 }, (_, i) => held(i + 201, 'closed')), held(250, 'open')]
+    ]
+    const result = await withPaginatedFakeGh(pages, states)
     expect(result).toHaveLength(250)
     expect(result.filter((i) => i.state === 'OPEN')).toHaveLength(1)
     expect(result.at(-1)?.state).toBe('OPEN')
   })
 
-  it('stops after the first round short of its own `--limit`, never requesting a round beyond the last one', async () => {
-    const states: Array<'OPEN' | 'CLOSED'> = ['CLOSED', 'CLOSED']
-    const result = await withGrowingLimitFakeGh(states, (calls) => {
-      const r = fetchMilestoneIssueStates('acme/widget', 15)
+  it('stops at the first short page', async () => {
+    const result = await withPaginatedFakeGh([[held(1, 'closed'), held(2, 'closed')]], async (calls) => {
+      const read = await states()
       expect(calls()).toHaveLength(1)
-      return r
+      return read
     })
     expect(result).toHaveLength(2)
   })
@@ -682,7 +674,7 @@ describe('renderRetrospectiveSection', () => {
 describe('runArchiveTranche --print', () => {
   it('prints the section counted from the Log and writes nothing to the forge', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-print-fakegh-'))
-    const issues = [{ number: 100, title: 'task', state: 'closed', milestone: null }]
+    const issues = [{ ...restIssue(100, 'closed'), labels: [{ name: trancheLabel('my-tranche') }] }]
     const prs = [{ number: 10, body: 'Closes #100\n\nbody' }]
     writeFileSync(join(dir, 'issues.json'), JSON.stringify(issues))
     writeFileSync(join(dir, 'prs.json'), JSON.stringify(prs))
@@ -797,46 +789,13 @@ function withFakeGhForTranche<T>(
   fn: (patchedBody: () => Record<string, unknown> | null) => Promise<T>
 ): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-tranche-fakegh-'))
-  const issuesPath = join(dir, 'issues.json')
-  const restIssuesPath = join(dir, 'rest-issues.json')
-  const milestonePath = join(dir, 'milestone.json')
-  const milestoneIssuesPath = join(dir, 'milestone-issues.json')
+  const dataPath = join(dir, 'data.json')
   const patchedPath = join(dir, 'patched.json')
-  writeFileSync(issuesPath, JSON.stringify(opts.issues))
-  // `fetchTrancheIssuesByLabel` reads the REST `issues?labels=` endpoint, not
-  // `gh issue list` — lowercase `state`, same `milestone` shape.
-  writeFileSync(restIssuesPath, JSON.stringify(opts.issues.map((i) => ({ ...i, state: i.state.toLowerCase() }))))
-  writeFileSync(milestonePath, JSON.stringify(opts.milestone))
-  writeFileSync(milestoneIssuesPath, JSON.stringify(opts.milestoneIssueStates.map((state) => ({ state }))))
-  const script = `#!/usr/bin/env bash
-case "$*" in
-  *"-X PATCH"*"/milestones/"*)
-    cat > "${patchedPath}"
-    ;;
-  "issue list"*"--milestone"*)
-    limit="\${@: -1}"
-    node -e "const fs=require('fs'); const a=JSON.parse(fs.readFileSync('${milestoneIssuesPath}','utf8')); process.stdout.write(JSON.stringify(a.slice(0, \${limit})))"
-    ;;
-  *"/milestones/"*)
-    cat "${milestonePath}"
-    ;;
-  "api "*"/issues?"*"labels="*)
-    cat "${restIssuesPath}"
-    ;;
-  "issue list"*)
-    cat "${issuesPath}"
-    ;;
-  "pr list"*)
-    echo '[]'
-    ;;
-  *)
-    exit 1
-    ;;
-esac
-`
-  const ghPath = join(dir, 'gh')
-  writeFileSync(ghPath, script)
-  chmodSync(ghPath, 0o755)
+  writeFileSync(dataPath, JSON.stringify(opts))
+  writeFileSync(join(dir, 'host.mjs'), TRANCHE_HOST_SCRIPT)
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${dir}/host.mjs" "${dir}" "$@"\n`, {
+    mode: 0o755
+  })
   const originalPath = process.env.PATH
   process.env.PATH = `${dir}:${originalPath}`
   return fn(() => {
@@ -850,6 +809,55 @@ esac
     rmSync(dir, { recursive: true, force: true })
   })
 }
+
+/** What a fake host reads from a request, and the rows it answers a tracker with. */
+const HOST_COMMON = `
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+const [dir, ...argv] = process.argv.slice(2)
+const args = argv.join(' ')
+const write = argv[1] === '-X' ? argv[2] : null
+const url = write ? argv[3] : argv[1] === '--paginate' ? argv[2] : (argv[1] ?? '')
+const query = new URLSearchParams(url.split('?')[1] ?? '')
+const one = url.match(/\\/(milestones|issues)\\/(\\d+)$/)
+const fields = {}
+for (let i = 4; write && i < argv.length; i += 2) {
+  const at = argv[i + 1].indexOf('=')
+  const value = argv[i + 1].slice(at + 1)
+  fields[argv[i + 1].slice(0, at)] = argv[i] === '-F' ? JSON.parse(value) : value
+}
+const say = (value) => { process.stdout.write(JSON.stringify(value)); process.exit(0) }
+const at = '2026-01-01T00:00:00Z'
+const taskRow = (number, state, milestone, labels) => ({
+  number,
+  html_url: 'https://github.com/acme/widget/issues/' + number,
+  created_at: at,
+  updated_at: at,
+  title: 'task ' + number,
+  state,
+  labels: labels.map((name) => ({ name })),
+  milestone
+})
+const groupRow = (m) => ({ ...m, html_url: 'https://github.com/acme/widget/milestone/' + m.number })
+`
+
+const TRANCHE_HOST_SCRIPT = `${HOST_COMMON}
+const data = JSON.parse(readFileSync(dir + '/data.json', 'utf8'))
+if (write === 'PATCH' && one && one[1] === 'milestones') {
+  writeFileSync(dir + '/patched.json', JSON.stringify(fields))
+  say(groupRow({ ...data.milestone, state: 'open', ...fields }))
+}
+if (args.startsWith('pr list')) say([])
+if (one && one[1] === 'milestones') say(groupRow({ state: 'open', ...data.milestone }))
+if (query.has('milestone')) {
+  const held = { number: data.milestone.number, title: data.milestone.title }
+  const end = Number(query.get('page')) * 100
+  say(data.milestoneIssueStates.map((state, i) => taskRow(1000 + i, state.toLowerCase(), held, [])).slice(end - 100, end))
+}
+if (query.has('labels')) {
+  say(data.issues.map((i) => taskRow(i.number, i.state.toLowerCase(), i.milestone, [query.get('labels')])))
+}
+process.exit(1)
+`
 
 describe('runArchiveTranche — Milestone resolved from the tasks, not a same-titled Milestone (O7)', () => {
   it('closes the Milestone when every Issue it holds is closed', async () => {
@@ -1165,53 +1173,12 @@ function withFakeGhForRepo<T>(
   fn: (writes: () => string[]) => Promise<T>
 ): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-repo-fakegh-'))
-  writeFileSync(join(dir, 'labels.json'), JSON.stringify(opts.labels.map((name) => ({ name }))))
-  writeFileSync(join(dir, 'milestones.json'), JSON.stringify(opts.milestones))
-  for (const [slug, issues] of Object.entries(opts.issuesBySlug)) {
-    writeFileSync(join(dir, `issues-${slug}.json`), JSON.stringify(issues))
-  }
-  for (const m of opts.milestones) writeFileSync(join(dir, `milestone-${m.number}.json`), JSON.stringify(m))
+  writeFileSync(join(dir, 'data.json'), JSON.stringify(opts))
   writeFileSync(join(dir, 'writes.log'), '')
-  const created = opts.createdMilestoneNumber ?? 99
-  const script = `#!/usr/bin/env bash
-args="$*"
-case "$args" in
-  "api -X POST "*"/milestones "*)
-    echo "$args" >> "${dir}/writes.log"; cat >> "${dir}/writes.log"; echo >> "${dir}/writes.log"
-    echo '{"number":${created},"title":"created","description":null,"state":"open"}'
-    ;;
-  "api -X PATCH "*)
-    echo "$args" >> "${dir}/writes.log"; cat >> "${dir}/writes.log"; echo >> "${dir}/writes.log"
-    ;;
-  "api repos/"*"/labels?"*)
-    cat "${dir}/labels.json"
-    ;;
-  "api repos/"*"/milestones?"*)
-    cat "${dir}/milestones.json"
-    ;;
-  "api repos/"*"/milestones/"*)
-    n="\${args##*/milestones/}"
-    cat "${dir}/milestone-$n.json"
-    ;;
-  "api repos/"*"/issues?"*"labels=vinaya%2Ftranche%3A"*)
-    slug="$(printf '%s' "$args" | sed -n 's/.*labels=vinaya%2Ftranche%3A\\([^&]*\\)&.*/\\1/p')"
-    cat "${dir}/issues-$slug.json"
-    ;;
-  "issue list"*"--milestone"*)
-    echo '[]'
-    ;;
-  "pr list"*)
-    echo '[]'
-    ;;
-  *)
-    echo "fake gh: unhandled: $args" >&2
-    exit 1
-    ;;
-esac
-`
-  const ghPath = join(dir, 'gh')
-  writeFileSync(ghPath, script)
-  chmodSync(ghPath, 0o755)
+  writeFileSync(join(dir, 'host.mjs'), REPO_HOST_SCRIPT)
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${dir}/host.mjs" "${dir}" "$@"\n`, {
+    mode: 0o755
+  })
   const originalPath = process.env.PATH
   process.env.PATH = `${dir}:${originalPath}`
   return fn(() => {
@@ -1222,6 +1189,31 @@ esac
     rmSync(dir, { recursive: true, force: true })
   })
 }
+
+/** Each write is logged as `-X <method> <path>` and then, on its own line, the fields it sent. */
+const REPO_HOST_SCRIPT = `${HOST_COMMON}
+const data = JSON.parse(readFileSync(dir + '/data.json', 'utf8'))
+const issues = Object.entries(data.issuesBySlug).flatMap(([slug, list]) => list.map((i) => ({ ...i, slug })))
+const row = (i) => taskRow(i.number, i.state, i.milestone, ['vinaya/tranche:' + i.slug])
+const milestone = (n) => data.milestones.find((m) => m.number === n)
+if (write) appendFileSync(dir + '/writes.log', '-X ' + write + ' ' + url + '\\n' + JSON.stringify(fields) + '\\n')
+if (write === 'POST') {
+  say(groupRow({ number: data.createdMilestoneNumber ?? 99, title: fields.title, description: null, state: 'open' }))
+}
+if (write === 'PATCH' && one[1] === 'milestones') {
+  say(groupRow({ title: 'created', description: null, state: 'open', ...milestone(Number(one[2])), ...fields }))
+}
+if (write === 'PATCH') say(row(issues.find((i) => i.number === Number(one[2]))))
+if (args.startsWith('pr list')) say([])
+if (url.includes('/labels?')) say(data.labels.map((name) => ({ name })))
+if (url.includes('/milestones?')) say(data.milestones.map(groupRow))
+if (one && one[1] === 'milestones') say(groupRow(milestone(Number(one[2]))))
+if (one) say(row(issues.find((i) => i.number === Number(one[2]))))
+if (query.has('milestone')) say([])
+if (query.has('labels')) say(issues.filter((i) => 'vinaya/tranche:' + i.slug === query.get('labels')).map(row))
+process.stderr.write('fake gh: unhandled: ' + args)
+process.exit(1)
+`
 
 const bare = (number: number, state: 'open' | 'closed' = 'closed'): FakeIssue => ({
   number,
@@ -1397,7 +1389,7 @@ describe('runArchiveTranches', () => {
 
 const BRIEF_URL_V1 = 'https://github.com/acme/widget/issues/99#issuecomment-1'
 const BRIEF_URL_V2 = 'https://github.com/acme/widget/issues/99#issuecomment-2'
-const briefComment = (version: number, url: string, login: string) => ({
+const briefComment = (version: number, url: string, login: string): BriefComment => ({
   body: `<!-- vinaya:brief:v${version} -->\n# Brief`,
   url,
   author: { login }
@@ -1423,7 +1415,7 @@ describe('vinaya archive — frozen brief link (fake `gh` on PATH)', () => {
         expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps())).toBe(0)
         expect(postedBody()).toContain('Brief:        DANGLING')
         expect(postedBody()).not.toContain(BRIEF_URL_V1)
-        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+        expect(calls().some(isClose)).toBe(true)
       },
       [briefComment(1, BRIEF_URL_V1, 'stranger')]
     )
@@ -1436,7 +1428,7 @@ describe('vinaya archive — frozen brief link (fake `gh` on PATH)', () => {
         expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps())).toBe(0)
         expect(postedBody()).toContain('Brief:        DANGLING')
         expect(calls().some((c) => c.startsWith('pr comment'))).toBe(true)
-        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+        expect(calls().some(isClose)).toBe(true)
       },
       'fail'
     )
@@ -1445,7 +1437,7 @@ describe('vinaya archive — frozen brief link (fake `gh` on PATH)', () => {
   it('names the repository on the comment read', async () => {
     await withFakeGh(PR_WITHOUT_PROVENANCE, async (calls) => {
       await runArchive(['--merge-sha=deadbeef'], archiveDeps())
-      expect(calls()).toContain('issue view 99 -R acme/widget --json comments')
+      expect(calls()).toContain('api repos/acme/widget/issues/99/comments?per_page=100&page=1 --include')
     })
   })
 })
@@ -1472,12 +1464,12 @@ describe('vinaya archive — unresolved Principal list (fake `gh` on PATH)', () 
         expect(exit).toBe(1)
         expect(errors.join('\n')).toContain(message)
         expect(calls().some((c) => c.startsWith('pr comment'))).toBe(false)
-        expect(calls().some((c) => c.startsWith('issue close'))).toBe(false)
+        expect(calls().some(isClose)).toBe(false)
         expect(postedBody()).toBeNull()
 
         expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps())).toBe(0)
         expect(calls().some((c) => c.startsWith('pr comment'))).toBe(true)
-        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+        expect(calls().some(isClose)).toBe(true)
       })
     })
   }
@@ -1637,7 +1629,7 @@ describe('vinaya archive — the merge is recorded in the Log (fake `gh` on PATH
           `[vinaya-archive] merge of PR #42 not recorded in the Log — ${reason}`
         ])
         expect(postedBody()).toContain('Tokens: 6: archive')
-        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+        expect(calls().some(isClose)).toBe(true)
       })
       expect(rec.handles).toEqual([])
       expect(rec.drains()).toBe(0)
@@ -1662,7 +1654,7 @@ describe('vinaya archive — the merge is recorded in the Log (fake `gh` on PATH
         expect(exit).toBe(0)
         expect(stdout).toContain(`not recorded in the Log — ${reason}`)
         expect(postedBody()).toContain('Tokens: 6: archive')
-        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+        expect(calls().some(isClose)).toBe(true)
         expect(stdout).toContain('[vinaya-archive] PASS.')
       })
     })
@@ -1703,39 +1695,46 @@ const answer = (value) => { save(); process.stdout.write(JSON.stringify(value));
 const refuse = (why) => { state.log.push('refused ' + args); save(); console.error(why); process.exit(1) }
 const byNumber = (n) => state.milestones.find((m) => m.number === n)
 const taken = (title, n) => state.milestones.some((m) => m.number !== n && m.state === 'open' && m.title === title)
+const at = '2026-01-01T00:00:00Z'
 const issueJson = (i, stale) => ({
   number: i.number,
+  html_url: 'https://github.com/acme/widget/issues/' + i.number,
+  created_at: at,
+  updated_at: at,
   title: 'task ' + i.number,
   state: 'closed',
+  labels: i.tranche ? [{ name: 'vinaya/tranche:done-v1' }] : [],
   milestone: stale || i.milestone === null ? null : { number: i.milestone, title: byNumber(i.milestone).title }
 })
+const groupJson = (m) => ({ ...m, html_url: 'https://github.com/acme/widget/milestone/' + m.number })
 const create = () => {
   const m = { number: state.nextNumber++, title: 'done-v1', state: 'open', description: null }
   state.milestones.push(m)
   return m
 }
 const write = argv[1] === '-X' ? argv[2] : null
-const url = write ? argv[3] : (argv[1] ?? '')
-const body = write ? JSON.parse(readFileSync(0, 'utf8')) : null
+const url = write ? argv[3] : argv[1] === '--paginate' ? argv[2] : (argv[1] ?? '')
+const body = write ? {} : null
+for (let i = 4; write && i < argv.length; i += 2) {
+  const cut = argv[i + 1].indexOf('=')
+  const value = argv[i + 1].slice(cut + 1)
+  body[argv[i + 1].slice(0, cut)] = argv[i] === '-F' ? JSON.parse(value) : value
+}
 if (write) state.log.push(write + ' ' + url.replace('repos/acme/widget/', '') + ' ' + JSON.stringify(body))
 const one = url.match(/\\/(milestones|issues)\\/(\\d+)$/)
 const query = new URLSearchParams(url.split('?')[1] ?? '')
 
 if (args.startsWith('pr list')) answer([])
-if (args.startsWith('issue list')) {
-  const n = Number(argv[argv.indexOf('--milestone') + 1])
-  answer(state.issues.filter((i) => i.milestone === n).map(() => ({ state: 'CLOSED' })))
-}
 if (url.includes('/labels?')) answer([{ name: 'vinaya/tranche:done-v1' }])
 if (write === 'POST') {
   if (state.pending !== null) {
     const m = byNumber(state.pending)
     state.pending = null
-    answer(m)
+    answer(groupJson(m))
   }
   const m = create()
   if (state.twin) create()
-  answer(m)
+  answer(groupJson(m))
 }
 if (write === 'PATCH' && one[1] === 'milestones') {
   const m = byNumber(Number(one[2]))
@@ -1743,7 +1742,7 @@ if (write === 'PATCH' && one[1] === 'milestones') {
   if (title !== m.title && taken(title, m.number)) refuse('title has already been taken')
   if (body.state === 'closed' && taken(title, m.number)) refuse('title has already been taken')
   Object.assign(m, body)
-  answer(m)
+  answer(groupJson(m))
 }
 if (write === 'PATCH' && one[1] === 'issues') {
   const issue = state.issues.find((i) => i.number === Number(one[2]))
@@ -1753,13 +1752,15 @@ if (write === 'PATCH' && one[1] === 'issues') {
   answer(issueJson(issue))
 }
 if (write) refuse('unhandled write')
-if (one && one[1] === 'milestones') answer(byNumber(Number(one[2])))
+if (one && one[1] === 'milestones') answer(groupJson(byNumber(Number(one[2]))))
 if (one) answer(issueJson(state.issues.find((i) => i.number === Number(one[2]))))
 if (url.includes('/milestones?')) {
   if (state.stale.milestoneLists > 0) { state.stale.milestoneLists--; answer([]) }
-  answer(state.milestones)
+  answer(state.milestones.map(groupJson))
 }
-if (query.has('milestone')) answer(state.issues.filter((i) => i.milestone === Number(query.get('milestone'))).map((i) => i.number))
+if (query.has('milestone')) {
+  answer(state.issues.filter((i) => i.milestone === Number(query.get('milestone'))).map((i) => issueJson(i)))
+}
 if (query.has('labels')) {
   const stale = state.stale.issueReads > 0
   if (stale) state.stale.issueReads--
@@ -2064,6 +2065,10 @@ type StandInIssue = {
   labels: { name: string }[]
   repository_url: string
   pull_request?: unknown
+  html_url: string
+  title: string
+  created_at: string
+  updated_at: string
 }
 
 function forgeIssue(number: number, over: Partial<StandInIssue> = {}): StandInIssue {
@@ -2075,6 +2080,10 @@ function forgeIssue(number: number, over: Partial<StandInIssue> = {}): StandInIs
     user: { login: 'principal' },
     labels: [],
     repository_url: 'https://api.github.com/repos/acme/widget',
+    html_url: `https://github.com/acme/widget/issues/${number}`,
+    title: `Issue ${number}`,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
     ...over
   }
 }
@@ -2142,16 +2151,15 @@ case "$*" in
     n="\${2#*issues/}"
     cat "${dir}/timeline-\${n%%/*}-\${2##*page=}.json" 2>/dev/null || echo '[]'
     ;;
+  "api repos/acme/widget/issues/"*"/comments?"*) echo '[]' ;;
   "api repos/acme/widget/issues/"*) cat "${dir}/issue-\${2##*/}.json" ;;
+  "api -X PATCH repos/acme/widget/issues/"*)
+    case "$*" in *state_reason=completed) [ -f "${dir}/fail-close" ] && exit 1 ;; esac
+    cp "${dir}/closed-\${4##*/}.json" "${dir}/issue-\${4##*/}.json"
+    cat "${dir}/issue-\${4##*/}.json"
+    ;;
   "pr view"*) cat "${prPath}" ;;
   "pr comment"*) cat > /dev/null ;;
-  "issue view"*"--json comments") echo '{"comments":[]}' ;;
-  "issue view"*) echo '{"state":"CLOSED"}' ;;
-  "issue close"*"--reason completed")
-    [ -f "${dir}/fail-close" ] && exit 1
-    cp "${dir}/closed-$3.json" "${dir}/issue-$3.json"
-    ;;
-  "issue close"*) ;;
   *) exit 1 ;;
 esac
 `,
@@ -2160,8 +2168,8 @@ esac
   const calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
   const closedReports = () =>
     calls()
-      .filter((c) => c.startsWith('issue close') && c.endsWith('--reason completed'))
-      .map((c) => c.split(' ')[2] as string)
+      .filter((c) => isClose(c) && c.endsWith('state_reason=completed'))
+      .map((c) => c.split(' ')[3]?.split('/').pop() as string)
 
   const run = async () => {
     const originalPath = process.env.PATH
@@ -2200,7 +2208,7 @@ describe('vinaya archive — a reported Issue closes after its last repair', () 
     const out = await runReports({ issues: [task, forgeIssue(12)], timeline: { 12: [[mention(task)]] } })
     expect(out.exit).toBe(0)
     expect(out.closed).toEqual(['12'])
-    expect(out.calls).toContain('issue close 12 -R acme/widget --reason completed')
+    expect(out.calls).toContain('api -X PATCH repos/acme/widget/issues/12 -f state=closed -f state_reason=completed')
   })
 
   it('the first of two leaves it open and names the other; the second closes it', async () => {
@@ -2294,8 +2302,239 @@ describe('vinaya archive — a reported Issue closes after its last repair', () 
       const out = await runReports({ fail: [what], issues: [repairTask(99), forgeIssue(12)] })
       expect(out.exit).toBe(1)
       expect(out.stderr).toContain('reported Issue #12 was not looked after')
-      expect(out.calls).toContain('issue close 99 -R acme/widget')
+      expect(out.calls).toContain('api -X PATCH repos/acme/widget/issues/99 -f state=closed')
       expect(await out.again()).toEqual({ exit: 0, closed: ['12'] })
     })
   }
+})
+
+// ---------------------------------------------------------------------------
+// The same commands over the in-memory tracker. `gh` answers only what is asked
+// of the code host: commits, pull requests and a Milestone's whole content.
+// ---------------------------------------------------------------------------
+
+/** A tracker whose references read as GitHub's numbers do. */
+function numbered(options: MemoryTrackerOptions = {}): Tracker {
+  return createMemoryTracker({ user: 'principal', reference: (_kind, sequence) => String(sequence), ...options })
+}
+
+/** The same tracker, answering that a stranger wrote the tasks of `refs`. */
+function writtenByStranger(tracker: Tracker, refs: string[]): Tracker {
+  const claim = (task: Task): Task => (refs.includes(task.ref) ? { ...task, author: 'stranger' } : task)
+  return {
+    ...tracker,
+    getTask: async (ref) => {
+      const task = await tracker.getTask(ref)
+      return task && claim(task)
+    },
+    listMentions: async (ref) => (await tracker.listMentions(ref)).map(claim)
+  }
+}
+
+/** A merge whose commit belongs to a pull request closing the task `1`, and what reached standard error. */
+async function mergeOver(tracker: Tracker): Promise<{ exit: number; stdout: string; stderr: string }> {
+  let stderr = ''
+  const originalError = console.error
+  console.error = (...a: unknown[]) => {
+    stderr += `${a.join(' ')}\n`
+  }
+  try {
+    return await withFakeGh({ ...PR_WITHOUT_PROVENANCE, body: 'Closes #1\n\n**Tier:** 1' }, async () => ({
+      ...(await runCaptured(() => runArchive(['--merge-sha=deadbeef'], archiveDeps({ tracker: () => tracker })))),
+      stderr
+    }))
+  } finally {
+    console.error = originalError
+  }
+}
+
+/** Task `1` repairs reports `2` and `3`; task `4` repairs `3` too and is still open. */
+async function repairsFixture(options: MemoryTrackerOptions = {}): Promise<Tracker> {
+  const tracker = numbered(options)
+  await tracker.createTask({ title: 'Merged', body: taskBody('#2, #3') })
+  await tracker.createTask({ title: 'First report', body: 'Broken.' })
+  await tracker.createTask({ title: 'Second report', body: 'Broken too.' })
+  await tracker.createTask({ title: 'Sibling', body: taskBody('#3') })
+  return tracker
+}
+
+const statesOf = async (tracker: Tracker) =>
+  (await createdTasks(tracker)).map((task) => `${task.ref} ${task.state} ${task.closeReason ?? '-'}`)
+
+/** Every task of a fixture, by reference: read one by one, so a fault on a list does not hide them. */
+async function createdTasks(tracker: Tracker): Promise<Task[]> {
+  const tasks: Task[] = []
+  for (let ref = 1; ; ref++) {
+    const task = await tracker.getTask(String(ref))
+    if (task === null) return tasks
+    tasks.push(task)
+  }
+}
+
+describe('vinaya archive — over the in-memory tracker', () => {
+  it('closes the merged task with no reason, and each report whose repairing tasks are all done', async () => {
+    const tracker = await repairsFixture()
+    const out = await mergeOver(tracker)
+    expect(out.exit).toBe(0)
+    expect(out.stdout).toContain('[vinaya-archive] Issue #1 confirmed CLOSED.')
+    expect(out.stdout).toContain('reported Issue #3 left open — task Issue #4 is open.')
+    expect(await statesOf(tracker)).toEqual(['1 closed -', '2 closed completed', '3 open -', '4 open -'])
+  })
+
+  it('a repairing task a stranger wrote holds no report open', async () => {
+    const tracker = await repairsFixture()
+    expect((await mergeOver(writtenByStranger(tracker, ['4']))).exit).toBe(0)
+    expect(await statesOf(tracker)).toEqual(['1 closed -', '2 closed completed', '3 closed completed', '4 open -'])
+  })
+
+  it('ignores the repair line of a merged task a stranger wrote', async () => {
+    const tracker = await repairsFixture()
+    const out = await mergeOver(writtenByStranger(tracker, ['1']))
+    expect(out.exit).toBe(0)
+    expect(out.stdout).toContain('its `**Repairs:**` line is ignored')
+    expect(await statesOf(tracker)).toEqual(['1 closed -', '2 open -', '3 open -', '4 open -'])
+  })
+
+  it('leaves a task that is already closed with the reason it has', async () => {
+    const tracker = await repairsFixture()
+    await tracker.updateTask('1', { state: 'closed', closeReason: 'not_planned' })
+    expect((await mergeOver(tracker)).exit).toBe(0)
+    expect((await tracker.getTask('1'))?.closeReason).toBe('not_planned')
+  })
+
+  it('names the reason a sibling was closed with when it is neither of the two', async () => {
+    const tracker = await repairsFixture()
+    const listMentions = tracker.listMentions
+    tracker.listMentions = async (ref) =>
+      (await listMentions(ref)).map((task) =>
+        task.ref === '4' ? { ...task, state: 'closed' as const, otherCloseReason: 'duplicate' } : task
+      )
+    const out = await mergeOver(tracker)
+    expect(out.stdout).toContain('task Issue #4 was closed as duplicate.')
+  })
+})
+
+/** Two open Milestones titled `done-v1`, numbered `1` and `2`, with one closed task on each. */
+async function twinsFixture(options: MemoryTrackerOptions = {}): Promise<Tracker> {
+  const twin = { title: 'done-v1', state: 'open' as const }
+  const tracker = numbered({ groups: [twin, twin], ...options })
+  for (const title of ['One', 'Two']) {
+    await tracker.createTask({ title, labels: [trancheLabel('done-v1')], group: 'done-v1' })
+  }
+  await tracker.updateTask('2', { groupRef: '2' })
+  for (const ref of ['1', '2']) await tracker.updateTask(ref, { state: 'closed' })
+  return tracker
+}
+
+/** A `gh` that answers each Milestone's whole content, no merged pull request, and nothing else. */
+async function withContents<T>(contents: Record<string, object[]> | 'fail', fn: () => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-contents-'))
+  const cases = Object.entries(contents === 'fail' ? {} : contents)
+    .map(([number, items]) => `  "api --paginate "*"milestone=${number}&"*) echo '${JSON.stringify(items)}' ;;`)
+    .join('\n')
+  writeFileSync(
+    join(dir, 'gh'),
+    `#!/bin/sh\ncase "$*" in\n  "pr list"*) echo '[]' ;;\n${cases}\n  *) exit 1 ;;\nesac\n`,
+    {
+      mode: 0o755
+    }
+  )
+  const originalPath = process.env.PATH
+  process.env.PATH = `${dir}:${originalPath}`
+  try {
+    return await fn()
+  } finally {
+    process.env.PATH = originalPath
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const archiveOver = (tracker: Tracker) =>
+  runCaptured(() => runArchiveTranche(['done-v1', '--yes'], archiveDeps({ tracker: () => tracker })))
+
+const placesOf = async (tracker: Tracker) => ({
+  tasks: (await createdTasks(tracker)).map((task) => task.groupRef),
+  groups: [await tracker.getGroup('1'), await tracker.getGroup('2')]
+})
+
+describe('archive tranche — over the in-memory tracker', () => {
+  it('gathers the tasks of two groups with one title into one, and retires and closes the other', async () => {
+    const tracker = await twinsFixture()
+    const out = await withContents({ '2': [{ number: 2 }] }, () => archiveOver(tracker))
+    expect(out.exit).toBe(0)
+    const { tasks, groups } = await placesOf(tracker)
+    expect(tasks).toEqual(['1', '1'])
+    expect(groups[0]).toMatchObject({ title: 'done-v1', state: 'closed' })
+    expect(groups[1]).toMatchObject({ title: 'done-v1 duplicate 2', state: 'closed' })
+  })
+
+  it('leaves a group that holds a pull request as it is', async () => {
+    const tracker = await twinsFixture()
+    const kept = await tracker.getGroup('2')
+    const out = await withContents({ '2': [{ number: 2 }, { number: 77, pull_request: true }] }, () =>
+      archiveOver(tracker)
+    )
+    expect(out.exit).toBe(0)
+    expect(out.stdout).toContain('Milestone #2 is also titled')
+    const { tasks, groups } = await placesOf(tracker)
+    expect(tasks).toEqual(['1', '2'])
+    expect(groups[1]).toEqual(kept)
+  })
+})
+
+describe('archive — a rejected read closes and moves nothing on its account', () => {
+  it('the task read before a merge closes it', async () => {
+    const tracker = await repairsFixture({ faults: { getTask: 'down' } })
+    const update = tracker.updateTask
+    let writes = 0
+    tracker.updateTask = (ref, change) => {
+      writes++
+      return update(ref, change)
+    }
+    await expect(mergeOver(tracker)).rejects.toThrow('getTask: down')
+    expect(writes).toBe(0)
+  })
+
+  it('the mentions of a report leave it open and end the job red', async () => {
+    const tracker = await repairsFixture({ faults: { listMentions: 'down' } })
+    const out = await mergeOver(tracker)
+    expect(out.exit).toBe(1)
+    expect(out.stderr).toContain('reported Issue #2 was not looked after: listMentions: down')
+    expect(await statesOf(tracker)).toEqual(['1 closed -', '2 open -', '3 open -', '4 open -'])
+  })
+
+  for (const operation of ['listTasks', 'listGroups'] as const) {
+    it(`${operation}: closing a set of tasks ends in failure`, async () => {
+      const tracker = await twinsFixture({ faults: { [operation]: 'down' } })
+      const before = await placesOf(tracker)
+      await expect(withContents({ '2': [{ number: 2 }] }, () => archiveOver(tracker))).rejects.toThrow(
+        `${operation}: down`
+      )
+      expect(await placesOf(tracker)).toEqual(before)
+    })
+  }
+
+  it('the read of the Milestone the tasks share', async () => {
+    const tracker = numbered({ groups: [{ title: 'Shared', state: 'open' }], faults: { getGroup: 'down' } })
+    await tracker.createTask({ title: 'One', labels: [trancheLabel('done-v1')], group: 'Shared' })
+    await tracker.updateTask('1', { state: 'closed' })
+    await expect(withContents({}, () => archiveOver(tracker))).rejects.toThrow('getGroup: down')
+    expect((await tracker.listGroups())[0]).toMatchObject({ state: 'open', description: null })
+  })
+
+  it('the list of labels over every tranche', async () => {
+    const tracker = await twinsFixture({ faults: { listLabels: 'down' } })
+    const before = await placesOf(tracker)
+    await expect(runArchiveTranches(['--yes'], archiveDeps({ tracker: () => tracker }))).rejects.toThrow(
+      'listLabels: down'
+    )
+    expect(await placesOf(tracker)).toEqual(before)
+  })
+
+  it('the content of a duplicate Milestone', async () => {
+    const tracker = await twinsFixture()
+    const before = await placesOf(tracker)
+    await expect(withContents('fail', () => archiveOver(tracker))).rejects.toThrow()
+    expect(await placesOf(tracker)).toEqual(before)
+  })
 })
