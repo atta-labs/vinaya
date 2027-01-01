@@ -584,10 +584,11 @@ const adviceSpec = (t: FindingsThresholds, of: AdviceKind): Spec => ({
   threshold: { name: 'advice', value: t.advice },
   keysOf: (run) => (run.advice ?? []).flatMap(of.casesOf),
   contribution: (run, key) => {
-    if (run.advice === undefined) return { count: null, denominator: null }
+    const questions = run.advice
+    if (questions === undefined) return { count: null, denominator: null }
     return {
-      count: run.advice.filter((q) => of.casesOf(q).includes(key)).length,
-      denominator: run.advice.filter((q) => of.exposed(q, key)).length
+      count: questions.filter((q) => of.casesOf(q).includes(key)).length,
+      denominator: questions.filter((q) => of.exposed(q, key)).length
     }
   },
   reaches: (count, tasks) => count >= t.advice && tasks.size >= t.adviceTasks,
