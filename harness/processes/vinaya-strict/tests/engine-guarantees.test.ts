@@ -21,7 +21,7 @@ import {
   type World
 } from '../loops/dev-review/v2/v2-world'
 import { type DriverLogLine, newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine } from '../tools/follow-view'
-import { postMarkedCommentOrThrow } from '../tools/task-contract/forge/forge-write'
+import { postPullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import type { EngineScenarioRun } from './dev-review-engine-loop-adapter'
@@ -469,8 +469,7 @@ describe('INV-078: the Engine posts its pause comment through the one sanitizing
 
   test('the same comment posted with the sanitizer switched off is reported', () => {
     const bodies = postedThroughRecordingForge(() => {
-      postMarkedCommentOrThrow(
-        'pr',
+      postPullRequestComment(
         '70',
         pauseMarker('infrastructure'),
         renderPauseComment(70, 'infrastructure', raw, undefined, 9001)

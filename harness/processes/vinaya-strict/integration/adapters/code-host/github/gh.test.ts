@@ -1,5 +1,6 @@
 import { createGitHubTracker } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import * as realChildProcess from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import {
@@ -89,7 +90,8 @@ mock.module('node:child_process', () => {
       const args = rest[0] as string[]
       forge.requested.push(args)
       const page = Number(new URLSearchParams((args[1] ?? '').split('?')[1] ?? '').get('page') ?? '1')
-      return JSON.stringify(forge.respond(page, args))
+      const answer = forge.respond(page, args)
+      return typeof answer === 'string' ? answer : JSON.stringify(answer)
     }
   }
 })
@@ -112,6 +114,22 @@ const requestedPerPage = (): (string | null)[] =>
 beforeEach(() => {
   forge.requested.length = 0
   forge.respond = () => []
+})
+
+it('posts exactly the marked bytes on a pull request and returns its comment URL', async () => {
+  const modulePath = '../../../../../../kernel/adapters/code-host/github/pull-request-comments?fresh-after-mock'
+  const { postPullRequestComment } = (await import(
+    modulePath
+  )) as typeof import('@harness/kernel/adapters/code-host/github/pull-request-comments')
+  forge.respond = (_page, args) => {
+    expect(args.slice(0, 4)).toEqual(['pr', 'comment', '13', '--body-file'])
+    expect(readFileSync(args[4]!, 'utf8')).toBe('<!-- marker -->\nfirst line\r\nsecond line\n\n')
+    return 'https://github.com/o/r/pull/13#issuecomment-27\n'
+  }
+  expect(postPullRequestComment('13', '<!-- marker -->', 'first line\r\nsecond line\n')).toBe(
+    'https://github.com/o/r/pull/13#issuecomment-27'
+  )
+  expect(forge.requested).toHaveLength(1)
 })
 
 describe('ghApiGetAllPagesAsync', () => {

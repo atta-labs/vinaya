@@ -2,7 +2,9 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
-import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { type AsyncEffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/identity'
+import type { TaskRef, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { isPrincipal } from '../waiver-label'
 
 /** Share the first construction for each repository and retry rejected attempts. */
 export function createRepositoryTracker(resolve = resolveRepo, make = resolveTracker) {
@@ -45,4 +47,42 @@ export function repositoryTrackerWithToken(repository: string, token: string): T
       return stdout
     }
   })
+}
+
+const ISSUE_ADDRESS = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+(?:[/?#]|$)/i
+
+/**
+ * Appends the exact marked body through the repository's tracker. `source` given
+ * as a string is the Issue's address as a caller holds or read it: the comment
+ * goes to the repository that address names, else to this repository.
+ */
+export async function postTaskComment(
+  ref: TaskRef,
+  marker: string,
+  body: string,
+  source: string | (() => Promise<Tracker>) = repositoryTracker
+): Promise<string> {
+  const tracker =
+    typeof source === 'function' ? await source() : await repositoryTracker(ISSUE_ADDRESS.exec(source)?.[1])
+  return (await tracker.postComment(ref, markedCommentBody(marker, body))).url
+}
+
+export function reconcileTaskComment(
+  ref: TaskRef,
+  trustedPrincipals: () => Promise<string[]>,
+  source: () => Promise<Tracker> = repositoryTracker
+): AsyncEffectReconciler {
+  return async (identity) => {
+    try {
+      const tracker = await source()
+      const comments = await tracker.listComments(ref)
+      const principals = await trustedPrincipals()
+      const match = comments.find(
+        (comment) => isPrincipal(comment.author, principals) && sha256Hex(comment.body) === identity.payloadDigest
+      )
+      return match === undefined ? { outcome: 'absent' } : { outcome: 'confirmed', url: match.url }
+    } catch (error) {
+      return { outcome: 'ambiguous', reason: String(error) }
+    }
+  }
 }
