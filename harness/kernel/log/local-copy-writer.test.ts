@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,11 +10,14 @@ import {
 import * as localCopyWriter from './local-copy-writer.js'
 import {
   createLogSink,
+  LOG_DESTINATION_ANCHOR_MAX_RETRIES,
+  LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS,
   type LogSinkOverrides,
   processLocalCopyPlace,
   resetTrustAnchorConfigMemo,
   resolveProcessOtlpAddress
 } from './log-sink.js'
+import { resolveOtlpAddress } from './otlp-address.js'
 import { registerRole, restoreRoleRegistry, type RoleRegistrySnapshot, saveRoleRegistry } from './roles.js'
 
 let saved: RoleRegistrySnapshot
@@ -197,6 +200,183 @@ test("the local copy's synchronous default-branch read never stands in for the a
     uninstallConfigProvider()
     if (previous !== null) installConfigProvider(previous)
   }
+})
+
+describe('which address answer the sender keeps', () => {
+  const unreadable = { kind: 'none', reason: 'default branch settings unavailable' } as const
+  const found = { kind: 'address', url: 'http://collector.example' } as const
+
+  /** A real folder of the local copy, a sender over it, and what that sender posted. */
+  function copy(address: localCopyWriter.LocalCopySenderDeps['address']) {
+    const folder = tmp()
+    mkdirSync(join(folder, 'a-b'))
+    const posted: string[] = []
+    const sender = localCopyWriter.createLocalCopySender({
+      warn: () => {},
+      address,
+      fetch: async (_url, init) => {
+        posted.push(String(init.body))
+        return new Response(null, { status: 200 })
+      }
+    })
+    sender.remember({ folder, repository: 'a/b' })
+    const write = (n: number): void =>
+      writeFileSync(join(folder, 'a-b', `run~w${n}~000000000000.logs.jsonl`), `{"n":${n}}\n`)
+    const numbers = (): number[] => posted.map((body) => (JSON.parse(body) as { n: number }).n).sort()
+    return { sender, write, numbers }
+  }
+
+  test('unreadable settings are asked again, and the record written before and the one written after are posted', async () => {
+    const answers: localCopyWriter.OtlpAddressDecision[] = [unreadable, found]
+    let asked = 0
+    const { sender, write, numbers } = copy(() => answers[asked++] ?? found)
+    write(1)
+    await sender.drain()
+    expect(numbers()).toEqual([])
+    write(2)
+    await sender.drain()
+    expect(numbers()).toEqual([1, 2])
+    await sender.drain()
+    expect(asked).toBe(2)
+  })
+
+  test('while the settings stay unreadable nothing is posted, and every waiting record is posted once they answer', async () => {
+    let answer: localCopyWriter.OtlpAddressDecision = unreadable
+    let asked = 0
+    const { sender, write, numbers } = copy(() => {
+      asked += 1
+      return answer
+    })
+    write(1)
+    await sender.drain()
+    write(2)
+    await sender.drain()
+    expect(asked).toBe(2)
+    expect(numbers()).toEqual([])
+    answer = found
+    await sender.drain()
+    expect(numbers()).toEqual([1, 2])
+  })
+
+  test('two sends that ask at the same time share one question', async () => {
+    let asked = 0
+    let answer: (decision: localCopyWriter.OtlpAddressDecision) => void = () => {}
+    const { sender, write } = copy(() => {
+      asked += 1
+      return new Promise((resolve) => {
+        answer = resolve
+      })
+    })
+    write(1)
+    const drains = Promise.all([sender.drain(), sender.drain()])
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    answer(unreadable)
+    await drains
+    expect(asked).toBe(1)
+  })
+
+  const settled: [string, Parameters<typeof resolveOtlpAddress>[0]][] = [
+    [
+      'an address',
+      { localConfig: { logs: { otlp: { url: found.url } } }, trustAnchorConfig: null, unattended: false, env: {} }
+    ],
+    ['recording off', { localConfig: { logs: false }, trustAnchorConfig: null, unattended: false, env: {} }],
+    ['no configured address', { localConfig: {}, trustAnchorConfig: null, unattended: false, env: {} }],
+    [
+      'a missing credential',
+      {
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: the ${VAR} reference is the settings syntax under test
+        localConfig: { logs: { otlp: { url: found.url, headers: { authorization: 'Bearer ${TOKEN}' } } } },
+        trustAnchorConfig: null,
+        unattended: false,
+        env: {}
+      }
+    ]
+  ]
+  test.each(settled)('%s is asked once over several sends', async (_name, settings) => {
+    let asked = 0
+    const { sender, write } = copy(() => {
+      asked += 1
+      return resolveOtlpAddress(settings)
+    })
+    for (const n of [1, 2, 3]) {
+      write(n)
+      await sender.drain()
+    }
+    expect(asked).toBe(1)
+  })
+
+  /** An unattended process whose default-branch read answers what `read` gives, with the clock held by the test. */
+  async function unattended(
+    read: (reads: number) => ProvidedConfig | null,
+    run: (process: ReturnType<typeof copy> & { reads: () => number; pass: () => void }) => Promise<void>
+  ): Promise<void> {
+    const previous = uninstallConfigProvider()
+    const role = process.env.VINAYA_ROLE
+    let reads = 0
+    let clock = Date.parse('2026-09-05T00:00:00.000Z')
+    installConfigProvider({
+      homeDir: tmp(),
+      loadConfig: () => null,
+      loadTrustAnchorConfig: () => null,
+      loadTrustAnchorConfigAsync: async () => read(++reads)
+    })
+    resetTrustAnchorConfigMemo()
+    try {
+      process.env.VINAYA_ROLE = 'developer'
+      setSystemTime(new Date(clock))
+      await run({
+        ...copy(() => resolveProcessOtlpAddress({ readConfig: () => null, env: () => ({}) })),
+        reads: () => reads,
+        pass: () => {
+          clock += LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS
+          setSystemTime(new Date(clock))
+        }
+      })
+    } finally {
+      setSystemTime()
+      if (role === undefined) delete process.env.VINAYA_ROLE
+      else process.env.VINAYA_ROLE = role
+      resetTrustAnchorConfigMemo()
+      uninstallConfigProvider()
+      if (previous !== null) installConfigProvider(previous)
+    }
+  }
+
+  test('an unattended process whose settings read missed once posts through the same sender after the retry time', async () => {
+    const answered = { logs: { otlp: { url: found.url } } } as ProvidedConfig
+    await unattended(
+      (reads) => (reads === 1 ? null : answered),
+      async ({ sender, write, numbers, reads, pass }) => {
+        write(1)
+        await sender.drain()
+        await sender.drain()
+        expect(reads()).toBe(1)
+        expect(numbers()).toEqual([])
+        pass()
+        write(2)
+        await sender.drain()
+        expect(numbers()).toEqual([1, 2])
+        expect(reads()).toBe(2)
+      }
+    )
+  })
+
+  test('asking again starts no more settings reads than the retry limit allows', async () => {
+    await unattended(
+      () => null,
+      async ({ sender, write, numbers, reads, pass }) => {
+        write(1)
+        for (let i = 0; i < LOG_DESTINATION_ANCHOR_MAX_RETRIES + 4; i += 1) {
+          await sender.drain()
+          await sender.drain()
+          pass()
+        }
+        expect(reads()).toBe(1 + LOG_DESTINATION_ANCHOR_MAX_RETRIES)
+        expect(numbers()).toEqual([])
+      }
+    )
+  })
 })
 
 describe('the sink writes the earlier format only', () => {
