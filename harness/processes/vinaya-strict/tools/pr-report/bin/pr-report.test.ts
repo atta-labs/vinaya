@@ -50,7 +50,7 @@ import {
 } from './pr-report'
 import { agentCommandEnv } from '../pr-report-engine'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
-import { linkedIssueGh } from '../../../tests/linked-issue-gh.js'
+import { linkedIssueGh } from '@harness/workflow/tests/linked-issue-gh.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../../../../apps/cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')

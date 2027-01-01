@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { progressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { recordedRoundTests, type TaskInput } from '@harness/workflow/executing/actions'
-import { BASE, fakeDeps, makeWorld } from '../../../tests/live-developer-context-world'
+import { BASE, fakeDeps, makeWorld } from '@harness/workflow/tests/live-developer-context-world'
 import {
   createLivePublicationState,
   openDraftPullRequest,

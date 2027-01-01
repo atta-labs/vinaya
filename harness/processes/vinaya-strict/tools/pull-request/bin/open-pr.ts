@@ -55,7 +55,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkForgeTitle } from '../../task-contract/brief-validation'
 import { completeForWriting, withBodyArguments } from '../linked-body'
-import { isEarlierLayout } from '../../../loops/dev-review/v2/pull-request-summary'
+import { isEarlierLayout } from '@harness/workflow/loops/dev-review/v2/pull-request-summary'
 import { checkSinglePlanPr, trancheSlugFromTopologyPath, type OpenPrFiles } from '../../single-plan-pr'
 
 const REPO_ROOT = join(import.meta.dirname, '../../../../../..')

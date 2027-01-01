@@ -19,7 +19,7 @@ import {
 } from '../../task-contract/forge/forge-write'
 import { checkBareDigits } from '../../body-bare-digits-logic'
 import { completeForWriting, withBodyArguments } from '../linked-body'
-import { isEarlierLayout } from '../../../loops/dev-review/v2/pull-request-summary'
+import { isEarlierLayout } from '@harness/workflow/loops/dev-review/v2/pull-request-summary'
 import { FROZEN_BRIEF_MARKER } from '../../legacy-markers'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 

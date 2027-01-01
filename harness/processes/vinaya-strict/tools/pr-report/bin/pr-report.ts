@@ -20,7 +20,7 @@ import {
 } from '../pr-report-engine.js'
 import { runBodyChecks } from '../../task-contract/forge/forge-write'
 import { completeForWriting } from '../../pull-request/linked-body'
-import { isEarlierLayout } from '../../../loops/dev-review/v2/pull-request-summary'
+import { isEarlierLayout } from '@harness/workflow/loops/dev-review/v2/pull-request-summary'
 
 // Re-exported so every existing import of this command file's own path
 // (`harness/processes/vinaya-strict/checks/bin/check-evidence-fresh.ts`'s `agentCommandText`/

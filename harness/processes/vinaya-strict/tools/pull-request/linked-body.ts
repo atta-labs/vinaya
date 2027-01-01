@@ -17,7 +17,7 @@ import {
   readLinkedTask,
   unlinkedPreamble,
   unreadableTaskReason
-} from '../../loops/dev-review/v2/pull-request-summary'
+} from '@harness/workflow/loops/dev-review/v2/pull-request-summary'
 
 /** `body` completed for a command's write, or why nothing may be written. */
 export async function completeForWriting(
