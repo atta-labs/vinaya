@@ -19,7 +19,7 @@
  * that Issue rather than false-failing a PR on a forge outage.
  */
 
-import { graphql } from '@octokit/graphql'
+import { issueAlias, queryIssueTitles } from '@harness/kernel/adapters/code-host/github/task-pull-request-queries'
 import type { TaskIssueRef } from '../../tools/task-contract/tranche-types'
 import { resolveGithubToken } from '@harness/kernel/adapters/code-host/github/github-token'
 import { resolveTaskIssueRef } from '../../tools/task-contract/forge/list-tasks'
@@ -36,11 +36,9 @@ export async function fetchTaskIssueRefs(
   const resolvedToken = await resolveGithubToken(token)
   if (!resolvedToken) return result
 
-  const client = graphql.defaults({ headers: { authorization: `bearer ${resolvedToken}` } })
-
   let response: BatchResponse
   try {
-    response = await client<BatchResponse>(buildQuery(issueNumbers), { owner, repo })
+    response = await queryIssueTitles<BatchResponse>(resolvedToken, { owner, repo }, issueNumbers)
   } catch {
     return result
   }
@@ -48,36 +46,12 @@ export async function fetchTaskIssueRefs(
   if (!response.repository) return result
 
   for (const n of issueNumbers) {
-    const node = response.repository[aliasFor(n)]
+    const node = response.repository[issueAlias(n)]
     if (!node) continue
     const labels = node.labels.nodes.map((l) => l.name)
     result.set(n, resolveTaskIssueRef(node.title, labels))
   }
   return result
-}
-
-/** Stable alias per issue number — `123` → `i_123`. Numbers only match
- * `\d+` (extracted via `checkClosesN`'s own `Closes #(\d+)` pattern), so no
- * sanitisation beyond the prefix is needed for a valid GraphQL alias. */
-function aliasFor(n: number): string {
-  return `i_${n}`
-}
-
-function buildQuery(issueNumbers: number[]): string {
-  const perIssue = issueNumbers
-    .map(
-      (n) => `
-    ${aliasFor(n)}: issue(number: ${n}) {
-      title
-      labels(first: 50) { nodes { name } }
-    }`
-    )
-    .join('')
-
-  return `query TaskIssueRefs($owner: String!, $repo: String!) {
-  repository(owner: $owner, name: $repo) {${perIssue}
-  }
-}`
 }
 
 type IssueNode = { title: string; labels: { nodes: Array<{ name: string }> } } | null

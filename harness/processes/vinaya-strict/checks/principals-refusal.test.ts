@@ -91,6 +91,14 @@ function fakeGh(dir: string, sha: string, read: PrincipalRead): string {
     body: 'Closes #7'
   }
   const issue = { number: 7, state: 'OPEN', body: '', labels: [], comments: [] }
+  const row = {
+    ...issue,
+    state: 'open',
+    title: 't',
+    html_url: 'https://github.com/atta-labs/vinaya/issues/7',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z'
+  }
   const refusal =
     read === 'not-configured'
       ? "process.stderr.write('gh: Not Found (HTTP 404)\\n')"
@@ -105,6 +113,10 @@ if (args[0] === 'api' && String(args[1]).endsWith('/contents/vinaya.config.json'
 }
 if (args[0] === 'api' && String(args[1]).includes('/issues/7/comments')) {
   process.stdout.write('[]')
+  process.exit(0)
+}
+if (args[0] === 'api' && args[1] === 'repos/atta-labs/vinaya/issues/7') {
+  process.stdout.write(${JSON.stringify(JSON.stringify(row))})
   process.exit(0)
 }
 if (args[0] === 'pr' && args[1] === 'view') {

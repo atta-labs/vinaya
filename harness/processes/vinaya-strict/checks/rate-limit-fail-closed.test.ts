@@ -185,8 +185,17 @@ function issueModeGh(depNumber: number, depReply: FakeCall): string {
   const body = `**Dependency rationale** — \`Depends-on: #${depNumber}\`, \`Conflicts-with: —\`.`
   return fakeGh([
     {
-      pattern: `"issue view ${TASK_ISSUE} --json number,state,body,labels"`,
-      stdout: JSON.stringify({ number: TASK_ISSUE, state: 'OPEN', body, labels: [] }),
+      pattern: `"api repos/"*"/issues/${TASK_ISSUE} --include"`,
+      stdout: JSON.stringify({
+        number: TASK_ISSUE,
+        title: 't',
+        state: 'open',
+        body,
+        labels: [],
+        html_url: 'https://github.com/atta-labs/vinaya-fixture/issues/1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z'
+      }),
       exit: 0
     },
     { ...depReply, pattern: `"issue view ${depNumber} "*` },
@@ -246,7 +255,9 @@ describe('dispatch-readiness: a failed read carries the infra mark', () => {
   const failedRead: FakeCall = { pattern: '', stderr: GRAPHQL_RATE_LIMIT, exit: 1 }
   const failedIssueRead = () =>
     fakeGh([
-      { ...failedRead, pattern: `"issue view ${TASK_ISSUE} "*` },
+      // The tracker asks again over GraphQL when the REST budget refuses; both refuse.
+      { ...failedRead, pattern: `"api repos/"*"/issues/${TASK_ISSUE} --include"` },
+      { ...failedRead, pattern: '"api graphql --include "*' },
       { pattern: '"api -i graphql "*', stdout: GRAPHQL_SPENT_ANSWER, exit: 1 },
       { pattern: '"api rate_limit"', stdout: RATE_LIMIT_REPLY, exit: 0 }
     ])

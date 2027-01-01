@@ -80,7 +80,7 @@ import {
   type DispatchGateInput,
   issueReadFailedMessage
 } from '../../tools/dispatch-gate'
-import { readTaskIssue, type TaskIssueRead } from '../../tools/task-issue-read'
+import { ghNamedRepository, readTaskIssue, type TaskIssueRead } from '../../tools/task-issue-read'
 import { fetchForgeFactsByIssue } from '../../tools/task-contract/forge/fetch-forge-facts'
 import { parseRationaleDeps } from '../../tools/task-contract/forge/parse-rationale-deps'
 import { resolveDuplicateTasks } from '../../tools/task-contract/forge/list-tasks'
@@ -245,10 +245,12 @@ function containedRealPath(root: string, p: string): string | null {
   }
 }
 
-type IssueJson = { number: number; state: 'OPEN' | 'CLOSED'; body: string; labels: { name: string }[] }
-
-/** The backlog Issue — from the run's forge snapshot in CI when it is the task Issue, else `gh issue view`. */
-function fetchIssueJson(issueNumber: number): TaskIssueRead<IssueJson> {
+/**
+ * The backlog Issue — from the run's forge snapshot in CI when it is the task
+ * Issue, else through the tracker. The repository is the one `gh` was told to
+ * act on, else this checkout's; neither asks the forge anything.
+ */
+async function fetchIssueJson(issueNumber: number): Promise<TaskIssueRead> {
   try {
     const fromSnapshot = snapshotIssue(issueNumber)
     if (fromSnapshot !== null) {
@@ -258,7 +260,8 @@ function fetchIssueJson(issueNumber: number): TaskIssueRead<IssueJson> {
           number: fromSnapshot.number,
           state: fromSnapshot.state,
           body: fromSnapshot.body,
-          labels: fromSnapshot.labels
+          labels: fromSnapshot.labels,
+          milestone: null
         }
       }
     }
@@ -266,7 +269,9 @@ function fetchIssueJson(issueNumber: number): TaskIssueRead<IssueJson> {
     if (err instanceof ForgeSnapshotIssueNotFoundError) return { outcome: 'missing' }
     return { outcome: 'failed', error: err instanceof Error ? err.message : String(err) }
   }
-  return readTaskIssue<IssueJson>(['issue', 'view', String(issueNumber), '--json', 'number,state,body,labels'])
+  const repo = ghNamedRepository() ?? resolveRepo()
+  if (!repo) return { outcome: 'failed', error: 'could not resolve owner/repo.' }
+  return readTaskIssue(issueNumber, `${repo.owner}/${repo.repo}`)
 }
 
 /**
@@ -371,7 +376,7 @@ function exitWithGateVerdict(
  * unchanged.
  */
 async function runIssueMode(issueNumber: number): Promise<void> {
-  const issueRead = fetchIssueJson(issueNumber)
+  const issueRead = await fetchIssueJson(issueNumber)
   if (issueRead.outcome === 'failed') {
     fail(
       printedMessage('issue-read-failed', issueReadFailedMessage('dispatch-gate', issueNumber, issueRead.error)),

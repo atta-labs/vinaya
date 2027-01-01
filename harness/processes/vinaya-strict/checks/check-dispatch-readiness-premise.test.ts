@@ -42,7 +42,7 @@ async function run(env: Record<string, string>, args: string[] = []): Promise<{ 
  * `runIssueMode`: a
  * `task/issue-<n>` branch resolves `checkDispatchReadiness` straight off the
  * Issue itself — no topology row, no Milestone. A fake `gh` on `PATH`
- * answers `gh issue view <n> --json number,state,body,labels`; no other
+ * answers the tracker's REST read of the Issue; no other
  * forge call happens for a rationale-empty Issue with no dependency edges
  * (`resolveEdge`/`resolveToken` are never reached) beyond the Principal read
  * of the default branch's `vinaya.config.json`, which the fake answers with a
@@ -51,18 +51,38 @@ async function run(env: Record<string, string>, args: string[] = []): Promise<{ 
  */
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
 
-function writeFakeGh(dir: string, issueJson: Record<string, unknown> | null): void {
+/** The REST row the tracker reads, from the short form the cases below write. */
+function restRow(issue: Record<string, unknown>): Record<string, unknown> {
+  return {
+    title: 't',
+    html_url: 'https://github.com/atta-labs/vinaya/issues/541',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...issue,
+    state: String(issue.state).toLowerCase()
+  }
+}
+
+const NOT_FOUND = 'gh: Not Found (HTTP 404)'
+
+function writeFakeGh(
+  dir: string,
+  issueJson: Record<string, unknown> | null,
+  failure = NOT_FOUND,
+  repositorySeen = true
+): void {
   const p = join(dir, 'gh')
-  const body = issueJson === null ? null : JSON.stringify(issueJson)
+  const body = issueJson === null ? null : JSON.stringify(restRow(issueJson))
+  const answer =
+    body === null ? `echo '${failure}' >&2; exit 1` : `printf '%s' '${body.replace(/'/g, "'\\''")}'; exit 0`
   writeFileSync(
     p,
     `#!/bin/sh
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-${body === null ? "  echo 'GraphQL: Could not resolve to an issue or pull request with the number of 1. (repository.issue)' >&2\n  exit 1" : `  printf '%s' '${body.replace(/'/g, "'\\''")}'\n  exit 0`}
-fi
 if [ "$1" = "api" ]; then
   case "$2" in
     repos/*/contents/vinaya.config.json) echo '${PRINCIPALS_CONFIG_B64}'; exit 0 ;;
+    repos/*/issues/*) ${answer} ;;
+    repos/*/issues?per_page=1) ${repositorySeen ? "echo '[]'; exit 0" : `echo '${NOT_FOUND}' >&2; exit 1`} ;;
   esac
 fi
 echo "unhandled fake gh call in dispatch-readiness issue-mode test: $*" >&2
@@ -162,6 +182,72 @@ describe('check-dispatch-readiness: runIssueMode (task-run-v1 21, #541, O2, roun
     } finally {
       rmSync(binDir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('check-dispatch-readiness: the task read through the GitHub tracker, refusals word for word', () => {
+  async function messages(
+    issue: Record<string, unknown> | null,
+    failure?: string,
+    repositorySeen?: boolean
+  ): Promise<string[]> {
+    const binDir = mkdtempSync(join(tmpdir(), 'dispatch-readiness-tracker-bin-'))
+    try {
+      writeFakeGh(binDir, issue, failure, repositorySeen)
+      const result = await runBin(binDir, { BRANCH: 'task/issue-541' })
+      expect(result.exitCode).toBe(1)
+      return result.stderr
+        .split('\n')
+        .filter((l) => l.trimStart().startsWith('{'))
+        .map((l) => JSON.parse(l).message as string)
+    } finally {
+      rmSync(binDir, { recursive: true, force: true })
+    }
+  }
+  const tranche = { number: 541, state: 'open', body: '', labels: [{ name: 'vinaya/tranche:x' }] }
+  const trancheRefusal =
+    'dispatch-gate: Issue #541 carries a vinaya/tranche:* label — it belongs to a tranche, not the tranche-less backlog path.'
+
+  it('a missing task', async () => {
+    expect(await messages(null)).toEqual(['dispatch-gate issue-existence: Issue #541 does not resolve on the forge.'])
+  })
+
+  it('a failed read is not a missing task, and carries what gh printed', async () => {
+    const [message] = await messages(null, 'gh: Bad credentials (HTTP 401)')
+    expect(message).toStartWith('dispatch-gate severity:infra issue-read-failed: ')
+    expect(message).toContain('gh: Bad credentials (HTTP 401)')
+    expect(message).not.toContain('does not resolve')
+  })
+
+  it('a repository the token cannot see is a failed read, never a missing task', async () => {
+    const [message] = await messages(null, undefined, false)
+    expect(message).toStartWith('dispatch-gate severity:infra issue-read-failed: ')
+    expect(message).toContain('gh: Not Found (HTTP 404)')
+    expect(message).not.toContain('does not resolve')
+  })
+
+  it('reads from the host GH_REPO names, as gh issue view did', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'dispatch-readiness-host-bin-'))
+    try {
+      const log = join(binDir, 'hosts.log')
+      writeFileSync(
+        join(binDir, 'gh'),
+        `#!/bin/sh\ncase "$2" in repos/o/r/issues/541) echo "$GH_HOST" >> '${log}' ;; esac\necho 'gh: Bad credentials (HTTP 401)' >&2\nexit 1\n`,
+        { mode: 0o755 }
+      )
+      await runBin(binDir, { BRANCH: 'task/issue-541', GH_REPO: 'github.example.com/o/r' })
+      expect(readFileSync(log, 'utf8')).toBe('github.example.com\n')
+    } finally {
+      rmSync(binDir, { recursive: true, force: true })
+    }
+  })
+
+  it('a tranche label', async () => {
+    expect(await messages(tranche)).toEqual([trancheRefusal])
+  })
+
+  it('a pull request number is answered as before', async () => {
+    expect(await messages({ ...tranche, pull_request: {} })).toEqual([trancheRefusal])
   })
 })
 
