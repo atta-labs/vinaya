@@ -47,7 +47,7 @@ Lessons about Vinaya's own paperwork are listed apart and are never offered as a
 
 A pull request qualifies as later when the earliest version-one frozen brief written by a trusted Principal on its closed task Issue was posted strictly after the lesson was merged. Branch updates and later versions of the brief do not change its start. A change with no provable start is excluded from both the later sample and its returns, and the list reports how many were excluded. The lesson's own merge time comes from the code host's pull request for the commit that first brought the lesson's id onto the default branch. When that time is unknown, the lesson has no later count.
 
-`list` reads the lessons in use from the default branch and shows their earlier and later counts with the date of the last look. A lesson with no proposing sample on this computer has an unknown earlier share. Below ten later changes it is too early to tell. Starting at ten, the list calls a lesson not helping when its later share is at least its known earlier share. These numbers count what reviewers reported and do not prove that the lesson caused the result.
+`list` reads the lessons in use from the default branch and shows their earlier and later counts with the date of the last look. The earlier share is known when the merged adoption pull request carries the receipt for the proposing sample recorded on this computer. A line added by hand has an unknown earlier share even when there is a local proposal with the same words. Below ten later changes it is too early to tell. Starting at ten, the list calls a lesson not helping when its later share is at least its known earlier share. These numbers count what reviewers reported and do not prove that the lesson caused the result.
 
 ## A person decides
 
@@ -55,13 +55,15 @@ A pull request qualifies as later when the earliest version-one frozen brief wri
 
 An accepted lesson gives one document, written under `lessons/` in the runtime folder, and the command prints its path and the `vinaya build` command that takes it, with the `dispatch.agent` key's agent, else Claude Code, as `--agent`. The command changes no file of the repository and starts no build. The document holds the sentence and the pull requests and quotes no remark. For a lesson a program can check it asks for that check, and for the sentence only if no check is possible. It asks for a pointer to `LESSONS.md` in the project's own agent instructions, outside what `vinaya upgrade` writes again.
 
+The adoption document supplies a receipt for the pull request report. The receipt records whether the merged change added the lesson line or installed a check in its place. A verified replacement check takes the lesson out of the list and frees its place.
+
 `vinaya lessons decide <id> --remove --reason <text>` prepares a removal document for a lesson in the default branch's file, including one added by hand. It prints the document's path and the build command and leaves the repository untouched. The change frees the lesson's place when it merges.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export function lessonDocument( -->
 
 ## The project's lessons
 
-`LESSONS.md` at the root of the project holds one lesson a line, `- <id>: <sentence>`, and nothing else but blank lines. It holds ten lessons at most. A lesson is accepted only while the lessons of the default branch's file, together with those accepted here that still wait for their merge, are fewer than ten. A lesson waits while the file does not hold it and no version of the file committed since the decision did, so removing a merged line frees its place. A lesson the file already held when it was accepted never waits. An accepted lesson that became a check, and so never becomes a line, keeps its place on this computer until it is rejected.
+`LESSONS.md` at the root of the project holds one lesson a line, `- <id>: <sentence>`, and nothing else but blank lines. It holds ten lessons at most. A lesson is accepted only while the lessons of the default branch's file, together with those accepted here that still wait for their merge, are fewer than ten. A lesson waits until its line or a verified replacement check merges. Removing a merged line frees its place. A lesson the file already held when it was accepted never waits.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export async function waitingLessons( -->
 

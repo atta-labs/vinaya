@@ -59,6 +59,10 @@ const DecisionSchema = z
     name: z.string().min(1),
     date: z.string().min(1),
     reason: z.string().min(1),
+    adoption: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .optional(),
     /** The default branch's file already held the lesson when it was accepted, so it waits for no merge. */
     stood: z.boolean().optional()
   })
@@ -307,6 +311,10 @@ const ReturnLookSchema = z.object({
     z.string().regex(LESSON_ID),
     z.object({
       sentence: z.string(),
+      adoption: z
+        .string()
+        .regex(/^[0-9a-f]{32}$/)
+        .optional(),
       since: z
         .object({
           lookedAt: z.number().int().nonnegative(),
@@ -320,6 +328,20 @@ const ReturnLookSchema = z.object({
 
 export type ReturnLook = z.infer<typeof ReturnLookSchema>
 export const MIN_CHANGES_SINCE = 10
+
+export const newLessonAdoption = (): string => randomBytes(16).toString('hex')
+
+/** A searchable receipt that the generated adoption document asks the merged PR report to carry. */
+export function lessonAdoptionReceipt(id: string, adoption: string, result: 'line' | 'check'): string {
+  return `VinayaLesson${adoption} ${id} ${result}`
+}
+
+export function readLineAdoption(body: string, id: string): string | undefined {
+  const matches = [...body.matchAll(/^- `VinayaLesson([0-9a-f]{32}) ([0-9a-f]{12}) line`\r?$/gm)].filter(
+    (match) => match[2] === id
+  )
+  return matches.length === 1 ? matches[0]?.[1] : undefined
+}
 
 const returnLookPath = (runtimeDir: string): string => join(runtimeDir, 'lesson-returns.json')
 
@@ -396,6 +418,19 @@ export function lessonDocument(lesson: Lesson): string {
     '## The change',
     '',
     ...change,
+    ...(lesson.decision?.adoption === undefined
+      ? []
+      : [
+          '',
+          'Put the matching receipt in a list item as inline code under Decisions in the pull request report. It links the merged change to this adoption document.',
+          '',
+          `For a lesson line, use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption, 'line')}\`.`,
+          ...(lesson.checkable
+            ? [
+                `For a check that replaces the lesson line, use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption, 'check')}\`.`
+              ]
+            : [])
+        ]),
     '',
     `Where the line is added, make sure the project's own agent instructions (\`AGENTS.md\`, \`CLAUDE.md\` or the like) point to \`${PROJECT_LESSONS_FILE}\`. Put the pointer outside any block Vinaya manages, which an upgrade writes again; where Vinaya manages the whole file, leave the pointer out.`,
     ''

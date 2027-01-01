@@ -457,7 +457,7 @@ describe('returns of a lesson in use', () => {
         expect(introduced.get(id)).not.toBe(adoption)
         return { current, merged: new Map([[id, Date.parse(merge)]]) }
       },
-      closedTask: async (pr) => (pr === 5 ? null : pr),
+      closedTasks: async (pr) => (pr === 5 ? [] : pr === 4 ? [400, 4] : [pr]),
       issueComments: async (issue) => {
         if (issue === 8) throw new Error('comment read failed')
         const comments = new Map([

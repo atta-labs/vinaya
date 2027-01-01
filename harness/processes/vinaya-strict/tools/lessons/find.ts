@@ -116,36 +116,41 @@ export interface LessonsForge {
 type BriefComment = ReviewGateComment & { createdAt?: string }
 
 export type ChangeStartReads = {
-  closedTask: (pullRequest: number) => Promise<number | null>
+  closedTasks: (pullRequest: number) => Promise<readonly number[]>
   issueComments: (issue: number) => Promise<readonly BriefComment[]>
 }
 
 /** A later brief or the pull request's branch history cannot establish when the task first started. */
 async function changeStart(pullRequest: number, reads: ChangeStartReads, principals: string[]): Promise<number | null> {
   try {
-    const issue = await reads.closedTask(pullRequest)
-    if (issue === null) return null
-    let earliest: number | null = null
-    for (const { author, body, createdAt } of await reads.issueComments(issue)) {
-      if (!isPrincipal(author, principals) || parseBriefMarkerVersion(body.split('\n', 1)[0] ?? '') !== 1) continue
-      const time = Date.parse(createdAt ?? '')
-      if (!Number.isFinite(time)) return null
-      earliest = earliest === null ? time : Math.min(earliest, time)
+    let start: number | null = null
+    for (const issue of await reads.closedTasks(pullRequest)) {
+      let earliest: number | null = null
+      for (const { author, body, createdAt } of await reads.issueComments(issue)) {
+        if (!isPrincipal(author, principals) || parseBriefMarkerVersion(body.split('\n', 1)[0] ?? '') !== 1) continue
+        const time = Date.parse(createdAt ?? '')
+        if (!Number.isFinite(time)) return null
+        earliest = earliest === null ? time : Math.min(earliest, time)
+      }
+      if (earliest === null) continue
+      if (start !== null) return null
+      start = earliest
     }
-    return earliest
+    return start
   } catch {
     return null
   }
 }
 
-type LessonWindow = ProjectLesson & { later: ReadonlySet<number> | null; leftOut: number }
+type LessonWindow = ProjectLesson & { later: ReadonlySet<number> | null; leftOut: number; adoption?: string }
 
 export async function lessonWindows(
   current: readonly ProjectLesson[],
   merged: ReadonlyMap<string, number>,
   pullRequests: readonly number[],
   principals: string[],
-  reads: ChangeStartReads
+  reads: ChangeStartReads,
+  adoptions?: ReadonlyMap<string, string>
 ): Promise<LessonWindow[]> {
   const starts = new Map<number, number>()
   if (merged.size > 0) {
@@ -158,7 +163,8 @@ export async function lessonWindows(
     const since = merged.get(lesson.id)
     const later =
       since === undefined ? null : new Set([...starts].filter(([, start]) => start > since).map(([pr]) => pr))
-    return { ...lesson, later, leftOut: pullRequests.length - starts.size }
+    const adoption = adoptions?.get(lesson.id)
+    return { ...lesson, later, leftOut: pullRequests.length - starts.size, ...(adoption ? { adoption } : {}) }
   })
 }
 
@@ -580,10 +586,11 @@ export async function searchLessons(
     return { kind: 'failed', detail: 'the second session named an unknown remark for a lesson in use' }
   }
   const returns = Object.fromEntries(
-    standing.map(({ label, lesson: { id, sentence, later, leftOut } }) => [
+    standing.map(({ label, lesson: { id, sentence, later, leftOut, adoption } }) => [
       id,
       {
         sentence,
+        ...(adoption ? { adoption } : {}),
         since:
           later === null
             ? null

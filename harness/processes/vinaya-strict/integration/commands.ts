@@ -531,7 +531,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'lessons list',
-    needs: [],
+    needs: ['forge'],
     description: 'Print lessons in use, their latest review counts, and proposals kept on this computer',
     status: 'shipped'
   },
