@@ -1,13 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   decideLesson,
   developerLessons,
   keepLesson,
+  keepReturnLook,
   type Lesson,
   lessonDocument,
+  readLineAdoption,
   lessonsFolder,
   type NewLesson,
   parseProjectLessons,
@@ -15,8 +17,10 @@ import {
   readLesson,
   readLessons,
   readProjectLessonsFile,
+  readReturnLook,
   sentenceProblem,
-  waitingLessons
+  waitingLessons,
+  writeRemovalDocument
 } from './store'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-store-'))
@@ -37,6 +41,21 @@ const lesson = (sentence: string, over: Partial<NewLesson> = {}): NewLesson => (
   commit: 'c'.repeat(40),
   date: '2027-01-02T00:00:00.000Z',
   ...over
+})
+
+test('refreshing a removal draft replaces the entry and preserves a linked file', () => {
+  const dir = runtime()
+  const entry = { id: 'abcdef123456', sentence: 'Close what you open.' }
+  const destination = join(dir, 'existing.md')
+  writeFileSync(destination, 'Keep this file intact.\n')
+  mkdirSync(lessonsFolder(dir))
+  const path = join(lessonsFolder(dir), `remove-${entry.id}.md`)
+  symlinkSync(destination, path)
+  expect(writeRemovalDocument(dir, entry, 'Prepare a removal.')).toBe(path)
+  expect(readFileSync(destination, 'utf8')).toBe('Keep this file intact.\n')
+  expect(readFileSync(path, 'utf8')).toContain(projectLessonLine(entry))
+  writeRemovalDocument(dir, entry, 'Updated reason.')
+  expect(readFileSync(path, 'utf8')).toContain('Updated reason.')
 })
 
 describe('the kept lessons', () => {
@@ -75,6 +94,26 @@ describe('the kept lessons', () => {
       expect(sentenceProblem(bad)).not.toBeNull()
     }
   })
+})
+
+test('a new look replaces the previous snapshot without disturbing a kept proposal', () => {
+  const dir = runtime()
+  const kept = keepLesson(dir, lesson('Close what you open.', { changesRead: 6 }))
+  if (kept === null) throw new Error('expected a new proposal')
+  const { id, sentence } = kept
+  const date = '2027-01-02T00:00:00.000Z'
+  keepReturnLook(dir, { date, lessons: { [id]: { sentence, since: null } } })
+  expect(readReturnLook(dir)?.lessons[id]?.since).toBeNull()
+  const look = {
+    date,
+    lessons: { [id]: { sentence, since: { lookedAt: 10, returnedIn: [12], leftOut: 3 } } }
+  }
+  keepReturnLook(dir, look)
+  expect(readReturnLook(dir)).toEqual(look)
+  expect(readLesson(dir, id)).toEqual(kept)
+  const removal = writeRemovalDocument(dir, { id, sentence }, 'Reviewers still saw the mistake.')
+  expect(readFileSync(removal, 'utf8')).toContain(projectLessonLine(kept))
+  expect(readLesson(dir, id)).toEqual(kept)
 })
 
 describe("the project's file", () => {
@@ -143,6 +182,23 @@ describe("the project's file", () => {
       expect(document).toContain('point to `LESSONS.md`')
       expect(document).toContain('#1, #2, #3')
     }
+  })
+
+  test('a document asks for the receipt of a lesson line and none for a check', () => {
+    const kept = keepLesson(runtime(), lesson('Close what you open.', { checkable: true })) as Lesson
+    const adoption = 'a'.repeat(32)
+    const accepted: Lesson = {
+      ...kept,
+      state: 'accepted',
+      decision: { name: 'Ada', date: '2027-01-03T00:00:00.000Z', reason: 'Use a check.', adoption }
+    }
+    const document = lessonDocument(accepted)
+    expect(document).toContain(`VinayaLesson${adoption} ${kept.id} line`)
+    expect(document).not.toContain(`${kept.id} check`)
+    // The receipt the document asks for is the one the command reads back from a report.
+    const receipt = /^Use (`.*`)\.$/m.exec(document)?.[1]
+    expect(readLineAdoption(`## Decisions\n\n- ${receipt}\r\n`, kept.id)).toBe(adoption)
+    expect(readLineAdoption(`- ${receipt}\n`, 'b'.repeat(12))).toBeUndefined()
   })
 
   test('a decision is read back from the file with its name, date and reason', () => {

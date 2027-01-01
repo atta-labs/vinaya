@@ -53,7 +53,10 @@ Neither screen has a demo twin.
 
 **Sources.** `sources` names what was read and what was not: the local copy, the Log server when the repository names one, and the proposals. A source that was not read has one of a few fixed reasons, never an error's text, so no answer holds a folder, a server address or a credential. `unreadableProposals` counts the proposals that could not be read. When the configuration cannot be read, or the proposals folder or the store's folder of records cannot be listed, the proposals are unknown, never none: the list and the count are `null`, a finding's status is `null`, and one proposal by id answers 503.
 
-**Commands.** The website decides and investigates nothing. The commands a person copies are built in `packages/statistics/src/findings-commands.ts`: `vinaya council investigate` with the finding key written as one literal shell word, and no command for a key holding a control character or a line break; `vinaya council decide` with `--accept` or `--dismiss` and an empty reason to fill in, which the command refuses until it is filled.
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/ui/proposals/proposal-view.tsx contains:proposal.decision === 'open' && accept && dismiss -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/ui/proposals/proposal-view.tsx contains:<Command does='Accept it' command={accept} /> -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/ui/proposals/proposal-view.tsx contains:<Command does='Dismiss it' command={dismiss} /> -->
+**Commands.** The website decides and investigates nothing. An open proposal shows the accept and dismiss commands when both can be written safely. The commands a person copies are built in `packages/statistics/src/findings-commands.ts`: `vinaya council investigate` with the finding key written as one literal shell word, and no command for a key holding a control character or a line break; `vinaya council decide` with `--accept` or `--dismiss` and an empty reason to fill in, which the command refuses until it is filled.
 
 ## Configuration
 
@@ -64,7 +67,28 @@ The Configuration screen at `/configuration` shows each setting of the chosen re
 - **This computer's own file.** Only on a laptop launch, `vinaya.config.local.json` at the repository root may change three limits of the review. Those three carry the sign "Can be yours", or "Yours" where this computer changes one; the note at the top of the part that holds them lists each changed one beside the team's value, a section that holds one says in its title how many are or can be yours, with a window that explains the sign, and a setting's window says who can change it. A local file the factory would refuse is not used, and the note says so; it also says how many settings in that file do not count because they are the team's alone. Not used either is one the factory would not read there, such as in a linked worktree. Team mode never reads it.
 - **What is never answered.** No header, credential, environment value, folder of the computer or error's text. A log address shows its server alone, with "…" for a path, a folder given as an absolute path reads "Your own folder", and a command shows its program's name alone, with "…" for its arguments, or "Your own command" when that name is a path. Of the log server's keys the page says only whether one is set.
 
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/readings.ts contains:['riskyChanges', config.riskyChanges?.map(({ name }) => name).join(', ') || 'None'] -->
+- **Who decides.** The Harness lists the names from `riskyChanges`, the parts of the project whose changes wait for a person to merge even with factory mode on. It shows "None" when the configuration lists no parts. The paths and the people to ask stay in the configuration file.
+
 A setting that is not in the file shows a sentence that holds for every repository, such as where it is chosen.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:could not identify the default-branch configuration -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:held.config?.riskyChanges ?? [] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const file = configChanged ? 'vinaya.config.json' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (riskyTouches.length > 0) return { ...decision, kind: 'ready_to_merge', riskyTouches } -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/doctor.ts contains:which matches no tracked file. -->
+For merge decisions, Vinaya reads `riskyChanges` from the default branch. When the list has entries, changes to `vinaya.config.json` also wait for the people listed. The `vinaya doctor` command warns about listed paths that match no tracked file.
+
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/lib/configuration/settings.ts contains:return Number(value) === 1 ? unit.singular : unit.plural -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/lib/configuration/settings.ts contains:perDay: { singular: 'a day', plural: 'a day' } -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/readings.ts contains:return String(rounded === 1 ? value : rounded) -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/readings.ts contains:const NO_LIMIT = 'No limit' -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/readings.ts contains:n === 0 ? NO_LIMIT : digits(n / 60) -->
+In the control, its window and the team's value beside a local override, a number of exactly one uses the singular unit. The words "a day" stay the same at every number. A time limit that is off reads "No limit".
+
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:expect(keysWithoutSettings(CONFIG_KEY_ORDER)).toEqual([]) -->
+<!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:Object.hasOwn(OMITTED_KEYS, key) -->
+The Configuration screen covers the top-level configuration keys except Vinaya's own bookkeeping (`managed`, `generatedOutputs` and `gateCutovers`), the retired `logPublish`, and `runner`. The screen leaves out `runner` because the Engine is the only runner.
 
 ## Stack
 

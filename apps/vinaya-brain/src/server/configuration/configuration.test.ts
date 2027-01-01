@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
+  CONFIG_KEY_ORDER,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_OVERRIDE_FILENAME,
   VinayaConfigSchema
@@ -19,6 +20,34 @@ import { createTeamConfigReader, type Fetch, KEEP_MS, MAX_FILE_BYTES } from './s
 const SETTINGS = CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings))
 const LAPTOP = { mode: 'laptop', local: null, logKeys: false } as const
 const REPO_CONFIG = JSON.parse(readFileSync(resolve(import.meta.dir, '../../../../../vinaya.config.json'), 'utf-8'))
+
+const OMITTED_KEYS = {
+  managed: 'Tracks what Vinaya installed and owns.',
+  generatedOutputs: 'Tracks files the loop regenerates.',
+  gateCutovers: 'Tracks when governance checks took effect.',
+  logPublish: 'Retired and refused by the configuration loader.',
+  runner: 'There is only one supported runner.'
+}
+
+function keysWithoutSettings(keys: readonly string[]): string[] {
+  return keys.filter(
+    (key) => !Object.hasOwn(OMITTED_KEYS, key) && !SETTINGS.some(({ id }) => id === key || id.startsWith(`${key}.`))
+  )
+}
+
+describe('configuration key coverage', () => {
+  it('accounts for every key in the configuration', () => {
+    expect(keysWithoutSettings(CONFIG_KEY_ORDER)).toEqual([])
+  })
+
+  it('names every key left uncovered, even a prefix of a setting', () => {
+    expect(keysWithoutSettings(['risk', 'review', 'reviewPolicy', 'checks', 'runner', 'newKey'])).toEqual([
+      'risk',
+      'review',
+      'newKey'
+    ])
+  })
+})
 
 function fits(value: unknown, control: SettingControl, on: boolean): void {
   if (control.kind === 'switch' || control.kind === 'sides' || control.kind === 'soon') {
@@ -64,6 +93,53 @@ describe('the written-again defaults', () => {
 })
 
 describe('readingsOf', () => {
+  it('uses singular units for the team’s limits of one', () => {
+    const config = VinayaConfigSchema.parse({
+      reviewPolicy: { maxRounds: 1, maxTaskMinutes: 60, readyPushTimeoutMinutes: 1 }
+    })
+    const { readings } = readingsOf(config, {
+      ...LAPTOP,
+      local: { maxRounds: 2, maxTaskMinutes: 120, readyPushTimeoutMinutes: 2 }
+    })
+    expect(readings['reviewPolicy.maxRounds']).toEqual({ value: '2', team: '1 round' })
+    expect(readings['reviewPolicy.maxTaskMinutes']).toEqual({ value: '2', team: '1 hour' })
+    expect(readings['reviewPolicy.readyPushTimeoutMinutes']).toEqual({ value: '2', team: '1 minute' })
+  })
+
+  it('uses a singular unit for the one-minute quiet threshold', () => {
+    const config = VinayaConfigSchema.parse({ missionControl: { quietMinutes: 1 } })
+    expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1 minute and 10 minutes' })
+  })
+
+  it('keeps a fractional quiet threshold distinct from a singular minute', () => {
+    const config = VinayaConfigSchema.parse({ missionControl: { quietMinutes: 1.004 } })
+    expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1.004 and 10 minutes' })
+  })
+
+  it('keeps dispatch times close to one distinct from an exact hour or minute', () => {
+    const config = VinayaConfigSchema.parse({ dispatch: { timeoutMs: 3_596_400, reviewerTimeoutMs: 60_240 } })
+    const { readings } = readingsOf(config, LAPTOP)
+    expect(readings['dispatch.timeoutMs']).toEqual({ value: '0.999' })
+    expect(readings['dispatch.reviewerTimeoutMs']).toEqual({ value: '1.004' })
+  })
+
+  it('answers with just the names of the parts that wait for a person', () => {
+    const config = VinayaConfigSchema.parse({
+      factoryMode: true,
+      riskyChanges: [
+        { name: 'Billing', paths: ['src/payments/'], person: 'octocat' },
+        { name: 'Shipping', paths: ['src/shipping/**'], person: 'hubot' }
+      ]
+    })
+    expect(readingsOf(config, LAPTOP).readings.riskyChanges).toEqual({ value: 'Billing, Shipping' })
+  })
+
+  it('answers None when no parts are listed to wait for a person', () => {
+    expect(readingsOf(null, LAPTOP).readings.riskyChanges).toEqual({ value: 'None' })
+    const config = VinayaConfigSchema.parse({ riskyChanges: [] })
+    expect(readingsOf(config, LAPTOP).readings.riskyChanges).toEqual({ value: 'None' })
+  })
+
   it('answers every setting with the real defaults when nothing is set', () => {
     const { readings, changedHere } = readingsOf(null, LAPTOP)
     checkAll(readings)

@@ -7,6 +7,7 @@ import { type LessonsDeps, runLessons } from '../../integration/lessons-command'
 import { publicationComment } from '../../loops/dev-review/driver/publication'
 import type { ReadOnlySessionFacts } from '../read-only-session/session'
 import type { ReviewGateComment } from '../review-gate'
+import { briefMarkerFor } from '../task-contract/brief-validation'
 import type { RoundRecord, RoundRemark } from '../dev-review-policy/types'
 import {
   INVENTED_LESSONS,
@@ -16,7 +17,7 @@ import {
   type Remark,
   REMARKS_PATH
 } from './find'
-import { readLessons } from './store'
+import { lessonId, parseProjectLessons, projectLessonIntroductions, readLessons, readReturnLook } from './store'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-find-'))
 const repo = join(root, 'repo')
@@ -113,8 +114,8 @@ const facts = (raw: unknown): ReadOnlySessionFacts => ({
 
 const handedRemarks = (session: LessonsSession): Remark[] =>
   readFileSync(join(session.stagedDir, REMARKS_PATH), 'utf8')
-    .trim()
     .split('\n')
+    .filter(Boolean)
     .map((line) => JSON.parse(line) as Remark)
 
 /** The sentences the second session's prompt lists, with their labels. */
@@ -127,6 +128,7 @@ const listed = (prompt: string, letter: 'S' | 'K'): { label: string; sentence: s
 type World = {
   forge: Forge
   proposals: Proposal[]
+  standing?: Proposal[]
   /** Makes the second session find every sentence it is handed, invented ones too. */
   findsEverything?: boolean
   /** The labels the second session says are the same as each sentence's. */
@@ -174,7 +176,7 @@ function harness(world: World) {
       return facts({
         answer: {
           sentences: listed(session.prompt, 'S').map(({ label, sentence }) => {
-            const proposal = world.proposals.find((p) => p.sentence === sentence)
+            const proposal = [...world.proposals, ...(world.standing ?? [])].find((p) => p.sentence === sentence)
             const found = world.findsEverything
               ? remarks.map((r) => r.id)
               : proposal === undefined
@@ -321,6 +323,15 @@ describe('the second session', () => {
     expect(h.err.join('')).toContain('thrown away')
   })
 
+  test('an unknown remark named for a proposal counts for nothing and keeps the search', async () => {
+    const h = harness({
+      forge: forge(THREE),
+      proposals: [{ ...CHECK_NULL, again: (remarks) => [...remarks.map((r) => r.id), 'r999'] }]
+    })
+    expect(await h.find()).toBe(0)
+    expect(h.kept().map((l) => l.pullRequests)).toEqual([[1, 2, 3]])
+  })
+
   test('a lesson on whose changes the two sessions agree only twice is dropped', async () => {
     const h = harness({
       forge: forge(THREE),
@@ -397,5 +408,147 @@ describe('a lesson kept already', () => {
     })
     await h.find()
     expect(h.kept()).toHaveLength(1)
+  })
+})
+
+describe('returns of a lesson in use', () => {
+  const id = lessonId(CHECK_NULL.sentence)
+  const line = `- ${id}: ${CHECK_NULL.sentence}\n`
+  const merge = '2026-10-01T00:00:00Z'
+  const earlier = '2026-09-01T00:00:00Z'
+  const later = '2026-11-01T00:00:00Z'
+  const brief = (createdAt?: string, version = 1, author = 'boss') => ({
+    author,
+    body: `${briefMarkerFor(version)}\nBrief hash: recorded\nThe frozen brief.`,
+    ...(createdAt === undefined ? {} : { createdAt })
+  })
+
+  function withHistory(host: Forge, findsEverything = false) {
+    const h = harness({ forge: host, proposals: [], standing: [CHECK_NULL], findsEverything })
+    const dir = join(root, `history-${counter++}`)
+    mkdirSync(dir)
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+        { encoding: 'utf8' }
+      ).trim()
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'initial')
+    git('branch', 'merge-later')
+    git('branch', 'rebase-later')
+    git('checkout', '-qb', 'adopt')
+    writeFileSync(join(dir, 'LESSONS.md'), line)
+    git('add', 'LESSONS.md')
+    git('commit', '-q', '-m', 'adopt the lesson on its task branch')
+    const adoption = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    git('merge', '-q', '--no-ff', 'adopt')
+    const merged = git('rev-parse', 'HEAD')
+    git('commit', '-q', '--allow-empty', '-m', 'later main revision')
+    const tip = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'merge-later')
+    git('commit', '-q', '--allow-empty', '-m', 'started before the lesson')
+    git('merge', '-q', 'main')
+    expect(git('merge-base', 'HEAD', 'main')).toBe(tip)
+    git('checkout', '-q', 'rebase-later')
+    git('commit', '-q', '--allow-empty', '-m', 'also started before the lesson')
+    git('rebase', '-q', 'main')
+    expect(git('merge-base', 'HEAD', 'main')).toBe(tip)
+    git('checkout', '-q', 'main')
+    h.deps.repoRoot = () => dir
+    h.deps.commit = () => tip
+    h.deps.adoption = {
+      snapshot: async () => {
+        const { lessons: current } = parseProjectLessons(git('show', 'main:LESSONS.md'))
+        const introduced = projectLessonIntroductions(dir, tip, current)
+        expect(introduced.get(id)).toBe(merged)
+        expect(introduced.get(id)).not.toBe(adoption)
+        return { current, merged: new Map([[id, Date.parse(merge)]]) }
+      },
+      closedTasks: async (pr) => ({
+        issues: pr === 5 ? [] : pr === 4 ? [400, 4] : [pr],
+        mergedAt: '2026-12-01T00:00:00Z'
+      }),
+      issueComments: async (issue) => {
+        if (issue === 8) throw new Error('comment read failed')
+        const comments = new Map([
+          [1, [brief(earlier)]], // The branch took in main.
+          [2, [brief(earlier), brief(later, 2)]], // The branch was rebased, then the brief superseded.
+          [3, [brief(later), brief(earlier)]], // Duplicate version one, newest listed first.
+          [4, [brief(later)]],
+          [6, [brief(later, 2)]],
+          [7, [brief(later, 1, 'stranger')]],
+          [9, [brief(later), brief()]],
+          [10, [brief(later)]],
+          [11, [brief(merge)]]
+        ])
+        return comments.get(issue) ?? []
+      }
+    }
+    return h
+  }
+
+  test('the earliest trusted brief dates each change and a search with no new lesson keeps the counts', async () => {
+    const h = withHistory(
+      forge(
+        pulls({
+          1: ['null check'],
+          2: ['null check'],
+          3: ['null check'],
+          4: ['null check'],
+          5: ['null check'],
+          6: ['null check'],
+          7: ['null check'],
+          8: ['null check'],
+          9: ['null check'],
+          10: [],
+          11: ['null check']
+        })
+      )
+    )
+    expect(await h.find()).toBe(0)
+    expect(h.sessions.map(({ step }) => step)).toEqual(['propose', 'search'])
+    expect(h.kept()).toEqual([])
+    expect(readReturnLook(h.runtimeDir)?.lessons[id]?.since).toEqual({
+      lookedAt: 2,
+      returnedIn: [4],
+      leftOut: 5
+    })
+    expect(h.out.join('')).toContain('No new lesson was kept.')
+  })
+
+  test('an invented match keeps no counts even when a lesson in use also matches', async () => {
+    const h = withHistory(forge(pulls({ 4: ['null check'] })), true)
+    expect(await h.find()).toBe(1)
+    expect(h.sessions.map(({ step }) => step)).toEqual(['search'])
+    expect(readReturnLook(h.runtimeDir)).toBeNull()
+  })
+
+  test('a failed repeat search leaves the last successful look available', async () => {
+    const h = withHistory(forge(pulls({ 4: ['null check'] })))
+    expect(await h.find()).toBe(0)
+    const previous = readReturnLook(h.runtimeDir)
+    expect(previous?.lessons[id]?.since?.returnedIn).toEqual([4])
+    h.deps.launcher = async (session) =>
+      facts({
+        answer: {
+          sentences: listed(session.prompt, 'S').map(({ label, sentence }) => ({
+            label,
+            remarks: sentence === CHECK_NULL.sentence ? ['unknown'] : [],
+            sameAs: []
+          }))
+        }
+      })
+    expect(await h.find()).toBe(1)
+    expect(h.err.join('')).toContain('unknown remark')
+    expect(readReturnLook(h.runtimeDir)).toEqual(previous)
+  })
+
+  test('later changes can be looked at even if reviewers reported no remarks', async () => {
+    const h = withHistory(forge(pulls({ 4: [] })))
+    expect(await h.find()).toBe(0)
+    expect(h.sessions.map(({ step }) => step)).toEqual(['search'])
+    expect(readReturnLook(h.runtimeDir)?.lessons[id]?.since).toEqual({ lookedAt: 1, returnedIn: [], leftOut: 0 })
   })
 })
