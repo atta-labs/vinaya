@@ -584,6 +584,21 @@ describe('does the Advisor help', () => {
     const others = (summaries: RunSummary[]) => pictureOf(summaries).answers.filter((a) => a.id !== 'advisor')
     expect(others(runs)).toEqual(others(plain))
   })
+
+  test('an answer left out is in no card, count or opened answer, for a fixed copy taken without it', () => {
+    const read = { ...READ, leaveOut: ['advisor'] as const }
+    const picture = presentStatisticsPicture(plain, ALL, NOW, read)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    expect(picture.answers.map((a) => a.id)).toEqual(STATISTICS_ANSWER_IDS.filter((id) => id !== 'advisor'))
+    expect(picture.counts.find((c) => c.label === 'ANSWERS')?.value).toBe('11')
+    expect(picture.footLine).toStartWith('11 answers')
+    expect(presentStatisticsDetail('advisor', plain, ALL, NOW, read)).toBeNull()
+  })
+
+  test('a recorded code named like an inherited property reads as itself', () => {
+    const questions = ADVICE_RUNS.a.flatMap((q) => (q.asked ? [] : [{ ...q, notAskedReason: known('constructor') }]))
+    expect(advisorOf([run('a', { advice: questions })]).bars.map((b) => b.label)).toContain('not asked: constructor')
+  })
 })
 
 describe('one answer opened', () => {

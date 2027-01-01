@@ -23,7 +23,7 @@ export const STATISTICS_TOPICS: readonly StatisticsGroup[] = [
   {
     id: 'outcome',
     title: 'Outcome',
-    line: 'Do runs finish, and in how many rounds?',
+    line: 'Do runs finish, in how many rounds, and what helps?',
     answers: ['q1', 'q10', 'q9', 'advisor']
   },
   { id: 'reviews', title: 'Reviews', line: 'What do the reviewers send back?', answers: ['q2', 'confidence', 'q8'] },

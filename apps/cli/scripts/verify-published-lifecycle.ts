@@ -843,7 +843,7 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
 
   stats: ({ bin, fixtureDir, homeDir }) => {
     // `--local` reads no server; under the scratch `HOME` the store and the empty local copy land there, and the
-    // eleven answers print from an empty store.
+    // twelve answers print from an empty store.
     const r = run(bin, ['stats', '--local'], fixtureDir, isolatedEnv(homeDir))
     const printed = (r.stdout.match(/^Question \d+:/gm) ?? []).length
     const ok = r.status === 0 && printed === 10 && /confidence/i.test(r.stdout)

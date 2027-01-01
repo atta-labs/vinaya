@@ -68,6 +68,8 @@ export type StatisticsReadSources = {
   readonly sources: readonly { readonly name: string; readonly reached: boolean; readonly detail: string }[]
   /** The merges the Log records, by the work they name; none when this reading does not look for them. */
   readonly merges?: readonly VibeMerge[]
+  /** Answers left out of the picture and of its counts, for a fixed copy taken without them. */
+  readonly leaveOut?: readonly StatisticsAnswerId[]
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,7 +1115,8 @@ const DECISION_WORDS: Record<string, string> = {
 const SESSION_WORDS = { advisor: 'Advisor', checker: 'checking agent' } as const
 
 /** A recorded code in words: the word it has here, else the code with its joins as spaces. */
-const codeWords = (code: string, words: Record<string, string> = {}): string => words[code] ?? code.replace(/_/g, ' ')
+const codeWords = (code: string, words: Record<string, string> = {}): string =>
+  Object.hasOwn(words, code) ? (words[code] as string) : code.replace(/_/g, ' ')
 
 function useBar(use: AdviceUse, sessions: number): StatisticsBar {
   const without = (missing: number): string =>
@@ -1228,7 +1231,10 @@ function q12(a: Answers['advisor']): Presented {
 }
 
 /** Every answer, presented, in screen order. */
-function presentAll(summaries: readonly RunSummary[]): { answers: Answers; presented: Presented[] } {
+function presentAll(
+  summaries: readonly RunSummary[],
+  leaveOut: readonly StatisticsAnswerId[] = []
+): { answers: Answers; presented: Presented[] } {
   const answers = Object.fromEntries(
     Object.entries(STATISTICS_QUESTIONS).map(([id, q]) => [id, q.run(summaries)])
   ) as Answers
@@ -1248,7 +1254,7 @@ function presentAll(summaries: readonly RunSummary[]): { answers: Answers; prese
       q10(answers.q10, used),
       q11(answers.confidence),
       q12(answers.advisor)
-    ]
+    ].filter((p) => !leaveOut.includes(p.answer.id))
   }
 }
 
@@ -1303,7 +1309,7 @@ export function presentStatisticsPicture(
   const processRuns = processRunsOf(summaries, filters.period, nowMs)
   const projects = projectsInPeriod(summaries, filters.period, nowMs, registry)
   const gap = gapOf(read)
-  const { answers, presented } = presentAll(kept)
+  const { answers, presented } = presentAll(kept, read.leaveOut)
   const coverage = answers.q1.coverage
   if (coverage.runsUsed === 0) return { kind: 'empty', filters, processRuns, projects, gap }
   const processes = new Set(kept.map((r) => processOfRun(r) ?? 'unnamed')).size
@@ -1408,7 +1414,7 @@ export function presentStatisticsDetail(
   read: StatisticsReadSources
 ): StatisticsAnswerDetail | null {
   const kept = filterRuns(summaries, filters, nowMs, read.registry ?? [])
-  const { answers, presented } = presentAll(kept)
+  const { answers, presented } = presentAll(kept, read.leaveOut)
   const coverage = answers.q1.coverage
   if (coverage.runsUsed === 0) return null
   const found = presented.find((p) => p.answer.id === id)
