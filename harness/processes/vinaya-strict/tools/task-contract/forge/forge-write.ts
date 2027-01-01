@@ -32,16 +32,11 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import {
-  isForgeReadOversize,
-  readIssueBody,
-  readIssueComments,
-  type ForgeRunner,
-  ghRunner
-} from '@harness/kernel/adapters/code-host/github/forge-read'
+import { isForgeReadOversize } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { listOpenPullRequests, type OpenPullRow } from '@harness/kernel/adapters/code-host/github/open-pull-requests'
+import type { Task, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { repositoryTracker } from './task-tracker'
-import { ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
+import { quietRepositoryTracker, repositoryTracker, rootCause, taskAddressOf, type TrackerSource } from './task-tracker'
 import { resolveAliasedPath } from '@harness/kernel/imports/alias-table.js'
 import { checkQuotedCommandsExist } from '../named-commands'
 import { checkConditionWordsNeedPremise, checkProsePathsExist } from '../prose-facts'
@@ -146,7 +141,6 @@ import {
 } from '../blast-radius-domains'
 import { extractBoundaryFilePaths, parseRationaleFields } from '../brief-render'
 import { findTrancheSlug, trancheLabel } from './labels'
-import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { TITLE_PATTERN } from './list-tasks'
 import { isPrincipal } from '../waiver-label'
 import { parseRegistry } from '../parse-registry'
@@ -165,7 +159,7 @@ import {
   DRAFT_ISSUE_SENTINEL,
   expandGlob,
   listTrackedFiles,
-  repeatUnansweredSync,
+  repeatUnanswered,
   resolveBoundaryPaths,
   resolveTrancheTaskId,
   type TrancheForgeReads
@@ -173,7 +167,6 @@ import {
 import {
   findMilestoneAttachTargetForSlug,
   hasExplicitMilestoneFlag,
-  resolveMilestoneAttachTarget,
   tranchesAttachedToMilestone
 } from './fetch-milestone'
 import {
@@ -209,6 +202,9 @@ import {
 import { printJson } from '@harness/kernel/effects/envelope'
 import { writeForgeRefused, writeForgeValidated, writeForgeWritten } from '@harness/kernel/log/outside-log.js'
 import { postPullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+
+/** A seam a caller may answer at once or after a read. */
+type MaybePromise<T> = T | Promise<T>
 
 // ---------------------------------------------------------------------------
 // Arg errors — a malformed `--body-file` is a refusal in the CheckError shape,
@@ -480,23 +476,25 @@ export function resolvePrincipalsOrRefuse(check: string, retryCommand: string): 
 // no fixed install-time list can seed it, and until now nothing created it
 // either — cutting a tranche's first task Issue failed outright at `gh` with
 // `not found`, worked around by hand-running `gh label create`. This is the
-// point that mints it: `issueCreateCommand`/`issueEditCommand` are the
-// shipped `task_issue_create`/`edit` — the only commands that attach a
-// `vinaya/tranche:*` label to a forge object. No `-R` flag: `gh` resolves
-// the current repo from cwd, the adopter's own repo the CLI runs in.
-// Existing labels are never modified, matching every create-if-absent label
-// path in this repo.
+// point that mints it: `task_issue_create`/`edit` are the only writes that
+// attach a `vinaya/tranche:*` label to a task. The label is read and created
+// through the tracker of the repository the command runs in. Existing labels
+// are never modified, matching every create-if-absent label path in this repo.
 // ---------------------------------------------------------------------------
 const TRANCHE_LABEL_COLOR = '1D76DB'
 
-/** Returning form of `ensureTrancheLabelExists`: the refusal findings, or `[]` when the label exists or was created. */
-export function ensureTrancheLabelExistsOutcome(slug: string): CheckError[] {
+/** The refusal findings, or `[]` when the label of that exact name exists or was created. */
+export async function ensureTrancheLabelExistsOutcome(
+  slug: string,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<CheckError[]> {
   const name = trancheLabel(slug)
+  let tracker: Tracker
   let exists: boolean
   try {
-    exists = labelExists('{owner}/{repo}', name, (args) =>
-      execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-    )
+    tracker = await source()
+    // Read apart from the write, so each failure keeps its own finding.
+    exists = (await tracker.listLabels()).some((label) => label.name === name)
   } catch (err) {
     return [
       makeCheckError(
@@ -508,10 +506,7 @@ export function ensureTrancheLabelExistsOutcome(slug: string): CheckError[] {
   }
   if (exists) return []
   try {
-    execFileSync('gh', ['label', 'create', name, '--color', TRANCHE_LABEL_COLOR, '--description', `Tranche: ${slug}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    await tracker.ensureLabel({ name, color: TRANCHE_LABEL_COLOR, description: `Tranche: ${slug}` })
   } catch (err) {
     return [
       makeCheckError(
@@ -524,35 +519,28 @@ export function ensureTrancheLabelExistsOutcome(slug: string): CheckError[] {
   return []
 }
 
-export function ensureTrancheLabelExists(slug: string): void {
-  const errors = ensureTrancheLabelExistsOutcome(slug)
-  if (errors.length > 0) refuse(errors)
-}
-
 /**
  * `task_issue_create`'s Milestone auto-attach: appends `--milestone <title>` to a
  * task Issue's argv when the tranche it declares has a matching OPEN
  * Milestone and the caller didn't already pass one. Never a hard refusal —
  * `findMilestoneAttachTargetForSlug` throwing (network/auth) or resolving
- * nothing degrades to "create without --milestone", identically to
- * `ensureTrancheLabelExists`'s label-write half being best-effort here: a
- * cosmetic GitHub-view attachment is never worth blocking the write for.
- * `labels` is the full label set already computed by the caller — not
- * re-derived — the same union of argv `--label`s and the ensured tranche
- * label `issueCreateCommand` already has in hand.
+ * nothing degrades to "create without --milestone": a cosmetic GitHub-view
+ * attachment is never worth blocking the write for. `labels` is the full label
+ * set already computed by the caller — not re-derived.
  */
-export function resolveMilestoneAttachOutcome(
+export async function resolveMilestoneAttachOutcome(
   ghArgs: string[],
-  labels: string[]
-): { args: string[]; notice: string | null } {
+  labels: string[],
+  source: TrackerSource = quietRepositoryTracker
+): Promise<{ args: string[]; notice: string | null }> {
   if (!isTaskIssueLabelSet(labels)) return { args: ghArgs, notice: null }
   if (hasExplicitMilestoneFlag(ghArgs)) return { args: ghArgs, notice: null }
   const slug = findTrancheSlug(labels)
   if (!slug) return { args: ghArgs, notice: null }
 
-  let target: ReturnType<typeof findMilestoneAttachTargetForSlug>
+  let target: Awaited<ReturnType<typeof findMilestoneAttachTargetForSlug>>
   try {
-    target = findMilestoneAttachTargetForSlug('{owner}', '{repo}', slug)
+    target = await findMilestoneAttachTargetForSlug(slug, source)
   } catch {
     return {
       args: ghArgs,
@@ -560,12 +548,6 @@ export function resolveMilestoneAttachOutcome(
     }
   }
   return { args: target ? [...ghArgs, '--milestone', target.title] : ghArgs, notice: null }
-}
-
-export function resolveMilestoneAttachArgs(ghArgs: string[], labels: string[]): string[] {
-  const { args, notice } = resolveMilestoneAttachOutcome(ghArgs, labels)
-  if (notice) process.stderr.write(notice)
-  return args
 }
 
 /**
@@ -2345,12 +2327,10 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
 }
 
 // ---------------------------------------------------------------------------
-// The validated `task_issue_edit` write path — extracted verbatim
-// out of `commands/issue.ts` so a second command (`task_objectives_edit`)
-// can drive the same validated write without importing another command file
-// (`commands/*.ts` never imports `commands/*.ts` — shared logic lives here).
-// `issueEditCommand` itself now calls `writeValidatedIssueEdit`; behaviour is
-// unchanged, its tests stay green.
+// The validated `task_issue_edit` write and the reads it makes. It lives here
+// so more than one command can drive the same validated write without
+// importing another command file (`commands/*.ts` never imports
+// `commands/*.ts`).
 // ---------------------------------------------------------------------------
 
 /**
@@ -2403,23 +2383,39 @@ export function runGhWrite(
   else if (url) process.stdout.write(`${url}\n`)
 }
 
+/** The tracker's task for the Issue a command names; throws when it cannot be read or there is none. */
+export async function readGateTask(issueRef: string, source: TrackerSource = quietRepositoryTracker): Promise<Task> {
+  const { ref, repository } = taskAddressOf(issueRef)
+  const task = await (await source(repository)).getTask(ref)
+  if (task === null) throw new Error(`there is no Issue ${issueRef}`)
+  return task
+}
+
 /**
- * Fetches the target Issue's actual current labels from the forge. `edit`
+ * The target Issue's actual current labels, from the tracker. `edit`
  * invocations don't re-pass `--label`, so argv says nothing about whether the
- * target is a task Issue — the forge is the only truthful source. A
- * failed fetch is a HARD refusal, never treated as "no tranche label".
+ * target is a task Issue — the tracker is the only truthful source. A failed
+ * read is a HARD refusal, never treated as "no tranche label".
  */
-export function fetchForgeLabelsOutcome(
+export async function fetchForgeLabelsOutcome(
   issueRef: string,
-  retryCommand: string
-): { labels: string[] } | { errors: CheckError[] } {
-  let out: string
+  retryCommand: string,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<{ labels: string[] } | { errors: CheckError[] }> {
   try {
-    out = execFileSync('gh', ['issue', 'view', issueRef, '--json', 'labels'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-  } catch {
+    return { labels: (await readGateTask(issueRef, source)).labels }
+  } catch (err) {
+    if (rootCause(err) instanceof SyntaxError) {
+      return {
+        errors: [
+          makeCheckError(
+            'forge-fetch',
+            `Could not parse \`gh issue view ${issueRef} --json labels\` output.`,
+            `Re-run \`${retryCommand}\`; the edit is refused rather than passed through unvalidated.`
+          )
+        ]
+      }
+    }
     return {
       errors: [
         makeCheckError(
@@ -2430,25 +2426,6 @@ export function fetchForgeLabelsOutcome(
       ]
     }
   }
-  try {
-    return { labels: (JSON.parse(out) as { labels: Array<{ name: string }> }).labels.map((l) => l.name) }
-  } catch {
-    return {
-      errors: [
-        makeCheckError(
-          'forge-fetch',
-          `Could not parse \`gh issue view ${issueRef} --json labels\` output.`,
-          `Re-run \`${retryCommand}\`; the edit is refused rather than passed through unvalidated.`
-        )
-      ]
-    }
-  }
-}
-
-export function fetchForgeLabels(issueRef: string, retryCommand: string): string[] {
-  const r = fetchForgeLabelsOutcome(issueRef, retryCommand)
-  if ('errors' in r) refuse(r.errors)
-  return r.labels
 }
 
 /**
@@ -2456,32 +2433,40 @@ export function fetchForgeLabels(issueRef: string, retryCommand: string): string
  * needs the pre-edit body (to detect a frozen-brief section change) and the
  * comment list (to resolve the newest frozen brief, if any, via
  * `resolveNewestFrozenBrief`). A failed fetch is a HARD refusal, same
- * posture as `fetchForgeLabels` — a `gh` hiccup here must not silently
+ * posture as `fetchForgeLabelsOutcome` — a hiccup here must not silently
  * degrade to "no frozen brief", which would let a locked-section edit
  * through unrefused.
  */
 /** `FrozenBriefCandidate` plus the comment's own URL — so a caller resolving the newest frozen brief can name it (`ResolvedFrozenBrief<C>` carries every field of `C` through unchanged). */
 export type FrozenBriefCandidateWithUrl = FrozenBriefCandidate & { url: string }
 
-export function fetchForgeIssueContext(
+export async function fetchForgeIssueContext(
   issueRef: string,
-  retryCommand: string
-): { body: string; comments: FrozenBriefCandidateWithUrl[] } {
+  retryCommand: string,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<{ body: string; comments: FrozenBriefCandidateWithUrl[] }> {
   try {
-    const body = readIssueBody(issueRef)
-    const comments = readIssueComments(issueRef)
-    return { body, comments: comments.map((c) => ({ body: c.body, url: c.url, author: c.author?.login ?? null })) }
+    const { ref, repository } = taskAddressOf(issueRef)
+    const tracker = await source(repository)
+    const task = await tracker.getTask(ref)
+    if (task === null) throw new Error(`there is no Issue ${issueRef}`)
+    const comments = await tracker.listComments(ref)
+    return {
+      body: task.body ?? '',
+      comments: comments.map((c) => ({ body: c.body, url: c.url, author: c.author }))
+    }
   } catch (err) {
-    if (isForgeReadOversize(err)) {
+    const cause = rootCause(err)
+    if (isForgeReadOversize(cause)) {
       refuse([
         makeCheckError(
           'forge-fetch',
-          `${err.message} The frozen-brief gate cannot decide whether it applies.`,
+          `${cause.message} The frozen-brief gate cannot decide whether it applies.`,
           "Trim the Issue's comments, then re-run the command. The edit is refused rather than passed through unvalidated."
         )
       ])
     }
-    if (!(err instanceof SyntaxError)) {
+    if (!(cause instanceof SyntaxError)) {
       refuse([
         makeCheckError(
           'forge-fetch',
@@ -2514,17 +2499,16 @@ export function fetchForgeIssueContext(
  * have no self-serve edit path once frozen.
  *
  * `skipCheck`, when true, is `task_objectives_edit`'s own escape hatch: that
- * command IS the sanctioned way to change `## Objectives` on a frozen task
- * (its own write goes through `writeValidatedIssueEdit`, below), and it posts
- * its own superseding `vinaya:brief:v<k+1>` comment after writing — this
+ * command IS the sanctioned way to change `## Objectives` on a frozen task,
+ * and it posts its own superseding `vinaya:brief:v<k+1>` comment after writing — this
  * gate must not refuse the very command it names as the sanctioned escape.
  *
- * `frozenSectionChangeOutcome` is the returning form: the refusal findings, or
- * `[]` when the edit may proceed. The two forge reads beneath it still refuse
- * internally, so only those two calls run inside a narrow capture scope; the
- * frozen-section decision itself returns its finding directly.
+ * Returns the refusal findings, or `[]` when the edit may proceed. The two
+ * reads beneath it still refuse internally, so only those two calls run inside
+ * a narrow capture scope; the frozen-section decision itself returns its
+ * finding directly.
  */
-export function frozenSectionChangeOutcome(
+export async function frozenSectionChangeOutcome(
   issueRef: string,
   newBody: string | null,
   retryCommand: string,
@@ -2532,12 +2516,12 @@ export function frozenSectionChangeOutcome(
   readContext: (
     issueRef: string,
     retryCommand: string
-  ) => { body: string; comments: FrozenBriefCandidateWithUrl[] } = fetchForgeIssueContext,
+  ) => MaybePromise<{ body: string; comments: FrozenBriefCandidateWithUrl[] }> = fetchForgeIssueContext,
   readAllowlist: (check: string, retryCommand: string) => string[] = resolvePrincipalsOrRefuse
-): CheckError[] {
+): Promise<CheckError[]> {
   if (skipCheck || newBody === null) return []
-  const read = captureRefusalSync(() => ({
-    context: readContext(issueRef, retryCommand),
+  const read = await captureRefusal(async () => ({
+    context: await readContext(issueRef, retryCommand),
     allowlist: readAllowlist('issue-frozen-brief', retryCommand)
   }))
   if (!read.ok) return read.errors
@@ -2573,16 +2557,6 @@ export function frozenSectionChangeOutcome(
   ]
 }
 
-export function refuseFrozenSectionChange(
-  issueRef: string,
-  newBody: string | null,
-  retryCommand: string,
-  skipCheck = false
-): void {
-  const errors = frozenSectionChangeOutcome(issueRef, newBody, retryCommand, skipCheck)
-  if (errors.length > 0) refuse(errors)
-}
-
 /**
  * The Issue number `task_issue_edit`'s target ref names, for `checkIssueObjectives`'s
  * `OBJECTIVES_SINCE_ISSUE` cutover. `edit` targets a REAL, already-existing
@@ -2591,8 +2565,8 @@ export function refuseFrozenSectionChange(
  * has a number regardless of how the caller spelled the ref. Parses the
  * TRAILING digits so both a bare `123` and a URL (`.../issues/123`) resolve
  * to the real number; only a ref with no digits at all (should never happen
- * in practice — `fetchForgeLabels` already resolved this same ref against
- * the forge before this is called) falls through to `null`, and even then
+ * in practice — `fetchForgeLabelsOutcome` already resolved this same ref
+ * before this is called) falls through to `null`, and even then
  * `checkIssueObjectives` treats that fail-closed, never as license to skip.
  */
 export function parseIssueNumberFromRef(ref: string): number | null {
@@ -2612,7 +2586,7 @@ export function parseIssueNumberFromRef(ref: string): number | null {
  * `checkBlastRadiusScope`; `sharedPackages`/`projectPaths` are resolved from
  * the adopter repo on disk, not threaded through from argv.
  */
-/** How `validateTaskIssue` resolves the Issue's target Milestone, which the bare task-number edge check reads — an edit reads the Issue's own current Milestone from the forge; a create has none yet, so `resolveMilestoneTitleForCreate` reads an explicit `--milestone` flag or, absent one, the same label-driven auto-attach target `resolveMilestoneAttachArgs` itself resolves at write time. */
+/** How the gate resolves the Issue's target Milestone, which the bare task-number edge check reads — an edit reads the Issue's own current Milestone; a create has none yet, so `resolveMilestoneTitleForCreate` reads an explicit `--milestone` flag or, absent one, the same label-driven auto-attach target `resolveMilestoneAttachOutcome` itself resolves at write time. */
 export type MilestoneSource =
   | { kind: 'edit'; issueRef: string; ghArgs?: string[] }
   | { kind: 'create'; ghArgs: string[] }
@@ -2630,90 +2604,48 @@ function extractMilestoneFlagValue(args: string[]): string | null {
 /** The live Milestone read, with a failed read told apart from an Issue that has none — `{ ok: false }` is a lookup failure, never "unset". */
 export type IssueMilestoneRead = { ok: true; title: string | null } | { ok: false }
 
-/** `gh`'s default output buffer for one field of an Issue. */
-const ISSUE_FIELD_MAX_BYTES = 1024 * 1024
-
-/** Reads the subject Issue's live Milestone from the forge; a read that gets no answer is repeated, a fetch or parse failure is `{ ok: false }`, a missing Milestone is `{ ok: true, title: null }`. */
-export function readIssueMilestoneFromForge(
+/** Reads the subject Issue's live Milestone; a read that gets no answer is repeated, a failed or unreadable one is `{ ok: false }`, a missing Milestone is `{ ok: true, title: null }`. */
+export async function readIssueMilestoneFromForge(
   issueRef: string,
-  runner: ForgeRunner = ghRunner,
-  wait?: (ms: number) => void
-): IssueMilestoneRead {
+  source: TrackerSource = quietRepositoryTracker,
+  wait?: (ms: number) => Promise<void>
+): Promise<IssueMilestoneRead> {
   try {
-    const out = repeatUnansweredSync(
-      () => runner(['issue', 'view', issueRef, '--json', 'milestone'], ISSUE_FIELD_MAX_BYTES),
-      wait
-    )
-    const parsed = JSON.parse(out) as { milestone: { title: string } | null }
-    return { ok: true, title: parsed.milestone?.title ?? null }
+    const task = await repeatUnanswered(() => readGateTask(issueRef, source), wait)
+    return { ok: true, title: task.group }
   } catch {
     return { ok: false }
   }
 }
 
-/**
- * The repository's Milestone list, every page, fetched with piped standard error —
- * `null` on any fetch or parse failure of any page. Piped deliberately, rather than
- * reusing `findMilestoneAttachTargetForSlug`: that helper's underlying `gh
- * api` call inherits the real `gh` stderr straight through to THIS process's
- * own stderr (Node's `execFileSync` default), bypassing the caller's
- * try/catch entirely, so a raw `gh` error line (e.g. no git remote in a test
- * fixture) would land on the same stderr stream every reader parses as one
- * `CheckError` JSON per line, tripping `malformed`. Handed to the pure
- * `resolveMilestoneAttachTarget` matcher by each caller.
- */
-function fetchForgeMilestoneList(): Array<{
-  number: number
-  title: string
-  description: string | null
-  state: 'open' | 'closed'
-}> | null {
+/** The title of the open Milestone a task Issue's tranche label resolves to, or `null` when the labels name no tranche, no open Milestone matches, or the lookup fails. */
+async function resolveLabelMilestoneFromForge(labels: string[]): Promise<string | null> {
+  if (!isTaskIssueLabelSet(labels)) return null
+  const slug = findTrancheSlug(labels)
+  if (!slug) return null
   try {
-    return ghApiGetAllPages<{
-      number: number
-      title: string
-      description: string | null
-      state: 'open' | 'closed'
-    }>('repos/{owner}/{repo}/milestones?state=all', (args) =>
-      execFileSync('gh', args, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        // A page of a hundred Milestones with long descriptions can pass the 1 MB default.
-        maxBuffer: 16 * 1024 * 1024
-      })
-    )
+    return (await findMilestoneAttachTargetForSlug(slug, quietRepositoryTracker))?.title ?? null
   } catch {
     return null
   }
 }
 
-/** The title of the open Milestone a task Issue's tranche label resolves to, or `null` when the labels name no tranche, no open Milestone matches, or the lookup fails. */
-function resolveLabelMilestoneFromForge(labels: string[]): string | null {
-  if (!isTaskIssueLabelSet(labels)) return null
-  const slug = findTrancheSlug(labels)
-  if (!slug) return null
-  const milestones = fetchForgeMilestoneList()
-  if (milestones === null) return null
-  const target = resolveMilestoneAttachTarget(milestones, slug)
-  return target ? target.title : null
-}
-
 /**
  * The Milestone source for `task_issue_create`: an explicit `--milestone`/`-m`
- * flag wins outright; absent that, mirrors `resolveMilestoneAttachArgs`'s own
+ * flag wins outright; absent that, mirrors `resolveMilestoneAttachOutcome`'s own
  * label-driven auto-attach lookup so the common create workflow (a tranche
  * label, no explicit flag) still resolves a real target instead of leaving
  * the Milestone unknown.
  *
  * Reading only the explicit flag is not enough: a normal
  * `task_issue_create --label vinaya/tranche:<slug>` — the label-driven
- * auto-attach path `resolveMilestoneAttachArgs` itself resolves at write
+ * auto-attach path `resolveMilestoneAttachOutcome` itself resolves at write
  * time — would leave `milestoneTitle` `null` and the overlap check dead on
  * `create` in the common case. Same fail-open-to-dormant posture as
- * `resolveMilestoneAttachArgs`: a lookup failure degrades to "no Milestone
- * known" rather than refusing a create over a `gh api` hiccup.
+ * `resolveMilestoneAttachOutcome`: a lookup failure degrades to "no Milestone
+ * known" rather than refusing a create over a hiccup.
  */
-function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): string | null {
+async function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): Promise<string | null> {
   const explicit = extractMilestoneFlagValue(ghArgs)
   if (explicit !== null) return explicit
   if (!isTaskIssueLabelSet(labels)) return null
@@ -2754,7 +2686,7 @@ export type CollisionPeers = {
 }
 export type FetchCollisionPeersResult = { ok: true; value: CollisionPeers } | { ok: false; error: CheckError }
 
-/** One open Issue, exactly as `gh issue list --json number,body,labels` returns it. */
+/** One open Issue, as the collision comparison reads it. */
 export type OpenIssueRow = { number: number; body: string; labels: Array<{ name: string }>; title?: string }
 
 /** The task number a task Issue's title carries, or `undefined` when it is not task-shaped. */
@@ -2762,15 +2694,7 @@ function taskNumberOfTitle(title: string): string | undefined {
   const id = TITLE_PATTERN.exec(title)?.[2]?.trim()
   return id === undefined || id === '' ? undefined : id
 }
-/** One open pull request, exactly as `gh pr list --json number,files,closingIssuesReferences,headRefName,body,author` returns it. */
-export type OpenPullRow = {
-  number: number
-  files: Array<{ path: string }>
-  closingIssuesReferences: Array<{ number: number }>
-  headRefName: string
-  body: string
-  author: { login: string } | null
-}
+export type { OpenPullRow }
 
 /**
  * A task Issue body's own pinned files, resolved to real tracked paths —
@@ -2806,8 +2730,8 @@ export function pinnedFilesOf(body: string, allTrackedFiles: string[]): string[]
  *
  * Pure over two already-fetched listings, so the scope rule, the
  * self-exclusion and the pull-request-to-Issue mapping are all testable
- * without a forge; `fetchCollisionPeers` below adds nothing but the two `gh`
- * calls, and a fetch or parse failure there is a RETURNED finding, never a
+ * without a forge; `fetchCollisionPeers` below adds nothing but the two
+ * listings, and a fetch or parse failure there is a RETURNED finding, never a
  * `refuse()` from inside it, because a `gh` hiccup must not erase the
  * findings the caller has already collected.
  */
@@ -2910,12 +2834,24 @@ export function buildCollisionPeers(
   return peers
 }
 
-export function fetchCollisionPeers(
+/** The open Issues of this repository, at most `limit`; throws when they cannot be read. */
+export async function listOpenTaskRows(source: TrackerSource, limit: number): Promise<OpenIssueRow[]> {
+  const tasks = await (await source()).listTasks({ state: 'open', limit })
+  return tasks.map((task) => ({
+    number: Number(task.ref),
+    title: task.title,
+    body: task.body ?? '',
+    labels: task.labels.map((name) => ({ name }))
+  }))
+}
+
+export async function fetchCollisionPeers(
   scope: CollisionScope,
   subjectIssueNumber: number | null,
   allTrackedFiles: string[],
-  retryCommand: string
-): FetchCollisionPeersResult {
+  retryCommand: string,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<FetchCollisionPeersResult> {
   const failed = (message: string): FetchCollisionPeersResult => ({
     ok: false,
     error: makeCheckError(
@@ -2928,64 +2864,29 @@ export function fetchCollisionPeers(
   // Even in `pull-requests` scope the Issue listing is still read: an open
   // pull request carries no rationale of its own, so the `Conflicts-with`
   // edges that exempt it live on the Issue it closes.
-  let issueOut: string
+  let issues: OpenIssueRow[]
   try {
-    issueOut = execFileSync(
-      'gh',
-      [
-        'issue',
-        'list',
-        '--state',
-        'open',
-        '--json',
-        'number,body,labels,title',
-        '--limit',
-        String(MAX_COLLISION_ISSUES)
-      ],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe']
-      }
-    )
+    issues = await listOpenTaskRows(source, MAX_COLLISION_ISSUES)
   } catch (err) {
+    if (rootCause(err) instanceof SyntaxError) {
+      return failed('Could not parse `gh issue list --json number,body,labels,title` output.')
+    }
     return failed(
       `Could not list open Issues (\`gh issue list\`) to check pinned-file collisions: ${(err as Error).message}`
     )
   }
-  let issues: OpenIssueRow[]
-  try {
-    issues = JSON.parse(issueOut)
-  } catch {
-    return failed('Could not parse `gh issue list --json number,body,labels,title` output.')
-  }
 
-  let prOut: string
-  try {
-    prOut = execFileSync(
-      'gh',
-      [
-        'pr',
-        'list',
-        '--state',
-        'open',
-        '--json',
-        'number,files,closingIssuesReferences,headRefName,body,author',
-        '--limit',
-        String(MAX_COLLISION_PULL_REQUESTS)
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    )
-  } catch (err) {
-    return failed(
-      `Could not list open pull requests (\`gh pr list\`) to check pinned-file collisions: ${(err as Error).message}`
-    )
-  }
   let pulls: OpenPullRow[]
   try {
-    pulls = JSON.parse(prOut)
-  } catch {
+    pulls = listOpenPullRequests(MAX_COLLISION_PULL_REQUESTS)
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return failed(
+        'Could not parse `gh pr list --json number,files,closingIssuesReferences,headRefName,body,author` output.'
+      )
+    }
     return failed(
-      'Could not parse `gh pr list --json number,files,closingIssuesReferences,headRefName,body,author` output.'
+      `Could not list open pull requests (\`gh pr list\`) to check pinned-file collisions: ${(err as Error).message}`
     )
   }
 
@@ -3021,16 +2922,13 @@ export function fetchCollisionPeers(
  * (`brief-render.ts` never grades it), so a miss here costs cosmetics, never
  * a false gate result.
  */
-export function fetchForgeTitleBestEffort(
+export async function fetchForgeTitleBestEffort(
   issueRef: string,
-  runner: ForgeRunner = ghRunner,
-  wait?: (ms: number) => void
-): string {
+  source: TrackerSource = quietRepositoryTracker,
+  wait?: (ms: number) => Promise<void>
+): Promise<string> {
   try {
-    return repeatUnansweredSync(
-      () => runner(['issue', 'view', issueRef, '--json', 'title', '--jq', '.title'], ISSUE_FIELD_MAX_BYTES),
-      wait
-    ).trim()
+    return (await repeatUnanswered(() => readGateTask(issueRef, source), wait)).title.trim()
   } catch {
     return ''
   }
@@ -3105,7 +3003,7 @@ const INFORMATIONAL_DISPATCH_BLOCKER_CLASSES: ReadonlySet<DispatchBlockerClass> 
  *
  * **O1 — returns findings, never refuses.** Used to call `refuse()` directly
  * (twice — once for a render gap, once for `checkBriefSections`'s own
- * findings), which stopped `validateTaskIssue` from ever reaching its later
+ * findings), which stopped the gate from ever reaching its later
  * groups. Returns every finding (and any skip reason) instead so the caller can
  * fold this group's findings into the SAME union every other group
  * contributes to, and refuse once.
@@ -3314,10 +3212,10 @@ export async function validateRenderedBriefForIssue(input: {
 export type TaskIssueValidationDeps = {
   computeRenderedBriefErrors: typeof validateRenderedBriefForIssue
   runIssueChecks: typeof runIssueChecks
-  /** The edited Issue's live Milestone; defaults to the forge read. */
-  readIssueMilestone?: (issueRef: string) => IssueMilestoneRead
-  /** The open Milestone the labels' tranche resolves to; defaults to the forge lookup. */
-  resolveLabelMilestone?: (labels: string[]) => string | null
+  /** The edited Issue's live Milestone; defaults to the tracker read. */
+  readIssueMilestone?: (issueRef: string) => MaybePromise<IssueMilestoneRead>
+  /** The open Milestone the labels' tranche resolves to; defaults to the tracker lookup. */
+  resolveLabelMilestone?: (labels: string[]) => MaybePromise<string | null>
   /**
    * The tranche labels the Issues of a Milestone, named by its title, already
    * carry; defaults to the forge read the dispatch check uses. The gate reads
@@ -3325,14 +3223,14 @@ export type TaskIssueValidationDeps = {
    */
   readMilestoneTranches?: (milestoneTitle: string) => Promise<MilestoneTranchesRead>
   /** The subject's live title, `null` when it cannot be read; omitted, it is read from the forge. */
-  readTitle?: (issueRef: string) => string | null
+  readTitle?: (issueRef: string) => MaybePromise<string | null>
   /**
    * The text of the Issue as it stands, for the importer rule: given, it is used as is (`null` ⇒ none);
    * omitted, an edit reads it through `readLiveBody` and a create has none.
    */
   liveBody?: string | null
   /** An edited Issue's live text, `null` when it cannot be read — no exemption then; defaults to the forge read. */
-  readLiveBody?: (issueRef: string) => string | null
+  readLiveBody?: (issueRef: string) => MaybePromise<string | null>
   /** The tasks of a plan not yet all published: a peer recorded here as a published Issue is named by its task number. */
   draftTasks?: DraftRenderContext['tasks']
   /** The open task Issues and pull requests the pinned-file collision gate compares against; omitted, they are read from the forge. */
@@ -3341,7 +3239,7 @@ export type TaskIssueValidationDeps = {
     subjectIssueNumber: number | null,
     allTrackedFiles: string[],
     retryCommand: string
-  ) => FetchCollisionPeersResult
+  ) => MaybePromise<FetchCollisionPeersResult>
 }
 
 /** A Milestone's tranche labels, or why they could not be read — an unreadable Milestone is never a pass. */
@@ -3410,14 +3308,14 @@ async function bareEdgeFindings(
   }
 }
 
-/** An edited Issue's live body, or `null` when the forge cannot give it — an unread Issue excuses nothing. A read that gets no answer is repeated first. */
-export function readLiveIssueBody(
+/** An edited Issue's live body, or `null` when the tracker cannot give it — an unread Issue excuses nothing. A read that gets no answer is repeated first. */
+export async function readLiveIssueBody(
   issueRef: string,
-  runner: ForgeRunner = ghRunner,
-  wait?: (ms: number) => void
-): string | null {
+  source: TrackerSource = quietRepositoryTracker,
+  wait?: (ms: number) => Promise<void>
+): Promise<string | null> {
   try {
-    return repeatUnansweredSync(() => readIssueBody(issueRef, `Issue ${issueRef}`, runner), wait)
+    return (await repeatUnanswered(() => readGateTask(issueRef, source), wait)).body ?? ''
   } catch {
     return null
   }
@@ -3435,14 +3333,14 @@ const defaultTaskIssueValidationDeps = {
  * **O1 — runs every gate group over the SAME body/title/labels and returns
  * the union of every finding, never refusing early.** Used to be four
  * separate refusal points (schema, content, rendered-brief-shape, registry),
- * each stopping `validateTaskIssue` before the next group ever ran — opening
+ * each stopping the gate before the next group ever ran — opening
  * one Issue with three independent defects cost three round-trips, one group
  * fixed per run, because each run only ever saw the ONE group it happened to
  * reach first. Every group below is independent of the others' outcome (none
  * needs a prior group to have PASSED to run — they all grade the same
  * already-buffered `body`/`title`/`labels`), so all four always run and
- * contribute to one combined list; `validateTaskIssue` refuses ONCE with
- * whatever that list holds.
+ * contribute to one combined list; the caller refuses ONCE with whatever that
+ * list holds.
  *
  * The one render (`deps.computeRenderedBriefErrors`) still happens exactly
  * once, not once per group — the brief-shape group's own findings come out
@@ -3481,7 +3379,7 @@ export async function collectTaskIssueErrors(
   )
 
   const liveMilestone: IssueMilestoneRead | null =
-    milestoneSource?.kind === 'edit' ? deps.readIssueMilestone(milestoneSource.issueRef) : null
+    milestoneSource?.kind === 'edit' ? await deps.readIssueMilestone(milestoneSource.issueRef) : null
   const milestoneTitle =
     milestoneSource === undefined
       ? null
@@ -3489,7 +3387,7 @@ export async function collectTaskIssueErrors(
         ? liveMilestone?.ok
           ? liveMilestone.title
           : null
-        : resolveMilestoneTitleForCreate(milestoneSource.ghArgs, labels)
+        : await resolveMilestoneTitleForCreate(milestoneSource.ghArgs, labels)
   errors.push(...(await bareEdgeFindings(body, labels, milestoneTitle, deps.readMilestoneTranches)))
 
   // The pinned-file collision gate's own inputs. A body that pins no
@@ -3512,8 +3410,8 @@ export async function collectTaskIssueErrors(
   const namesEdges = edgeFields.dependsOn.length + edgeFields.conflictsWith.length > 0
   if ((subjectFiles.length > 0 || namesEdges) && title === null && milestoneSource?.kind === 'edit') {
     liveTitle = deps.readTitle
-      ? deps.readTitle(milestoneSource.issueRef)
-      : fetchForgeTitleBestEffort(milestoneSource.issueRef) || null
+      ? await deps.readTitle(milestoneSource.issueRef)
+      : (await fetchForgeTitleBestEffort(milestoneSource.issueRef)) || null
   }
   const knownTitle = title ?? liveTitle
   const subjectTaskId = subjectTranche !== undefined && knownTitle !== null ? taskNumberOfTitle(knownTitle) : undefined
@@ -3521,7 +3419,7 @@ export async function collectTaskIssueErrors(
 
   let collisionPeers: CollisionPeers | null = null
   if (subjectFiles.length > 0) {
-    const peersResult = (deps.fetchPeers ?? fetchCollisionPeers)(
+    const peersResult = await (deps.fetchPeers ?? fetchCollisionPeers)(
       collisionScope,
       issueNumber,
       allTrackedFiles,
@@ -3551,7 +3449,9 @@ export async function collectTaskIssueErrors(
       ? null
       : 'liveBody' in deps
         ? (deps.liveBody ?? null)
-        : (deps.readLiveBody ?? readLiveIssueBody)(milestoneSource?.kind === 'edit' ? milestoneSource.issueRef : '')
+        : await (deps.readLiveBody ?? readLiveIssueBody)(
+            milestoneSource?.kind === 'edit' ? milestoneSource.issueRef : ''
+          )
 
   errors.push(
     ...validateIssueContent({
@@ -3594,7 +3494,7 @@ export async function collectTaskIssueErrors(
     title ??
     liveTitle ??
     (subjectFiles.length === 0 && milestoneSource?.kind === 'edit'
-      ? fetchForgeTitleBestEffort(milestoneSource.issueRef)
+      ? await fetchForgeTitleBestEffort(milestoneSource.issueRef)
       : '')
   const rendered = await deps.computeRenderedBriefErrors({
     issueNumber,
@@ -3627,7 +3527,7 @@ export async function collectTaskIssueErrors(
     const explicit = extractMilestoneFlagValue(milestoneSource.ghArgs ?? [])
     const live = explicit === null ? liveMilestone : ({ ok: true, title: explicit } as const)
     if (live?.ok) {
-      const resolved = deps.resolveLabelMilestone(labels)
+      const resolved = await deps.resolveLabelMilestone(labels)
       if (resolved !== null) {
         currentMilestoneTitle = live.title
         resolvedMilestoneTitle = resolved
@@ -3650,7 +3550,7 @@ export async function collectTaskIssueErrors(
 }
 
 /**
- * Returning form of `validateTaskIssue`: every finding (warnings included), whether any
+ * The Issue write gate as a returned outcome: every finding (warnings included), whether any
  * is blocking, and the render-skip cause. Never refuses and never prints.
  */
 export async function validateTaskIssueOutcome(
@@ -3706,95 +3606,6 @@ export async function validateTaskIssueOutcome(
   return { errors, blocking: errors.some((e) => e.severity !== 'warning'), renderSkipped }
 }
 
-export async function validateTaskIssue(
-  body: string | null,
-  title: string | null,
-  labels: string[],
-  retryCommand: string,
-  issueNumber: number | null,
-  // Optional — every call site in `apps/cli/src/commands/issue.ts` now
-  // passes it. Left optional rather than required so
-  // an omission leaves the Milestone unknown (`milestoneTitle` stays `null`)
-  // exactly like a Milestone this process could not determine — never a
-  // crash, never a silently-wrong Milestone guess.
-  milestoneSource?: MilestoneSource
-): Promise<{ renderSkipped: string | null }> {
-  if (body === null) {
-    refuse([
-      makeCheckError(
-        'forge-args',
-        'A task Issue (a `vinaya/tranche:*` label) requires a `--body-file <path>` so the rationale gate can validate it.',
-        `Add \`--body-file <path>\`, then re-run \`${retryCommand}\`.`
-      )
-    ])
-  }
-
-  const { errors, renderSkipped } = await collectTaskIssueErrors(
-    body,
-    title,
-    labels,
-    retryCommand,
-    issueNumber,
-    milestoneSource
-  )
-  // O2 — a `warning`-severity finding (an unmerged Depends-on, an open
-  // Conflicts-with PR: `validateRenderedBriefForIssue`'s own fold, above) is
-  // reported but never refuses the edit on its own; only a real `error`
-  // finding does. A refusal still prints every finding, warnings included,
-  // so a genuine defect's context isn't stripped down to just the blockers.
-  const blocking = errors.filter((e) => e.severity !== 'warning')
-  if (blocking.length > 0) refuse(errors)
-  for (const e of errors) emitCheckError(e)
-  // O3 — the caller prints the plan-time result; `renderSkipped` (non-null
-  // when the brief render never ran) makes it report the skip and its cause
-  // rather than a clean pass.
-  return { renderSkipped }
-}
-
-/**
- * The validate-then-write core `issueEditCommand` runs for every non-
- * `--validate-only` edit: union the forge's real labels with argv, run
- * `validateTaskIssue` when the target is a task Issue, ensure the tranche
- * label exists, then write. `task_objectives_edit` drives this
- * same path with a temp `--body-file` it wrote itself — one validated write
- * path for every Issue-edit caller, never a second hand-rolled one.
- */
-export async function writeValidatedIssueEdit(input: {
-  issueRef: string
-  ghArgs: string[]
-  bodyResult: BodyResult | null
-  json: boolean
-  retryCommand: string
-  quiet?: boolean
-  /** `task_objectives_edit`'s own escape hatch — see `refuseFrozenSectionChange`'s doc comment. Every other caller omits this (defaults to `false`, the check runs). */
-  skipFrozenSectionsCheck?: boolean
-}): Promise<void> {
-  const { issueRef, ghArgs, bodyResult, json, retryCommand, quiet, skipFrozenSectionsCheck } = input
-  const body = bodyResult?.body ?? null
-  const title = extractTitle(ghArgs)
-
-  // Union the forge's real labels with any passed on argv — argv is normally
-  // silent on edit, so the forge is what decides task-Issue applicability.
-  const labels = [...new Set([...fetchForgeLabels(issueRef, retryCommand), ...extractLabels(ghArgs)])]
-
-  // O3: same widened gate as `issueCreateCommand`'s —
-  // a backlog Issue's edit is validated too, minus the tranche-specific
-  // label/Milestone machinery below.
-  if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
-    refuseFrozenSectionChange(issueRef, body, retryCommand, skipFrozenSectionsCheck ?? false)
-    await validateTaskIssue(body, title, labels, retryCommand, parseIssueNumberFromRef(issueRef), {
-      kind: 'edit',
-      issueRef,
-      ghArgs
-    })
-  }
-
-  const slugToEnsure = findTrancheSlug(labels)
-  if (slugToEnsure) ensureTrancheLabelExists(slugToEnsure)
-
-  runGhWrite(['issue', 'edit', issueRef], ghArgs, bodyResult, json, quiet ?? false)
-}
-
 // ---------------------------------------------------------------------------
 // Principal-only gate — `task_objectives_edit` and `pr rule` are
 // Principal-only actions per `harness/processes/vinaya-strict/doctrine/roles/principal.md`, but `gh`
@@ -3811,14 +3622,10 @@ export async function writeValidatedIssueEdit(input: {
 // refuses when that list does not resolve.
 // ---------------------------------------------------------------------------
 
-/** The login `gh` is currently authenticated as, or `null` if it cannot be resolved. */
-export function currentGhLogin(): string | null {
+/** The login the tracker knows the caller by, or `null` if it cannot be resolved. */
+export async function currentGhLogin(source: TrackerSource = quietRepositoryTracker): Promise<string | null> {
   try {
-    const out = execFileSync('gh', ['api', 'user', '-q', '.login'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    }).trim()
-    return out || null
+    return (await (await source()).authenticatedUser()).trim() || null
   } catch {
     return null
   }
@@ -3831,8 +3638,8 @@ export function currentGhLogin(): string | null {
  * A Principal list that does not resolve refuses the same way
  * (`resolvePrincipalsOrRefuse`).
  */
-export function refuseUnlessPrincipal(retryCommand: string): void {
-  const login = currentGhLogin()
+export async function refuseUnlessPrincipal(retryCommand: string, source?: TrackerSource): Promise<void> {
+  const login = await currentGhLogin(source)
   const allowlist = resolvePrincipalsOrRefuse('principal-only', retryCommand)
   if (login !== null && isPrincipal(login, allowlist)) return
   refuse([
@@ -3973,120 +3780,50 @@ export function renderDeferredFindingsIssueBody(prNumber: number, entries: Defer
   ].join('\n')
 }
 
-/** A `gh` invocation returning trimmed stdout — the seam a test overrides to drive the upsert without a real forge; production runs real `gh`. */
-export type GhRunner = (args: string[]) => string
-
-const realGhRunner: GhRunner = (args) =>
-  execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-
-/**
- * Creates the `vinaya/deferred` label if the forge does not already carry it.
- * Throws (never `refuse`/`process.exit`) on a `gh` failure, so a caller inside
- * the loop's own publish step falls to its infrastructure-pause path rather
- * than killing the driver process — unlike `ensureTrancheLabelExists`, whose
- * one-shot-CLI callers do want a hard refusal.
- */
-function ensureDeferredFindingsLabel(gh: GhRunner): void {
-  if (labelExists('{owner}/{repo}', DEFERRED_FINDINGS_LABEL, gh)) return
-  gh([
-    'label',
-    'create',
-    DEFERRED_FINDINGS_LABEL,
-    '--color',
-    DEFERRED_FINDINGS_LABEL_COLOR,
-    '--description',
-    'Findings a review round set aside rather than let block'
-  ])
-}
-
-type ForgeIssueRow = { number: number; body: string | null; state: string }
-
-/**
- * The open-or-closed tracking Issue whose body carries `marker`, or `null` —
- * the find-by-marker that makes a republish idempotent (O2), scoped to the
- * fixed label, never a title match.
- *
- * Lists EVERY `vinaya/deferred` Issue through `gh api --paginate`, which
- * follows the REST `Link` header across all pages, rather than a single capped
- * `gh issue list --limit` page: one tracking Issue persists per pull request
- * (closed ones counted too), so once more than a page of them accumulates
- * repo-wide, an older pull request's Issue would drop off a capped page and
- * its republish would open a second, breaking O2 at scale (security review,
- * round 2, LOW). `--jq` streams one `{number, body, state}` object per line
- * across every page; the REST `state` is lower-case (`open`/`closed`), which
- * the caller's own `toUpperCase()` reopen check already accounts for.
- */
-function findDeferredFindingsIssue(gh: GhRunner, markers: readonly string[]): ForgeIssueRow | null {
-  const raw = gh([
-    'api',
-    '--paginate',
-    `repos/{owner}/{repo}/issues?state=all&labels=${encodeURIComponent(DEFERRED_FINDINGS_LABEL)}&per_page=100`,
-    '--jq',
-    '.[] | {number, body, state}'
-  ])
-  const rows = raw
-    .split('\n')
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as ForgeIssueRow)
-  return rows.find((r) => markers.some((marker) => (r.body ?? '').includes(marker))) ?? null
-}
-
-function writeIssueBodyFromFile(gh: GhRunner, ghCmd: string[], body: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-deferred-issue-'))
-  const tmp = join(dir, 'body.md')
-  writeFileSync(tmp, body, 'utf8')
-  try {
-    return gh([...ghCmd, '--body-file', tmp])
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
-
-const ISSUE_URL_TRAILING_NUMBER = /\/(\d+)(?:[#?].*)?$/
-
 /**
  * Opens or updates the one deferred-findings tracking Issue for `prNumber`
- * (O1, O2):
+ * (O1, O2), through the tracker:
  *
- *   - finds the existing Issue by its body marker, never its title — a
- *     republish of the same pull request updates THAT Issue rather than
- *     opening a second (O2);
- *   - reopens it first if a prior publish's Issue was since closed, so the
- *     backlog record is live again;
+ *   - creates the fixed `vinaya/deferred` label when it is not there;
+ *   - finds the existing Issue by its body marker, never its title, among all
+ *     Issues of that label, open or closed — one tracking Issue persists per
+ *     pull request, so a capped list would drop an older one and its republish
+ *     would open a second;
+ *   - reopens it first if it was since closed, so the backlog record is live
+ *     again;
  *   - writes the current deferred set as the body, skipping the write when it
  *     already matches (a genuine no-op republish posts nothing);
- *   - creates it with the fixed `vinaya/deferred` label and no tranche label
- *     when none exists yet.
+ *   - creates it with the fixed label and no tranche label when none exists.
  *
- * Synchronous and throwing (never `refuse`/`process.exit`) so the loop's
- * publish step can call it inline and fall to its own infrastructure-pause on
- * a `gh` failure. The caller opens NO Issue when nothing is deferred (O3) — this
- * is only reached with a non-empty `entries`.
+ * Throws (never `refuse`/`process.exit`) so the loop's publish step can fall to
+ * its own infrastructure-pause on a failure. No write is repeated. The caller
+ * opens NO Issue when nothing is deferred (O3) — this is only reached with a
+ * non-empty `entries`.
  */
-export function upsertDeferredFindingsIssue(
+export async function upsertDeferredFindingsIssue(
   input: { prNumber: number; entries: DeferredFindingEntry[] },
-  gh: GhRunner = realGhRunner
-): DeferredFindingsIssueRef {
+  source: TrackerSource = repositoryTracker
+): Promise<DeferredFindingsIssueRef> {
   const { prNumber, entries } = input
   const body = renderDeferredFindingsIssueBody(prNumber, entries)
-  ensureDeferredFindingsLabel(gh)
-  const existing = findDeferredFindingsIssue(gh, deferredFindingsMarkers(prNumber))
+  const tracker = await source()
+  await tracker.ensureLabel({
+    name: DEFERRED_FINDINGS_LABEL,
+    color: DEFERRED_FINDINGS_LABEL_COLOR,
+    description: 'Findings a review round set aside rather than let block'
+  })
+  const markers = deferredFindingsMarkers(prNumber)
+  const tracked = await tracker.listTasks({ labels: [DEFERRED_FINDINGS_LABEL], state: 'all' })
+  const existing = tracked.find((task) => markers.some((marker) => (task.body ?? '').includes(marker)))
   if (existing) {
-    if (existing.state.toUpperCase() === 'CLOSED') gh(['issue', 'reopen', String(existing.number)])
-    if ((existing.body ?? '').trim() !== body.trim())
-      writeIssueBodyFromFile(gh, ['issue', 'edit', String(existing.number)], body)
-    return { issue: existing.number }
+    if (existing.state === 'closed') await tracker.updateTask(existing.ref, { state: 'open' })
+    if ((existing.body ?? '').trim() !== body.trim()) await tracker.updateTask(existing.ref, { body })
+    return { issue: Number(existing.ref) }
   }
-  const url = writeIssueBodyFromFile(
-    gh,
-    ['issue', 'create', '--title', deferredFindingsTitle(prNumber), '--label', DEFERRED_FINDINGS_LABEL],
-    body
-  )
-  const m = ISSUE_URL_TRAILING_NUMBER.exec(url)
-  if (!m) {
-    throw new Error(
-      `upsertDeferredFindingsIssue: could not read the created Issue number from \`gh issue create\`'s output: ${url}`
-    )
-  }
-  return { issue: Number(m[1]) }
+  const created = await tracker.createTask({
+    title: deferredFindingsTitle(prNumber),
+    body,
+    labels: [DEFERRED_FINDINGS_LABEL]
+  })
+  return { issue: Number(created.ref) }
 }

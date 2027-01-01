@@ -30,6 +30,41 @@ export function createRepositoryTracker(resolve = resolveRepo, make = resolveTra
 
 export const repositoryTracker = createRepositoryTracker()
 
+/** Reaches the tracker of one repository; without a name, this one. */
+export type TrackerSource = (repository?: string) => Promise<Tracker>
+
+/**
+ * `repositoryTracker` for a caller whose standard error is read as one finding
+ * per line: a repository lookup that fails prints nothing of its own.
+ */
+export const quietRepositoryTracker: TrackerSource = createRepositoryTracker(() =>
+  resolveRepo(undefined, { quiet: true })
+)
+
+const ISSUE_REF = /^#?(\d+)$/
+const ISSUE_URL_REF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i
+
+/**
+ * The tracker's task for an Issue as a command names it — a number, `#<n>` or
+ * the Issue's address — and the repository an address names. Throws for any
+ * other spelling, which no read can answer.
+ */
+export function taskAddressOf(issueRef: string): { ref: TaskRef; repository?: string } {
+  const text = issueRef.trim()
+  const bare = ISSUE_REF.exec(text)?.[1]
+  if (bare !== undefined) return { ref: bare }
+  const [, repository, ref] = ISSUE_URL_REF.exec(text) ?? []
+  if (repository !== undefined && ref !== undefined) return { ref, repository }
+  throw new Error(`\`${issueRef}\` names no Issue: give its number or its address.`)
+}
+
+/** The error a tracker failure was made from, at the end of its `cause` chain. */
+export function rootCause(err: unknown): unknown {
+  let current = err
+  while (current instanceof Error && current.cause !== undefined) current = current.cause
+  return current
+}
+
 const execFileAsync = promisify(execFile)
 
 /** Keep caller-supplied credentials local to this reader's GitHub requests. */

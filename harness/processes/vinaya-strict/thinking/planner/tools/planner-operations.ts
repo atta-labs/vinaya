@@ -416,11 +416,11 @@ async function writeIssue(
     )
   }
   if (slugToEnsure) {
-    const errors = forge.ensureTrancheLabel(slugToEnsure)
+    const errors = await forge.ensureTrancheLabel(slugToEnsure)
     if (errors.length > 0) return refusedWith(errors, warnings)
   }
 
-  const milestone = forge.milestoneArgs(ghArgs, labels)
+  const milestone = await forge.milestoneArgs(ghArgs, labels)
   if (milestone.notice) io.notice?.(milestone.notice)
   const written = forge.ghWrite(['issue', 'create'], milestone.args, bodyResult)
   if (!written.ok) return refusedWith(written.errors, warnings, written.cause)
@@ -605,14 +605,14 @@ async function editLocated(
 
   // Union the forge's real labels with any passed on argv — argv is normally
   // silent on edit, so the forge is what decides task-Issue applicability.
-  const fetched = forge.fetchLabels(issueRef, retryCommand)
+  const fetched = await forge.fetchLabels(issueRef, retryCommand)
   if ('errors' in fetched) return refusedWith(fetched.errors, [])
   const labels = [...new Set([...fetched.labels, ...extractLabels(ghArgs)])]
 
   let renderSkipped: string | null = null
   let warnings: CheckError[] = []
   if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
-    const frozen = forge.frozenSectionChange(issueRef, body, retryCommand, input.skipFrozenSectionsCheck ?? false)
+    const frozen = await forge.frozenSectionChange(issueRef, body, retryCommand, input.skipFrozenSectionsCheck ?? false)
     if (frozen.length > 0) return refusedWith(frozen, [])
     const g = await gate(forge, io, [
       body,
@@ -633,7 +633,7 @@ async function editLocated(
 
   const slugToEnsure = findTrancheSlug(labels)
   if (slugToEnsure) {
-    const errors = forge.ensureTrancheLabel(slugToEnsure)
+    const errors = await forge.ensureTrancheLabel(slugToEnsure)
     if (errors.length > 0) return refusedWith(errors, warnings)
   }
   const written = forge.ghWrite(['issue', 'edit', issueRef], ghArgs, bodyResult)
@@ -782,8 +782,8 @@ export function appendPartLine(body: string, partLine: string): string {
  * objective alongside another is left untouched, unchanged from before this
  * edit: narrowing a multi-objective citation is out of this rule's scope. If
  * that leaves a Part citing an objective no longer defined,
- * `writeValidatedIssueEdit`'s own pre-existing `checkPartsCiteDefinedObjectives`
- * gate refuses the write naming the dangling citation — the Planner resolves
+ * the Issue write gate's own `checkPartsCiteDefinedObjectives`
+ * refuses the write naming the dangling citation — the Planner resolves
  * it by hand before the drop can proceed. A no-op when there is no
  * `## Parts` heading.
  */
@@ -1039,7 +1039,7 @@ export async function editObjectives(
 /** The forge-touching steps the objectives edit runs, replaceable so a test stubs the forge. */
 export interface ObjectivesDeps {
   forge: PlannerForge
-  requirePrincipal: (retryCommand: string) => void
+  requirePrincipal: (retryCommand: string) => void | Promise<void>
   resolvePrincipals: (check: string, retryCommand: string) => string[]
   fetchIssue: typeof fetchIssueBodyAndComments
   supersede: typeof prepareTaskOrIssue
@@ -1099,7 +1099,7 @@ function restoreIssueBody(
 
 async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: ObjectivesDeps): Promise<ObjectivesOutcome> {
   const { issueRef, op, reason, part } = parseArgs(args)
-  deps.requirePrincipal(RETRY)
+  await deps.requirePrincipal(RETRY)
 
   const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   // Resolved before the edit below is written, so a Principal list that does
@@ -1354,7 +1354,7 @@ async function editDocumentationOrRefuse(
     )
   }
 
-  deps.requirePrincipal(RETRY_DOCUMENTATION)
+  await deps.requirePrincipal(RETRY_DOCUMENTATION)
 
   const issueRef = String(input.issue)
   const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
@@ -1553,7 +1553,7 @@ async function updateVibeIssueOrRefuse(
     refuseVibeUpdate('forge-args', 'A vibe update requires the whole new Issue body.', 'Give the new body.')
   }
 
-  deps.requirePrincipal(RETRY_VIBE_UPDATE)
+  await deps.requirePrincipal(RETRY_VIBE_UPDATE)
 
   const issueRef = String(input.issue)
   const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)

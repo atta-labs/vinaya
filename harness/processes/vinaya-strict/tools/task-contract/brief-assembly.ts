@@ -44,6 +44,7 @@ import {
   type SurfaceFileFact
 } from './brief-render'
 import { fetchForgeFacts } from './forge/fetch-forge-facts'
+import { quietRepositoryTracker, type TrackerSource } from './forge/task-tracker'
 import { readOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
 import { isGitHubConnectionFailure } from '../../loops/dev-review/driver/round-assess'
 import { withoutSummary } from './issue-sections'
@@ -63,7 +64,6 @@ import {
 } from '../dispatch-gate'
 import { classifyEdge, parseRationaleDeps } from './forge/parse-rationale-deps'
 import { createForgeSource } from '../sources/forge-adapter.js'
-import { type ForgeRunner, ghRunner, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import {
   describeRecordChange,
   judgePlanReviewRecord,
@@ -922,12 +922,12 @@ export function readinessForRender(
   return { ready: gate.ready, blockers: gate.blockers, waiting: [], holdBackDeferredPremises: dependencyOnly }
 }
 
-/** What reading a published task's review record needs from the forge. */
+/** What reading a published task's review record needs. */
 export type ReviewRecordReaders = {
   /** Reads one Issue's title, body and labels; throws when it cannot be read. */
-  readIssue: (issue: number) => IssueText
+  readIssue: (issue: number) => IssueText | Promise<IssueText>
   /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
-  readComments: (issue: number) => RecordComment[]
+  readComments: (issue: number) => RecordComment[] | Promise<RecordComment[]>
   /** The trusted principals' logins; throws when the list cannot be read. */
   principals: () => string[]
   /** The review question version now in force. */
@@ -945,28 +945,21 @@ export type ReviewRecordVerdict =
   | { state: 'stale'; changed: string[]; relatedOnly?: true }
   | { state: 'unread'; reason: string }
 
-/** `gh`'s default output buffer for a single Issue's read. */
-const ISSUE_READ_MAX_BYTES = 1024 * 1024
-
-/** The review record's readers over `runner`; a read of an Issue or its comments that gets no answer is repeated. */
+/** The review record's readers over the tracker; a read of an Issue or its comments that gets no answer is repeated. */
 export function reviewRecordReadersOf(
-  runner: ForgeRunner = ghRunner,
-  wait: (ms: number) => void = pauseMs
+  source: TrackerSource = quietRepositoryTracker,
+  wait: (ms: number) => Promise<void> = pause
 ): ReviewRecordReaders {
   return {
-    readIssue: (issue) => {
-      const out = repeatUnansweredSync(
-        () => runner(['issue', 'view', String(issue), '--json', 'title,body,labels'], ISSUE_READ_MAX_BYTES),
-        wait
-      )
-      const parsed = JSON.parse(out) as { title?: string; body?: string; labels?: Array<{ name: string }> }
-      return { title: parsed.title ?? '', body: parsed.body ?? '', labels: (parsed.labels ?? []).map((l) => l.name) }
+    readIssue: async (issue) => {
+      const task = await repeatUnanswered(async () => (await source()).getTask(String(issue)), wait)
+      if (task === null) throw new Error(`there is no Issue #${issue}`)
+      return { title: task.title, body: task.body ?? '', labels: task.labels }
     },
-    readComments: (issue) =>
-      repeatUnansweredSync(() => readIssueComments(issue, `Issue #${issue}`, runner), wait).map((c) => ({
-        body: c.body,
-        author: c.author?.login ?? null
-      })),
+    readComments: async (issue) => {
+      const comments = await repeatUnanswered(async () => (await source()).listComments(String(issue)), wait)
+      return comments.map((c) => ({ body: c.body, author: c.author }))
+    },
     principals: () => resolveTrustedPrincipals(),
     questionVersion: PLAN_REVIEW_QUESTION_VERSION
   }
@@ -980,18 +973,18 @@ export const realReviewRecordReaders: ReviewRecordReaders = reviewRecordReadersO
  * of each related task the record names are read beside them. Nothing is
  * written. A read that fails is `unread` with its reason, never `missing`.
  */
-export function readReviewRecord(
+export async function readReviewRecord(
   issue: number,
   readers: ReviewRecordReaders = realReviewRecordReaders
-): ReviewRecordVerdict {
+): Promise<ReviewRecordVerdict> {
   try {
     const principals = readers.principals()
-    const comments = readers.readComments(issue)
-    const live = readers.readIssue(issue)
+    const comments = await readers.readComments(issue)
+    const live = await readers.readIssue(issue)
     const related = new Map<number, IssueText>()
     for (const r of newestPlanReviewRecord(comments, principals)?.related ?? []) {
       try {
-        related.set(r.issue, readers.readIssue(r.issue))
+        related.set(r.issue, await readers.readIssue(r.issue))
       } catch {
         // left out: the judge names it as a related task it could not compare
       }
@@ -1020,10 +1013,14 @@ export function readReviewRecord(
   }
 }
 
-/** A preview's record reason: only a published Issue read from the forge carries a record. */
-function recordWaiting(issue: number, published: boolean, readers: ReviewRecordReaders | undefined): string[] {
+/** A preview's record reason: only a published Issue read from the tracker carries a record. */
+async function recordWaiting(
+  issue: number,
+  published: boolean,
+  readers: ReviewRecordReaders | undefined
+): Promise<string[]> {
   if (!published) return []
-  const reason = reviewRecordReason(readReviewRecord(issue, readers))
+  const reason = reviewRecordReason(await readReviewRecord(issue, readers))
   return reason === null ? [] : [reason]
 }
 
@@ -1434,7 +1431,7 @@ export async function assembleAndRenderBrief(
           ? {
               waiting: [
                 ...readiness.waiting,
-                ...recordWaiting(task.issue, bodyOverride === undefined, opts.reviewRecordReaders)
+                ...(await recordWaiting(task.issue, bodyOverride === undefined, opts.reviewRecordReaders))
               ]
             }
           : {})
@@ -1491,27 +1488,19 @@ export type DraftIssueOverride = { title: string; body: string; labels: string[]
 type IssueForBrief = { title: string; body: string; labels: string[]; state: 'OPEN' | 'CLOSED' }
 
 /** A backlog task's Issue, or `null` when it cannot be read; a read that gets no answer is repeated first. */
-export function fetchIssueForBrief(
+export async function fetchIssueForBrief(
   issueNumber: number,
-  runner: ForgeRunner = ghRunner,
-  wait: (ms: number) => void = pauseMs
-): IssueForBrief | null {
+  source: TrackerSource = quietRepositoryTracker,
+  wait: (ms: number) => Promise<void> = pause
+): Promise<IssueForBrief | null> {
   try {
-    const out = repeatUnansweredSync(
-      () => runner(['issue', 'view', String(issueNumber), '--json', 'title,body,labels,state'], ISSUE_READ_MAX_BYTES),
-      wait
-    )
-    const parsed = JSON.parse(out) as {
-      title: string
-      body: string
-      labels: { name: string }[]
-      state: 'OPEN' | 'CLOSED'
-    }
+    const task = await repeatUnanswered(async () => (await source()).getTask(String(issueNumber)), wait)
+    if (task === null) return null
     return {
-      title: parsed.title,
-      body: parsed.body ?? '',
-      labels: parsed.labels.map((l) => l.name),
-      state: parsed.state
+      title: task.title,
+      body: task.body ?? '',
+      labels: task.labels,
+      state: task.state === 'open' ? 'OPEN' : 'CLOSED'
     }
   } catch {
     return null
@@ -1589,7 +1578,7 @@ export async function assembleAndRenderBriefForIssue(
 
   const found: IssueForBrief | null = override
     ? { title: override.title, body: override.body, labels: override.labels, state: 'OPEN' }
-    : fetchIssueForBrief(issueNumber)
+    : await fetchIssueForBrief(issueNumber)
   if (!found) {
     return { ok: false, missing: [`could not fetch Issue #${issueNumber} (\`gh issue view\`).`] }
   }
@@ -1789,7 +1778,7 @@ export async function assembleAndRenderBriefForIssue(
           ? {
               waiting: [
                 ...readiness.waiting,
-                ...recordWaiting(issueNumber, !override && !opts.trancheDraft, opts.reviewRecordReaders)
+                ...(await recordWaiting(issueNumber, !override && !opts.trancheDraft, opts.reviewRecordReaders))
               ]
             }
           : {})

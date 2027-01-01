@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { type Tracker, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1029,15 +1030,20 @@ describe('assembleAndRenderBriefForIssue — pre-write override', () => {
     /** A `gh` that serves Issue 77 as a published, open Issue and the Principal read, ahead of the fixture's own. */
     function servePublishedIssue(): () => void {
       const dir = mkdtempSync(join(tmpdir(), 'vinaya-published-gh-'))
+      // The Issue as the tracker reads it.
       const issueJson = JSON.stringify({
+        number: 77,
         title: '[fixture] published issue',
         body: recordBody,
         labels: [],
-        state: 'OPEN'
+        state: 'open',
+        html_url: 'https://github.com/o/r/issues/77',
+        created_at: '2026-10-18T09:00:00Z',
+        updated_at: '2026-10-18T09:00:00Z'
       })
       writeFileSync(
         join(dir, 'gh'),
-        `#!/bin/sh\nif [ "$1" = "issue" ] && [ "$2" = "view" ]; then cat <<'JSON'\n${issueJson}\nJSON\nexit 0; fi\nif [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi\nexit 1\n`
+        `#!/bin/sh\ncase "$2" in repos/*/issues/77) cat <<'JSON'\n${issueJson}\nJSON\nexit 0 ;; esac\nif [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi\nexit 1\n`
       )
       execFileSync('chmod', ['+x', join(dir, 'gh')])
       const originalPath = process.env.PATH
@@ -1752,54 +1758,84 @@ console.log(JSON.stringify({ answer, waits, requests }, (_, v) => (v instanceof 
 })
 
 describe("the brief's and the review record's reads over a dropped connection", () => {
-  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
-    const calls: string[][] = []
+  /** A tracker whose reads fail `failures` times before they answer. */
+  function tracker(failures: number, stderr = 'error connecting to api.github.com\n') {
+    const calls: string[] = []
     const waits: number[] = []
-    const runner = (args: string[]): string => {
-      calls.push(args)
-      if (calls.length <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
-      return reply
+    const answer = <T>(operation: 'getTask' | 'listComments', value: T): T => {
+      calls.push(operation)
+      if (calls.length <= failures) {
+        const cause = Object.assign(new Error('Command failed: gh'), { stderr })
+        throw new TrackerError(operation, 'Command failed: gh', { cause })
+      }
+      return value
     }
-    return { runner, calls, waits, wait: (ms: number) => void waits.push(ms) }
+    const source = async () =>
+      ({
+        getTask: async () => answer('getTask', { title: 't', body: 'b', labels: ['bug'], state: 'open' }),
+        listComments: async () => answer('listComments', [{ body: 'c', author: 'ada' }])
+      }) as unknown as Tracker
+    return { source, calls, waits, wait: async (ms: number) => void waits.push(ms) }
   }
-  const ISSUE = JSON.stringify({ title: 't', body: 'b', labels: [{ name: 'bug' }], state: 'OPEN' })
 
-  it("a backlog task's Issue is read again after a dropped connection; after the fourth it is not read", () => {
-    const answered = gh(3, ISSUE)
-    expect(fetchIssueForBrief(7, answered.runner, answered.wait)?.title).toBe('t')
+  it("a backlog task's Issue is read again after a dropped connection; after the fourth it is not read", async () => {
+    const answered = tracker(3)
+    expect(await fetchIssueForBrief(7, answered.source, answered.wait)).toEqual({
+      title: 't',
+      body: 'b',
+      labels: ['bug'],
+      state: 'OPEN'
+    })
     expect(answered.waits).toEqual([2000, 5000, 15000])
-    const lost = gh(4, ISSUE)
-    expect(fetchIssueForBrief(7, lost.runner, lost.wait)).toBeNull()
+    const lost = tracker(4)
+    expect(await fetchIssueForBrief(7, lost.source, lost.wait)).toBeNull()
     expect(lost.calls).toHaveLength(4)
   })
 
-  it('the comments of a review record are read again after a dropped connection; after the fourth it throws', () => {
-    const rows = JSON.stringify([{ body: 'c', user: { login: 'ada' } }])
-    const answered = gh(1, rows)
-    expect(reviewRecordReadersOf(answered.runner, answered.wait).readComments(7)).toEqual([
+  it('the comments of a review record are read again after a dropped connection; after the fourth it throws', async () => {
+    const answered = tracker(1)
+    expect(await reviewRecordReadersOf(answered.source, answered.wait).readComments(7)).toEqual([
       { body: 'c', author: 'ada' }
     ])
     expect(answered.waits).toEqual([2000])
-    const lost = gh(4, rows)
-    expect(() => reviewRecordReadersOf(lost.runner, lost.wait).readComments(7)).toThrow('Command failed: gh')
+    const lost = tracker(4)
+    await expect(Promise.resolve(reviewRecordReadersOf(lost.source, lost.wait).readComments(7))).rejects.toThrow(
+      'Command failed: gh'
+    )
     expect(lost.calls).toHaveLength(4)
   })
 
-  it('the Issue a review record judges is read again after a dropped connection; after the fourth it throws', () => {
-    const answered = gh(1, ISSUE)
-    expect(reviewRecordReadersOf(answered.runner, answered.wait).readIssue(7).labels).toEqual(['bug'])
+  it('the Issue a review record judges is read again after a dropped connection; after the fourth it throws', async () => {
+    const answered = tracker(1)
+    expect((await reviewRecordReadersOf(answered.source, answered.wait).readIssue(7)).labels).toEqual(['bug'])
     expect(answered.waits).toEqual([2000])
-    const lost = gh(4, ISSUE)
-    expect(() => reviewRecordReadersOf(lost.runner, lost.wait).readIssue(7)).toThrow('Command failed: gh')
+    const lost = tracker(4)
+    await expect(Promise.resolve(reviewRecordReadersOf(lost.source, lost.wait).readIssue(7))).rejects.toThrow(
+      'Command failed: gh'
+    )
     expect(lost.calls).toHaveLength(4)
   })
 
-  it('a refusal, unlike a dropped connection, is asked once', () => {
-    const refused = gh(9, ISSUE, 'gh: Resource not accessible (HTTP 403)')
-    expect(fetchIssueForBrief(7, refused.runner, refused.wait)).toBeNull()
-    expect(() => reviewRecordReadersOf(refused.runner, refused.wait).readIssue(7)).toThrow()
-    expect(() => reviewRecordReadersOf(refused.runner, refused.wait).readComments(7)).toThrow()
+  it('a refusal, unlike a dropped connection, is asked once', async () => {
+    const refused = tracker(9, 'gh: Resource not accessible (HTTP 403)')
+    const readers = reviewRecordReadersOf(refused.source, refused.wait)
+    expect(await fetchIssueForBrief(7, refused.source, refused.wait)).toBeNull()
+    await expect(Promise.resolve(readers.readIssue(7))).rejects.toThrow()
+    await expect(Promise.resolve(readers.readComments(7))).rejects.toThrow()
     expect(refused.calls).toHaveLength(3)
     expect(refused.waits).toEqual([])
+  })
+
+  it('an Issue that is not there is told from a read that failed', async () => {
+    const source = async () => ({ getTask: async () => null }) as unknown as Tracker
+    expect(await fetchIssueForBrief(7, source)).toBeNull()
+    await expect(Promise.resolve(reviewRecordReadersOf(source).readIssue(7))).rejects.toThrow('there is no Issue #7')
+    const down = async () =>
+      ({
+        getTask: async () => {
+          throw new TrackerError('getTask', 'gh: Server Error (HTTP 500)')
+        }
+      }) as unknown as Tracker
+    await expect(Promise.resolve(reviewRecordReadersOf(down).readIssue(7))).rejects.toThrow('HTTP 500')
   })
 })

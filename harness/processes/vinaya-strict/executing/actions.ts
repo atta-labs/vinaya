@@ -498,7 +498,10 @@ export interface BoundFunctions {
   prepareLiveCheckout: LiveCheckoutPreparer
   discardHeldVerdicts: typeof discardHeldVerdicts
   /** Opens or updates the pull request's one deferred-findings Issue. */
-  writeDeferredFindingsIssue: (input: { prNumber: number; entries: DeferredFindingEntry[] }) => DeferredFindingsIssueRef
+  writeDeferredFindingsIssue: (input: {
+    prNumber: number
+    entries: DeferredFindingEntry[]
+  }) => DeferredFindingsIssueRef | Promise<DeferredFindingsIssueRef>
   cleanupAllReviewerIsolationArtifacts: typeof cleanupAllReviewerIsolationArtifacts
   /** The repository's local gate control, read for the enforcement controls every dispatch requires. */
   localGateControl: () => EnforcementControl
@@ -4037,7 +4040,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   },
   'harness.publish': {
     adapts: [publishRound, upsertDeferredFindingsIssue],
-    build: (task) => (context) => {
+    build: (task) => async (context) => {
       const findPr = task.bound?.findOpenPrForBranch ?? findOpenPrForBranch
       const readHead = task.bound?.readWorktreeHead ?? readWorktreeHead
       const publish = task.bound?.publishRound ?? publishRound
@@ -4098,7 +4101,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const deferredFindings = recordedDeferredFindings(results)
       const deferredIssue =
         deferredFindings.length > 0
-          ? (task.bound?.writeDeferredFindingsIssue ?? upsertDeferredFindingsIssue)({
+          ? await (task.bound?.writeDeferredFindingsIssue ?? upsertDeferredFindingsIssue)({
               prNumber: pr.number,
               entries: deferredFindings
             })

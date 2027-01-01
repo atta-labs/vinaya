@@ -43,6 +43,12 @@ if (a[0] === 'async-hang') {
 } else if (a[0] === 'api' && a[1].endsWith('/contents/vinaya.config.json')) {
   // The default branch's configuration, naming the Principals.
   process.stdout.write(${JSON.stringify(Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64'))})
+} else if (a[0] === 'api' && /^repos\\/[^/]+\\/[^/]+\\/issues\\/7$/.test(a[1])) {
+  // The Issue itself, as the tracker reads it.
+  process.stdout.write(JSON.stringify({
+    number: 7, title: 't', body: 'issue body', state: 'open', labels: [],
+    html_url: 'https://example.test/issues/7', created_at: '2026-10-18T09:00:00Z', updated_at: '2026-10-18T09:00:00Z'
+  }))
 } else if (a[0] === 'api') {
   const page = Number(/[?&]page=(\\d+)/.exec(a[1])[1])
   const all = JSON.parse(readFileSync(dir + '/comments.json', 'utf8'))
@@ -176,8 +182,8 @@ describe('readIssueComments', () => {
 })
 
 describe('callers over 1 MiB of comments', () => {
-  it('forge-write context (issue write and edit gate)', () => {
-    const ctx = fetchForgeIssueContext('7', 'retry')
+  it('forge-write context (issue write and edit gate)', async () => {
+    const ctx = await fetchForgeIssueContext('7', 'retry')
     expect(ctx.body).toBe('issue body')
     expect(ctx.comments).toHaveLength(COUNT)
   })

@@ -69,7 +69,7 @@ if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then
   ${configAnswer}
 fi
 if [ "$1" = "api" ] && [ "$2" = "user" ]; then
-  echo "${login}"
+  echo '${JSON.stringify({ login })}'
   exit 0
 fi
 if [ "$2" = "view" ]; then
@@ -361,7 +361,7 @@ function stubPausePlace(opts: { issue: unknown; prs: Record<number, unknown> }):
     [
       '#!/bin/sh',
       `if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${config}'; exit 0; fi`,
-      'if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo daniboomerang; exit 0; fi',
+      `if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo '{"login":"daniboomerang"}'; exit 0; fi`,
       `if [ "$1" = "issue" ] && [ "$2" = "view" ]; then cat "${dir}/issue.json"; exit 0; fi`,
       'if [ "$1" = "pr" ] && [ "$2" = "view" ]; then',
       `  if [ -f "${dir}/pr-$3.json" ]; then cat "${dir}/pr-$3.json"; exit 0; fi`,
