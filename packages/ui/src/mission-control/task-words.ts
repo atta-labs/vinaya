@@ -2,13 +2,104 @@
  * What a task's row says and in which colour, worked out from the task alone. No React here, so each is tested as a
  * function.
  */
-import type { RanView, RoundView, TaskStateName, TaskView } from '@vinaya/mission-control'
+import type {
+  AdviceSessionView,
+  AdviceView,
+  RanView,
+  RoundView,
+  TaskStateName,
+  TaskView
+} from '@vinaya/mission-control'
 import type { StatisticsProcess } from '@vinaya/statistics'
 import type { ActivityGlyphMark } from '../components/activity-glyph'
 import type { StationAt } from '../components/station-tile'
 import { STATUS_INK, statusOf } from '../components/status-table'
 import { toneClasses } from '../components/typography/type-classes'
-import { type AgeDetail, ageText, waitText } from '../lib/format'
+import { type AgeDetail, ageText, UNKNOWN_WORD, waitText } from '../lib/format'
+
+/** The two advice sessions have their own titles and never enter the table of Log seats. */
+export const ADVICE_AGENTS = [
+  { role: 'advisor', title: 'Advisor', mark: 'advisor' },
+  { role: 'checker', title: 'Advice check', mark: 'advice-check' }
+] as const
+
+const ADVICE_VERDICTS = {
+  ruling: 'Proposed a ruling',
+  person: 'Left to a person',
+  refused: 'Refused to answer',
+  no_answer: 'No answer',
+  holds: 'Answer holds',
+  wrong: 'Answer is wrong',
+  not_proven: 'Answer is unproven',
+  unchecked: 'Answer was left unchecked'
+}
+
+const ADVICE_DECISIONS = {
+  posted: 'Posted as the ruling',
+  posted_changed: 'Changed and posted as the ruling',
+  other_ruling: 'Posted a different ruling',
+  accepted: 'Accepted the advice',
+  dismissed: 'Dismissed the advice'
+}
+
+const NOT_ASKED_REASONS = {
+  switched_off: 'the Advisor is switched off',
+  not_set: 'the Advisor has not been configured',
+  no_question: 'there was no question to ask',
+  person_only: 'the question requires a person',
+  host_paused: 'the host paused Advisor requests',
+  daily_limit: 'the daily limit was reached',
+  unreadable: 'the question could not be read'
+}
+
+function adviceWord(words: Readonly<Record<string, string>>, code: string | null | undefined): string {
+  return code != null && Object.hasOwn(words, code) ? (words[code] ?? UNKNOWN_WORD) : UNKNOWN_WORD
+}
+
+export function adviceVerdict(session: AdviceSessionView): string {
+  return adviceWord(ADVICE_VERDICTS, session.outcome)
+}
+
+export function adviceDecision(entry: AdviceView): string {
+  return adviceWord(ADVICE_DECISIONS, entry.decision?.decision)
+}
+
+/** The recorded session state, with a completed session's verdict expressed in the existing glyph states. */
+export function adviceGlyphState({ state, outcome }: AdviceSessionView): Seat['state'] {
+  if (state !== 'done') return state
+  switch (outcome) {
+    case 'ruling':
+    case 'holds':
+      return 'done'
+    case 'person':
+      return 'needs_you'
+    case 'no_answer':
+      return 'no_word'
+    case 'refused':
+    case 'wrong':
+    case 'not_proven':
+    case 'unchecked':
+      return 'changes_requested'
+    default:
+      return 'no_verdict'
+  }
+}
+
+/** The one sentence under the reason of the current pause. */
+export function adviceNotice({ asked, reason, advisor, checker }: AdviceView): string {
+  if (!asked) {
+    const why = adviceWord(NOT_ASKED_REASONS, reason)
+    return why === UNKNOWN_WORD
+      ? 'The Advisor was not asked, and the reason is unknown.'
+      : `The Advisor was not asked because ${why}.`
+  }
+  if (advisor.outcome === 'person') return 'The Advisor says a person must decide.'
+  if (advisor.outcome === 'no_answer' || advisor.state === 'no_word') return 'No answer came from the Advisor.'
+  if (checker.outcome === 'holds') return 'A checked answer is ready.'
+  if (checker.state === 'working') return 'The Advisor’s answer is being checked.'
+  if (advisor.state === 'working') return 'The Advisor is at work.'
+  return 'The Advisor’s answer was held back.'
+}
 
 /** The seat's agent icon by its recorded name. A seat with no icon of its own is the plain mark, never an invented icon. */
 export function seatMark(seat: string): ActivityGlyphMark {

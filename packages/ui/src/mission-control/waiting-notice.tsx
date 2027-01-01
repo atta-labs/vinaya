@@ -4,7 +4,7 @@
 import type { TaskView } from '@vinaya/mission-control'
 import { Alert, AlertAction, AlertDescription, AlertTitle, TerminalCommand, Text } from '../components'
 import { durationText, elapsedSince, updateTimeText } from '../lib/format'
-import { waitingHead } from './task-words'
+import { adviceNotice, waitingHead } from './task-words'
 
 export function WaitingNotice({
   repository,
@@ -20,6 +20,10 @@ export function WaitingNotice({
   level?: 2
   className?: string
 }) {
+  const advice =
+    task.state === 'needs_you'
+      ? task.rounds.flatMap((round) => round.advice ?? []).find((entry) => entry.open)
+      : undefined
   return (
     // its clock runs, so it is a named place, not something spoken again every second
     <Alert
@@ -42,6 +46,7 @@ export function WaitingNotice({
           {task.reason}
         </Text>
       ) : null}
+      {advice ? <AlertDescription data-advice-notice=''>{adviceNotice(advice)}</AlertDescription> : null}
       {task.command ? (
         <>
           <AlertAction>

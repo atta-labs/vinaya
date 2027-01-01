@@ -21,7 +21,7 @@ export type ActivityGlyphState =
   | 'no_verdict'
 
 /** The agent icon a seat is drawn with, by its registry name, or a plain mark for a seat with no icon of its own. */
-export type ActivityGlyphMark = 'developer' | 'reviewer' | 'security-reviewer' | 'dot'
+export type ActivityGlyphMark = 'developer' | 'reviewer' | 'security-reviewer' | 'advisor' | 'advice-check' | 'dot'
 
 /** The words that name each state, for hover and for assistive technology. */
 export const ACTIVITY_GLYPH_STATE_LABELS: Record<ActivityGlyphState, string> = {

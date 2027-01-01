@@ -8,7 +8,7 @@ import { act, createElement, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control/connection'
-import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control/protocol'
+import type { AdviceSessionView, CoverageView, StatusView, TaskView } from '@/lib/mission-control/protocol'
 import { taskView } from '@/server/mission-control/projection'
 import { BrainAppHeaderView } from '@/ui/header'
 import { MissionControlProvider } from './connection-provider'
@@ -218,6 +218,124 @@ const round = (n: number, seats: { seat: string; state: TaskView['rounds'][numbe
   confidence: null,
   reviewers: [],
   findings: null
+})
+
+const unstartedAdvice: AdviceSessionView = {
+  state: 'not_started',
+  agent: null,
+  model: null,
+  startedAt: null,
+  endedAt: null,
+  durationMs: null,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadInputTokens: null,
+  outcome: null,
+  reason: null
+}
+
+it.each([
+  ['working', null, 'not_started', null, 'working', 'not started'],
+  ['done', 'ruling', 'working', null, 'done', 'working'],
+  ['done', 'ruling', 'done', 'holds', 'done', 'done'],
+  ['done', 'ruling', 'done', 'not_proven', 'done', 'changes requested'],
+  ['no_word', null, 'not_started', null, 'no word back', 'not started']
+] as const)(
+  'shows advice glyphs after the reviewers for %s / %s / %s / %s',
+  (a, answer, c, check, advisor, checker) => {
+    const base = round(1, [
+      { seat: 'developer', state: 'done' },
+      { seat: 'code-reviewer', state: 'done' }
+    ])
+    const entry = {
+      asked: true,
+      open: true,
+      reason: null,
+      decision: null,
+      advisor: { ...unstartedAdvice, state: a, outcome: answer },
+      checker: { ...unstartedAdvice, state: c, outcome: check }
+    }
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, {
+            rounds: [{ ...base, advice: [entry, { ...entry, open: false, advisor: unstartedAdvice }] }]
+          })
+        ])
+      ])
+    )
+    expect([...out.matchAll(/data-mark="([\w-]+)"/g)].map((m) => m[1])).toEqual([
+      'developer',
+      'reviewer',
+      'advisor',
+      'advice-check'
+    ])
+    expect(out).toContain(`aria-label="Advisor: ${advisor}"`)
+    expect(out).toContain(`title="Advisor: ${advisor}"`)
+    expect(out).toContain(`aria-label="Advice check: ${checker}"`)
+    expect(out).toContain(`title="Advice check: ${checker}"`)
+  }
+)
+
+it('shows the latest asked question when a later pause did not ask the Advisor', () => {
+  const base = round(1, [{ seat: 'developer', state: 'done' }])
+  const entry = {
+    asked: true,
+    open: false,
+    reason: null,
+    decision: null,
+    advisor: unstartedAdvice,
+    checker: unstartedAdvice
+  }
+  const out = html(
+    stateOf([
+      repo('widgets', [
+        task(1, {
+          rounds: [
+            {
+              ...base,
+              advice: [
+                { ...entry, advisor: { ...unstartedAdvice, state: 'no_word' } },
+                { ...entry, advisor: { ...unstartedAdvice, state: 'done', outcome: 'person' } },
+                { ...entry, asked: false, open: true, reason: 'person_only' }
+              ]
+            }
+          ]
+        })
+      ])
+    ])
+  )
+  expect(out).toContain('aria-label="Advisor: needs a person"')
+  expect(out).toContain('aria-label="Advice check: not started"')
+  expect(out).not.toContain('aria-label="Advisor: no word back"')
+})
+
+it('keeps the original round markup and station widths on older task views', () => {
+  const base = round(1, [
+    { seat: 'developer', state: 'done' },
+    { seat: 'security', state: 'not_started' }
+  ])
+  const draw = (view: TaskView['rounds'][number]) => html(stateOf([repo('widgets', [task(1, { rounds: [view] })])]))
+  const before = draw(base)
+  expect(before).toBe(draw({ ...base, advice: [] }))
+  expect(before).toBe(
+    draw({
+      ...base,
+      advice: [
+        {
+          asked: false,
+          open: true,
+          reason: 'daily_limit',
+          decision: null,
+          advisor: unstartedAdvice,
+          checker: unstartedAdvice
+        }
+      ]
+    })
+  )
+  const stations = before.match(/<span[^>]*data-slot="station-tile"[^>]*>/g) ?? []
+  expect(stations.slice(0, 2).map((station) => station.match(/\bsize-13\b/)?.[0])).toEqual(['size-13', 'size-13'])
+  expect([...before.matchAll(/data-mark="([\w-]+)"/g)].map((m) => m[1])).toEqual(['developer', 'security-reviewer'])
 })
 
 describe('seat glyphs', () => {

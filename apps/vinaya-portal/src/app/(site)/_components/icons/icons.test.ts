@@ -51,7 +51,7 @@ describe('custom icon rendering', () => {
     for (const key of Object.keys(AGENT_ICONS) as (keyof typeof AGENT_ICONS)[]) {
       expect(ELEMENT_ICONS[key]).toBe(AGENT_ICONS[key])
     }
-    expect(Object.keys(AGENT_ICONS)).toHaveLength(10)
+    expect(Object.keys(AGENT_ICONS)).toHaveLength(12)
   })
 
   it('shows one dot in each cell, and no feature signs, when still', () => {
