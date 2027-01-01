@@ -196,6 +196,18 @@ describe('the live list rows', () => {
     expect(row).not.toContain('confidence')
   })
 
+  it('breaks the text about now inside its column, in both row layouts', () => {
+    const word = 'developer_turn_'.repeat(8)
+    const state = stateOf([repo('widgets', [task(3, { nowLine: word })])])
+    for (const compact of [false, true]) {
+      const out = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, compact }))
+      const now = out.match(/<p[^>]*data-cell="now"[^>]*>/)?.[0] ?? ''
+      expect(now).toContain('wrap-anywhere')
+      // the compact row is the one with a clamp, so both layouts are drawn
+      expect(now.includes('line-clamp-2')).toBe(compact)
+    }
+  })
+
   it('says unknown for what is missing', () => {
     const unknown = html(stateOf([repo('widgets', [task(3, { model: null, pr: null, lastSign: 0 })])]))
     expect(unknown).toContain('model unknown')
