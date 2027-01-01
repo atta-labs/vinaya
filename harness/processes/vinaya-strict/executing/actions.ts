@@ -263,16 +263,16 @@ export interface TaskInput {
   /** Moves the review round forward to `round` (never back), for a run that continues rounds the forge already holds. */
   seedRound?: (round: number) => void
   /** The review-input manifest of the task head as it stands now, or null when it cannot be built. */
-  currentManifest?: () => ReviewInputManifest | null
+  currentManifest?: () => Promise<ReviewInputManifest | null>
   /** Exact driver-recorded repair transitions, independent of the immutable review manifest. */
   isToolBriefRepair?: (before: ReviewInputManifest, current: ReviewInputManifest) => boolean
   /** The command of the objectives edit that moved the objectives, or null when no edit can be found. */
-  objectivesEdit?: () => string | null
+  objectivesEdit?: () => Promise<string | null>
   /**
    * The round's review inputs, taken once when its reviewers are dispatched: the manifest snapshot every reviewer
    * prompt, held verdict and publication of the round reads, persisted best-effort to the control store.
    */
-  reviewInputs?: (round: number) => ReviewRoundInputs
+  reviewInputs?: (round: number) => Promise<ReviewRoundInputs>
   /**
    * The reviewer prompt for `role`, built over this round's staged candidate and the security-scan step's
    * recorded outcome (absent in stub runs).
@@ -287,16 +287,16 @@ export interface TaskInput {
    * The round's staged, head-verified candidate copy the security scan runs over, or null when none could be staged;
    * staged from the recorded results, so a changed conflict repair's interdiff is staged with it.
    */
-  candidateDir?: (results: Readonly<Record<string, StepNodeResult>>) => string | null
+  candidateDir?: (results: Readonly<Record<string, StepNodeResult>>) => Promise<string | null>
   /** The task's frozen brief, whose `[live]` Test Plan lines the live-check step runs. */
-  frozenBrief?: () => string
+  frozenBrief?: () => Promise<string>
   /** The reviewers' verdicts for the round, read from the recorded results; advances the round. */
   verdicts: (results: Readonly<Record<string, StepNodeResult>>) => readonly VerdictObservation[]
   /**
    * The `publishRound` input for the pull request and judged head found when the step runs: the
    * pull request does not exist when the task starts, and the head moves with every revision.
    */
-  publish: (at: PublishTarget) => PublishInput
+  publish: (at: PublishTarget) => Promise<PublishInput>
   /**
    * The input and output tokens of the role's latest agent launch, read from that launch's own output; null when it
    * reported none. Absent, every role reads as having reported none.
@@ -310,7 +310,7 @@ export interface TaskInput {
     review: ReviewResult,
     inputs: ReviewRoundInputs,
     sessionId?: string
-  ) => RoundVerdictParse
+  ) => Promise<RoundVerdictParse>
   /** The branch's head on the remote, or null when it cannot be read. */
   remoteHead?: () => string | null
   /** The task worktree's unpushed work (`readUnpushedWorkDetail`); the worktree itself is read when absent. */
@@ -329,13 +329,13 @@ export interface TaskInput {
   /** The one function every pausing exit calls; the runner supplies it, bound to its run control. */
   handoff?: Handoff
   /** The brief, objectives, ruling and policy versions an escalation record binds its ruling to; throws when they cannot be read. */
-  inputVersions?: () => InputVersions
+  inputVersions?: () => Promise<InputVersions>
   /** The repository root the local enforcement controls are read from and a live-check checkout is cut from; the working directory when absent. */
   repoRoot?: string
   /** Reads the review policy, throwing when it cannot be read; absent for a run with no policy to read. */
   reviewPolicy?: () => ReturnType<typeof reviewPolicyForLoop>
   /** The plan that proves the Developer's agent sandbox runs a command, or null when the run launches no sandboxed agent. */
-  sandboxPlan?: () => SandboxProbePlan | null
+  sandboxPlan?: () => SandboxProbePlan | null | Promise<SandboxProbePlan | null>
   /** Prepares the task's required Documentation sources into the controller-owned store; absent for a run with no sources to prepare. */
   prepareSources?: () => Promise<PrepareSourcesResult>
   /** The budget the forge-gate steps poll a pending CI read or an unresolved mergeability within; the standalone loop's own when absent. */
@@ -1097,10 +1097,10 @@ type Judged =
   | { ok: false; failures: string[] }
 
 /** The `in:` globs of the task's frozen brief Surface; none when the brief cannot be read, which covers no path. */
-export function surfaceInOf(task: TaskInput): string[] {
+export async function surfaceInOf(task: TaskInput): Promise<string[]> {
   let brief = ''
   try {
-    brief = task.frozenBrief?.() ?? ''
+    brief = (await task.frozenBrief?.()) ?? ''
   } catch {
     return []
   }
@@ -1112,8 +1112,8 @@ export function surfaceInOf(task: TaskInput): string[] {
  * Whether a ruling request names a protected administrative path no `in:` glob of the Surface covers — the pair
  * the push refusal judges with (`isProtectedAdminPath` and the Surface), so the two never differ on a path.
  */
-function namesUncoveredProtectedPath(task: TaskInput, question: string, summary: string): boolean {
-  const surfaceIn = surfaceInOf(task)
+async function namesUncoveredProtectedPath(task: TaskInput, question: string, summary: string): Promise<boolean> {
+  const surfaceIn = await surfaceInOf(task)
   // A root-level protected file (`vinaya.config.json`) has no `/`, so the shared path reader leaves it out.
   const bare = [...`${question}\n${summary}`.matchAll(/`([^`\s/]+)`/g)].map((m) => m[1] as string)
   return [...rulingRequestPaths(question, summary), ...bare].some((path) => {
@@ -1127,14 +1127,14 @@ function namesUncoveredProtectedPath(task: TaskInput, question: string, summary:
  * turn's own context, the round-1 and handoff rules, and a citation only behind a delivery receipt the controller
  * recorded — never the Developer's word.
  */
-function judgeTurn(
+async function judgeTurn(
   task: TaskInput,
   results: Results,
   round: number,
   knownFindingIds: readonly string[],
   answersFindings: boolean,
   head: string | null
-): Judged {
+): Promise<Judged> {
   const validation = validateDeveloperTurnResult(agentOutput(results, 'develop'), {
     knownFindingIds,
     requiredSources: task.developerContext.requiredSources,
@@ -1151,7 +1151,7 @@ function judgeTurn(
   if (
     result.status === 'needs_ruling' &&
     offersWidenSurface(result.rulingRequest.decisions) &&
-    !namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary) &&
+    !(await namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary)) &&
     !publicationAwaitsWidenRuling(safeReceipts(task))
   )
     failures.push(WIDEN_NOT_NEEDED_FAILURE)
@@ -1220,6 +1220,16 @@ export const safeRead = <T>(read: (() => T) | undefined): T | null => {
   if (read === undefined) return null
   try {
     return read()
+  } catch {
+    return null
+  }
+}
+
+/** `safeRead` for a read that answers later. */
+export const safeReadLater = async <T>(read: (() => Promise<T>) | undefined): Promise<T | null> => {
+  if (read === undefined) return null
+  try {
+    return await read()
   } catch {
     return null
   }
@@ -2413,7 +2423,7 @@ async function validateDeveloperOutput(
   const answersFindings = correcting ? answered.answersFindings === true : answered?.kind === 'review'
   const knownFindingIds = correcting ? (answered.knownFindingIds ?? []) : answersFindings ? handedOverIds(results) : []
   const head = worktreeHeadOf(task)
-  let judged = judgeTurn(task, results, round, knownFindingIds, answersFindings, head)
+  let judged = await judgeTurn(task, results, round, knownFindingIds, answersFindings, head)
   if (judged.ok && correcting && answered.head !== undefined && head !== answered.head)
     judged = {
       ok: false,
@@ -2836,7 +2846,10 @@ async function validateReviewerOutputs(
         })
         continue
       }
-      accepted[role] = task.buildVerdict(role, parsed.result, { manifest: {} as ReviewInputManifest, objectives: [] })
+      accepted[role] = await task.buildVerdict(role, parsed.result, {
+        manifest: {} as ReviewInputManifest,
+        objectives: []
+      })
       continue
     }
     // The vendor session the attempt ran in, named in a miss as the standalone loop names it.
@@ -2867,7 +2880,7 @@ async function validateReviewerOutputs(
       continue
     }
     try {
-      accepted[role] = task.buildVerdict(role, review, inputs, sessionId)
+      accepted[role] = await task.buildVerdict(role, review, inputs, sessionId)
     } catch (error) {
       if (!(error instanceof ReviewerResultRejected)) throw error
       if (accepted[role] === undefined)
@@ -2929,7 +2942,7 @@ async function validateReviewerOutputs(
 
   // Both reviews stand only for inputs that did not move while the reviewers ran.
   if (inputs !== null && task.currentManifest !== undefined) {
-    const current = safeRead(task.currentManifest)
+    const current = await safeReadLater(task.currentManifest)
     const changed = current === null ? null : changedReviewInputs(inputs.manifest, current, task.isToolBriefRepair)
     if (changed === null || changed.length > 0) {
       ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, round)
@@ -2940,7 +2953,7 @@ async function validateReviewerOutputs(
         const detail =
           changed === null
             ? 'the review inputs could not be read again before the verdicts were held, so neither verdict is kept'
-            : inputsChangedDetail(task, reason, inputs.manifest, current!, round)
+            : await inputsChangedDetail(task, reason, inputs.manifest, current!, round)
         // Inputs that could not be read again are a forge read that failed; any other infrastructure reason names none.
         const cause =
           reason === 'infrastructure'
@@ -2977,17 +2990,17 @@ async function validateReviewerOutputs(
 }
 
 /** Why a moved review input paused the round, one wording per input. */
-function inputsChangedDetail(
+async function inputsChangedDetail(
   task: TaskInput,
   reason: PauseReason,
   dispatched: ReviewInputManifest,
   current: ReviewInputManifest,
   round: number
-): string {
+): Promise<string> {
   switch (reason) {
     case 'objectives_changed': {
       const command =
-        safeRead(task.objectivesEdit) ??
+        (await safeReadLater(task.objectivesEdit)) ??
         `task_objectives_edit ${task.issueNumber} ... (edit comment not found on re-read)`
       return `objectives moved from ${dispatched.objectivesVersion ?? 'none'} to ${current.objectivesVersion ?? 'none'} between reviewer dispatch and assessment — superseded by \`${command}\``
     }
@@ -3729,7 +3742,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         })
       }
       // The sandbox is proved by running a real command in it, before the first agent step.
-      const plan = task.sandboxPlan?.() ?? null
+      const plan = (await task.sandboxPlan?.()) ?? null
       if (plan !== null) {
         const probe = await (task.bound?.probeAgentSandbox ?? probeAgentSandbox)(plan)
         if (!probe.ok) {
@@ -3761,7 +3774,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'vinaya.prepare-sources': {
     adapts: [fetchSourceRevision, prepareSources],
     build: (task) => async () => {
-      const revision = (task.bound?.fetchSourceRevision ?? fetchSourceRevision)(task.issueNumber)
+      const revision = await (task.bound?.fetchSourceRevision ?? fetchSourceRevision)(task.issueNumber)
       let prepared: Awaited<ReturnType<NonNullable<TaskInput['prepareSources']>>> | undefined
       try {
         prepared = await task.prepareSources?.()
@@ -3840,7 +3853,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'vinaya.classify-gate-result': { adapts: [classifyGateResult], build: () => classifyGateResult },
   'vinaya.run-security-scan': {
     adapts: [decideSecurityScan, defaultRunSecurityScanSubprocess, resolveTrustAnchorSecurityScanCommand],
-    build: (task) => (context) => {
+    build: (task) => async (context) => {
       // The scan runs here, before either reviewer is dispatched and outside both reviewers' sandboxes. Its
       // outcome reaches the security reviewer's prompt only, and a scan that cannot run never stops the round.
       let outcome: SecurityScanOutcome
@@ -3851,7 +3864,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         outcome = decideSecurityScan({
           command,
           changedPaths: command === null ? [] : (task.bound?.changedPaths ?? worktreeChangedPaths)(task.worktreePath),
-          candidateDir: task.candidateDir?.(context?.results ?? {}) ?? null,
+          candidateDir: (await task.candidateDir?.(context?.results ?? {})) ?? null,
           runScan: task.bound?.runSecurityScan ?? defaultRunSecurityScanSubprocess
         })
       } catch (error) {
@@ -3862,14 +3875,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   },
   'vinaya.dispatch-reviewers': {
     adapts: [dispatchReviewers, persistManifestRecord, renderDeveloperRoundComment],
-    build: (task) => (context) => {
+    build: (task) => async (context) => {
       const round = task.reviewRound()
       const previous = recordedDispatch(context.results)
       const reviews = recordedReviews(context.results)
       // A fresh retry keeps the round's snapshot; a new round, a re-dispatch after moved inputs or a resumed pause takes one.
       const retry =
         previous !== null && previous.round === round && reviews?.round === round && reviews.next === 'retry'
-      const inputs = retry ? previous.inputs : (task.reviewInputs?.(round) ?? null)
+      const inputs = retry ? previous.inputs : ((await task.reviewInputs?.(round)) ?? null)
       // The round marker precedes the reviewers, as the standalone loop posts it; a stub run with no inputs posts none.
       // Version 2's rounds are local while no pull request is open: the Log holds them, and no marker is posted.
       const markerTarget =
@@ -3949,7 +3962,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // Fails closed: a brief that cannot be read, or whose `[live]` lines cannot be learned, stops the run.
       let commands: string[]
       try {
-        commands = parseLiveTestPlanItems(task.frozenBrief())
+        commands = parseLiveTestPlanItems(await task.frozenBrief())
       } catch (error) {
         throw new Error(
           `the live check could not read the frozen brief's [live] lines at ${head}: ${error instanceof Error ? error.message : String(error)}`
@@ -4072,7 +4085,9 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           .map((seat) => ({ seat, body: baseline[seat]! }))
         if (missing.length > 0)
           (task.bound?.publishCarriedVerdicts ?? publishCarriedVerdicts)(task.runtimeDir, {
-            task: task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound(), rounds: rounds() }).task,
+            task: (
+              await task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound(), rounds: rounds() })
+            ).task,
             prNumber: pr.number,
             judgedHead: carried.judgedHead,
             verdicts: missing
@@ -4110,13 +4125,13 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const manifest = dispatchedManifest(results)
       publish(task.runtimeDir, {
         ...(task.flow === 'v2' ? { headScopedEffects: true } : {}),
-        ...task.publish({
+        ...(await task.publish({
           prNumber: pr.number,
           expectedHead,
           round: task.reviewRound(),
           rounds: rounds(),
           ...(manifest === undefined ? {} : { manifest })
-        }),
+        })),
         ...(deferredIssue === undefined ? {} : { deferredIssue })
       })
       // The publication succeeded: the journal's close, held back by the live-check step, is this step's to hand on.

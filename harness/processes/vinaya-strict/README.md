@@ -40,7 +40,7 @@ When the default branch asks for small test rounds, a task that does not touch
 `.github` runs them before the reviewers instead: a blocking failure is a red
 local gate, so no reviewer starts and there is no `T1` finding, and the step
 beside the reviewers records that result.
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/review-order.ts contains:export function reviewOrderOf( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/review-order.ts contains:export async function reviewOrderOf( -->
 The step records one of five outcomes (`passed`, `failed`, `none`, `timed_out`,
 `unavailable`) and exits zero for each. Only `failed` reaches the Developer: it
 turns the code reviewer's approval into a request for changes with one blocking

@@ -77,7 +77,7 @@ export type MidRunPlanState = {
 }
 
 export type MidRunPlanRepairDeps = {
-  read: () => MidRunPlanState
+  read: () => MidRunPlanState | Promise<MidRunPlanState>
   collect: (body: string, state: MidRunPlanState) => Promise<Parameters<typeof repairPlan>[0]['findings']>
   importers: Parameters<typeof repairPlan>[0]['importers']
   renames: (body: string) => Parameters<typeof repairPlan>[0]['renames']
@@ -90,7 +90,7 @@ export type MidRunPlanRepairDeps = {
 export async function repairDeveloperPlan(
   deps: MidRunPlanRepairDeps
 ): ReturnType<NonNullable<DevToolContext['repairPlan']>> {
-  const state = deps.read()
+  const state = await deps.read()
   const needsRuling = (output: string) => ({
     ok: false as const,
     error: devToolError(
@@ -129,7 +129,7 @@ export async function repairDeveloperPlan(
     surface(state.brief) !== surface(brief)
   )
     return needsRuling('Rendering the repair would change objectives or Surface in:.')
-  const now = deps.read()
+  const now = await deps.read()
   if (
     now.body !== state.body ||
     now.brief !== state.brief ||
@@ -138,7 +138,7 @@ export async function repairDeveloperPlan(
   )
     return needsRuling('The plan or objectives changed during repair; no repair was published.')
   await deps.publish(repaired.body, brief, state, repaired.reasons)
-  const written = deps.read()
+  const written = await deps.read()
   if (written.brief !== brief || written.objectivesVersion !== state.objectivesVersion)
     return {
       ok: false,
@@ -548,7 +548,7 @@ export function withV2DevTools(
      * The task Issue's body, whose `## Summary` the pull request body carries and whose checks for a person its
      * Test plan must hold; a read that throws adds no Summary and asks for no check.
      */
-    readIssueBody?: () => string
+    readIssueBody?: () => string | Promise<string>
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -640,10 +640,10 @@ export function withV2DevTools(
     return `Head ${head} is published, but the Test Plan command \`${last?.command ?? '(unknown)'}\` ${what} when the driver ran it on that head, so no green receipt is recorded for it and the pull request's Evidence for ${head} stays refused. Its output (tail, untrusted):\n\n${fence}\n${text}\n${fence}\n\nFix the code or the command, then publish_changes again in this turn.`
   }
   /** The refusal of `body` for the task's checks for a person, or null. An Issue that cannot be read asks for none. */
-  const unmetPersonCheckRefusal = (body: string): ReturnType<typeof personCheckRefusal> | null => {
+  const unmetPersonCheckRefusal = async (body: string): Promise<ReturnType<typeof personCheckRefusal> | null> => {
     let issue: string
     try {
-      issue = options.readIssueBody?.() ?? ''
+      issue = (await options.readIssueBody?.()) ?? ''
     } catch {
       return null
     }
@@ -661,7 +661,7 @@ export function withV2DevTools(
     body: string
   ): Promise<{ text: string | null; outage?: string }> => {
     try {
-      const summary = summaryOf(options.readIssueBody?.() ?? '')
+      const summary = summaryOf((await options.readIssueBody?.()) ?? '')
       if (summary === null) return { text: null }
       const text = withSummarySection(body, shownSummary(summary))
       // Judged as it will be saved or written, which is with the Evidence section.
@@ -737,7 +737,7 @@ export function withV2DevTools(
       return failure === null ? result : { ok: true, result: { ...result.result, explicitCommands: failure } }
     },
     openPullRequest: async (title, body) => {
-      const unmet = unmetPersonCheckRefusal(body)
+      const unmet = await unmetPersonCheckRefusal(body)
       if (unmet !== null) return unmet
       if (openPr() !== null) return handOnWithSummary(title, body, (text) => base.openPullRequest(title, text))
       const credentials = credentialRefusal(title, body)
@@ -792,7 +792,7 @@ export function withV2DevTools(
       return { ok: true, result }
     },
     updatePullRequestBody: async (body) => {
-      const unmet = unmetPersonCheckRefusal(body)
+      const unmet = await unmetPersonCheckRefusal(body)
       if (unmet !== null) return unmet
       if (openPr() !== null)
         return handOnWithSummary(options.store.read()?.title ?? '', body, (text) => base.updatePullRequestBody(text))

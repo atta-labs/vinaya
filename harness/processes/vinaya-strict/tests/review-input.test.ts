@@ -27,7 +27,7 @@ function repoWithCommit(): { worktree: string; head: string } {
 }
 
 describe('the Vinaya review input', () => {
-  test('stages a copy of the judged head with the named input files, once per round', () => {
+  test('stages a copy of the judged head with the named input files, once per round', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const calls: string[] = []
@@ -57,7 +57,7 @@ describe('the Vinaya review input', () => {
         return `diff ${base}...${h}`
       }
     })
-    const first = stager.stage(1)
+    const first = await stager.stage(1)
     expect(first).not.toBeNull()
     const staged = first as NonNullable<typeof first>
     expect(staged.dir.startsWith(root)).toBe(true)
@@ -70,12 +70,12 @@ describe('the Vinaya review input', () => {
       'This is round 1 — there is no prior round.'
     )
     // The same round at the same head is not restaged (only the head is read to confirm it); the next round is.
-    expect(stager.stage(1)).toBe(staged)
+    expect(await stager.stage(1)).toBe(staged)
     expect(calls).toEqual(['head', 'base true', 'diff', 'brief', 'prBody', 'head'])
     // Round 2 stages the findings round 1 held, as the standalone loop does.
     writeHeldVerdict(root, 9, 1, 'reviewer', 'REVIEWER round-1 finding F1')
     writeHeldVerdict(root, 9, 1, 'security', 'SECURITY round-1 finding S1')
-    const second = stager.stage(2)
+    const second = await stager.stage(2)
     expect(second?.dir).not.toBe(staged.dir)
     expect(calls.length).toBe(11)
     const prior = readFileSync(second?.paths?.priorFindings as string, 'utf8')
@@ -83,7 +83,7 @@ describe('the Vinaya review input', () => {
     expect(prior).toContain('SECURITY round-1 finding S1')
   })
 
-  test('builds a fresh isolated copy per role and attempt from identical staged bytes', () => {
+  test('builds a fresh isolated copy per role and attempt from identical staged bytes', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const stager = createVinayaReviewInputStager({
@@ -98,9 +98,9 @@ describe('the Vinaya review input', () => {
       diff: () => 'diff bytes',
       priorFindings: () => 'finding bytes'
     })
-    const reviewer1 = stager.stageAttempt(1, 'reviewer', 1)
-    const security1 = stager.stageAttempt(1, 'security', 1)
-    const reviewer2 = stager.stageAttempt(1, 'reviewer', 2)
+    const reviewer1 = await stager.stageAttempt(1, 'reviewer', 1)
+    const security1 = await stager.stageAttempt(1, 'security', 1)
+    const reviewer2 = await stager.stageAttempt(1, 'reviewer', 2)
     expect(new Set([reviewer1?.dir, security1?.dir, reviewer2?.dir]).size).toBe(3)
     for (const key of ['brief', 'prBody', 'diff', 'priorFindings'] as const) {
       const bytes = [reviewer1, security1, reviewer2].map((input) => readFileSync(input?.paths?.[key] as string))
@@ -131,7 +131,7 @@ describe('the Vinaya review input', () => {
     expect(securityPrompt).not.toContain(reviewer1?.dir as string)
   })
 
-  test('a head that cannot be copied stages nothing and the prompt names no input paths', () => {
+  test('a head that cannot be copied stages nothing and the prompt names no input paths', async () => {
     const root = fixtureDir('review-input-root-')
     const stager = createVinayaReviewInputStager({
       root,
@@ -144,11 +144,11 @@ describe('the Vinaya review input', () => {
       prBody: () => '',
       diff: () => ''
     })
-    expect(stager.stage(1)).toBeNull()
+    expect(await stager.stage(1)).toBeNull()
     expect(existsSync(join(root, 'missing'))).toBe(false)
   })
 
-  test('a worktree whose head moves during the copy yields no candidate', () => {
+  test('a worktree whose head moves during the copy yields no candidate', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     let reads = 0
@@ -164,11 +164,11 @@ describe('the Vinaya review input', () => {
       prBody: () => '',
       diff: () => ''
     })
-    expect(stager.stage(1)).toBeNull()
+    expect(await stager.stage(1)).toBeNull()
     expect(reads).toBe(2)
   })
 
-  test('a failed input write keeps the candidate but names no input file', () => {
+  test('a failed input write keeps the candidate but names no input file', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const stager = createVinayaReviewInputStager({
@@ -183,12 +183,12 @@ describe('the Vinaya review input', () => {
       diff: () => '',
       writeInputs: () => false
     })
-    const staged = stager.stage(1)
+    const staged = await stager.stage(1)
     expect(staged?.dir.startsWith(root)).toBe(true)
     expect(staged?.paths).toBeNull()
   })
 
-  test('an unfetchable brief, body or diff becomes a placeholder naming the failure', () => {
+  test('an unfetchable brief, body or diff becomes a placeholder naming the failure', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const boom = (what: string) => () => {
@@ -206,7 +206,7 @@ describe('the Vinaya review input', () => {
       diff: () => 'never',
       warn: () => {}
     })
-    const paths = stager.stage(1)?.paths
+    const paths = (await stager.stage(1))?.paths
     expect(readFileSync(paths?.brief as string, 'utf8')).toBe(
       "(the task's frozen brief could not be fetched this round: brief down)"
     )
@@ -218,7 +218,7 @@ describe('the Vinaya review input', () => {
     )
   })
 
-  test('a failing diff read stages a placeholder naming its reason and logs that reason', () => {
+  test('a failing diff read stages a placeholder naming its reason and logs that reason', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const logged: string[] = []
@@ -236,7 +236,7 @@ describe('the Vinaya review input', () => {
       },
       warn: (line) => logged.push(line)
     })
-    const paths = stager.stage(1)?.paths
+    const paths = (await stager.stage(1))?.paths
     expect(readFileSync(paths?.diff as string, 'utf8')).toBe(
       '(the diff of the judged head against its base could not be computed this round: spawnSync git ENOBUFS)'
     )
@@ -245,7 +245,7 @@ describe('the Vinaya review input', () => {
     expect(logged[0]).toContain(head)
   })
 
-  test('a diff larger than one mebibyte reaches the staged reviewer input whole', () => {
+  test('a diff larger than one mebibyte reaches the staged reviewer input whole', async () => {
     const { worktree, head: base } = repoWithCommit()
     const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree, encoding: 'utf8' }).trim()
     // About 2 MiB of added lines: past Node's default 1 MiB output bound, well under the review diff's own.
@@ -276,17 +276,17 @@ describe('the Vinaya review input', () => {
       diff: (b, h) => readReviewDiff(b, h, worktree),
       warn: (entry) => logged.push(entry)
     })
-    const staged = stager.stage(1)
+    const staged = await stager.stage(1)
     expect(readFileSync(staged?.paths?.diff as string, 'utf8')).toBe(expected)
     expect(logged).toEqual([])
     // Each reviewer's attempt copy carries the same whole diff.
     for (const role of ['reviewer', 'security'] as const) {
-      const attempt = stager.stageAttempt(1, role, 1)
+      const attempt = await stager.stageAttempt(1, role, 1)
       expect(readFileSync(attempt?.paths?.diff as string, 'utf8')).toBe(expected)
     }
   })
 
-  test('the prompt carries the staged input paths, and none without a staging', () => {
+  test('the prompt carries the staged input paths, and none without a staging', async () => {
     const inputs = { brief: '/s/in/b.md', prBody: '/s/in/p.md', diff: '/s/in/d.diff', priorFindings: '/s/in/f.md' }
     const facts: ReviewerPromptFacts = {
       objectives: 'O1. Do the thing.',
@@ -310,7 +310,7 @@ describe('the Vinaya review input', () => {
     expect(bare).not.toContain('/s/in/')
   })
 
-  test('both reviewers read the accepted assumptions as the Developer’s claims, and none when there are none', () => {
+  test('both reviewers read the accepted assumptions as the Developer’s claims, and none when there are none', async () => {
     const facts: ReviewerPromptFacts = {
       objectives: 'O1. Do the thing.',
       resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
@@ -419,7 +419,7 @@ describe('the Vinaya review input', () => {
     })
   })
 
-  test('a changed conflict repair stages its interdiff and the approvals, never the whole diff, for both roles', () => {
+  test('a changed conflict repair stages its interdiff and the approvals, never the whole diff, for both roles', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const read: string[] = []
@@ -447,7 +447,9 @@ describe('the Vinaya review input', () => {
       interdiff: '--- own patch at j\n+++ own patch at h\n-+    .replace(/a/, "b")\n++    .replace(/a/, "c")',
       approvals: { reviewer: 'VERDICT: APPROVE\n\nJudged head: jjj', security: 'VERDICT: PASS\n\nJudged head: jjj' }
     }
-    const roles = (['reviewer', 'security'] as const).map((role) => stager.stageAttempt(1, role, 1, repair))
+    const roles = await Promise.all(
+      (['reviewer', 'security'] as const).map((role) => stager.stageAttempt(1, role, 1, repair))
+    )
     for (const staged of roles) {
       const diff = readFileSync(staged?.paths?.diff as string, 'utf8')
       expect(diff).toContain(repair.interdiff)
@@ -459,7 +461,7 @@ describe('the Vinaya review input', () => {
     }
     expect(read).toEqual([])
     // A repair decided about another head is not this head's: the whole review is staged again.
-    const other = stager.stage(1, { ...repair, head: 'f'.repeat(40) })
+    const other = await stager.stage(1, { ...repair, head: 'f'.repeat(40) })
     expect(readFileSync(other?.paths?.diff as string, 'utf8')).toBe('the whole diff, with main-only work in it')
     // The prompt names the repair and the two staged files.
     const facts = {
@@ -483,7 +485,7 @@ describe('the Vinaya review input', () => {
     expect(prompt).toContain(roles[0]?.paths?.diff as string)
   })
 
-  test('finding continuity stages open identities for both reviewer seats', () => {
+  test('finding continuity stages open identities for both reviewer seats', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     const stager = createVinayaReviewInputStager({
@@ -502,12 +504,12 @@ describe('the Vinaya review input', () => {
       { id: 'loop-1:F1', file: 'src/a.ts', line: '12', description: 'first "quoted" finding' },
       { id: 'loop-1:F2', file: 'src/b.ts', line: '', description: 'second finding' }
     ]
-    const prior = (input: ReturnType<typeof stager.stageAttempt>) =>
+    const prior = (input: Awaited<ReturnType<typeof stager.stageAttempt>>) =>
       readFileSync(input?.paths?.priorFindings as string, 'utf8')
-    const reviewer = stager.stageAttempt(2, 'reviewer', 1, null, rows)
-    const security = stager.stageAttempt(2, 'security', 1, null, rows)
+    const reviewer = await stager.stageAttempt(2, 'reviewer', 1, null, rows)
+    const security = await stager.stageAttempt(2, 'security', 1, null, rows)
     // A retry of one seat reads the same rows again.
-    const retry = stager.stageAttempt(2, 'reviewer', 2, null, rows)
+    const retry = await stager.stageAttempt(2, 'reviewer', 2, null, rows)
     for (const staged of [reviewer, security, retry]) {
       const text = prior(staged)
       expect(text).toContain('the prior round')
@@ -520,8 +522,8 @@ describe('the Vinaya review input', () => {
     expect(prior(reviewer)).toBe(prior(security))
     expect(prior(reviewer)).toBe(prior(retry))
     // No open identity stages nothing beyond the prior round; rows that change are never served from the earlier copy.
-    expect(prior(stager.stageAttempt(2, 'reviewer', 3, null, []))).toBe('the prior round')
-    expect(prior(stager.stageAttempt(2, 'security', 2, null, [rows[1]!]))).not.toContain('loop-1:F1')
+    expect(prior(await stager.stageAttempt(2, 'reviewer', 3, null, []))).toBe('the prior round')
+    expect(prior(await stager.stageAttempt(2, 'security', 2, null, [rows[1]!]))).not.toContain('loop-1:F1')
     // A changed conflict repair keeps its interdiff baseline and carries the rows after it, for both seats.
     const repair = {
       judgedHead: 'j'.repeat(40),
@@ -530,7 +532,7 @@ describe('the Vinaya review input', () => {
       approvals: { reviewer: 'VERDICT: APPROVE', security: 'VERDICT: PASS' }
     }
     for (const role of ['reviewer', 'security'] as const) {
-      const staged = stager.stageAttempt(2, role, 1, repair, rows)
+      const staged = await stager.stageAttempt(2, role, 1, repair, rows)
       const text = prior(staged)
       expect(text).toContain('# The approvals this repair is judged against')
       expect(text).toContain(repair.approvals.reviewer)
@@ -578,7 +580,7 @@ function repoWithMergedDefaultCommit(options: { refreshLocalRef: boolean }): {
 }
 
 describe('the base the reviewers start from', () => {
-  const stageFor = (worktree: string, head: string, remote: string | null, logged: string[]) => {
+  const stageFor = async (worktree: string, head: string, remote: string | null, logged: string[]) => {
     const base = (h: string) =>
       reviewBaseOf({ worktreePath: worktree, head: h, remoteUrl: remote, warn: (l) => logged.push(l) })
     const stager = createVinayaReviewInputStager({
@@ -592,41 +594,41 @@ describe('the base the reviewers start from', () => {
       prBody: () => 'body',
       diff: (b, h) => readReviewDiff(b, h, worktree)
     })
-    const staged = stager.stage(1)
+    const staged = await stager.stage(1)
     return { base: base(head), diff: readFileSync(staged?.paths?.diff as string, 'utf8') }
   }
 
-  test('a default-branch commit merged by its hash, while the local ref is older, is not part of the task change', () => {
+  test('a default-branch commit merged by its hash, while the local ref is older, is not part of the task change', async () => {
     const { remote, worktree, head, older, merged } = repoWithMergedDefaultCommit({ refreshLocalRef: false })
     expect(execFileSync('git', ['rev-parse', 'origin/main'], { cwd: worktree, encoding: 'utf8' }).trim()).toBe(older)
     const logged: string[] = []
-    const { base, diff } = stageFor(worktree, head, remote, logged)
+    const { base, diff } = await stageFor(worktree, head, remote, logged)
     expect(base).toBe(merged)
     expect(diff).toContain('task-file.ts')
     expect(diff).not.toContain('main-only.ts')
     expect(logged).toEqual([])
   })
 
-  test('a local ref already current gives the base and diff the local ref gave', () => {
+  test('a local ref already current gives the base and diff the local ref gave', async () => {
     const { remote, worktree, head, merged } = repoWithMergedDefaultCommit({ refreshLocalRef: true })
     const local = execFileSync('git', ['merge-base', 'origin/main', head], { cwd: worktree, encoding: 'utf8' }).trim()
-    const { base, diff } = stageFor(worktree, head, remote, [])
+    const { base, diff } = await stageFor(worktree, head, remote, [])
     expect(base).toBe(local)
     expect(base).toBe(merged)
     expect(diff).toBe(readReviewDiff(local, head, worktree))
   })
 
-  test('an unreachable repository address falls back to the local ref and logs the fallback', () => {
+  test('an unreachable repository address falls back to the local ref and logs the fallback', async () => {
     const { worktree, head, older } = repoWithMergedDefaultCommit({ refreshLocalRef: false })
     const logged: string[] = []
-    const { base } = stageFor(worktree, head, join(worktree, 'no-such-repository'), logged)
+    const { base } = await stageFor(worktree, head, join(worktree, 'no-such-repository'), logged)
     expect(base).toBe(older)
     expect(logged.length).toBeGreaterThan(0)
     expect(logged[0]).toContain(head)
     expect(logged[0]).toContain('local origin/main')
   })
 
-  test('a proven conflict repair is staged by its interdiff without a base read', () => {
+  test('a proven conflict repair is staged by its interdiff without a base read', async () => {
     const { worktree, head } = repoWithMergedDefaultCommit({ refreshLocalRef: false })
     const logged: string[] = []
     const stager = createVinayaReviewInputStager({
@@ -646,7 +648,7 @@ describe('the base the reviewers start from', () => {
       interdiff: '--- own patch at j\n+++ own patch at h',
       approvals: { reviewer: 'VERDICT: APPROVE', security: 'VERDICT: PASS' }
     }
-    const staged = stager.stage(1, repair)
+    const staged = await stager.stage(1, repair)
     expect(readFileSync(staged?.paths?.diff as string, 'utf8')).toBe(repairReviewDiff(repair))
     expect(logged).toEqual([])
   })
@@ -658,16 +660,16 @@ describe('reviewerRulings', () => {
     fetchIssueRulingsAfterBrief: () => ['issue ruling'],
     fetchRulings: (pr: number) => [`pr ${pr} ruling`]
   }
-  test("the Issue's rulings after the brief, then the pull request's", () => {
-    expect(reviewerRulings({ ...base, prNumber: 42 })).toEqual(['issue ruling', 'pr 42 ruling'])
-    expect(reviewerRulings({ ...base, prNumber: null })).toEqual(['issue ruling'])
+  test("the Issue's rulings after the brief, then the pull request's", async () => {
+    expect(await reviewerRulings({ ...base, prNumber: 42 })).toEqual(['issue ruling', 'pr 42 ruling'])
+    expect(await reviewerRulings({ ...base, prNumber: null })).toEqual(['issue ruling'])
   })
-  test("a failed Issue read falls back to the pull request's alone, and says so", () => {
+  test("a failed Issue read falls back to the pull request's alone, and says so", async () => {
     const warned: string[] = []
-    const rulings = reviewerRulings({
+    const rulings = await reviewerRulings({
       ...base,
       prNumber: 42,
-      fetchIssueRulingsAfterBrief: () => {
+      fetchIssueRulingsAfterBrief: async () => {
         throw new Error('gh down')
       },
       warn: (line) => warned.push(line)
@@ -677,8 +679,38 @@ describe('reviewerRulings', () => {
   })
 })
 
+describe('two reviewers asking for the staged input together', () => {
+  test('stage the head once, from one read of the brief', async () => {
+    const { worktree, head } = repoWithCommit()
+    let reads = 0
+    const stager = createVinayaReviewInputStager({
+      root: fixtureDir('review-input-together-'),
+      task: 9,
+      worktreePath: worktree,
+      judgedHead: () => head,
+      readHead: () => head,
+      baseOf: () => 'base-sha',
+      // A second read would fail: neither reviewer may be handed anything but the one answer.
+      brief: async () => {
+        reads += 1
+        if (reads > 1) throw new Error('the tracker did not answer')
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return 'the brief'
+      },
+      prBody: () => 'the body',
+      diff: (base, h) => `diff ${base}...${h}`
+    })
+    const both = await Promise.all((['reviewer', 'security'] as const).map((role) => stager.stageAttempt(1, role, 1)))
+    expect(reads).toBe(1)
+    expect(both.map((staged) => readFileSync(staged?.paths?.brief as string, 'utf8'))).toEqual([
+      'the brief',
+      'the brief'
+    ])
+  })
+})
+
 describe('a staged review input reused across runs in one process', () => {
-  test('is rebuilt when its copy was removed or the judged head moved', () => {
+  test('is rebuilt when its copy was removed or the judged head moved', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     let judged = head
@@ -693,17 +725,17 @@ describe('a staged review input reused across runs in one process', () => {
       prBody: () => 'the body',
       diff: (base, h) => `diff ${base}...${h}`
     })
-    const first = stager.stageAttempt(1, 'reviewer', 1)
+    const first = await stager.stageAttempt(1, 'reviewer', 1)
     expect(first).not.toBeNull()
     rmSync(first?.dir as string, { recursive: true, force: true })
-    const again = stager.stageAttempt(1, 'reviewer', 1)
+    const again = await stager.stageAttempt(1, 'reviewer', 1)
     expect(existsSync(again?.dir as string)).toBe(true)
-    const before = stager.stage(1)
+    const before = await stager.stage(1)
     judged = 'a-moved-head'
-    expect(stager.stage(1)).not.toBe(before)
+    expect(await stager.stage(1)).not.toBe(before)
   })
 
-  test('a head moved inside one round gives each reviewer a scratch copy of the new head; an unchanged head reuses it', () => {
+  test('a head moved inside one round gives each reviewer a scratch copy of the new head; an unchanged head reuses it', async () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')
     let judged = head
@@ -725,7 +757,7 @@ describe('a staged review input reused across runs in one process', () => {
       }
     })
     const roles = ['reviewer', 'security'] as const
-    const first = roles.map((role) => stager.stageAttempt(3, role, 1))
+    const first = await Promise.all(roles.map((role) => stager.stageAttempt(3, role, 1)))
     for (const input of first) {
       expect(readFileSync(input?.paths?.diff as string, 'utf8')).toBe(`diff base-sha...${head}`)
       expect(readFileSync(join(input?.dir as string, 'code.ts'), 'utf8')).toBe('export const x = 1\n')
@@ -737,20 +769,20 @@ describe('a staged review input reused across runs in one process', () => {
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'two')
     const moved = git('rev-parse', 'HEAD')
     judged = moved
-    const second = roles.map((role) => stager.stageAttempt(3, role, 1))
+    const second = await Promise.all(roles.map((role) => stager.stageAttempt(3, role, 1)))
     for (const input of second) {
       expect(readFileSync(input?.paths?.diff as string, 'utf8')).toBe(`diff base-sha...${moved}`)
       expect(readFileSync(join(input?.dir as string, 'code.ts'), 'utf8')).toBe('export const x = 2\n')
     }
     // At the unchanged head the same copies come back without a rebuild.
     const buildsBefore = built
-    const again = roles.map((role) => stager.stageAttempt(3, role, 1))
+    const again = await Promise.all(roles.map((role) => stager.stageAttempt(3, role, 1)))
     expect(again[0]).toBe(second[0])
     expect(again[1]).toBe(second[1])
     expect(built).toBe(buildsBefore)
   })
 
-  test('a shared copy a removal left part-way is staged again, never reused', () => {
+  test('a shared copy a removal left part-way is staged again, never reused', async () => {
     const { worktree, head } = repoWithCommit()
     const stager = createVinayaReviewInputStager({
       root: fixtureDir('review-input-root-'),
@@ -764,11 +796,11 @@ describe('a staged review input reused across runs in one process', () => {
       diff: () => 'diff',
       priorFindings: () => 'findings'
     })
-    const dir = stager.stage(1)?.dir as string
+    const dir = (await stager.stage(1))?.dir as string
     // What a removal does before it fails: it unlocks the copy and deletes some of what it holds.
     chmodSync(dir, 0o700)
     rmSync(join(dir, 'code.ts'), { force: true })
-    const again = stager.stageAttempt(1, 'reviewer', 1)
+    const again = await stager.stageAttempt(1, 'reviewer', 1)
     expect(readFileSync(join(again?.dir as string, 'code.ts'), 'utf8')).toBe('export const x = 1\n')
   })
 })

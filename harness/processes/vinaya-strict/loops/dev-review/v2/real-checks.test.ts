@@ -63,6 +63,20 @@ beforeAll(() => {
     join(forgeDir, 'issue.json'),
     JSON.stringify({ number: TASK, state: 'OPEN', body: ISSUE_BODY, labels: [] })
   )
+  writeFileSync(join(forgeDir, 'repository.txt'), 'attalabs/round-decisions\n')
+  writeFileSync(
+    join(forgeDir, 'task.json'),
+    JSON.stringify({
+      number: TASK,
+      title: 'A test task',
+      body: ISSUE_BODY,
+      state: 'open',
+      labels: [],
+      html_url: `https://github.com/attalabs/round-decisions/issues/${TASK}`,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z'
+    })
+  )
   writeFileSync(join(forgeDir, 'no-prs.json'), '[]')
   writeFileSync(
     join(forgeDir, 'config.b64'),
@@ -72,6 +86,9 @@ beforeAll(() => {
     join(forgeDir, 'answers.json'),
     JSON.stringify([
       { match: `^issue view ${TASK} --json`, file: 'issue.json' },
+      // The Engine's own read of its task goes through the tracker, which asks over REST.
+      { match: '^repo view --json nameWithOwner ', file: 'repository.txt' },
+      { match: `^api repos/[^/ ]+/[^/ ]+/issues/${TASK}( --include)?$`, file: 'task.json' },
       { match: '^pr list ', file: 'no-prs.json' },
       { match: '^api repos/[^ ]+/contents/vinaya\\.config\\.json ', file: 'config.b64' }
     ])
@@ -171,8 +188,10 @@ describe('the review loop with the real checks', () => {
         expect(checks.map((step) => step.exitCode)).toEqual([1, 0])
         expect(checks[0]?.stdout).toContain(nested ? 'inner-repository' : 'protected-path')
         expect(checks[0]?.stdout).toContain(name)
-        expect(callsAtSendBack.slice(callsBeforeGate.length).trim().split('\n').filter(Boolean)).toEqual(
-          nested ? [] : [`issue view ${TASK} --json body`]
+        // The one read between is the Engine's, through the tracker; which repository it is asked once for a process.
+        const asked = callsAtSendBack.slice(callsBeforeGate.length).split('\n')
+        expect(asked.filter((line) => line !== '' && !line.startsWith('repo view '))).toEqual(
+          nested ? [] : [`api repos/attalabs/round-decisions/issues/${TASK} --include`]
         )
         const next = observed.prompts.developer[1] ?? ''
         expect(next).toContain(name)

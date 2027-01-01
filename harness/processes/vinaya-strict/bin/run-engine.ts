@@ -63,7 +63,6 @@ import {
 import { boundaryPinnedFiles } from '../tools/task-contract/issue-validation'
 import { readUnchangedRenames } from '../tools/task-contract/plan-repair'
 import { collectTaskIssueErrors, readPinnedFileImporters } from '../tools/task-contract/forge/forge-write'
-import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
 import {
   GRAPHQL_RESET_MAX_QUESTIONS,
   GRAPHQL_RESET_QUESTION_ARGS,
@@ -174,17 +173,25 @@ import {
   servingDeveloperToolCall,
   withGitReadMemo
 } from '../loops/dev-review/v2/git-read-memo'
-import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import {
+  postTaskComment,
+  rootCause,
+  type TrackerSource
+} from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import type { RulingDismissedRegion } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { postMarkedPullRequestComment } from '../tools/task-contract/forge/forge-write'
 import {
-  developerBranchAndTitleFor,
+  type AsyncTitleRead,
   branchLookupsAfterStart,
-  fetchIssueLabels,
-  fetchIssueStart,
-  fetchIssueTitle,
   type IssueStartRead,
-  issueStartWithLabels,
-  developerBranchFor
+  type MarkerComment,
+  type ObjectivesResolution,
+  readDeveloperBranchAndTitle,
+  readIssueStartWithLabels,
+  readTask,
+  readTaskLabels,
+  readTaskStart,
+  readTaskTitle
 } from '../loops/dev-review/driver/developer-dispatch'
 import { publishRound } from '../loops/dev-review/driver/publication'
 import {
@@ -421,11 +428,15 @@ import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bi
 import {
   checkTaskDispatchReadiness,
   createTaskWorktree,
+  engineTrackerSource,
   fetchFrozenBrief,
   fetchSourceRevision,
   fetchIssueRulingsAfterBrief,
-  fetchDismissedRegions,
-  fetchNewestIssueRulingOrdinal,
+  type fetchDismissedRegions,
+  fetchIssueDismissedRegions,
+  fetchPrDismissedRegions,
+  fetchTaskComments,
+  fetchTaskRulingOrdinal,
   fetchRulings,
   fetchNewestRulingOrdinal,
   fetchNewestScopeRulingOrdinal,
@@ -2070,24 +2081,14 @@ export function bindTrialRun(runtimeDir: string, task: number, asked: boolean, r
 }
 
 /** The Issue as the trial froze it at its first start; read from the forge only while no copy exists. */
-export function trialIssueOf(
+export async function trialIssueOf(
   runtimeDir: string,
   task: number,
   repository: string,
-  read: (task: number, repository: string) => TrialIssue = readTrialIssue
-): TrialIssue {
-  return frozenTrialIssue(trialFolderOf(runDirectory(runtimeDir, task)))?.issue ?? read(task, repository)
-}
-
-function readTrialIssue(task: number, repository: string): TrialIssue {
-  const fields = 'number,title,state,body,labels,milestone,comments,url'
-  return JSON.parse(
-    execFileSync('gh', ['issue', 'view', String(task), '--repo', repository, '--json', fields], {
-      encoding: 'utf8',
-      maxBuffer: REVIEW_DIFF_MAX_BUFFER,
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-  ) as TrialIssue
+  read: (task: number, repository: string) => TrialIssue | Promise<TrialIssue> = (n, slug) =>
+    engineTracker().fetchTrialIssue(n, slug)
+): Promise<TrialIssue> {
+  return frozenTrialIssue(trialFolderOf(runDirectory(runtimeDir, task)))?.issue ?? (await read(task, repository))
 }
 
 /** What one ask for the next investigation came to; `off` starts no process, and says when no setting could be read. */
@@ -3073,7 +3074,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       devToolsTimeoutSec = undefined
     }
     const trial = options.trial && prepareTrialLaunch(options.trial, options.runtimeDir, args.task)
-    const generateRoleLaunchers = () =>
+    const generateRoleLaunchers = async () =>
       createRoleLaunchers({
         ...(trial === undefined ? {} : { trial }),
         vendor: vendorOf(args.agent),
@@ -3091,9 +3092,9 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         stageCodexLogin: true,
         timeouts: roleTimeouts(lifecycle.dispatchConfig),
         // Read at each generation: a continued run may dispatch from the first one.
-        surfaceIn: options.taskInput ? surfaceInOf(options.taskInput) : []
+        surfaceIn: options.taskInput ? await surfaceInOf(options.taskInput) : []
       })
-    const roles: Record<string, RoleLauncher[string]> = { ...generateRoleLaunchers() }
+    const roles: Record<string, RoleLauncher[string]> = { ...(await generateRoleLaunchers()) }
     // Each Developer launch carries the turn schema the standalone loop builds per turn: the task's current
     // required sources and known finding ids, never the static role schema (which allows no source use).
     if (options.taskInput?.developerContext && roles.developer) {
@@ -3121,9 +3122,9 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       const vendor = vendorOf(args.agent)
       const developer = roles.developer
       const { taskInput } = options
-      taskInput.sandboxPlan = () => {
+      taskInput.sandboxPlan = async () => {
         // prepare-run has now created the worktree: refresh exact git-dir grants for both agents.
-        generateRoleLaunchers()
+        await generateRoleLaunchers()
         return sandboxProbePlanFor(vendor, developer, join(runDir, 'generated', 'developer'), taskInput.worktreePath)
       }
     }
@@ -3639,7 +3640,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           requiredSources: requiredSourceTexts()
         }
       // What a re-run reads before it dispatches: the prior launch, the round journal and any held verdict.
-      const recovery = lifecycle.recovery ? recoverRun(lifecycle.recovery) : null
+      const recovery = lifecycle.recovery ? await recoverRun(lifecycle.recovery) : null
       if (recovery !== null && options.taskInput) {
         options.taskInput.loopState = recovery.state
         // Only a run whose checkpoint records no round yet (a fresh start, or a resume before its first step
@@ -4372,9 +4373,9 @@ export function liveLateEscalation(input: {
   store?: Parameters<typeof writeEscalationRecord>[1]
 }): LateEscalation {
   return {
-    versions: () => {
+    versions: async () => {
       if (!input.inputVersions) throw new Error('no input versions are wired for this run')
-      const { briefHash, objectivesVersion, policyDigest } = input.inputVersions()
+      const { briefHash, objectivesVersion, policyDigest } = await input.inputVersions()
       return { briefHash, objectivesVersion, policyDigest }
     },
     write: (held, versions, rulingOrdinal) => {
@@ -4695,16 +4696,11 @@ export const devBridgeProgramOf = (repoRoot: string): string => programSourceIn(
 /** The forge (and forge-backed git) reads and writes the live wiring makes; a replay replaces them. */
 export interface EngineForge {
   findOpenPrForBranch: typeof findOpenPrForBranch
-  fetchFrozenBrief: typeof fetchFrozenBrief
-  resolveIssueObjectives: typeof resolveIssueObjectives
   fetchNewestRulingOrdinal: typeof fetchNewestRulingOrdinal
   /** The newest ruling that moves approval scope: the ruling input a review binds to. Absent only in a test double that posts no operational ruling, which then binds to the newest ruling. */
   fetchNewestScopeRulingOrdinal?: typeof fetchNewestScopeRulingOrdinal
-  fetchNewestIssueRulingOrdinal: typeof fetchNewestIssueRulingOrdinal
-  fetchSourceRevision: typeof fetchSourceRevision
   fetchCiConclusion: typeof fetchCiConclusion
   fetchSettledCiConclusion: typeof fetchSettledCiConclusion
-  fetchIssueRulingsAfterBrief: typeof fetchIssueRulingsAfterBrief
   fetchRulings: typeof fetchRulings
   fetchLoopHistory: typeof fetchLoopHistory
   resolveHead: typeof resolveHead
@@ -4725,6 +4721,78 @@ export interface EngineForge {
   postMarkedComment: typeof postMarkedPullRequestComment
   /** Writes the pull request body's Evidence block for the worktree's head; throws when nothing reached the forge. */
   refreshPrEvidence: BoundFunctions['refreshPrEvidence']
+}
+
+/** The reads and writes the Engine makes of its task, which any tracker can serve. */
+export interface EngineTracker {
+  fetchFrozenBrief: (task: number) => Promise<string>
+  resolveIssueObjectives: (task: number) => Promise<ObjectivesResolution>
+  fetchSourceRevision: (task: number) => Promise<string>
+  fetchIssueRulingsAfterBrief: (task: number) => Promise<string[]>
+  fetchNewestIssueRulingOrdinal: (task: number) => Promise<number>
+  /** The regions the task's own `dismiss-finding` rulings name; those on the pull request are the code host's. */
+  fetchDismissedRegions: (task: number) => Promise<RulingDismissedRegion[]>
+  /** The one read a run starts with. */
+  fetchIssueStart: (task: number) => Promise<ReturnType<IssueStartRead>>
+  fetchIssueTitle: (task: number, options?: { once?: boolean }) => Promise<string>
+  fetchIssueLabels: (task: number) => Promise<string[]>
+  /** The task's title, body and label names as they stand. */
+  fetchIssue: (task: number) => Promise<{ title: string; body: string; labels: string[] }>
+  /** The task's comments, oldest first. */
+  fetchIssueComments: (task: number) => Promise<MarkerComment[]>
+  updateIssueBody: (task: number, body: string) => Promise<void>
+  postIssueComment: (task: number, marker: string, body: string) => Promise<void>
+  /** The Issue a trial freezes, from the repository named. */
+  fetchTrialIssue: (task: number, repository: string) => Promise<TrialIssue>
+}
+
+/** `EngineTracker` over the tracker `source` reaches. */
+export function engineTracker(source: TrackerSource = engineTrackerSource): EngineTracker {
+  return {
+    fetchFrozenBrief: (task) => fetchFrozenBrief(task, source),
+    resolveIssueObjectives: (task) => resolveIssueObjectives(task, source),
+    fetchSourceRevision: (task) => fetchSourceRevision(task, source),
+    fetchIssueRulingsAfterBrief: (task) => fetchIssueRulingsAfterBrief(task, source),
+    fetchNewestIssueRulingOrdinal: (task) => fetchTaskRulingOrdinal(task, source),
+    fetchDismissedRegions: (task) => fetchIssueDismissedRegions(task, source),
+    fetchIssueStart: (task) => readTaskStart(task, source),
+    fetchIssueTitle: (task, options) => readTaskTitle(task, options, source),
+    fetchIssueLabels: (task) => readTaskLabels(task, source),
+    fetchIssue: async (task) => {
+      const { title, body, labels } = await readTask(task, source)
+      return { title, body: body ?? '', labels }
+    },
+    fetchIssueComments: (task) => fetchTaskComments(task, 'fetchIssueComments', source),
+    updateIssueBody: async (task, body) => {
+      await (await source()).updateTask(String(task), { body })
+    },
+    postIssueComment: async (task, marker, body) => {
+      await postTaskComment(String(task), marker, body, source)
+    },
+    fetchTrialIssue: async (task, repository) => {
+      const at = () => source(repository)
+      const issue = await readTask(task, at)
+      const comments = await fetchTaskComments(task, 'fetchTrialIssue', at)
+      return {
+        number: task,
+        title: issue.title,
+        state: issue.state.toUpperCase(),
+        body: issue.body ?? '',
+        labels: issue.labels.map((name) => ({ name })),
+        milestone:
+          issue.group === null
+            ? null
+            : { title: issue.group, ...(issue.groupRef ? { number: Number(issue.groupRef) } : {}) },
+        comments: comments.map((c) => ({
+          author: { login: c.author ?? '' },
+          body: c.body,
+          url: c.url,
+          createdAt: c.createdAt
+        })),
+        url: issue.url
+      }
+    }
+  }
 }
 
 /**
@@ -4748,41 +4816,83 @@ export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = b
     try {
       return read()
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      const stop = decideStop({
-        kind: 'driver_error',
-        runner: 'engine',
-        errorClass: classifyDriverError(err),
-        message,
-        round: 0,
-        attempts
-      })
-      if (stop.type !== 'retry') {
-        // A branch the forge confirmed absent is an answer, not a failed read: it reaches the caller as it is.
-        if (name === undefined || err instanceof RemoteBranchAbsentError) throw err
-        // The stop names the read that failed and, for a connection failure, the bound it spent; the forge's own
-        // message stays inside, so the stop classifies exactly as the bare error did.
-        const spent =
-          attempts > 0
-            ? `after ${attempts} retries (the bound of ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} attempts is spent)`
-            : 'at once, with no retry (it is not recognised as a connection failure)'
-        throw new Error(
-          `forge read ${name} failed ${spent}, so its answer is unknown — never read as a result: ${message}`,
-          {
-            cause: err
-          }
-        )
-      }
-      sleep(stop.waitMs)
-      attempts = stop.bound.kind === 'attempts' ? stop.bound.used : attempts + 1
+      const retry = decideReadRetry(err, attempts, name)
+      sleep(retry.waitMs)
+      attempts = retry.attempts
     }
   }
 }
 
+/** The wait before the next attempt of a read that failed, or, when none is due, the error the read ends with. */
+function decideReadRetry(err: unknown, attempts: number, name?: string): { waitMs: number; attempts: number } {
+  const message = err instanceof Error ? err.message : String(err)
+  const stop = decideStop({
+    kind: 'driver_error',
+    runner: 'engine',
+    errorClass: classifyDriverError(err),
+    message,
+    round: 0,
+    attempts
+  })
+  if (stop.type !== 'retry') {
+    // A branch the forge confirmed absent is an answer, not a failed read: it reaches the caller as it is.
+    if (name === undefined || err instanceof RemoteBranchAbsentError) throw err
+    // The stop names the read that failed and, for a connection failure, the bound it spent; the forge's own
+    // message stays inside, so the stop classifies exactly as the bare error did.
+    const spent =
+      attempts > 0
+        ? `after ${attempts} retries (the bound of ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} attempts is spent)`
+        : 'at once, with no retry (it is not recognised as a connection failure)'
+    throw new Error(
+      `forge read ${name} failed ${spent}, so its answer is unknown — never read as a result: ${message}`,
+      {
+        cause: err
+      }
+    )
+  }
+  return { waitMs: stop.waitMs, attempts: stop.bound.kind === 'attempts' ? stop.bound.used : attempts + 1 }
+}
+
+/** A wait on a timer, so the process answers its signals and writes its lines while it runs. */
+const timedWait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** `retryForgeRead` for a read that answers later, with the same waits, bound and words. */
+export async function retryTrackerRead<T>(
+  read: () => Promise<T>,
+  sleep: (ms: number) => void | Promise<void> = timedWait,
+  name?: string
+): Promise<T> {
+  let attempts = 0
+  for (;;) {
+    try {
+      return await read()
+    } catch (err) {
+      const retry = decideReadRetry(err, attempts, name)
+      await sleep(retry.waitMs)
+      attempts = retry.attempts
+    }
+  }
+}
+
+/** The tracker with the reads a round makes once retried across a connection failure, as `retryingForge` retries the code host's. */
+export function retryingTracker(tracker: EngineTracker, sleep?: (ms: number) => void | Promise<void>): EngineTracker {
+  const retried =
+    <R>(name: string, read: (task: number) => Promise<R>) =>
+    (task: number): Promise<R> =>
+      retryTrackerRead(() => read(task), sleep, name)
+  return {
+    ...tracker,
+    fetchFrozenBrief: retried('fetchFrozenBrief', tracker.fetchFrozenBrief),
+    resolveIssueObjectives: retried('resolveIssueObjectives', tracker.resolveIssueObjectives),
+    fetchSourceRevision: retried('fetchSourceRevision', tracker.fetchSourceRevision),
+    fetchIssueRulingsAfterBrief: retried('fetchIssueRulingsAfterBrief', tracker.fetchIssueRulingsAfterBrief),
+    fetchNewestIssueRulingOrdinal: retried('fetchNewestIssueRulingOrdinal', tracker.fetchNewestIssueRulingOrdinal)
+  }
+}
+
 /**
- * The forge with the reads a round makes once retried across a connection failure: the two newest-ruling reads, the
- * frozen brief, the Issue's objectives, the source revision, the rulings reads, the pull request body and the loop
- * history. Writes, polled reads and reads whose callers already take a default on failure are left as they are.
+ * The forge with the reads a round makes once retried across a connection failure: the newest pull request ruling
+ * reads, the pull request's rulings and body and the loop history. Writes, polled reads and reads whose callers already take a default on failure are left as they are.
  */
 export function retryingForge(
   forge: EngineForge,
@@ -4803,15 +4913,6 @@ export function retryingForge(
               'fetchNewestScopeRulingOrdinal'
             )
         }),
-    fetchNewestIssueRulingOrdinal: (issue) =>
-      retryForgeRead(() => forge.fetchNewestIssueRulingOrdinal(issue), sleep, 'fetchNewestIssueRulingOrdinal'),
-    fetchFrozenBrief: (...args) => retryForgeRead(() => forge.fetchFrozenBrief(...args), sleep, 'fetchFrozenBrief'),
-    resolveIssueObjectives: (...args) =>
-      retryForgeRead(() => forge.resolveIssueObjectives(...args), sleep, 'resolveIssueObjectives'),
-    fetchSourceRevision: (...args) =>
-      retryForgeRead(() => forge.fetchSourceRevision(...args), sleep, 'fetchSourceRevision'),
-    fetchIssueRulingsAfterBrief: (...args) =>
-      retryForgeRead(() => forge.fetchIssueRulingsAfterBrief(...args), sleep, 'fetchIssueRulingsAfterBrief'),
     fetchRulings: (...args) => retryForgeRead(() => forge.fetchRulings(...args), sleep, 'fetchRulings'),
     prBody: (...args) => retryForgeRead(() => forge.prBody(...args), sleep, 'prBody'),
     fetchLoopHistory: (...args) => retryForgeRead(() => forge.fetchLoopHistory(...args), sleep, 'fetchLoopHistory'),
@@ -4906,15 +5007,10 @@ export const liveForge: EngineForge = {
   // The Engine reads the forge strictly: a failed call throws to the retry wrapper and the stop, and never reads as
   // no pull request, a pending CI, an empty failing list or an absent run.
   findOpenPrForBranch: findOpenPrForBranchStrict,
-  fetchFrozenBrief,
-  resolveIssueObjectives,
   fetchNewestRulingOrdinal,
   fetchNewestScopeRulingOrdinal,
-  fetchNewestIssueRulingOrdinal,
-  fetchSourceRevision,
   fetchCiConclusion: (head) => fetchCiConclusion(head, { strict: true }),
   fetchSettledCiConclusion: (head) => fetchSettledCiConclusion(head, { strict: true }),
-  fetchIssueRulingsAfterBrief,
   fetchRulings,
   fetchLoopHistory,
   resolveHead,
@@ -4953,29 +5049,24 @@ export function livePlanRepairDeps(
   task: number,
   branch: string,
   root: string,
-  forge: EngineForge
+  tracker: EngineTracker
 ): Omit<MidRunPlanRepairDeps, 'record'> {
   return {
-    read: () => {
+    read: async () => {
       const freshness = fastForwardToRemoteIfSafe(root)
       if (freshness.kind === 'refused') throw new Error(freshness.reason)
-      const issue = JSON.parse(sh('gh', ['issue', 'view', String(task), '--json', 'body,title,labels'])) as {
-        body: string
-        title: string
-        labels: { name: string }[]
-      }
-      const comments = readIssueComments(task).map((c) => ({ ...c, author: c.author?.login ?? null }))
-      const frozen = resolveNewestFrozenBrief(comments, principalAllowlist())
+      const issue = await tracker.fetchIssue(task)
+      const frozen = resolveNewestFrozenBrief(await tracker.fetchIssueComments(task), principalAllowlist())
       if (!frozen) throw new Error(`Issue #${task} has no frozen brief`)
-      const objectivesVersion = forge.resolveIssueObjectives(task).version
+      const objectivesVersion = (await tracker.resolveIssueObjectives(task)).version
       if (objectivesVersion === null) throw new Error(`Issue #${task}'s objectives could not be resolved`)
       return {
         body: issue.body,
         title: issue.title,
-        labels: issue.labels.map((l) => l.name),
+        labels: issue.labels,
         brief: frozen.content,
         version: frozen.version,
-        url: frozen.url,
+        url: frozen.url ?? '',
         objectivesVersion
       }
     },
@@ -5004,32 +5095,29 @@ export function livePlanRepairDeps(
       return result.brief
     },
     publish: async (body, brief, state, reasons) => {
-      const dir = mkdtempSync(join(tmpdir(), 'vinaya-mid-run-repair-'))
-      try {
-        const path = join(dir, 'body.md')
-        writeFileSync(path, body)
-        sh('gh', ['issue', 'edit', String(task), '--body-file', path])
-        await postTaskComment(
-          String(task),
-          briefMarkerFor(state.version + 1),
-          `Brief hash: ${briefHashOf(brief)}\nSupersedes: ${state.url} — repair_plan: ${reasons.join(' ')}\n${brief}`
-        )
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
+      await tracker.updateIssueBody(task, body)
+      await tracker.postIssueComment(
+        task,
+        briefMarkerFor(state.version + 1),
+        `Brief hash: ${briefHashOf(brief)}\nSupersedes: ${state.url} — repair_plan: ${reasons.join(' ')}\n${brief}`
+      )
     }
   }
 }
 
 class StartupIssueRateLimit extends Error {}
 
-function startupIssueRead<Args extends unknown[], Result>(read: (...args: Args) => Result): (...args: Args) => Result {
-  return (...args) => {
+function startupIssueRead<Args extends unknown[], Result>(
+  read: (...args: Args) => Result | Promise<Result>
+): (...args: Args) => Promise<Result> {
+  return async (...args) => {
     try {
-      return read(...args)
+      return await read(...args)
     } catch (error) {
-      // A failed gh process carries an exit status. Parsing and validation errors can quote Issue data.
-      const status = (error as { status?: unknown } | null)?.status
+      // A failed gh process carries an exit status (`status`, or `code` from a child run without blocking), at the
+      // end of the tracker's `cause` chain. Parsing and validation errors carry none and can quote Issue data.
+      const failed = rootCause(error) as { status?: unknown; code?: unknown } | null
+      const status = typeof failed?.status === 'number' ? failed.status : failed?.code
       if (error instanceof Error && typeof status === 'number' && status !== 0 && isGitHubRateLimitError(error))
         throw new StartupIssueRateLimit(error.message, { cause: error })
       throw error
@@ -5045,24 +5133,29 @@ export async function liveTaskInput(
   runtimeDir: string,
   loopId: string,
   lookups: {
-    fetchTitle?: (n: number) => string
-    fetchLabels?: (n: number) => string[]
+    fetchTitle?: AsyncTitleRead
+    fetchLabels?: (n: number) => string[] | Promise<string[]>
     /** This process is the first of a run: labels that show the blocked label end it before any agent starts. */
     startsRun?: boolean
     /** Replaces the timeline read that says who set the blocked label. */
     fetchLabeledEvents?: TaskHoldReaders['labeledEvents']
     /** Replaces the one Issue read that gives the run its task facts. */
-    fetchStart?: IssueStartRead
+    fetchStart?: (n: number) => ReturnType<IssueStartRead> | Promise<ReturnType<IssueStartRead>>
     policy?: typeof reviewPolicyForLoop
     /** Replaces the read of the trusted default-branch config the review policy resolves from; absent reads it live. */
     loadTrustedConfig?: () => VinayaConfig | null
     /** Replaces every forge read and write, for a run that must not reach the forge; absent means the live forge. */
     forge?: EngineForge
+    /** Replaces every read and write of the task; absent means the repository's tracker. */
+    tracker?: EngineTracker
     resolvePublicationHead?: EngineForge['resolveHead']
     /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
     forgeRetrySleep?: (ms: number) => void
     /** Replaces the read of the regions the task's dismiss-finding rulings name. */
-    fetchDismissedRegions?: typeof fetchDismissedRegions
+    fetchDismissedRegions?: (
+      task: number,
+      prNumber: number | null
+    ) => ReturnType<typeof fetchDismissedRegions> | RulingDismissedRegion[]
     /** Replaces the role doctrine resolver the reviewer prompts take their doctrine from. */
     resolveReviewerDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
     /** Replaces the functions the security scan, live check and deferred-findings Issue call, for a run that must not reach them. */
@@ -5089,7 +5182,7 @@ export async function liveTaskInput(
   } = {}
 ): Promise<
   TaskInput & {
-    stageReviewInput: (round: number) => VinayaStagedReviewInput | null
+    stageReviewInput: (round: number) => Promise<VinayaStagedReviewInput | null>
     repairPlan: NonNullable<DevToolContext['repairPlan']>
   }
 > {
@@ -5098,28 +5191,33 @@ export async function liveTaskInput(
     lookups.forgeRetrySleep,
     lookups.resolvePublicationHead
   )
+  const tracker = retryingTracker(lookups.tracker ?? engineTracker(), lookups.forgeRetrySleep)
   // The default branch's name is asked of the remote once per run; its head is still read fresh at each use.
   const parentBranch = parentBranchOncePerRun(forge.resolveParentBranch)
   // Tranche tasks live on `task/<tranche>/<n>`, backlog tasks on `task/issue-<n>`.
   // The same Issue read hands back the task's title, which `loop_started` records; absent when no title was read.
   // The same read gives the task's tracker facts, which `loop_started` records as they were at the run's start.
   // A caller that replaces the title read replaces this one too, unless it supplies its own.
-  const startRead = lookups.fetchStart ?? (lookups.fetchTitle === undefined ? fetchIssueStart : undefined)
-  const read = startRead === undefined ? undefined : issueStartWithLabels(args.task, startRead)
+  const startRead = lookups.fetchStart ?? (lookups.fetchTitle === undefined ? tracker.fetchIssueStart : undefined)
+  const read = startRead === undefined ? undefined : await readIssueStartWithLabels(args.task, startRead)
   const { title: startTitle, ...taskStart } = read?.start ?? {}
   // The branch comes from the labels and title that one read gave; a failed read falls back to the labels read, and
   // the best-effort title read for a backlog task is not repeated after it.
   const branchLookups = branchLookupsAfterStart(
     read,
-    startupIssueRead(lookups.fetchTitle ?? fetchIssueTitle),
-    startupIssueRead(lookups.fetchLabels ?? fetchIssueLabels)
+    startupIssueRead(lookups.fetchTitle ?? tracker.fetchIssueTitle),
+    startupIssueRead(lookups.fetchLabels ?? tracker.fetchIssueLabels)
   )
-  const { branch, title: derivedTitle } = developerBranchAndTitleFor(args.task, branchLookups.fetchTitle, (n) => {
-    const labels = branchLookups.fetchLabels(n)
-    const hold = lookups.startsRun ? taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
-    if (hold !== null) throw new Error(`run-engine: ${taskHoldRefusalText(n, hold)}`)
-    return labels
-  })
+  const { branch, title: derivedTitle } = await readDeveloperBranchAndTitle(
+    args.task,
+    branchLookups.fetchTitle,
+    async (n) => {
+      const labels = await branchLookups.fetchLabels(n)
+      const hold = lookups.startsRun ? taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
+      if (hold !== null) throw new Error(`run-engine: ${taskHoldRefusalText(n, hold)}`)
+      return labels
+    }
+  )
   const taskTitle = derivedTitle ?? startTitle
   const titled = {
     ...(taskTitle ? { title: taskTitle } : {}),
@@ -5145,7 +5243,7 @@ export async function liveTaskInput(
     }
   }
   const repairDeps: MidRunPlanRepairDeps = {
-    ...(lookups.planRepair ?? livePlanRepairDeps(args.task, branch, repoRoot, forge)),
+    ...(lookups.planRepair ?? livePlanRepairDeps(args.task, branch, repoRoot, tracker)),
     record: (repair) => {
       mkdirSync(taskControlDir(runtimeDir, args.task), { recursive: true })
       writeFileSync(`${repairPath}.tmp`, JSON.stringify([...readRepairs(), repair]))
@@ -5184,7 +5282,7 @@ export async function liveTaskInput(
         process.stderr.write(`${line}\n`)
       }
     })
-  const manifestAt = (headSha: string): ReviewInputManifest => {
+  const manifestAt = async (headSha: string): Promise<ReviewInputManifest> => {
     const pr = forge.findOpenPrForBranch(branch)
     let baseSha: string | null = null
     try {
@@ -5195,8 +5293,8 @@ export async function liveTaskInput(
     return buildReviewInputManifest({
       headSha,
       baseSha,
-      briefContent: forge.fetchFrozenBrief(args.task),
-      objectivesVersion: forge.resolveIssueObjectives(args.task).version,
+      briefContent: await tracker.fetchFrozenBrief(args.task),
+      objectivesVersion: (await tracker.resolveIssueObjectives(args.task)).version,
       // The ruling input a review binds to is the newest SCOPE ruling: an operational ruling resumes the run
       // without voiding an approval (the event signal is `fetchNewestRulingOrdinal`, read where a pause resumes).
       rulingOrdinal: pr ? (forge.fetchNewestScopeRulingOrdinal ?? forge.fetchNewestRulingOrdinal)(pr.number) : 0,
@@ -5210,9 +5308,9 @@ export async function liveTaskInput(
   }
   // One snapshot of the review inputs per dispatch of a round's reviewers: every reviewer prompt, held verdict and
   // publication of the round reads it, so a head or a ruling that moves after it is taken never reaches them.
-  const reviewInputs = (reviewRound: number): ReviewRoundInputs => {
-    const manifest = manifestAt(judgedHead())
-    const resolved = forge.resolveIssueObjectives(args.task)
+  const reviewInputs = async (reviewRound: number): Promise<ReviewRoundInputs> => {
+    const manifest = await manifestAt(judgedHead())
+    const resolved = await tracker.resolveIssueObjectives(args.task)
     const pr = forge.findOpenPrForBranch(branch)
     // Best-effort: a record that cannot be written never costs the round.
     persistManifestRecord(runtimeDir, args.task, manifest, {
@@ -5230,12 +5328,18 @@ export async function liveTaskInput(
   }
   // The regions the Principal's dismiss-finding rulings name, read fresh at each use so a ruling posted between rounds
   // takes effect from the next verdict. A failed read dismisses nothing: every finding keeps its own classification.
-  const dismissedRegions = () => {
-    // The live read runs only against the live forge; a run given its own forge reads no dismissal unless it supplies one.
-    const read = lookups.fetchDismissedRegions ?? (lookups.forge === undefined ? fetchDismissedRegions : undefined)
+  const dismissedRegions = async (): Promise<RulingDismissedRegion[]> => {
+    // The pull request's rulings are read only from the live forge. A run given its own forge and no tracker reads no
+    // dismissal unless it supplies the read.
+    const live = async (task: number, pr: number | null): Promise<RulingDismissedRegion[]> => {
+      const regions = await tracker.fetchDismissedRegions(task)
+      return pr === null || lookups.forge !== undefined ? regions : [...regions, ...fetchPrDismissedRegions(pr)]
+    }
+    const read =
+      lookups.fetchDismissedRegions ?? (lookups.forge === undefined || lookups.tracker !== undefined ? live : undefined)
     if (read === undefined) return []
     try {
-      return read(args.task, forge.findOpenPrForBranch(branch)?.number ?? null)
+      return await read(args.task, forge.findOpenPrForBranch(branch)?.number ?? null)
     } catch {
       return []
     }
@@ -5252,8 +5356,13 @@ export async function liveTaskInput(
     scanRegistrations.set(key, known)
     return known
   }
-  const buildVerdict = (role: HeldVerdictRole, review: ReviewResult, inputs: ReviewRoundInputs, sessionId?: string) => {
-    const regions = dismissedRegions()
+  const buildVerdict = async (
+    role: HeldVerdictRole,
+    review: ReviewResult,
+    inputs: ReviewRoundInputs,
+    sessionId?: string
+  ) => {
+    const regions = await dismissedRegions()
     return buildVerdictFromReview(
       role,
       review,
@@ -5300,7 +5409,7 @@ export async function liveTaskInput(
     judgedHead,
     readHead: readWorktreeHead,
     baseOf: reviewBase,
-    brief: () => forge.fetchFrozenBrief(args.task),
+    brief: () => tracker.fetchFrozenBrief(args.task),
     prBody: () => {
       const pr = forge.findOpenPrForBranch(branch)
       // In version 2 the driver writes the body's `## Summary`, for the person who merges: no reviewer is handed it.
@@ -5325,7 +5434,7 @@ export async function liveTaskInput(
     const attempt = recordedDispatch(results)?.attempt ?? 1
     // A proven repair that changed the pull request's own patch is reviewed by its interdiff against the approvals.
     const repair = args.flow === 'v2' ? repairReviewOf(results) : null
-    const staged = reviewInput.stageAttempt(round, role, attempt, repair, openFindingsOf(results))
+    const staged = await reviewInput.stageAttempt(round, role, attempt, repair, openFindingsOf(results))
     reviewerDirectories[role] = staged?.dir ?? null
     // The role's doctrine, resolved as the standalone loop resolves it; a failed resolution renders none.
     let doctrine: string | null = null
@@ -5337,26 +5446,26 @@ export async function liveTaskInput(
     // The round's snapshot binds the prompt; a prompt rendered with no recorded dispatch reads the inputs as they stand.
     const dispatched = recordedDispatch(results)?.inputs ?? null
     const objectives = dispatched ?? null
-    const live = objectives === null ? forge.resolveIssueObjectives(args.task) : null
-    const reviewedManifest = dispatched?.manifest ?? manifestAt(judgedHead())
+    const live = objectives === null ? await tracker.resolveIssueObjectives(args.task) : null
+    const reviewedManifest = dispatched?.manifest ?? (await manifestAt(judgedHead()))
     const facts: ReviewerPromptFacts = {
       objectives: dispatched?.objectivesText ?? live?.text ?? '',
       resolvedObjectives: dispatched?.objectives ?? live?.objectives ?? [],
       // As the standalone loop's review round: the Issue's rulings after the brief then the pull request's,
       // and the forge's CI conclusion for the judged head (`fetchCiConclusion`).
-      rulings: reviewerRulings({
+      rulings: await reviewerRulings({
         task: args.task,
         prNumber: forge.findOpenPrForBranch(branch)?.number ?? null,
-        fetchIssueRulingsAfterBrief: forge.fetchIssueRulingsAfterBrief,
+        fetchIssueRulingsAfterBrief: tracker.fetchIssueRulingsAfterBrief,
         fetchRulings: forge.fetchRulings
       }),
-      dismissedRegions: dismissedRegions(),
+      dismissedRegions: await dismissedRegions(),
       // Version 2 reviews locally before any pull request (and so any CI) exists: CI has not run, by design.
       ciConclusion:
         args.flow === 'v2' && forge.findOpenPrForBranch(branch) === null
           ? 'not_run'
           : forge.fetchCiConclusion(judgedHead()),
-      revision: forge.fetchSourceRevision(args.task),
+      revision: await tracker.fetchSourceRevision(args.task),
       manifest: reviewedManifest,
       policy: policyNow(),
       // The scan outcome reaches the security prompt only.
@@ -5390,10 +5499,10 @@ export async function liveTaskInput(
   return {
     reviewerPrompt,
     reviewerWorkingDirectory: (role) => reviewerDirectories[role],
-    candidateDir: (results) =>
-      reviewInput.stage(round, args.flow === 'v2' ? repairReviewOf(results) : null, openFindingsOf(results))?.dir ??
-      null,
-    frozenBrief: () => forge.fetchFrozenBrief(args.task),
+    candidateDir: async (results) =>
+      (await reviewInput.stage(round, args.flow === 'v2' ? repairReviewOf(results) : null, openFindingsOf(results)))
+        ?.dir ?? null,
+    frozenBrief: () => tracker.fetchFrozenBrief(args.task),
     stageReviewInput: (n) => reviewInput.stage(n),
     runtimeDir,
     checkProgram: lookups.checkProgram ?? programSourceIn(lookups.cliRoot ?? repoRoot, 'check'),
@@ -5423,7 +5532,7 @@ export async function liveTaskInput(
     bound: {
       checkTaskDispatchReadiness: forge.checkTaskDispatchReadiness,
       createTaskWorktree: forge.createTaskWorktree,
-      fetchSourceRevision: forge.fetchSourceRevision,
+      fetchSourceRevision: tracker.fetchSourceRevision,
       pullRequestView: forge.pullRequestView,
       findOpenPrForBranch: forge.findOpenPrForBranch,
       publishRound: forge.publishRound,
@@ -5489,7 +5598,7 @@ export async function liveTaskInput(
     repoRoot,
     reviewPolicy: policyNow,
     prepareSources: async () => {
-      const brief = forge.fetchFrozenBrief(args.task)
+      const brief = await tracker.fetchFrozenBrief(args.task)
       const headSha = readWorktreeHead(worktreePath) ?? sh('git', ['rev-parse', 'origin/main'], repoRoot)
       return prepareSources({
         brief,
@@ -5501,16 +5610,18 @@ export async function liveTaskInput(
     },
     // Read when a pause is raised. A failed Issue read propagates: recording a ruling baseline of zero would
     // let any earlier ruling authenticate this pause's resume, so no escalation record is written instead.
-    inputVersions: () => {
+    inputVersions: async () => {
       const pr = forge.findOpenPrForBranch(branch)
       let objectivesVersion: string | null = null
       try {
-        objectivesVersion = forge.resolveIssueObjectives(args.task).version
+        objectivesVersion = (await tracker.resolveIssueObjectives(args.task)).version
       } catch {}
       return {
-        briefHash: briefHashOf(forge.fetchFrozenBrief(args.task)),
+        briefHash: briefHashOf(await tracker.fetchFrozenBrief(args.task)),
         objectivesVersion,
-        rulingOrdinal: pr ? forge.fetchNewestRulingOrdinal(pr.number) : forge.fetchNewestIssueRulingOrdinal(args.task),
+        rulingOrdinal: pr
+          ? forge.fetchNewestRulingOrdinal(pr.number)
+          : await tracker.fetchNewestIssueRulingOrdinal(args.task),
         // An unreadable policy has no digest; the pause that reports it still records the rest.
         policyDigest: (() => {
           try {
@@ -5528,15 +5639,15 @@ export async function liveTaskInput(
     seedRound: (next) => {
       round = Math.max(round, next)
     },
-    currentManifest: () => {
+    currentManifest: async () => {
       try {
-        return manifestAt(judgedHead())
+        return await manifestAt(judgedHead())
       } catch {
         return null
       }
     },
-    objectivesEdit: () => {
-      const { edit } = forge.resolveIssueObjectives(args.task)
+    objectivesEdit: async () => {
+      const { edit } = await tracker.resolveIssueObjectives(args.task)
       return edit ? describeObjectivesEdit(args.task, edit) : null
     },
     reviewInputs,
@@ -5554,13 +5665,13 @@ export async function liveTaskInput(
     },
     remoteHead: () => remoteHeadOf(forge, branch),
     readUnpushedWork: () => readUnpushedWorkDetail(worktreePath),
-    publish: ({ manifest, rounds, ...at }) => ({
+    publish: async ({ manifest, rounds, ...at }) => ({
       task: args.task,
       ...at,
       journal: { rounds },
       policy: policyNow(),
       // The round's snapshot; a held verdict published with no recorded dispatch is bound to the head it judged.
-      manifest: manifest ?? manifestAt(at.expectedHead)
+      manifest: manifest ?? (await manifestAt(at.expectedHead))
     })
   }
 }
@@ -5622,6 +5733,8 @@ function giveHeldDeveloperRulings(runtimeDir: string, task: number): void {
 export function liveDeveloperFacts(input: {
   /** A complete forge replacing the live one; absent means the live forge. */
   forge?: EngineForge
+  /** Replaces every read of the task; absent means the repository's tracker. */
+  tracker?: EngineTracker
   /** Flow v2's controller-bound ref also supplies the ahead count after URL-based pushes. */
   resolvePublicationHead?: EngineForge['resolveHead']
   /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
@@ -5642,11 +5755,12 @@ export function liveDeveloperFacts(input: {
     input.forgeRetrySleep,
     input.resolvePublicationHead
   )
+  const tracker = retryingTracker(input.tracker ?? engineTracker(), input.forgeRetrySleep)
   // Decided once for the run, from the repository it is for: the form the frozen brief names.
   const cliInvocation = briefCliInvocation(detectVendoredVinaya(repoRoot), repoRoot)
   return async () => {
     const policy = (input.policy ?? reviewPolicyForLoop)()
-    const brief = forge.fetchFrozenBrief(task)
+    const brief = await tracker.fetchFrozenBrief(task)
     const headSha = readWorktreeHead(worktreePath) ?? sh('git', ['rev-parse', 'origin/main'], repoRoot)
     let baseSha: string
     try {
@@ -5655,7 +5769,7 @@ export function liveDeveloperFacts(input: {
       baseSha = sh('git', ['rev-parse', 'origin/main'], repoRoot)
     }
     const pr = forge.findOpenPrForBranch(branch)
-    const rulings = pr ? forge.fetchRulings(pr.number) : forge.fetchIssueRulingsAfterBrief(task)
+    const rulings = pr ? forge.fetchRulings(pr.number) : await tracker.fetchIssueRulingsAfterBrief(task)
     const round = input.round()
     const storeDir = developerSourceStoreDir(runtimeDir, task)
     const prepared = await prepareSources({
@@ -5691,9 +5805,9 @@ export function liveDeveloperFacts(input: {
       platform: process.platform,
       commitFormat: readRepoCommitFormat(worktreePath),
       deliveredBriefHash,
-      objectives: forge.resolveIssueObjectives(task),
+      objectives: await tracker.resolveIssueObjectives(task),
       rulings,
-      rulingOrdinal: pr ? forge.fetchNewestRulingOrdinal(pr.number) : forge.fetchNewestIssueRulingOrdinal(task),
+      rulingOrdinal: pr ? forge.fetchNewestRulingOrdinal(pr.number) : await tracker.fetchNewestIssueRulingOrdinal(task),
       policy,
       baseSha,
       headSha,
@@ -5712,9 +5826,9 @@ export function liveDeveloperFacts(input: {
           return null
         }
       })(),
-      issueRulings: (() => {
+      issueRulings: await (async () => {
         try {
-          return forge.fetchIssueRulingsAfterBrief(task)
+          return await tracker.fetchIssueRulingsAfterBrief(task)
         } catch {
           return []
         }
@@ -6380,7 +6494,7 @@ async function runLive(
       },
       branch: taskInput.branch,
       // Read at each save, one attempt: a failed read only leaves the Summary out of that text.
-      readIssueBody: () => fetchIssueStart(args.task).body ?? '',
+      readIssueBody: async () => (await engineTracker().fetchIssueStart(args.task)).body ?? '',
       validateBody: async (title, body) => {
         let changedFiles: string[]
         try {
@@ -6425,6 +6539,11 @@ async function runLive(
     policy: () => taskInput.reviewPolicy?.() ?? reviewPolicyForLoop(),
     lastPushRefusal: () => liveContext.state.lastPushRefusal
   })
+  let trial: EngineRunOptions['trial']
+  if (opts.trial !== undefined) {
+    if (!repository) throw new Error('an evaluation trial needs the repository its Issue lives in')
+    trial = { start: opts.trial, repository, issue: await trialIssueOf(runtimeDir, args.task, repository) }
+  }
   const result = await (opts.engine ?? runEngine)({
     args,
     process: loaded,
@@ -6495,14 +6614,7 @@ async function runLive(
       }
     },
     devToolsContext,
-    ...(opts.trial === undefined
-      ? {}
-      : {
-          trial: (() => {
-            if (!repository) throw new Error('an evaluation trial needs the repository its Issue lives in')
-            return { start: opts.trial, repository, issue: trialIssueOf(runtimeDir, args.task, repository) }
-          })()
-        }),
+    ...(trial === undefined ? {} : { trial }),
     onRulingResume: () => {
       roundTestsRerun.owed = true
     },
@@ -6645,7 +6757,7 @@ async function runShadowLive(
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
   const repo = liveRepo()
-  const branch = developerBranchFor(args.task)
+  const { branch } = await readDeveloperBranchAndTitle(args.task)
   const checkout = prepareShadowCheckout({ repoRoot, branch, shadowRuntimeDir: runtimeDir })
   const taskInput = await liveTaskInput(args, checkout, runtimeDir, loopId, {
     checkProgram: programFile('check'),

@@ -2282,7 +2282,7 @@ export async function proveClosedOff(context: StartContext, closing: ClosingPort
   const { clone, worktree, issue, pinnedFile, runtimeDirectory } = context
   const repository = process.env.GH_REPO ?? ''
   const trial = prepareTrialLaunch(
-    { start: closing.trialStart(), repository, issue: trialIssueOf(runtimeDirectory, issue, repository) },
+    { start: closing.trialStart(), repository, issue: await trialIssueOf(runtimeDirectory, issue, repository) },
     runtimeDirectory,
     issue
   )

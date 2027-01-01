@@ -63,6 +63,7 @@ import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-
 import { REGION_PREFIXES } from '../../tools/legacy-markers'
 import { readConfigObjectivesSinceIssue } from '../../tools/task-contract/objectives-cutover-config'
 import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
+import { quietRepositoryTracker, rootCause } from '../../tools/task-contract/forge/task-tracker'
 
 /** Immediate child directory names of `dir` — `deriveWorkspaceMemberDirs`'s injected filesystem access. Missing/unreadable `dir` degrades to `[]`, never throws. */
 function listDirs(dir: string): string[] {
@@ -149,23 +150,30 @@ function readFlag(argv: string[], name: string): FlagRead {
   return { state: 'absent' }
 }
 
-/** `gh issue view <n> --json body --jq .body` — the one live read `resolveIssueObjectives` needs. */
-function fetchIssueBodyForObjectives(issueNumber: number): string {
-  return execFileSync('gh', ['issue', 'view', String(issueNumber), '--json', 'body', '--jq', '.body'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
+/** Whether a tracker read failed because there is no such Issue. */
+function isMissingIssue(err: unknown): boolean {
+  return isIssueNotFoundError(err) || isIssueNotFoundError(rootCause(err))
 }
 
-type IssueCommentsJson = { comments: Array<{ body: string; author?: { login?: string } | null }> }
+/** The Issue's body — the one live read `resolveIssueObjectives` needs; `null` when there is no such Issue. */
+async function fetchIssueBodyForObjectives(issueNumber: number): Promise<string | null> {
+  const task = await (await quietRepositoryTracker()).getTask(String(issueNumber))
+  return task === null ? null : (task.body ?? '')
+}
 
-/** `gh issue view <n> --json comments` — the one live read `resolveGradedBody` needs. */
-function fetchIssueCommentsForGrading(issueNumber: number): IssueCommentsJson {
-  const out = execFileSync('gh', ['issue', 'view', String(issueNumber), '--json', 'comments'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  return JSON.parse(out) as IssueCommentsJson
+type IssueComment = { body: string; author: string | null }
+
+/** The Issue's comments — the one live read `resolveGradedBody` needs; `null` when there is no such Issue. */
+async function fetchIssueCommentsForGrading(issueNumber: number): Promise<IssueComment[] | null> {
+  const tracker = await quietRepositoryTracker()
+  try {
+    const comments = await tracker.listComments(String(issueNumber))
+    return comments.map((c) => ({ body: c.body, author: c.author ?? null }))
+  } catch (err) {
+    // The refusal of a comment list does not say whether the Issue exists; the Issue's own read does.
+    if ((await tracker.getTask(String(issueNumber))) === null) return null
+    throw err
+  }
 }
 
 type GradedBodyResolution = { ok: true; body: string } | { ok: false; message: string }
@@ -181,7 +189,7 @@ type GradedBodyResolution = { ok: true; body: string } | { ok: false; message: s
  * disagree about a post-split brief. A non-task branch is unchanged: its
  * brief, if any, is still authored directly into the body being graded.
  */
-function resolveGradedBody(prBody: string, taskBranch: boolean): GradedBodyResolution {
+async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<GradedBodyResolution> {
   if (!taskBranch) return { ok: true, body: prBody }
 
   const principals = readConfigPrincipals()
@@ -192,22 +200,22 @@ function resolveGradedBody(prBody: string, taskBranch: boolean): GradedBodyResol
     return { ok: false, message: 'not dispatched — no `Closes #N` in the PR body to resolve the task Issue.' }
   }
 
-  let json: IssueCommentsJson
+  let comments: IssueComment[] | null
   try {
-    json = fetchIssueCommentsForGrading(issue)
+    comments = await fetchIssueCommentsForGrading(issue)
   } catch (err) {
     // Same treatment `resolveIssueObjectives` already gives an unresolvable
     // Issue number just below (a fixture's placeholder `Closes #999`, a
     // deleted Issue): additive exemption, never a new hard-failure mode for
     // a resource nothing required before this task. A DIFFERENT fetch
     // failure (network, auth, rate-limit) still hard-fails.
-    if (isIssueNotFoundError(err)) return { ok: true, body: prBody }
+    if (isMissingIssue(err)) return { ok: true, body: prBody }
     return {
       ok: false,
-      message: `could not fetch Issue #${issue}'s comments (\`gh issue view\`) to grade the dispatched brief: ${err instanceof Error ? err.message : String(err)}`
+      message: `could not fetch Issue #${issue}'s comments from the tracker to grade the dispatched brief: ${err instanceof Error ? err.message : String(err)}`
     }
   }
-  const comments = json.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
+  if (comments === null) return { ok: true, body: prBody }
   const comment = resolveNewestFrozenBrief(comments, principals.principals)
   if (!comment) {
     return { ok: false, message: `not dispatched — no \`vinaya:brief:v<k>\` comment on Issue #${issue}.` }
@@ -252,7 +260,7 @@ function resolveGradedBody(prBody: string, taskBranch: boolean): GradedBodyResol
  * be run, not that it passed, so it exits non-zero rather than silently
  * skipping (`isIssueNotFoundError`).
  */
-function resolveIssueObjectives(prBody: string, isTaskBranch: boolean): Objective[] | null {
+async function resolveIssueObjectives(prBody: string, isTaskBranch: boolean): Promise<Objective[] | null> {
   if (!isTaskBranch) {
     if (!hasObjectivesHeading(prBody)) return null
     const own = objectivesOf(prBody)
@@ -261,18 +269,19 @@ function resolveIssueObjectives(prBody: string, isTaskBranch: boolean): Objectiv
   const { issue } = extractIssue(prBody, REGION_PREFIXES)
   const cutover = readConfigObjectivesSinceIssue()
   if (issue === null || (cutover !== null && issue < cutover)) return null
+  const skip = (): null => {
+    console.log(`[verify-brief] Issue #${issue} does not resolve — skipping the objectives checks for this run.`)
+    return null
+  }
   try {
-    const parsed = objectivesOf(fetchIssueBodyForObjectives(issue))
+    const body = await fetchIssueBodyForObjectives(issue)
+    if (body === null) return skip()
+    const parsed = objectivesOf(body)
     return parsed.ok ? parsed.objectives : null
   } catch (err) {
-    if (isIssueNotFoundError(err)) {
-      console.log(
-        `[verify-brief] Issue #${issue} does not resolve (\`gh issue view\`) — skipping the objectives checks for this run.`
-      )
-      return null
-    }
+    if (isMissingIssue(err)) return skip()
     console.error(
-      `\n[verify-brief] FAILED — could not fetch Issue #${issue}'s body (\`gh issue view\`) to compare Objectives: ${(err as Error).message}`
+      `\n[verify-brief] FAILED — could not fetch Issue #${issue}'s body from the tracker to compare Objectives: ${(err as Error).message}`
     )
     process.exit(1)
   }
@@ -289,7 +298,7 @@ function requireFlagValue(argv: string[], name: string): string | null {
   return read.state === 'value' ? read.value : null
 }
 
-export function main(): void {
+export async function main(): Promise<void> {
   // Title grammar is universal (every PR title rides into merge commits and
   // derived views), so it runs BEFORE the non-task-branch bypass — the ring-1
   // backstop for checkForgeTitle, which otherwise lives only in the wrappers.
@@ -348,14 +357,14 @@ export function main(): void {
   // own content directly, never fetch an Issue comment that cannot exist
   // yet. Only the real `PR_BODY` path substitutes the frozen Issue comment.
   const gradedBodyResolution: GradedBodyResolution =
-    bodyFile === null ? resolveGradedBody(prBody, isTaskBranch) : { ok: true, body: prBody }
+    bodyFile === null ? await resolveGradedBody(prBody, isTaskBranch) : { ok: true, body: prBody }
   if (!gradedBodyResolution.ok) {
     console.error(`\n[verify-brief] FAILED — ${gradedBodyResolution.message}`)
     process.exit(1)
   }
   const gradedBody = gradedBodyResolution.body
 
-  const issueObjectives = resolveIssueObjectives(prBody, isTaskBranch)
+  const issueObjectives = await resolveIssueObjectives(prBody, isTaskBranch)
 
   const { errors } = checkBriefSections(gradedBody, readTierFromPrBody, {
     requireClosesN: isTaskBranch,
@@ -382,5 +391,5 @@ export function main(): void {
 }
 
 if (import.meta.main) {
-  main()
+  await main()
 }

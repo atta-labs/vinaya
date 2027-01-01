@@ -781,7 +781,7 @@ export type LateEscalationVersions = {
 /** What a watch needs to write the escalation record a pause raised during a code host outage lacks. */
 export interface LateEscalation {
   /** The versions as they read now; a read that fails is tried again at the next poll. */
-  versions: () => LateEscalationVersions
+  versions: () => LateEscalationVersions | Promise<LateEscalationVersions>
   /**
    * Writes the record under the id the writer returns, bound to the ruling ordinal the pause saw, and stores that
    * id in the held pause and in its accepted result together, keeping a pull request bound since. Returns the held
@@ -1513,7 +1513,14 @@ export async function watchForRuling(
       const pausedAt = held.pausedAt
       const pr = escalationPrOf(held)
       const around = forgeRead(() => readAround(pr === null ? { issue: task } : { pr }, pausedAt), null)
-      const versions = around === null ? null : tolerate(() => late.versions(), null)
+      let versions: LateEscalationVersions | null = null
+      if (around !== null) {
+        try {
+          versions = await late.versions()
+        } catch (error) {
+          narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+        }
+      }
       newest = null
       if (around !== null && versions !== null) {
         try {
@@ -1759,7 +1766,7 @@ export interface RecoveryDeps {
   /** The newest held verdict pair that is clean, or null. */
   heldVerdict: () => HeldCleanVerdict | null
   /** The manifest of the head as it stands now; null when it cannot be built. */
-  currentManifest: () => ReviewInputManifest | null
+  currentManifest: () => ReviewInputManifest | null | Promise<ReviewInputManifest | null>
   patchIdOf?: (sha: string) => string | null
 }
 
@@ -1793,7 +1800,7 @@ export function realLaunchDeps(
  * What a re-run reads before it dispatches anything: the prior Developer launch, reconciled; the round journal,
  * rebuilt from the forge; and any held clean verdict that still covers the head. The Vinaya Log is never read.
  */
-export function recoverRun(deps: RecoveryDeps): Recovery {
+export async function recoverRun(deps: RecoveryDeps): Promise<Recovery> {
   const parsed = deps.readLaunch()
   // An abandoned child is reaped before the reconciliation, so it never races the worker it hands continuity to.
   if (parsed.status === 'ok' && parsed.record.childPid !== null) {
@@ -1815,7 +1822,7 @@ export function recoverRun(deps: RecoveryDeps): Recovery {
         : null
   let held: HeldCleanVerdict | null = null
   const candidate = refusal === null && prNumber !== null ? deps.heldVerdict() : null
-  const current = candidate ? deps.currentManifest() : null
+  const current = candidate ? await deps.currentManifest() : null
   // The head the pair judged counts as much as a moved one: either binds only through the one manifest comparison,
   // so a matching sha with a moved brief, objectives, policy, base or scope ruling is still no approval.
   if (candidate && current) {

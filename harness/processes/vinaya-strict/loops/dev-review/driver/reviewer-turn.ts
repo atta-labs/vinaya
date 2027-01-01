@@ -42,10 +42,7 @@ type ReviewerRoleInput = {
   securityScan?: SecretScanContext
   onRejectedReview?: (review: ReviewResult) => void
   resolveDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
-  stageAttempt: (attempt: number) => {
-    dir: string | null
-    paths: ReturnType<typeof reviewerCandidateInputPaths> | null
-  }
+  stageAttempt: (attempt: number) => StagedAttempt | Promise<StagedAttempt>
   beforeAttempt?: (
     role: ReviewerDispatchRole
   ) => Promise<{ bridge: NonNullable<DispatchOpts['devToolsBridge']>; close: () => Promise<void> } | null>
@@ -56,6 +53,12 @@ type ReviewerRoleInput = {
    */
   promptParagraph?: (paths: ReturnType<typeof reviewerCandidateInputPaths> | null) => string
   log?: (line: string) => void
+}
+
+/** Where one attempt's copy of the candidate and its input files are. */
+type StagedAttempt = {
+  dir: string | null
+  paths: ReturnType<typeof reviewerCandidateInputPaths> | null
 }
 
 /** Dispatch one role with fresh staging per attempt and derive its verdict from the bound result. */
@@ -82,7 +85,7 @@ export async function dispatchReviewerRole(
   // and timing it against the whole round.
   let lastHandle: DispatchHandle | null = null
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const { dir: scratchDir, paths: candidateInputPaths } = input.stageAttempt(attempt)
+    const { dir: scratchDir, paths: candidateInputPaths } = await input.stageAttempt(attempt)
     const sharedPrompt = renderReviewerDispatchPrompt(
       role,
       input.securityScanFact === undefined ? facts : { ...facts, secretScanResult: input.securityScanFact },

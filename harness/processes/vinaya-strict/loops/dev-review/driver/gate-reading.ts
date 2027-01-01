@@ -105,6 +105,30 @@ function sh(cmd: string, args: string[], options: { attempts?: number } = {}): s
   throw lastErr
 }
 
+/** The time one tracker request may take: the same limit a `gh` attempt of `sh()` has. */
+export function ghAttemptTimeoutMs(): number {
+  return shEnvOverride('VINAYA_DEV_REVIEW_LOOP_GH_ATTEMPT_TIMEOUT_MS', GH_ATTEMPT_TIMEOUT_MS) || GH_ATTEMPT_TIMEOUT_MS
+}
+
+/**
+ * One tracker read with the attempts and backoff `sh()` gives every `gh` read, waiting on a timer so the process
+ * answers its signals between attempts. `attempts` replaces the count for a best-effort read.
+ */
+export async function retryTrackerAttempts<T>(read: () => Promise<T>, attempts?: number): Promise<T> {
+  const total = attempts ?? shEnvOverride('VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS', 3)
+  const backoffMs = shEnvOverride('VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS', 500)
+  let lastErr: unknown
+  for (let attempt = 1; attempt <= total; attempt++) {
+    try {
+      return await read()
+    } catch (err) {
+      lastErr = err
+      if (attempt < total) await new Promise((resolve) => setTimeout(resolve, backoffMs * attempt))
+    }
+  }
+  throw lastErr
+}
+
 /**
  * The name of the parent of every task branch in both runners: the
  * repository's default branch, as the remote reports its `HEAD`

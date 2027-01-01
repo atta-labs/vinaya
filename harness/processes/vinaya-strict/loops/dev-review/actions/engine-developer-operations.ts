@@ -10,7 +10,8 @@ import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import type { AgentVendor } from '../dispatch/dispatch.js'
-import { fetchIssueTitle, fetchPrBody, findOpenPrForBranch } from '../driver/developer-dispatch.js'
+import { engineTrackerSource, fetchPrBody, findOpenPrForBranch, readTaskTitle } from '../driver/developer-dispatch.js'
+import type { TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { readWorktreeHead, resolveHead } from '../driver/gate-reading.js'
 import { readUnpushedWorkDetail } from '../driver/unpushed-work.js'
 import {
@@ -66,7 +67,7 @@ export type EngineDeveloperOperations = {
   /** The open pull request on a branch, or `null`. */
   findOpenPrForBranch: typeof findOpenPrForBranch
   /** The task Issue's title. */
-  fetchIssueTitle: typeof fetchIssueTitle
+  fetchIssueTitle: (task: number) => string | Promise<string>
   /** The commit a ref names. */
   resolveHead: typeof resolveHead
   /** The exact default-branch commit this turn merged into the worktree, or `null` when the turn merged none. */
@@ -88,9 +89,9 @@ export type EngineDeveloperOperations = {
   /** Whether `ancestor` is an ancestor of `descendant`. */
   gitIsAncestor: (ancestor: string, descendant: string) => boolean
   /** The task Issue's Surface, or `null` when it has none. */
-  resolveTaskSurface?: (task: number) => IssueSurface | null
+  resolveTaskSurface?: (task: number) => IssueSurface | null | Promise<IssueSurface | null>
   /** The same Surface read, with read failures reported to the early judgement. */
-  readTaskSurface?: typeof readTaskSurface
+  readTaskSurface?: (task: number) => IssueSurface | null | Promise<IssueSurface | null>
   /** The worktree's current branch, or `null` when unreadable. */
   readWorktreeBranch: (worktreePath: string) => string | null
   /** Builds this repository's vendored CLI before a commit when its ignored bin is absent. */
@@ -175,11 +176,11 @@ export type EngineDeveloperOperations = {
   fetchDocumentationDeps?: FetchDocumentationDeps
 }
 
-/** The Engine's own operations for a live Developer turn: the real implementation of each. */
-export function engineDeveloperOperations(): EngineDeveloperOperations {
+/** The Engine's own operations for a live Developer turn: the real implementation of each, the task read through `source`. */
+export function engineDeveloperOperations(source: TrackerSource = engineTrackerSource): EngineDeveloperOperations {
   return {
     findOpenPrForBranch,
-    fetchIssueTitle,
+    fetchIssueTitle: (task) => readTaskTitle(task, {}, source),
     resolveHead,
     readMergedDefaultCommit: defaultReadMergedDefaultCommit,
     gitWorktreeChangedPaths: defaultGitWorktreeChangedPaths,
@@ -188,8 +189,8 @@ export function engineDeveloperOperations(): EngineDeveloperOperations {
     gitMergeBase: defaultGitMergeBase,
     readDefaultBranchTip: defaultReadDefaultBranchTip,
     gitIsAncestor: defaultGitIsAncestor,
-    resolveTaskSurface: defaultResolveTaskSurface,
-    readTaskSurface,
+    resolveTaskSurface: (task) => defaultResolveTaskSurface(task, source),
+    readTaskSurface: (task) => readTaskSurface(task, source),
     readWorktreeBranch: defaultReadWorktreeBranch,
     buildVendoredCliIfMissing: defaultBuildVendoredCliIfMissing,
     gitWorktreeDiffText: defaultGitWorktreeDiffText,

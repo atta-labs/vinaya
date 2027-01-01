@@ -60,6 +60,18 @@ import { type LeftBehind, leftBehindPrograms } from '../left-behind-programs-fix
 // a backlog Issue (no `[<tranche>] <n> — …` title, no `vinaya/tranche:*`
 // label) instead of throwing — the same function, extended to a second
 // branch shape, never a synthetic tranche.
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import {
+  fetchDeveloperStop,
+  fetchDismissedRegions,
+  fetchFrozenBrief,
+  fetchIssueRulingsAfterBrief,
+  fetchSourceRevision,
+  fetchTaskRulingOrdinal,
+  readTask,
+  resolveIssueObjectives
+} from '../../loops/dev-review/driver/developer-dispatch'
+import { readTaskSurface } from '../../loops/dev-review/driver/git-defaults'
 
 describe('developerBranchFor', () => {
   it('derives task/<tranche>/<n> from a tranche-shaped title', () => {
@@ -1660,4 +1672,95 @@ describe('createTaskWorktree — a fresh host resumes the remote task branch (re
     await expect(inHost(hostB, (create) => create(TASK_BRANCH))).rejects.toThrow()
     expect(existsSync(join(hostB, '.worktrees', TASK_BRANCH))).toBe(false)
   })
+})
+
+describe('the tracker a run reads its task from', () => {
+  it('is that of the repository the pull request commands resolve', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'vinaya-engine-repository-'))
+    const calls = join(bin, 'calls')
+    const task = JSON.stringify({
+      number: 7,
+      title: 'A task',
+      body: '',
+      state: 'open',
+      labels: [],
+      html_url: 'https://github.com/set/default/issues/7',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z'
+    })
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$1 $2" in\n"repo view") echo set/default ;;\n*) printf 'HTTP/2.0 200 OK\\nX-Ratelimit-Remaining: 1\\n\\n%s' '${task}' ;;\nesac\n`,
+      { mode: 0o755 }
+    )
+    const before = { path: process.env.PATH, repo: process.env.GH_REPO, cwd: process.cwd() }
+    process.env.PATH = `${bin}:${before.path}`
+    delete process.env.GH_REPO
+    process.chdir(bin)
+    try {
+      expect((await readTask(7)).title).toBe('A task')
+    } finally {
+      process.chdir(before.cwd)
+      process.env.PATH = before.path
+      if (before.repo === undefined) delete process.env.GH_REPO
+      else process.env.GH_REPO = before.repo
+    }
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
+      'repo view --json nameWithOwner --jq .nameWithOwner',
+      'api repos/set/default/issues/7 --include'
+    ])
+    rmSync(bin, { recursive: true, force: true })
+  })
+})
+
+describe('a failed tracker read is never taken for an absent brief, objective, stop or ruling', () => {
+  const unreadable = async () =>
+    createMemoryTracker({
+      faults: { listComments: 'the tracker did not answer', getTask: 'the tracker did not answer' }
+    })
+
+  // The principals come from the default branch through `gh`: a stand-in answers that one read, so only the tracker fails.
+  let bin = ''
+  let path: string | undefined
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), 'vinaya-unreadable-tracker-'))
+    const config = Buffer.from(JSON.stringify({ principals: ['principal'] })).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${config}'\n`, { mode: 0o755 })
+    path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+  })
+  afterEach(() => {
+    process.env.PATH = path
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  it("a comment read makes one request: the retries are its caller's", async () => {
+    let requests = 0
+    const source = async () => ({
+      ...createMemoryTracker(),
+      listComments: async (): Promise<never> => {
+        requests += 1
+        throw new Error('the tracker did not answer')
+      }
+    })
+    await expect(fetchFrozenBrief(7, source)).rejects.toThrow('the tracker did not answer')
+    expect(requests).toBe(1)
+  })
+
+  it.each([
+    ['the frozen brief', () => fetchFrozenBrief(7, unreadable)],
+    ['the source revision', () => fetchSourceRevision(7, unreadable)],
+    ['the objectives', () => resolveIssueObjectives(7, unreadable)],
+    ['the Developer stop', () => fetchDeveloperStop(7, unreadable)],
+    ['the Issue rulings', () => fetchIssueRulingsAfterBrief(7, unreadable)],
+    ['the dismissed findings', () => fetchDismissedRegions(7, null, unreadable)],
+    ['the newest ruling ordinal', () => fetchTaskRulingOrdinal(7, unreadable)],
+    ['the task Surface', () => readTaskSurface(7, unreadable)]
+  ] as Array<[string, () => Promise<unknown>]>)(
+    'a read of %s that fails rejects',
+    async (_what, read) => {
+      await expect(read()).rejects.toThrow('the tracker did not answer')
+    },
+    20_000
+  )
 })

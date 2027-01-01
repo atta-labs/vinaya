@@ -10,7 +10,7 @@
     "loopSurface": [
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-dispatch.ts",
-        "sha256": "62ca8c0e841f7232d71cdef53f70a8e3e30c06e53795ab1d9b2aef5cd496e145"
+        "sha256": "4ec0236ae4908988f5381e0ce079840d85f184d68e55948b146de01b5ddef9d6"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-publication.ts",
@@ -22,7 +22,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/gate-reading.ts",
-        "sha256": "79dba19f8c4521c7b91fe1f37ede5a0a6df2934401bf7f1edc13e4ad6288c30e"
+        "sha256": "eb9694750748cc345fa4b920fddb6660ec9624dfac6d2b3102eec34bec7db00b"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts",
@@ -54,7 +54,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-turn.ts",
-        "sha256": "db5c84ce3aa3413d8f1436643ad56d6d93c9ab7decfa250cc21a618a38fc82bb"
+        "sha256": "fc74ce6c3c23f186344e185e5a14f97fae2769811f04404b4ed4741c48dc599f"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/round-assess.ts",
@@ -90,7 +90,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/git-defaults.ts",
-        "sha256": "e8d635ac239f090551a30eabb2a658b5b7fc49f1de9f37159149d60eaca9ac6f"
+        "sha256": "8a85142ece5ed868a179606832e8415870f9657104d7e5cc584d6dd99c1e0f31"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/runtime-defaults.ts",

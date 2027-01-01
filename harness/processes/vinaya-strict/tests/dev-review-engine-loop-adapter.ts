@@ -130,6 +130,7 @@ export interface Observation {
  * Missing behavior stays observable rather than being implemented by this
  * test adapter.
  */
+import { testTracker } from './round-fakes'
 const PROCESS = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
 // The task and pull request the standalone harness's world names.
 const TASK = 9001
@@ -633,22 +634,9 @@ async function drive(
     checkTaskDispatchReadiness: () => ({ ready: true, output: 'ready' }),
     createTaskWorktree: () => worktree,
     findOpenPrForBranch: () => (prOpen ? { number: PR, branch: BRANCH } : null),
-    fetchFrozenBrief: () => brief,
-    // Objectives that move mid-round carry the edit that moved them, as in the standalone world.
-    resolveIssueObjectives: () => ({
-      objectives: currentObjectives(),
-      text: currentObjectives()
-        .map((o) => `${o.id}. ${o.text}`)
-        .join('\n'),
-      version: moved ? 'midroundversion' : objectivesVersion(currentObjectives()),
-      edit: moved ? { previous: objectives, now: currentObjectives(), reason: 'mid-round change' } : null
-    }),
     fetchNewestRulingOrdinal: () => (ruling ? 1 : 0),
-    fetchNewestIssueRulingOrdinal: () => 0,
-    fetchSourceRevision: () => head,
     fetchCiConclusion: () => (!ciRed && json(gateState)?.code === 0 ? 'green' : 'red'),
     fetchSettledCiConclusion: () => (!ciRed && json(gateState)?.code === 0 ? 'green' : 'red'),
-    fetchIssueRulingsAfterBrief: () => [],
     fetchRulings: () => (ruling ? ['Go ahead.'] : []),
     fetchLoopHistory: () => ({
       rounds: [],
@@ -716,6 +704,21 @@ async function drive(
       })
     }
   }
+  const tracker = testTracker({
+    fetchFrozenBrief: () => brief,
+    // Objectives that move mid-round carry the edit that moved them, as in the standalone world.
+    resolveIssueObjectives: () => ({
+      objectives: currentObjectives(),
+      text: currentObjectives()
+        .map((o) => `${o.id}. ${o.text}`)
+        .join('\n'),
+      version: moved ? 'midroundversion' : objectivesVersion(currentObjectives()),
+      edit: moved ? { previous: objectives, now: currentObjectives(), reason: 'mid-round change' } : null
+    }),
+    fetchNewestIssueRulingOrdinal: () => 0,
+    fetchSourceRevision: () => head,
+    fetchIssueRulingsAfterBrief: () => []
+  })
   /** A publication's identity is on the ledger once that round's publication is recorded there. */
   const reconcileOnLedger: EffectReconciler = (identity) =>
     identity.target === `pr:${PR}` &&
@@ -734,7 +737,8 @@ async function drive(
         if (id === 'review-policy-unreadable') throw new Error('fake: trust-anchor read failed')
         return policy
       },
-      forge
+      forge,
+      tracker
     })
   } catch (error) {
     // Preparation precedes the Flow; observe its thrown refusal without inventing a run trace.
@@ -899,6 +903,7 @@ async function drive(
           ? async () => {
               const live = await liveDeveloperFacts({
                 forge,
+                tracker,
                 policy: () => policy,
                 task: TASK,
                 repoRoot: repo,
