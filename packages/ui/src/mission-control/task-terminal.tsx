@@ -471,7 +471,7 @@ export function TerminalView({
         )}
       </div>
       <Dialog open={recordOpen} onOpenChange={setRecordOpen}>
-        <DialogContent>
+        <DialogContent data-unlit=''>
           <DialogTitle>Terminal record</DialogTitle>
           <DialogBody>{record && <RecordDetails line={record} />}</DialogBody>
         </DialogContent>

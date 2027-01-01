@@ -419,9 +419,12 @@ export function filterDeveloperStops(comments: readonly MarkerComment[], allowli
 
 const execFileAsync = promisify(execFile)
 
-/** The repository `gh` acts on, asked over REST so a spent GraphQL budget stops no read that REST can answer. */
-const engineRepository = createGhRepository(async () => {
-  const { stdout } = await execFileAsync('gh', ['api', 'repos/{owner}/{repo}', '--jq', '.full_name'], {
+/**
+ * The repository `gh` acts on, asked as the pull request commands resolve it (`gh repo view`, which honours
+ * `gh repo set-default`), so the task is never read from or written to another repository than theirs.
+ */
+const engineRepository = createGhRepository(async (args) => {
+  const { stdout } = await execFileAsync('gh', args, {
     encoding: 'utf8',
     timeout: ghAttemptTimeoutMs(),
     killSignal: 'SIGKILL'
@@ -452,7 +455,7 @@ export async function readTask(
 
 /**
  * The task Issue's comments through the tracker, oldest first. A read that fails throws, so it is never taken for an
- * Issue with no brief, no objectives, no stop or no ruling.
+ * Issue with no brief, no objectives, no stop or no ruling. One try: the callers that retry do so around it.
  */
 export async function fetchTaskComments(
   issueNumber: number,
@@ -460,7 +463,7 @@ export async function fetchTaskComments(
   source: TrackerSource = engineTrackerSource
 ): Promise<MarkerComment[]> {
   try {
-    const comments = await readTracker(source, (tracker) => tracker.listComments(String(issueNumber)))
+    const comments = await readTracker(source, (tracker) => tracker.listComments(String(issueNumber)), 1)
     return comments.map(({ body, author, url, createdAt }) => ({ body, author, url, createdAt }))
   } catch (err) {
     const root = rootCause(err)

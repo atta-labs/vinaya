@@ -679,6 +679,36 @@ describe('reviewerRulings', () => {
   })
 })
 
+describe('two reviewers asking for the staged input together', () => {
+  test('stage the head once, from one read of the brief', async () => {
+    const { worktree, head } = repoWithCommit()
+    let reads = 0
+    const stager = createVinayaReviewInputStager({
+      root: fixtureDir('review-input-together-'),
+      task: 9,
+      worktreePath: worktree,
+      judgedHead: () => head,
+      readHead: () => head,
+      baseOf: () => 'base-sha',
+      // A second read would fail: neither reviewer may be handed anything but the one answer.
+      brief: async () => {
+        reads += 1
+        if (reads > 1) throw new Error('the tracker did not answer')
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return 'the brief'
+      },
+      prBody: () => 'the body',
+      diff: (base, h) => `diff ${base}...${h}`
+    })
+    const both = await Promise.all((['reviewer', 'security'] as const).map((role) => stager.stageAttempt(1, role, 1)))
+    expect(reads).toBe(1)
+    expect(both.map((staged) => readFileSync(staged?.paths?.brief as string, 'utf8'))).toEqual([
+      'the brief',
+      'the brief'
+    ])
+  })
+})
+
 describe('a staged review input reused across runs in one process', () => {
   test('is rebuilt when its copy was removed or the judged head moved', async () => {
     const { worktree, head } = repoWithCommit()

@@ -3210,7 +3210,7 @@ describe('the Engine builds its Developer context from the shared live context',
     })
     const requests = calls.trim().split('\n')
     expect(requests.length).toBeGreaterThanOrEqual(2)
-    expect([...new Set(requests)]).toEqual(['api repos/{owner}/{repo} --jq .full_name'])
+    expect([...new Set(requests)]).toEqual(['repo view --json nameWithOwner --jq .nameWithOwner'])
     expect(pauses).toEqual(
       Array.from({ length: 2 }, () => ({
         reason: 'infrastructure',
@@ -8154,7 +8154,7 @@ describe("the agents' times of a run as it is put together", () => {
     const content = Buffer.from(config).toString('base64')
     writeFileSync(
       join(bin, 'gh'),
-      `#!/bin/sh\ncase "$*" in *contents/vinaya.config.json*) echo '${content}';; *"issue view"*) echo '{"labels":[],"title":"A task","body":""}';; *.full_name*) echo 'o/r';; "api repos/o/r/issues/7 --include") echo '{"number":7,"title":"A task","body":"","state":"open","labels":[],"html_url":"https://github.com/o/r/issues/7","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}';; *) exit 1;; esac\n`,
+      `#!/bin/sh\ncase "$*" in *contents/vinaya.config.json*) echo '${content}';; *"issue view"*) echo '{"labels":[],"title":"A task","body":""}';; "repo view"*) echo 'o/r';; "api repos/o/r/issues/7 --include") echo '{"number":7,"title":"A task","body":"","state":"open","labels":[],"html_url":"https://github.com/o/r/issues/7","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}';; *) exit 1;; esac\n`,
       { mode: 0o755 }
     )
     const env = { ...process.env }
@@ -8348,6 +8348,35 @@ describe('the Engine reads and writes its task through the tracker', () => {
       expect(timerFired).toBe(true)
     }
   )
+
+  test('the live wait between tries is a timer, so the process answers while it waits', async () => {
+    const realTimeout = globalThis.setTimeout
+    const waits: number[] = []
+    let timerFired = false
+    // No wait is injected: each timer the reader sets is recorded and cut short.
+    globalThis.setTimeout = ((fire: () => void, ms?: number) => {
+      waits.push(ms ?? 0)
+      return realTimeout(fire, 1)
+    }) as unknown as typeof setTimeout
+    try {
+      const tracker = retryingTracker(
+        testTracker({
+          fetchFrozenBrief: () => {
+            throw unreachable()
+          }
+        })
+      )
+      realTimeout(() => {
+        timerFired = true
+      }, 0)
+      await expect(tracker.fetchFrozenBrief(7)).rejects.toThrow('forge read fetchFrozenBrief failed after')
+    } finally {
+      globalThis.setTimeout = realTimeout
+    }
+    expect(waits).toHaveLength(ENGINE_FORGE_RETRY_MAX_ATTEMPTS)
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(1_000)
+    expect(timerFired).toBe(true)
+  })
 
   test.each(TRACKER_READS)('a refused %s is not retried', async (name) => {
     const waits: number[] = []

@@ -2,8 +2,10 @@
 
 import { seatTitle, type TaskView } from '@vinaya/mission-control'
 import { Flex, Heading, Text } from '../components'
+import { tokenText } from '../lib/format'
 import { roundTokens, taskTokens, tokenWords } from './task-facts'
-import { Details, Panel } from './task-panel'
+import { type Detail, Details, Panel } from './task-panel'
+import { ADVICE_AGENTS } from './task-words'
 
 /** Each role's tokens in each round, and the task's total; what the Log holds no count of is named, with why. */
 export function TaskTokens({
@@ -16,10 +18,10 @@ export function TaskTokens({
   bare?: boolean
 }) {
   const total = taskTokens(task)
-  const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round) }))
+  const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round), advice: round.advice }))
   return (
     <Panel title='Tokens' picture={picture} bare={bare}>
-      {counts.map(({ n, rows }) => (
+      {counts.map(({ n, rows, advice }) => (
         <Flex key={n} direction='column' gap={1}>
           <Heading level={bare ? 4 : 3} plain={picture} size='xs' family='mono' tone='muted'>
             Round {n}
@@ -31,6 +33,19 @@ export function TaskTokens({
               not counted
             </Text>
           )}
+          {advice?.map((entry, index) => (
+            <Details
+              key={index}
+              className='gap-1'
+              rows={ADVICE_AGENTS.map(({ role, title }): Detail => {
+                const { inputTokens, outputTokens, cacheReadInputTokens } = entry[role]
+                return [
+                  title,
+                  `${tokenText(inputTokens)} input · ${tokenText(outputTokens)} output · ${tokenText(cacheReadInputTokens)} cache read`
+                ]
+              })}
+            />
+          ))}
         </Flex>
       ))}
       <Details rows={[['Total', tokenWords(total)]]} />

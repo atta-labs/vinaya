@@ -87,7 +87,7 @@ beforeAll(() => {
     JSON.stringify([
       { match: `^issue view ${TASK} --json`, file: 'issue.json' },
       // The Engine's own read of its task goes through the tracker, which asks over REST.
-      { match: '^api repos/[^ ]+ --jq \\.full_name$', file: 'repository.txt' },
+      { match: '^repo view --json nameWithOwner ', file: 'repository.txt' },
       { match: `^api repos/[^/ ]+/[^/ ]+/issues/${TASK}( --include)?$`, file: 'task.json' },
       { match: '^pr list ', file: 'no-prs.json' },
       { match: '^api repos/[^ ]+/contents/vinaya\\.config\\.json ', file: 'config.b64' }
@@ -190,7 +190,7 @@ describe('the review loop with the real checks', () => {
         expect(checks[0]?.stdout).toContain(name)
         // The one read between is the Engine's, through the tracker; which repository it is asked once for a process.
         const asked = callsAtSendBack.slice(callsBeforeGate.length).split('\n')
-        expect(asked.filter((line) => line !== '' && !line.endsWith('.full_name'))).toEqual(
+        expect(asked.filter((line) => line !== '' && !line.startsWith('repo view '))).toEqual(
           nested ? [] : [`api repos/attalabs/round-decisions/issues/${TASK} --include`]
         )
         const next = observed.prompts.developer[1] ?? ''

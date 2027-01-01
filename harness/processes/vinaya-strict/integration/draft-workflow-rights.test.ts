@@ -112,10 +112,10 @@ describe("this repository's workflows are safe for a draft", () => {
     expect(draftRunRisks(files)).toEqual([])
   })
 
-  it('names the checks job once its condition is taken out', () => {
+  it('names the checks job and the site preview job once their condition is taken out', () => {
     const line = `    if: ${DRAFT_SKIP_CONDITION}\n`
     const unguarded = files.map(({ path, text }) => ({ path, text: text.replace(line, '') }))
     const named = draftRunRisks(unguarded).map(({ path, job }) => `${path} ${job}`)
-    expect([...new Set(named)]).toEqual(['vinaya-checks.yml vinaya-checks'])
+    expect([...new Set(named)].sort()).toEqual(['site-preview.yml preview', 'vinaya-checks.yml vinaya-checks'])
   })
 })

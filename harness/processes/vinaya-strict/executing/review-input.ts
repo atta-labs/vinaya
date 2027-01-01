@@ -175,72 +175,82 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
   // failed part-way left behind, so it is staged again.
   const locked = (input: VinayaStagedReviewInput | null): boolean =>
     input === null || (statSync(input.dir).mode & 0o200) === 0
-  return {
-    async stage(round, repairFor, openFindings = []) {
-      const head = deps.judgedHead()
-      // A repair review stands only for the repaired head it was decided about.
-      const repair = repairFor && repairFor.head === head ? repairFor : null
-      // The open identities are part of what was staged: a copy cut for other rows is never reused for these.
-      const rows = openFindingsBlock(openFindings)
-      const repairKey = `${repair === null ? '' : `${repair.judgedHead}:${repair.interdiff}`}\0${rows}`
-      if (
-        staged !== null &&
-        staged.round === round &&
-        staged.head === head &&
-        staged.repair === repairKey &&
-        present(staged.input) &&
-        locked(staged.input)
-      )
-        return staged.input
-      // The head is read before and after the copy; a worktree that moved mid-copy yields no candidate.
-      const dir = build(deps.root, deps.task, round, deps.worktreePath, head, deps.readHead)
-      // A rebuilt candidate invalidates every scratch copy cut from an earlier one: the scratch folder path does not
-      // carry the head, so a head that returns (A, B, A) must not find its old entry pointing at another head's files.
-      attempts.clear()
-      let input: VinayaStagedReviewInput | null = null
-      if (dir !== null) {
-        let diff: string
-        try {
-          // A changed repair is judged by its interdiff, never by a diff that carries the default branch's own work.
-          diff = repair !== null ? repairReviewDiff(repair) : deps.diff(deps.baseOf(head), head)
-        } catch (error) {
-          // The reason reaches both the reviewers and the driver log, so a failed read is diagnosable from either.
-          const reason = error instanceof Error ? error.message : String(error)
-          diff = `(the diff of the judged head against its base could not be computed this round: ${reason})`
-          ;(deps.warn ?? ((line: string) => process.stderr.write(`${line}\n`)))(
-            `round ${round}: the reviewer diff of ${head} against its base could not be computed (${reason}); the reviewers get a placeholder naming it`
-          )
-        }
-        let brief: string
-        try {
-          brief = await deps.brief()
-        } catch (error) {
-          brief = fetchFailure("the task's frozen brief", error)
-        }
-        const written = write(dir, {
-          brief,
-          prBody: orPlaceholder(deps.prBody, 'the pull request body'),
-          diff,
-          // The repair's baseline keeps its interdiff framing; the open identities follow it, as they follow the prior round.
-          priorFindings: `${repair !== null ? repairReviewBaseline(repair) : priorFindings(round)}${rows}`
-        })
-        input = { dir, paths: written ? reviewerCandidateInputPaths(dir) : null }
+  // One staging at a time. The two reviewers of a round ask together, and the brief read is awaited between the
+  // cache check and the cache write: a second caller would otherwise rebuild the copy and read the brief again.
+  let queue: Promise<unknown> = Promise.resolve()
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work)
+    queue = run.catch(() => {})
+    return run
+  }
+  const stageCandidate: VinayaReviewInputStager['stage'] = async (round, repairFor, openFindings = []) => {
+    const head = deps.judgedHead()
+    // A repair review stands only for the repaired head it was decided about.
+    const repair = repairFor && repairFor.head === head ? repairFor : null
+    // The open identities are part of what was staged: a copy cut for other rows is never reused for these.
+    const rows = openFindingsBlock(openFindings)
+    const repairKey = `${repair === null ? '' : `${repair.judgedHead}:${repair.interdiff}`}\0${rows}`
+    if (
+      staged !== null &&
+      staged.round === round &&
+      staged.head === head &&
+      staged.repair === repairKey &&
+      present(staged.input) &&
+      locked(staged.input)
+    )
+      return staged.input
+    // The head is read before and after the copy; a worktree that moved mid-copy yields no candidate.
+    const dir = build(deps.root, deps.task, round, deps.worktreePath, head, deps.readHead)
+    // A rebuilt candidate invalidates every scratch copy cut from an earlier one: the scratch folder path does not
+    // carry the head, so a head that returns (A, B, A) must not find its old entry pointing at another head's files.
+    attempts.clear()
+    let input: VinayaStagedReviewInput | null = null
+    if (dir !== null) {
+      let diff: string
+      try {
+        // A changed repair is judged by its interdiff, never by a diff that carries the default branch's own work.
+        diff = repair !== null ? repairReviewDiff(repair) : deps.diff(deps.baseOf(head), head)
+      } catch (error) {
+        // The reason reaches both the reviewers and the driver log, so a failed read is diagnosable from either.
+        const reason = error instanceof Error ? error.message : String(error)
+        diff = `(the diff of the judged head against its base could not be computed this round: ${reason})`
+        ;(deps.warn ?? ((line: string) => process.stderr.write(`${line}\n`)))(
+          `round ${round}: the reviewer diff of ${head} against its base could not be computed (${reason}); the reviewers get a placeholder naming it`
+        )
       }
-      staged = { round, head, repair: repairKey, input }
-      return input
-    },
-    async stageAttempt(round, role, attempt, repair, openFindings) {
-      const candidate = await this.stage(round, repair, openFindings)
-      // The candidate folder is the same path for every head of a round, so the staged head is part of the key:
-      // a copy built for an earlier head is never returned once the candidate was staged again for a later one.
-      const key = `${round}:${role}:${attempt}:${candidate?.dir ?? ''}:${staged?.head ?? ''}:${staged?.repair ?? ''}`
-      const cached = attempts.get(key)
-      if (cached !== undefined && present(cached)) return cached
-      const dir = candidate ? buildReviewerScratch(deps.root, deps.task, round, role, attempt, candidate.dir) : null
-      const input = dir === null ? null : { dir, paths: candidate?.paths ? reviewerCandidateInputPaths(dir) : null }
-      attempts.set(key, input)
-      return input
+      let brief: string
+      try {
+        brief = await deps.brief()
+      } catch (error) {
+        brief = fetchFailure("the task's frozen brief", error)
+      }
+      const written = write(dir, {
+        brief,
+        prBody: orPlaceholder(deps.prBody, 'the pull request body'),
+        diff,
+        // The repair's baseline keeps its interdiff framing; the open identities follow it, as they follow the prior round.
+        priorFindings: `${repair !== null ? repairReviewBaseline(repair) : priorFindings(round)}${rows}`
+      })
+      input = { dir, paths: written ? reviewerCandidateInputPaths(dir) : null }
     }
+    staged = { round, head, repair: repairKey, input }
+    return input
+  }
+  return {
+    stage: (round, repair, openFindings) => inTurn(() => stageCandidate(round, repair, openFindings)),
+    stageAttempt: (round, role, attempt, repair, openFindings) =>
+      inTurn(async () => {
+        const candidate = await stageCandidate(round, repair, openFindings)
+        // The candidate folder is the same path for every head of a round, so the staged head is part of the key:
+        // a copy built for an earlier head is never returned once the candidate was staged again for a later one.
+        const key = `${round}:${role}:${attempt}:${candidate?.dir ?? ''}:${staged?.head ?? ''}:${staged?.repair ?? ''}`
+        const cached = attempts.get(key)
+        if (cached !== undefined && present(cached)) return cached
+        const dir = candidate ? buildReviewerScratch(deps.root, deps.task, round, role, attempt, candidate.dir) : null
+        const input = dir === null ? null : { dir, paths: candidate?.paths ? reviewerCandidateInputPaths(dir) : null }
+        attempts.set(key, input)
+        return input
+      })
   }
 }
 

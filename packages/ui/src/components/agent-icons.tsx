@@ -61,6 +61,8 @@ export type AgentRole =
   | 'archivist'
   | 'tranche-archivist'
   | 'improver'
+  | 'advisor'
+  | 'advice-check'
 
 export function AgentSign({
   role,
@@ -72,6 +74,24 @@ export function AgentSign({
   paused: boolean
 }) {
   switch (role) {
+    case 'advisor':
+      return (
+        <GlyphStrokes>
+          <g data-role-sign>
+            <path {...LINE} d='M17 24H39V38H28L22 43V38H17Z' />
+            <path {...(monochrome ? LINE : MARK)} d='M22 29H34M22 33H31' />
+          </g>
+        </GlyphStrokes>
+      )
+    case 'advice-check':
+      return (
+        <GlyphStrokes>
+          <g data-role-sign>
+            <circle {...LINE} cx={25.5} cy={30} r={8} />
+            <path {...(monochrome ? LINE : MARK)} d='M31.2 35.7L38 42' />
+          </g>
+        </GlyphStrokes>
+      )
     case 'architect':
       return (
         <GlyphStrokes>
@@ -366,6 +386,26 @@ export function ImproverIcon({ className, size, weight, align, still = false }: 
   )
 }
 
+export function AdvisorIcon({ className, size, weight, align, still = false }: IconProps) {
+  const paused = useIconStill(still)
+  return (
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.037 1.037 53.926 53.926'>
+      <AgentFrame paused={paused} />
+      <AgentSign role='advisor' paused={paused} />
+    </Glyph>
+  )
+}
+
+export function AdviceCheckIcon({ className, size, weight, align, still = false }: IconProps) {
+  const paused = useIconStill(still)
+  return (
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.037 1.037 53.926 53.926'>
+      <AgentFrame paused={paused} />
+      <AgentSign role='advice-check' paused={paused} />
+    </Glyph>
+  )
+}
+
 /** Each agent's icon under the name the products' icon registries use for it: one name, one drawing in every app. */
 export const AGENT_ICONS = {
   agent: AgentIcon,
@@ -377,5 +417,7 @@ export const AGENT_ICONS = {
   operator: OperatorIcon,
   archivist: ArchivistIcon,
   'tranche-archivist': TrancheArchivistIcon,
-  improver: ImproverIcon
+  improver: ImproverIcon,
+  advisor: AdvisorIcon,
+  'advice-check': AdviceCheckIcon
 } as const

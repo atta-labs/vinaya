@@ -12,6 +12,9 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, type LogHandle } from '@attalabs/vinaya-log-sdk'
+import { WaitingNotice } from '@vinaya/ui'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import {
   createFolderFeed,
   createPictureService,
@@ -310,6 +313,41 @@ describe('a repository with logs.otlp follows the records route', () => {
     expect(at(30)).toEqual({ state: 'running', amber: false })
     expect(at(40)).toEqual({ state: 'running', amber: true })
     expect(at(60)).toEqual({ state: 'presumed_dead', amber: false })
+  })
+
+  test.each([
+    ['limit', 'daily_limit', 'because the daily limit was reached'],
+    ['computer_paused', 'host_paused', 'because the host paused Advisor requests'],
+    ['setting_unreadable', 'unreadable', 'because information needed to ask could not be read'],
+    ['facts_unreadable', 'unreadable', 'because information needed to ask could not be read'],
+    ['not_started', 'agent_missing', 'because the Advisor could not start'],
+    ['not_set', 'not_set', 'because the Advisor was not enabled for this run'],
+    ['daily_limit', 'daily_limit', 'because the daily limit was reached'],
+    ['host_paused', 'host_paused', 'because the host paused Advisor requests'],
+    ['some_private_detail', 'unknown', ', and the reason is unknown']
+  ])('carries the recorded Advisor skip %s through the picture to the waiting notice', async (reason, code, words) => {
+    const folder = logFolder()
+    await writeRun(folder, 7, (log) => {
+      const key = 'question:round:1'
+      log.change.opened({ change: '17', commit: 'abc', link: 'https://github.com/acme/widgets/pull/17' })
+      log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
+      log.person.asked({ kind: 'authority', key, startTime: Date.now() })
+      log.advice.notAsked({ issue: 7, round: 1, key, reason })
+    })
+    const b = boot([serverRepository()], serverSource(recordsRoute(documentsOf(folder.repoDir))))
+    await b.service.start()
+    await b.service.close()
+    const [task] = repositoryView('acme/widgets', b.snapshot(), 'UTC').tasks
+    if (!task) throw new Error('The paused task was not read')
+    expect(task.state).toBe('needs_you')
+    expect(task.command).toBe('vinaya pr rule 17 --kind <kind> --file <ruling.md>')
+    expect(task.rounds[0]?.advice).toMatchObject([{ asked: false, open: true, reason: code }])
+    const notice = renderToStaticMarkup(
+      createElement(WaitingNotice, { task, repository: 'acme/widgets', now: Date.now() })
+    )
+    const space = words.startsWith(',') ? '' : ' '
+    expect(notice).toContain(`The Advisor was not asked${space}${words}.`)
+    expect(notice).not.toContain('some_private_detail')
   })
 
   test('a repeated record and a read after a failure add nothing twice', async () => {

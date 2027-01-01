@@ -68,6 +68,7 @@ import {
   fetchIssueRulingsAfterBrief,
   fetchSourceRevision,
   fetchTaskRulingOrdinal,
+  readTask,
   resolveIssueObjectives
 } from '../../loops/dev-review/driver/developer-dispatch'
 import { readTaskSurface } from '../../loops/dev-review/driver/git-defaults'
@@ -1673,6 +1674,45 @@ describe('createTaskWorktree — a fresh host resumes the remote task branch (re
   })
 })
 
+describe('the tracker a run reads its task from', () => {
+  it('is that of the repository the pull request commands resolve', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'vinaya-engine-repository-'))
+    const calls = join(bin, 'calls')
+    const task = JSON.stringify({
+      number: 7,
+      title: 'A task',
+      body: '',
+      state: 'open',
+      labels: [],
+      html_url: 'https://github.com/set/default/issues/7',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z'
+    })
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$1 $2" in\n"repo view") echo set/default ;;\n*) printf 'HTTP/2.0 200 OK\\nX-Ratelimit-Remaining: 1\\n\\n%s' '${task}' ;;\nesac\n`,
+      { mode: 0o755 }
+    )
+    const before = { path: process.env.PATH, repo: process.env.GH_REPO, cwd: process.cwd() }
+    process.env.PATH = `${bin}:${before.path}`
+    delete process.env.GH_REPO
+    process.chdir(bin)
+    try {
+      expect((await readTask(7)).title).toBe('A task')
+    } finally {
+      process.chdir(before.cwd)
+      process.env.PATH = before.path
+      if (before.repo === undefined) delete process.env.GH_REPO
+      else process.env.GH_REPO = before.repo
+    }
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
+      'repo view --json nameWithOwner --jq .nameWithOwner',
+      'api repos/set/default/issues/7 --include'
+    ])
+    rmSync(bin, { recursive: true, force: true })
+  })
+})
+
 describe('a failed tracker read is never taken for an absent brief, objective, stop or ruling', () => {
   const unreadable = async () =>
     createMemoryTracker({
@@ -1692,6 +1732,19 @@ describe('a failed tracker read is never taken for an absent brief, objective, s
   afterEach(() => {
     process.env.PATH = path
     rmSync(bin, { recursive: true, force: true })
+  })
+
+  it("a comment read makes one request: the retries are its caller's", async () => {
+    let requests = 0
+    const source = async () => ({
+      ...createMemoryTracker(),
+      listComments: async (): Promise<never> => {
+        requests += 1
+        throw new Error('the tracker did not answer')
+      }
+    })
+    await expect(fetchFrozenBrief(7, source)).rejects.toThrow('the tracker did not answer')
+    expect(requests).toBe(1)
   })
 
   it.each([
