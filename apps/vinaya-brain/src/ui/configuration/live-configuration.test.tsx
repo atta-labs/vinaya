@@ -94,6 +94,8 @@ async function show(reply: ConfigurationAnswer, address = '', props: { visitor?:
 
 const text = () => container.textContent ?? ''
 const row = (id: string) => container.querySelector(`[data-setting="${id}"]`) as HTMLElement
+/** Every value a row shows, in words. */
+const shown = (at: Element) => [...at.querySelectorAll('[data-slot="setting-value"]')].map((each) => each.textContent)
 
 test.each([
   ['batch.maxCapacity', '1', 'task'],
@@ -102,20 +104,16 @@ test.each([
   ['reviewPolicy.readyPushTimeoutMinutes', '1', 'minute'],
   ['batch.maxCapacity', '2', 'tasks'],
   ['reviewPolicy.maxTaskMinutes', '0.5', 'hours']
-])('shows singular or plural units for %s at %s in the control and its window', async (id, value, unit) => {
+])('shows singular or plural units for %s at %s in its row and window', async (id, value, unit) => {
   await show(answer({ readings: { ...readings, [id]: { value } } }))
-  const input = row(id).querySelector('input')!
-  expect(input.getAttribute('aria-label')).toEndWith(`, ${unit}`)
-  expect(input.parentElement!.nextElementSibling?.textContent).toBe(unit)
+  expect(shown(row(id))).toEqual([`${value} ${unit}`])
   await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe(`${value} ${unit}`)
 })
 
 test('keeps the unit of a number written in scientific notation', async () => {
   await show(answer({ readings: { ...readings, findings: { value: '1e+22', more: ['2', '30', '5'] } } }), 'part=brain')
-  const input = row('findings').querySelector('input[value="1e+22"]')!
-  expect(input.getAttribute('aria-label')).toEndWith(', times')
-  expect(input.parentElement!.nextElementSibling?.textContent).toBe('times')
+  expect(shown(row('findings'))[0]).toBe('1e+22 times')
   await act(async () => row('findings').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe('1e+22 times')
 })
@@ -126,7 +124,7 @@ test.each(['1', '2'])('keeps "a day" at %s regardless of singular or plural', as
     answer({ readings: { ...readings, [id]: { value: true, more: ['Claude Sonnet 5.6', '1', value, '10'] } } }),
     'part=brain'
   )
-  expect(row(id).querySelector('input[aria-label$="At most, a day"]')?.getAttribute('value')).toBe(value)
+  expect(shown(row(id))).toContain(`${value} a day`)
 })
 
 test('shows the named parts under Who decides', async () => {
@@ -148,7 +146,7 @@ test.each(['1 minute and 10 minutes', '1.004 and 10 minutes'])(
 )
 
 for (const part of CONFIGURATION_PARTS) {
-  test(`${part.name} shows every setting once, under its section, and lets nothing be changed`, async () => {
+  test(`${part.name} shows every setting once, under its section, and nothing that looks like it can be changed`, async () => {
     await show(answer(), `part=${part.id}`)
     expect(container.querySelectorAll('[data-setting]').length).toBe(
       part.sections.reduce((sum, section) => sum + section.settings.length, 0)
@@ -161,26 +159,30 @@ for (const part of CONFIGURATION_PARTS) {
     }
     const rows = [...container.querySelectorAll('[data-setting]')]
     for (const each of rows) {
-      for (const control of each.querySelectorAll('[role="switch"], [role="combobox"], input')) {
-        const dead = control.hasAttribute('disabled') || control.getAttribute('tabindex') === '-1'
-        expect(dead).toBe(true)
-      }
-      for (const step of each.querySelectorAll('button[aria-label^="Less"], button[aria-label^="More"]')) {
-        expect(step.hasAttribute('disabled')).toBe(true)
-      }
+      expect(each.querySelector('[role="switch"], [role="combobox"], input, select, textarea')).toBeNull()
+      const buttons = [...each.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))
+      expect(buttons).toEqual([expect.stringMatching(/^About: /)])
     }
-    for (const toggle of container.querySelectorAll('[data-setting] [role="switch"]')) {
-      const before = toggle.getAttribute('aria-checked')
-      await act(async () => (toggle as HTMLElement).click())
-      expect(toggle.getAttribute('aria-checked')).toBe(before)
-    }
+    expect(container.querySelector('[data-slot="read-only"]')!.textContent).toBe('Read only')
+    expect(text()).toContain('to change one, edit vinaya.config.json in the project')
   })
 }
+
+test('a switch, a choice, a list and an empty text read as words', async () => {
+  const some = {
+    factoryMode: { value: true },
+    'planning.autoApprove': { value: false },
+    scopeBoundary: { value: true },
+    agentPackageServers: { value: '' }
+  }
+  await show(answer({ readings: { ...readings, ...some } }))
+  expect(Object.keys(some).map((id) => shown(row(id))[0])).toEqual(['On', 'Off', 'Allow', 'Empty'])
+})
 
 test('a limit this computer changes shows both values, a bar and the note', async () => {
   const id = 'reviewPolicy.readyPushTimeoutMinutes'
   await show(answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }))
-  expect(row(id).querySelector('input')!.getAttribute('value')).toBe('180')
+  expect(shown(row(id))).toEqual(['180 minutes'])
   expect(row(id).textContent).toContain('Yours, not the team’s 20 minutes')
   expect(row(id).className).toContain('before:bg-ring')
   expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Yours')
@@ -209,6 +211,8 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
 test('a visitor sees every setting and no sign about a computer of their own', async () => {
   await show(answer(), '', { visitor: true })
   expect(text()).toContain('These are the settings Vinaya’s own team uses, read from the main branch on GitHub.')
+  expect(text()).toContain('Your own project has its own, in vinaya.config.json.')
+  expect(text()).not.toContain('to change one, edit')
   expect(text()).not.toMatch(/can be yours|is yours|On this computer,/)
   expect(container.querySelector('[data-slot="own-badge"]')).toBeNull()
   expect(container.querySelectorAll('[data-setting]').length).toBeGreaterThan(20)
