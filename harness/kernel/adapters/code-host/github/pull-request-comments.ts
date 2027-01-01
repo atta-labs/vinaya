@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type EffectReconciler, markedCommentBody, sha256Hex } from '../../../effects/effects'
+import { type EffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/effects'
 
 /** Posts the marked body and returns the URL printed by GitHub. */
 export function postPullRequestComment(ref: string, marker: string, body: string, timeoutMs?: number): string {

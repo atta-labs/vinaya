@@ -1,4 +1,3 @@
-import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import {
@@ -9,6 +8,7 @@ import { printJson } from '@harness/kernel/effects/envelope'
 import {
   makeCheckError,
   postMarkedPullRequestComment,
+  postTaskComment,
   nextRulingMarker,
   refuse,
   refuseUnlessPrincipal

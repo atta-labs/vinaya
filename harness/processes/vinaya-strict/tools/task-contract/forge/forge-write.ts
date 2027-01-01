@@ -3888,6 +3888,7 @@ export function documentationEditMarkerPrefixes(): readonly string[] {
 }
 
 export { markedCommentBody } from '@harness/kernel/effects/effects'
+export { postTaskComment } from './task-tracker'
 
 export function postMarkedPullRequestComment(ref: string, marker: string, body: string): string {
   try {
