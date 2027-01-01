@@ -194,7 +194,7 @@ For a ruling that holds, the text is written to a file beside the outcome, and t
 
 ### What the Log holds
 
-Each use of the Advisor, and each time it was not asked, is in the Log. The records stand under the paused run, which the pause's stored escalation record names, and under its task; without that record they are given the task alone. All name the round and the key of the pause's question.
+Each use of the Advisor, each time it was not asked, and what a person then did with its answer are in the Log. The records stand under the paused run, which the pause's stored escalation record names, and under its task; without that record they are given the task alone. All name the round and the key of the pause's question.
 
 | Record | When it is written | What it adds |
 | --- | --- | --- |
@@ -202,6 +202,7 @@ Each use of the Advisor, and each time it was not asked, is in the Log. The reco
 | `vinaya.advice.answered` | the first session has ended and code has checked its answer | the id; the session's agent, model, time and tokens; the outcome: `ruling`, `person`, `refused` or `no_answer` |
 | `vinaya.advice.checked` | the second session has ended | the id; that session's agent, model, time and tokens; the outcome: `holds`, `wrong`, `not_proven` or `unchecked` |
 | `vinaya.advice.not_asked` | a question gets no session | why, as one of the codes below |
+| `vinaya.advice.decided` | a ruling was posted for a pause whose question has a kept outcome, or a person judged a kept outcome | the id; the decision; the GitHub login that posted the ruling, with its kind, or the name the judgement is kept under |
 
 A reason is written only for a refused answer, a question without an answer and a check that gave no verdict, and is the code the kept outcome holds. Every other kept reason is an agent's prose and is left out. No record holds a word of the question, the ruling or the check, a path or an error message. Tokens the session did not report are left out. The codes of `not_asked` are:
 
@@ -220,6 +221,28 @@ A session whose copy of the code, or what it is handed, cannot be made is never 
 A question whose outcome is kept already writes nothing, and neither does a pause without an accepted question. A run that starts the command writes nothing itself; one that does not, because the setting is off or cannot be read or the start fails, writes that one record. A later ask of a question that got no session, or a run restarted while it waits, writes `not_asked` again.
 
 Writing a record starts no sign of life for the run, and a Log that cannot be written changes nothing the command prints, keeps or returns.
+
+#### What a person did with an answer
+
+A `decided` record holds one of five decisions. A ruling command gives the first three and `vinaya council decide` the other two.
+
+| Decision | When |
+| --- | --- |
+| `posted` | the outcome is a ruling that holds and the posted text is that ruling, from whichever file |
+| `posted_changed` | the file given is the prepared file of that outcome and its text was changed |
+| `other_ruling` | every other ruling, also one whose text is that of an answer that was rejected or not checked |
+| `accepted` | a person judged the outcome so |
+| `dismissed` | a person judged the outcome so |
+
+The texts are compared without the white space at both ends, and the files by their real paths. A changed copy of the prepared file under another name reads as `other_ruling`: the command does not guess where a text came from.
+
+`vinaya task rule` and `vinaya pr rule` write the record after the ruling is posted, and read the pause and its outcome before, because a run that waits takes the ruling within seconds and clears the pause. The pause must read its ruling from the place the command posts to. A ruling on a pull request names no task: the task is the one whose kept outcome answers a held pause that reads its ruling from that pull request, and two that fit, or none, give no record. A ruling that is refused or could not be posted, and one for a pause without a kept outcome, writes none. When the runtime folder, the pause or the outcome cannot be read, or the Log cannot be written, the command posts, prints and returns what it does otherwise, and it asks the code host nothing for the record. A judgement takes its run from the stored escalation record, so it needs no pause that is still held. The person's reason stays in the outcome's file.
+
+The kept outcome is a file of one computer, so a decision is known only there: a ruling posted from another computer writes no record. The record says what a person decided and not what came of it. What came next, such as the run going on, a new question or the merge, is in the run's own records, and both stand under one run. A question nobody decided has no `decided` record.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/ruling-decision.ts contains:export async function prepareRulingRecord( -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/pr-rule.ts contains:recordRulingDecided({ rulingKind: kind, by: login }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:recordAdviceDecided( -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advice-log.ts contains:export type NotAskedCode = -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:if (role === ADVISOR_ROLE) recordAdviceAsked(log, pause, id) -->
@@ -240,7 +263,7 @@ A run that begins to wait on such a pause starts the command by itself (`harness
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/read.ts contains:...advisorLines(root, pause, processes), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export function adviceAtWork( -->
 
-A person reads an outcome with `vinaya council show <id>`, checks it, posts a ruling that holds with the printed command, and keeps their judgement with `vinaya council decide <id> --accept|--dismiss --reason <text>`. The judgement is kept in the outcome's file, under the repository's Git user name and with the date; earlier ones are kept and the last one counts. It writes no Log record, which is the record of a decision on a proposal, and it is refused while the command that asks still works. The id of an outcome is its file's name; `show` and `decide` look for a proposal first. `vinaya council list` prints the outcomes after the proposals, then how many there are, how many are rulings that hold, how many of those rulings were judged and how many of the judged ones were accepted. No ruling is posted without a person.
+A person reads an outcome with `vinaya council show <id>`, checks it, posts a ruling that holds with the printed command, and keeps their judgement with `vinaya council decide <id> --accept|--dismiss --reason <text>`. The judgement is kept in the outcome's file, under the repository's Git user name and with the date; earlier ones are kept and the last one counts. The Log takes the judgement and the name, [never the reason](#what-a-person-did-with-an-answer), and it is refused while the command that asks still works. The id of an outcome is its file's name; `show` and `decide` look for a proposal first. `vinaya council list` prints the outcomes after the proposals, then how many there are, how many are rulings that hold, how many of those rulings were judged and how many of the judged ones were accepted. No ruling is posted without a person.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export function judgeAdvice( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:rulings that hold: -->
