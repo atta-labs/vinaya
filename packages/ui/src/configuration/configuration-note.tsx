@@ -2,10 +2,8 @@
 
 import { Button, Card, Text } from '../components'
 import { Laptop, TriangleAlert } from 'lucide-react'
-import type { ConfigurationAnswer } from '@vinaya/configuration'
-import { type ConfigurationPart, OWN_FILE } from '@vinaya/configuration'
+import { type ConfigurationAnswer, type ConfigurationPart, OWN_FILE, valueWords } from '@vinaya/configuration'
 import { OwnBadge } from './own-badge'
-import { valueWords } from './words'
 
 type Read = Extract<ConfigurationAnswer, { state: 'read' }>
 
@@ -25,7 +23,7 @@ export function ConfigurationNote({
   const { source, readings, ownFile } = answer
   const own = part.sections.flatMap((section) => section.settings.filter((setting) => setting.own))
   const mine = own.filter((setting) => readings[setting.id]?.team !== undefined)
-  const left = own.length - mine.length
+  const left = own.filter((setting) => readings[setting.id]?.team === undefined)
   const trouble = own.length > 0 && ownFile !== undefined && (ownFile.refused || ownFile.ignored > 0)
   if (source === 'github' && mine.length === 0 && !trouble) return null
   return (
@@ -38,14 +36,16 @@ export function ConfigurationNote({
           </Text>
         </div>
       )}
-      {own.length === 0 ? null : ownFile?.refused ? (
+      {own.length > 0 && ownFile?.refused && (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
-            Your own file, {OWN_FILE}, has a mistake, so Vinaya refuses it. The values here are the team’s.
+            Your own file, {OWN_FILE}, has a mistake. Until you correct it, Vinaya may not start work here, and a
+            setting that can be stricter takes its strictest value.
           </Text>
         </div>
-      ) : mine.length > 0 ? (
+      )}
+      {mine.length > 0 && (
         <div className='flex items-start gap-3'>
           <Laptop aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' />
           <div className='flex min-w-0 flex-1 flex-col'>
@@ -64,20 +64,25 @@ export function ConfigurationNote({
                     {setting.name}
                   </Button>
                   <Text as='span' size='sm' tone='foreground'>
-                    {valueWords(setting.control, readings[setting.id]?.value)}, not the team’s{' '}
+                    {valueWords(setting.control, readings[setting.id]?.value, setting.standard)}, not the team’s{' '}
                     {readings[setting.id]?.team}
                   </Text>
                 </li>
               ))}
             </ul>
-            {left > 0 && (
+            {left.length > 0 && (
               <Text as='span' size='sm' tone='muted'>
-                {left} more can be yours. Look for <OwnBadge mine={false} />
+                {left.length} more {left.length === 1 ? 'has' : 'have'} a sign:{' '}
+                {(['any', 'careful'] as const)
+                  .filter((kind) => left.some((setting) => setting.own === kind))
+                  .map((kind) => (
+                    <OwnBadge key={kind} state={kind} />
+                  ))}
               </Text>
             )}
           </div>
         </div>
-      ) : null}
+      )}
       {own.length > 0 && ownFile !== undefined && ownFile.ignored > 0 && (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />

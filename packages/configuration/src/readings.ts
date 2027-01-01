@@ -16,11 +16,12 @@ import {
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy'
 import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture'
 import type { SettingReading, SettingValue } from './answer'
-import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, type NumberUnit, OWN_SETTINGS } from './settings'
+import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, OWN_SETTINGS } from './settings'
+import { valueWords } from './words'
 
 /**
  * Turns one parsed configuration into what the Configuration screen shows. Pure: whatever depends on the computer
- * (its mode, its own limits file, whether a log key is set) is an argument. Nothing here may return a header, an
+ * (its mode, its own file, whether a log key is set) is an argument. Nothing here may return a header, an
  * environment value or a folder of this computer, so every free text passes one of the guards below.
  */
 
@@ -42,14 +43,11 @@ export const FACTORY_DEFAULTS = {
   sendBoundMs: 3_000
 } as const
 
-/** The limits this computer's own file sets. */
-export type LocalLimits = { maxRounds?: number; maxTaskMinutes?: number; readyPushTimeoutMinutes?: number }
-
 export type ReadingContext = {
   /** Where the page is served from: one computer, a team's server, or the public site. */
   mode: 'laptop' | 'team' | 'public'
-  /** `null` when there is no honoured local file. */
-  local: LocalLimits | null
+  /** The team's configuration as this computer's own file changes it; `null` when it changes nothing. */
+  own: VinayaConfig | null
   /** Whether a key for the log server is set in the environment; never the key. */
   logKeys: boolean
 }
@@ -131,58 +129,29 @@ const SECURITY_THRESHOLD_WORDS = {
 type Entry = [id: string, value: SettingValue, more?: readonly SettingValue[]]
 
 /** The review policy's settings; empty when the file holds a value the factory itself refuses. */
-function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readings {
+function reviewReadings(config: VinayaConfig): Record<string, SettingReading> {
   let policy: ReturnType<typeof resolveReviewPolicy>
   try {
     policy = resolveReviewPolicy(config)
   } catch {
-    return { readings: {}, changedHere: 0 }
+    return {}
   }
-  let changedHere = 0
-  // a limit of 0 is one the factory does not apply; a word stands for it, with no unit
-  const limit = (
-    team: number,
-    mine: number | undefined,
-    show: (n: number) => string,
-    unit: NumberUnit
-  ): SettingReading => {
-    if (mine === undefined || mine === team) return { value: show(team) }
-    changedHere += 1
-    const teamValue = show(team)
-    return {
-      value: show(mine),
-      team: teamValue === NO_LIMIT ? teamValue : `${teamValue} ${numberUnit(teamValue, unit)}`
-    }
-  }
-  const readings: Record<string, SettingReading> = {
+  const { maxTaskMinutes, readyPushTimeoutMinutes } = policy
+  return {
     'reviewPolicy.codeReviewThreshold': { value: CODE_THRESHOLD_WORDS[policy.codeReviewThreshold] },
     'reviewPolicy.securityThreshold': { value: SECURITY_THRESHOLD_WORDS[policy.securityThreshold] },
-    'reviewPolicy.maxRounds': limit(
-      config?.reviewPolicy?.maxRounds ?? FACTORY_DEFAULTS.maxRounds,
-      local?.maxRounds,
-      digits,
-      NUMBER_UNITS.rounds
-    ),
-    'reviewPolicy.maxTaskMinutes': limit(
-      policy.maxTaskMinutes,
-      local?.maxTaskMinutes,
-      (n) => (n === 0 ? NO_LIMIT : digits(n / 60)),
-      NUMBER_UNITS.hours
-    ),
-    'reviewPolicy.readyPushTimeoutMinutes': limit(
-      policy.readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
-      local?.readyPushTimeoutMinutes,
-      digits,
-      NUMBER_UNITS.minutes
-    )
+    'reviewPolicy.maxRounds': { value: digits(config.reviewPolicy?.maxRounds ?? FACTORY_DEFAULTS.maxRounds) },
+    // a limit of 0 is one the factory does not apply; a word stands for it, with no unit
+    'reviewPolicy.maxTaskMinutes': { value: maxTaskMinutes === 0 ? NO_LIMIT : digits(maxTaskMinutes / 60) },
+    'reviewPolicy.readyPushTimeoutMinutes': {
+      value: digits(readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES)
+    }
   }
-  return { readings, changedHere }
 }
 
-export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext): Readings {
-  const config: VinayaConfig = parsed ?? {}
+/** Every setting of one configuration, whoever wrote it. */
+function readAll(config: VinayaConfig, context: ReadingContext): Record<string, SettingReading> {
   const logs = config.logs || undefined
-  const review = reviewReadings(config, context.mode === 'laptop' ? context.local : null)
 
   const planModels = [config.planning?.reviewModel?.claude, config.planning?.reviewModel?.codex]
     .filter((model) => model !== undefined)
@@ -270,14 +239,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ['hold-one-task', 'A label'],
     ['let-one-change-skip-a-check', 'A label'],
     ['stop-all-new-work', 'A command'],
-    [
-      'vinaya.config.local.json',
-      context.mode !== 'laptop'
-        ? 'On each computer'
-        : review.changedHere === 0
-          ? 'None changed'
-          : `${review.changedHere} changed`
-    ],
+    ['vinaya.config.local.json', context.mode === 'laptop' ? 'None changed' : 'On each computer'],
     ['ai-tools-that-know-this-project', 'Set up one time'],
 
     ['logs', config.logs !== false],
@@ -285,7 +247,11 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ['logs.events', counted(Object.keys(logs?.events ?? {}).length, 'kind', 'kinds')],
     ['logs.url', logs?.url !== undefined, [addressText(logs?.url)]],
     ['logs.otlp', logs?.otlp !== undefined, [addressText(logs?.otlp?.url)]],
-    ['keys-for-the-log-server', context.logKeys ? 'Present' : 'Not present'],
+    [
+      'keys-for-the-log-server',
+      // the website's own environment says nothing of the team's computers
+      context.mode === 'public' ? 'On each computer' : context.logKeys ? 'Present' : 'Not present'
+    ],
     ['logs.keepDays', digits(logs?.keepDays ?? FACTORY_DEFAULTS.keepDays)],
     [
       'logs.keepUnsentDays',
@@ -317,11 +283,29 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ['missionControl', silenceWords(quiet, dead)]
   ]
 
-  const readings: Record<string, SettingReading> = { ...review.readings }
+  const readings = reviewReadings(config)
   for (const [id, value, more] of entries) readings[id] = more ? { value, more } : { value }
-  for (const { id, key } of OWN_SETTINGS) {
-    const reading = readings[id]
-    if (reading && isHardSetting(key, config.hardSettings ?? [])) readings[id] = { ...reading, locked: true }
+  return readings
+}
+
+/** The team's settings, each one a developer's own file changes here shown as that file has it, beside the team's. */
+export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext): Readings {
+  const config: VinayaConfig = parsed ?? {}
+  const readings = readAll(config, context)
+  const mine = context.mode === 'laptop' && context.own ? readAll(context.own, context) : null
+  let changedHere = 0
+  for (const { id, key, control, standard } of OWN_SETTINGS) {
+    const team = readings[id]
+    if (team === undefined) continue
+    if (isHardSetting(key, config.hardSettings ?? [])) {
+      readings[id] = { ...team, locked: true }
+      continue
+    }
+    const own = mine?.[id]
+    if (own === undefined || own.value === team.value) continue
+    changedHere += 1
+    readings[id] = { ...own, team: valueWords(control, team.value, standard) }
   }
-  return { readings, changedHere: review.changedHere }
+  if (changedHere > 0) readings['vinaya.config.local.json'] = { value: `${changedHere} changed` }
+  return { readings, changedHere }
 }

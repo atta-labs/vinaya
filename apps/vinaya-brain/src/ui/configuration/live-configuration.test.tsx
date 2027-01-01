@@ -191,9 +191,10 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
   const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
   expect(title('limits').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 is yours')
   expect(title('limits').querySelector('button')!.getAttribute('aria-label')).toBe('About your own values in Limits')
-  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 can be yours')
-  expect(title('who-decides').querySelector('[data-slot="own-badge"]')).toBeNull()
-  expect(text()).toContain('2 more can be yours')
+  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('2 can be yours')
+  expect(title('who-decides').querySelector('[data-slot="own-badge"]')!.textContent).toBe('3 can be stricter')
+  expect(title('texts-and-tests').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(text()).toContain('14 more have a sign: Can be yoursCan be stricter')
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(

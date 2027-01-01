@@ -1,11 +1,21 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  isHardSetting,
+  LOCAL_CHOICE_KEYS,
   LOCAL_CONFIG_FILENAME,
+  LOCAL_NARROWING_KEYS,
+  LOCAL_OVERRIDABLE_KEYS,
+  LOCAL_STOP_KEYS,
+  resolveAgentPackageServers,
+  resolveHardSettings,
+  resolveLocalChoices,
+  resolveLocalNarrowing,
   resolveLocalPacingOverride,
+  resolveLocalStop,
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose.ts'
-import { createGitHubConfigReader, type LocalLimits, type SourceDeps } from '@vinaya/configuration/reading'
+import { createGitHubConfigReader, type SourceDeps } from '@vinaya/configuration/reading'
 import { type LaunchRepository, readConfig } from '../repositories.ts'
 
 /**
@@ -32,17 +42,59 @@ export function createTeamConfigReader(deps: SourceDeps = {}) {
   }
 }
 
-export type LocalFile = { limits: LocalLimits | null; refused: boolean; ignored: number }
+/** The team's configuration as this computer's own file changes it, and what of that file does not count. */
+export type OwnFile = { config: VinayaConfig | null; refused: boolean; ignored: number }
 
 /**
- * The limits this computer's own file sets at the repository root, and what of that file does not count. A limit the
- * team locks (`hardSettings`) is the team's, whatever the file says.
+ * What the own file at the repository root changes, asked of the same readers a run asks, so a locked setting, a looser
+ * value and a file that cannot be trusted count here as they do there.
  */
-export function readLocalFile(root: string, hardSettings: readonly string[]): LocalFile {
-  try {
-    const own = resolveLocalPacingOverride(root, { hardSettings, quiet: true })
-    return { limits: own, refused: false, ignored: own?.ignoredKeys.length ?? 0 }
-  } catch {
-    return { limits: null, refused: true, ignored: 0 }
+export function readOwnFile(root: string, team: VinayaConfig | null): OwnFile {
+  const hardSettings = resolveHardSettings(team)
+  const packageServers = resolveAgentPackageServers(team)
+  const own = structuredClone(team ?? {}) as Record<string, unknown>
+  const set = (key: string, value: unknown) => {
+    const [group, name] = key.split('.') as [string, string?]
+    own[group] = name === undefined ? value : { ...(own[group] as object | undefined), [name]: value }
   }
+  let refused = false
+  let ignored = 0
+  const reading = (read: () => void) => {
+    try {
+      read()
+    } catch {
+      refused = true
+    }
+  }
+
+  reading(() => {
+    const limits = resolveLocalPacingOverride(root, { hardSettings, quiet: true })
+    ignored += limits?.ignoredKeys.length ?? 0
+    for (const key of LOCAL_OVERRIDABLE_KEYS) {
+      const value = limits?.[key.split('.')[1] as 'maxRounds' | 'maxTaskMinutes' | 'readyPushTimeoutMinutes']
+      if (value !== undefined) set(key, value)
+    }
+  })
+  for (const key of LOCAL_CHOICE_KEYS) {
+    // one at a time, so a bad value hides no other
+    reading(() => {
+      for (const value of Object.values(resolveLocalChoices([key], () => ({ hardSettings }), root, true) ?? {})) {
+        set(key, key === 'planning.reviewModel' ? { ...team?.planning?.reviewModel, ...(value as object) } : value)
+      }
+    })
+  }
+  for (const key of LOCAL_STOP_KEYS) {
+    if (resolveLocalStop(key, hardSettings, root, true) !== null) set(key, false)
+  }
+  for (const key of LOCAL_NARROWING_KEYS) {
+    const found = resolveLocalNarrowing(key, { hardSettings, packageServers }, root, true)
+    if (!found) continue
+    if (!isHardSetting(key, hardSettings)) ignored += found.notUsed.length
+    if (!found.held) continue
+    if (found.held.because !== null) refused = true
+    if (key === 'scopeBoundary') set(key, 'refuse')
+    else if (key === 'agentPackageServers') set(key, found.held.servers)
+    else set(key, key === 'agentLocalPorts' ? false : undefined)
+  }
+  return { config: own as VinayaConfig, refused, ignored }
 }

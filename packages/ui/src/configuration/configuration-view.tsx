@@ -131,7 +131,7 @@ export function ConfigurationView({
             </Text>
             <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
             {part.sections.map((each) => {
-              const can = each.settings.filter((setting) => setting.own).length
+              const can = each.settings.filter((setting) => setting.own)
               const mine = each.settings.filter((setting) => marks.has(setting.id)).length
               return (
                 <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
@@ -139,9 +139,12 @@ export function ConfigurationView({
                     <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
                       {each.title}
                     </Heading>
-                    {can > 0 && (
+                    {can.length > 0 && (
                       <span className='flex items-center'>
-                        <OwnBadge mine={mine > 0} count={mine || can} />
+                        <OwnBadge
+                          state={mine > 0 ? 'yours' : can.every(({ own }) => own === 'careful') ? 'careful' : 'any'}
+                          count={mine || can.length}
+                        />
                         <Button
                           variant='ghost'
                           size='icon'
