@@ -426,8 +426,8 @@ describe('the configuration route', () => {
     expect(await ownFileOf({ scopeBoundary: 'maybe' })).toEqual({ refused: false, strict: true, ignored: 0 })
   })
 
-  it('counts a package server the team does not have, beside the ones that count', async () => {
-    const servers = { agentPackageServers: ['pypi.org', 'example.org'] }
+  it('counts package servers the team does not have as one setting, beside the ones that count', async () => {
+    const servers = { agentPackageServers: ['pypi.org', 'example.org', 'example.com'] }
     const team = { agentPackageServers: ['pypi.org'] }
     expect(await ownFileOf(servers, team)).toEqual({ refused: false, strict: false, ignored: 1 })
   })

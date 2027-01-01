@@ -117,7 +117,7 @@ export function readOwnFile(root: string, team: VinayaConfig | null): OwnFile {
     const found = resolveLocalNarrowing(key, { hardSettings, packageServers }, root, true)
     if (!found?.held) continue
     // a list that counts can still name a server the team's does not hold
-    ignored += found.notUsed.length
+    if (found.notUsed.length > 0) ignored += 1
     if (found.held.because !== null) strict = true
     if (key === 'scopeBoundary') set(key, 'refuse')
     else if (key === 'agentPackageServers') set(key, found.held.servers)
