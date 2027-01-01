@@ -145,12 +145,7 @@ export function ThemeButton({ themes = NONE, still = false, className, ...props 
           <span className={cn('absolute -inset-0.5 overflow-hidden opacity-60', FACE)}>{turning('')}</span>
         </span>
         {/* the rim is the whole hexagon in the edge colours, with the face laid a little inside it */}
-        <span
-          className={cn(
-            'absolute inset-0 overflow-hidden bg-linear-160 from-15% from-ring to-85% to-[color-mix(in_oklch,var(--primary)_70%,var(--foreground))]',
-            FACE
-          )}
-        >
+        <span className={cn('theme-rim absolute inset-0 overflow-hidden', FACE)}>
           <span className={cn(lit, 'overflow-hidden')}>{turning('')}</span>
         </span>
         <span className={cn('absolute inset-[1.5px] overflow-hidden', FACE)}>

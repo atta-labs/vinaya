@@ -171,6 +171,12 @@
    its own fill underneath while the image loads, and keeps its ink. */
 /* Aluminium, brushed: one rendered, lit sheet, its lines strongest where the light falls. Laid at its own size
    (1600 × 1000), and stretched on whichever side the surface is larger, so it always reaches every edge. */
+/* The theme button's edge, in two of the theme's colours: the second is shaded, so one with a single accent still shows two.
+   Named here, not in the class, so a page with no theme writes no variable name into its HTML. */
+@utility theme-rim {
+  background-image: linear-gradient(160deg, var(--ring) 15%, color-mix(in oklch, var(--primary) 70%, var(--foreground)) 85%);
+}
+
 @utility texture-aluminium {
   background-image: url("./textures/aluminium-light.webp");
   background-size: max(100%, 1600px) max(100%, 1000px);
