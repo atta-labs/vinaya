@@ -134,7 +134,7 @@ function harness(
 }
 
 describe('vinaya stats', () => {
-  test('prints the eleven answers from the local copy and the server, each with its coverage', async () => {
+  test('prints the twelve answers from the local copy and the server, each with its coverage', async () => {
     const h = harness({ served: ['run-server'] })
     writeCopy(h.place.folder, 'run-local', 'logs', startedDocument('run-local'))
     writeCopy(h.place.folder, 'run-local', 'traces', runSpanDocument('run-local'))
@@ -143,11 +143,86 @@ describe('vinaya stats', () => {
     const text = h.out.join('')
     expect(text).toContain('Collected 2 runs (2 added')
     expect((text.match(/^Question \d+:/gm) ?? []).length).toBe(10)
-    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(11 * 2)
+    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(12 * 2)
     expect(text).toMatch(/unknown \(/)
     expect(h.requests.length).toBeGreaterThan(0)
     expect(h.err.join('')).toBe('')
     expect(text).not.toContain(TOKEN)
+  })
+
+  test('the text and --json hold the figures of the Advisor answer', async () => {
+    const h = harness({ readHeaders: null })
+    const work = [str(A.workRef, '7')]
+    writeCopy(h.place.folder, 'run-advice', 'logs', startedDocument('run-advice', work))
+    writeCopy(h.place.folder, 'run-advice', 'traces', runSpanDocument('run-advice', work))
+    let seq = 10
+    const record = (eventName: string, key: string, extra: (ReturnType<typeof str> | ReturnType<typeof num>)[]) => ({
+      eventName,
+      traceId: traceIdFor('run-advice'),
+      spanId: 'a'.repeat(16),
+      timeUnixNano: at(seq),
+      attributes: [num(A.adviceIssue, 7), num(A.roundNumber, 1), str(A.questionKey, key), ...extra, ...stamp(seq++)]
+    })
+    const one = str(A.adviceId, 'advice-1')
+    const spent = [
+      str(A.codingAgent, 'claude'),
+      str(A.requestModel, 'opus'),
+      num(A.adviceDurationMs, 60_000),
+      num(A.adviceInputTokens, 1000),
+      num(A.adviceOutputTokens, 200)
+    ]
+    writeCopy(h.place.folder, 'run-advice', 'logs', {
+      resourceLogs: [
+        {
+          resource: { attributes: [] },
+          scopeLogs: [
+            {
+              logRecords: [
+                record(E.adviceAsked, 'k1', [one]),
+                record(E.adviceAnswered, 'k1', [one, str(A.adviceOutcome, 'ruling'), ...spent]),
+                record(E.adviceChecked, 'k1', [one, str(A.adviceOutcome, 'holds'), ...spent]),
+                record(E.adviceNotAsked, 'k2', [str(A.reason, 'daily_limit')])
+              ]
+            }
+          ]
+        }
+      ]
+    })
+
+    expect(await runStats(['--json'], h.deps)).toBe(0)
+    const { advisor } = JSON.parse(h.out.join(''))
+    const figures = advisor.questions.value
+    expect([figures.total.count, figures.asked.count, figures.ready.count]).toEqual([2, 1, 1])
+    expect(figures.notAskedByReason).toMatchObject([{ reason: 'daily_limit', count: 1 }])
+    expect(figures.readyWithoutDecision.count).toBe(1)
+    expect(figures.use).toMatchObject([
+      { session: 'advisor', agent: 'claude', model: 'opus', sessions: 1, durationMs: { value: 60_000 } },
+      { session: 'checker', agent: 'claude', model: 'opus', sessions: 1, inputTokens: { value: 1000 } }
+    ])
+
+    h.out.length = 0
+    expect(await runStats([], h.deps)).toBe(0)
+    const text = h.out.join('')
+    const block = text.slice(text.indexOf('Does the Advisor help?'), text.indexOf('== Workflow'))
+    for (const line of [
+      'total:\n      count: 2',
+      'asked:\n      count: 1',
+      'reason: daily_limit',
+      'outcome: ruling',
+      'outcome: holds',
+      'readyWithoutDecision:\n      count: 1',
+      'durationMs: 60000',
+      'outputTokens: 200'
+    ])
+      expect(block).toContain(line)
+  })
+
+  test('a period without a question says that none was recorded', async () => {
+    const h = harness({ served: ['run-server'] })
+    expect(await runStats([], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain(
+      'Does the Advisor help?\n  questions: unknown (no question to the Advisor was recorded)'
+    )
   })
 
   test('--json prints one object keyed by question', async () => {
@@ -166,6 +241,7 @@ describe('vinaya stats', () => {
       'q9',
       'q10',
       'confidence',
+      'advisor',
       'byWorkflow',
       'batches'
     ])
@@ -192,7 +268,7 @@ describe('vinaya stats', () => {
       expect(text).toContain(`== Workflow ${name} (1 runs) ==`)
       expect((text.match(new RegExp(`^\\[${name}\\] Question \\d+:`, 'gm')) ?? []).length).toBe(10)
     }
-    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(11 * 5)
+    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(12 * 5)
 
     h.out.length = 0
     expect(await runStats(['--json'], h.deps)).toBe(0)
@@ -209,6 +285,7 @@ describe('vinaya stats', () => {
       'q9',
       'q10',
       'confidence',
+      'advisor',
       'byWorkflow',
       'batches'
     ])

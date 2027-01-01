@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { JudgementFact, StartFact } from '../statistics/store'
 import { type CheckJudged, known, type RunSummary, unknown } from '../statistics/summary'
+import { askedQuestion } from './advice.fixture'
 import { computeFindings, DEFAULT_THRESHOLDS, type Finding } from './findings'
 import { findingStates, type FindingStatesInput, type Investigation, type JudgedFinding } from './state'
 
@@ -297,6 +298,21 @@ describe('the state of a finding', () => {
     const severe = run(0, { incidents: 1 })
     const severeKey = `severe-run:r${ids - 1}`
     expect(judge([severe, ...many(30, clean, 20)], { key: severeKey }).state.name).toBe('open')
+  })
+
+  test('a finding about the Advisor becomes planned, fixed and came back like another', () => {
+    const key = 'advice-held-back:wrong'
+    const held = (hour: number) => run(hour, { advice: [askedQuestion('ruling', 'wrong')] })
+    const holds = (hour: number) => run(hour, { advice: [askedQuestion('ruling', 'holds')] })
+    const records = forKey('advice-held-back', key)
+    const stateOf = (runs: RunSummary[]) => judge(runs, { key, records }).state.name
+    expect(stateOf(many(5, held, 0))).toBe('planned')
+    const merged = [...many(3, held, 0), merge(41, 10)]
+    expect(stateOf([...merged, ...many(2, holds, 20)])).toBe('merged-too-early')
+    expect(stateOf([...merged, ...many(5, holds, 20)])).toBe('fixed')
+    expect(stateOf([...merged, ...many(5, holds, 20), held(30)])).toBe('came-back')
+    // A run with no record of the Advisor could not have shown it.
+    expect(stateOf([...merged, ...many(9, clean, 20)])).toBe('merged-too-early')
   })
 
   test('a refused start and a stopped build are never fixed, came back or quiet', () => {

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { classifyDocumentationSource } from '@harness/kernel/issue-documentation'
 import { terminalText } from '@harness/workflow/tools/record-lines'
 import {
+  type AdviceEntry,
+  type AdviceSession,
   type FeedLine,
   type FindingCounts,
   type RoleTokens,
@@ -14,6 +16,8 @@ import {
   type TerminalEntry
 } from '@harness/workflow/tools/mission-control/picture'
 import type {
+  AdviceSessionView,
+  AdviceView,
   CoverageView,
   FindingCountsView,
   RepositoryView,
@@ -26,6 +30,7 @@ import type {
   TokensView
 } from '@vinaya/mission-control'
 import {
+  ADVICE_PER_ROUND_MAX,
   FINDING_SEVERITIES_MAX,
   FINDING_SEVERITY_PATTERN,
   isPullRequestUrl,
@@ -77,6 +82,34 @@ function tokensView(tokens: Record<string, RoleTokens> | undefined, max: number)
   return view
 }
 
+function adviceSessionView(session: AdviceSession): AdviceSessionView {
+  return {
+    state: session.state,
+    agent: nullableText(session.agent),
+    model: nullableText(session.model),
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    durationMs: session.durationMs,
+    inputTokens: session.inputTokens,
+    outputTokens: session.outputTokens,
+    cacheReadInputTokens: session.cacheReadInputTokens,
+    outcome: session.outcome,
+    reason: session.reason
+  }
+}
+
+/** The question's key and the advice's id stay on the server. */
+function adviceView(entry: AdviceEntry): AdviceView {
+  return {
+    asked: entry.asked,
+    reason: entry.reason,
+    open: entry.open,
+    advisor: adviceSessionView(entry.advisor),
+    checker: adviceSessionView(entry.checker),
+    decision: entry.decision ? { decision: entry.decision.decision, at: entry.decision.at } : null
+  }
+}
+
 function roundView(round: RoundPicture): RoundView {
   return {
     n: round.n,
@@ -108,7 +141,8 @@ function roundView(round: RoundPicture): RoundView {
       shared: r.shared
     })),
     findings: counts(round.findings),
-    tokens: tokensView(round.tokens, ROLES_PER_ROUND_MAX)
+    tokens: tokensView(round.tokens, ROLES_PER_ROUND_MAX),
+    ...(round.advice ? { advice: round.advice.slice(-ADVICE_PER_ROUND_MAX).map(adviceView) } : {})
   }
 }
 

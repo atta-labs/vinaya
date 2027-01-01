@@ -10,6 +10,7 @@ import {
 } from '@harness/workflow/tools/mission-control/picture.ts'
 import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import {
+  ADVICE_PER_ROUND_MAX,
   parseServerMessage,
   parseTerminalPage,
   PULL_REQUEST_STATE_NAMES,
@@ -184,6 +185,50 @@ describe('projection', () => {
     'https://:password@example.com/issues/7'
   ])('omits a tracker link for %s', (trackerUrl) => {
     expect(taskView(internalTask({ trackerUrl })).trackerUrl).toBeNull()
+  })
+
+  test('the advice entries cross the wire bounded, and a frame with or without them is read', () => {
+    const session = {
+      state: 'done' as const,
+      agent: 'claude',
+      model: 'opus',
+      startedAt: 1,
+      endedAt: 2,
+      durationMs: 1,
+      inputTokens: null,
+      outputTokens: 3,
+      cacheReadInputTokens: null,
+      outcome: 'ruling',
+      reason: null
+    }
+    const entries = Array.from({ length: ADVICE_PER_ROUND_MAX + 3 }, (_, n) => ({
+      key: SENTINELS.runId,
+      adviceId: SENTINELS.secret,
+      asked: true,
+      reason: null,
+      open: n === ADVICE_PER_ROUND_MAX + 2,
+      advisor: session,
+      checker: { ...session, state: 'working' as const, endedAt: null, outcome: null },
+      decision: { decision: 'accepted', at: n },
+      answered: true,
+      checked: false,
+      pauseEnded: false,
+      runOver: false
+    }))
+    const base = internalTask()
+    const view = taskView(internalTask({ rounds: base.rounds.map((round) => ({ ...round, advice: entries })) }))
+    const sent = view.rounds[0]?.advice ?? []
+    expect(sent).toHaveLength(ADVICE_PER_ROUND_MAX)
+    expect(sent.map((e) => e.open).lastIndexOf(true)).toBe(ADVICE_PER_ROUND_MAX - 1)
+    expect(sent.filter((e) => e.open)).toHaveLength(1)
+    expect(JSON.stringify(view)).not.toContain('SENTINEL')
+    const frame = { v: 1, type: 'task', generation: 1, repository: 'repo', task: view } as const
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
+    const older = { ...frame, task: taskView(base) }
+    expect(older.task.rounds[0]).not.toHaveProperty('advice')
+    expect(parseServerMessage(JSON.stringify(older))).toEqual(older)
+    const over = { ...view, rounds: [{ ...view.rounds[0], advice: [...sent, sent[0]] }] }
+    expect(parseServerMessage(JSON.stringify({ ...frame, task: over }))).toBeNull()
   })
 
   test("a seat's turns cross the wire, bounded, and a frame without them is still read", () => {

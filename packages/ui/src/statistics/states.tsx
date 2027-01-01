@@ -49,7 +49,7 @@ function emptyWords(filters: StatisticsFilters | undefined, fixedPeriod: boolean
   }
   return {
     title: 'No finished runs in the Log yet',
-    text: 'Statistics read only what the Log records. Connect a workflow to the Log, finish one task, and the eleven answers fill in.'
+    text: 'Statistics read only what the Log records. Connect a workflow to the Log, finish one task, and the answers fill in.'
   }
 }
 
