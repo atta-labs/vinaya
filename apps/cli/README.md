@@ -106,7 +106,7 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 ### Settings a personal file cannot change (`hardSettings`)
 
-`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine, chooses four more settings and can add two stops (both below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
+`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine, chooses eight more settings and can add two stops (both below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
 
 ```json
 {
@@ -120,13 +120,15 @@ Write each name as in the file. The name of a group, such as `reviewPolicy`, loc
 
 ### Choices of your own (`vinaya.config.local.json`)
 
-The personal file may also set these four, written as in the team's file:
+The personal file may also set these eight, written as in the team's file:
 
 ```json
 {
-  "dispatch": { "agent": "codex" },
+  "dispatch": { "agent": "codex", "timeoutMs": 21600000, "reviewerTimeoutMs": 1800000 },
   "batch": { "maxCapacity": 4 },
-  "planning": { "reviewModel": { "claude": "opus" }, "reviewRoundLimit": 3 }
+  "planning": { "reviewModel": { "claude": "opus" }, "reviewRoundLimit": 3 },
+  "report": { "commandTimeoutMs": 1800000 },
+  "council": { "maxRuns": 10 }
 }
 ```
 
@@ -136,8 +138,12 @@ The personal file may also set these four, written as in the team's file:
 | `batch.maxCapacity` | A batch you start, higher or lower than the team's. A running batch keeps its number. |
 | `planning.reviewModel` | A plan's review started on this computer. |
 | `planning.reviewRoundLimit` | That review, its status, its decision and its approval. |
+| `dispatch.timeoutMs` | The longest time of the Developer in a task run started on this computer. The run keeps the time it started with. A single agent started outside a task run, by `vinaya dispatch`, the Planner or a pair programming session, keeps the team's. |
+| `dispatch.reviewerTimeoutMs` | The same, for each reviewer of a task run. |
+| `report.commandTimeoutMs` | The longest time of one test command a task run starts itself, in the ready step and in the check of the named tests; in the ready step the time left still ends a command earlier. At most one hour. A report `vinaya-pr` writes on its own keeps the team's time, and so does a command an agent runs in its own session. |
+| `council.maxRuns` | The number of runs an investigation started on this computer may read. |
 
-A value the team's file would refuse ends the command and names the file and the setting. A locked setting keeps the team's value. The agent and the capacity are not used by a session with a role, a CI job or a linked worktree; the two plan review settings are. No command writes any of them into `vinaya.config.json`, and no check of a pull request reads one.
+A value the team's file would refuse ends the command and names the file and the setting. A locked setting keeps the team's value. A session with a role, a CI job and a linked worktree use none of them but the two plan review settings. No command writes any of them into `vinaya.config.json`, and no check of a pull request reads one.
 
 ### Stops of your own (`vinaya.config.local.json`)
 
