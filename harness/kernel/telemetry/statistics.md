@@ -48,12 +48,19 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 
 Review pairs come from verdict event identities. The reader keeps distinct verdict events even when their round ends share one span identity. A missing verdict time leaves its pair's time unknown. An absent log timestamp for approval, publication or merge reads unknown. Stored summaries produced before these fields existed may lack them and keep their previous data until collection can rebuild the run.
 
+## Records of the Advisor
+
+The records of a use of the Advisor and of the decision on its advice (`vinaya.advice.*`) are no work of the run: one may be written days after the run's last record, by the run's own writer or by another. `adviceRecord` in `summary.ts` is the one test for them. The summary reads none of them, so a run's summary is the same with and without them: its stretches of silence, its last round, its writers and its tokens, which stand under names of their own. A writer that wrote only such records is no writer of the run's own, and the sweep counts none of them as the run's last record, so a dead run is closed at the same time with and without them.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/summary.ts contains:const records = all.filter((r) => !adviceRecord(r)) -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/sweep.ts contains:const runWriters = new Set(own.filter(runWork).map((r) => r.writerId)) -->
+
 ## Stretches without a record
 
 `stretches` holds each stretch of ten minutes or more (`STRETCH_MS`) in which the run's own processes wrote no record, with its start and its end in epoch milliseconds, in time order. While a process keeps a run open it writes at least one record every two minutes, the last resort being a sign of life (`vinaya.run.alive`), so such a stretch means that the process did not run.
 
 - **Only a run with a sign of life has stretches.** A chat session that hooks record has no process that stays: it writes no sign of life, and a silence there means nothing. Without one the figure reads unknown, never an empty list.
-- **Only the run's own writers count**, without the facts the forge sync writes (pull request, CI and stop-rule records): the sync writes them hours after the run's end.
+- **Only the run's own writers count**, without the facts the forge sync writes (pull request, CI and stop-rule records): the sync writes them hours after the run's end. The [records of the Advisor](#records-of-the-advisor) do not count either.
 - **Nothing after the run's end counts**, and a stretch reaches from one record to the next, never past the last one. A span's start and end both show the run writing. Records are ordered by their own times, not by their arrival.
 - Each run is read alone: the time between a run and a later run of the same task is no stretch.
 

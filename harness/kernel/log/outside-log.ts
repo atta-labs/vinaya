@@ -105,3 +105,39 @@ export function writeProposalStored(record: ProposalStoredRecord, scope?: Record
 export function writeProposalDecided(record: ProposalDecidedRecord, scope?: RecordScope): string | undefined {
   return through(scope, (log) => log.proposal.decided(record))
 }
+
+/** The task and the run a record of the Advisor belongs to: its caller always knows both. */
+export type AdviceScope = Required<RecordScope>
+
+type AdviceHandle = LogHandle['advice']
+/** One record of the Advisor as its caller gives it: the task's Issue comes from the scope. */
+export type AdviceAskedRecord = Omit<Parameters<AdviceHandle['asked']>[0], 'issue'>
+export type AdviceNotAskedRecord = Omit<Parameters<AdviceHandle['notAsked']>[0], 'issue'>
+export type AdviceAnsweredRecord = Omit<Parameters<AdviceHandle['answered']>[0], 'issue'>
+export type AdviceCheckedRecord = Omit<Parameters<AdviceHandle['checked']>[0], 'issue'>
+export type AdviceDecidedRecord = Omit<Parameters<AdviceHandle['decided']>[0], 'issue'>
+
+/** Writes that the Advisor was asked about a pause. */
+export function writeAdviceAsked(record: AdviceAskedRecord, scope: AdviceScope): void {
+  through(scope, (log) => log.advice.asked({ ...record, issue: scope.task }))
+}
+
+/** Writes that the Advisor was not asked about a pause. */
+export function writeAdviceNotAsked(record: AdviceNotAskedRecord, scope: AdviceScope): void {
+  through(scope, (log) => log.advice.notAsked({ ...record, issue: scope.task }))
+}
+
+/** Writes how the Advisor's answer ended. */
+export function writeAdviceAnswered(record: AdviceAnsweredRecord, scope: AdviceScope): void {
+  through(scope, (log) => log.advice.answered({ ...record, issue: scope.task }))
+}
+
+/** Writes what the check of the Advisor's answer found. */
+export function writeAdviceChecked(record: AdviceCheckedRecord, scope: AdviceScope): void {
+  through(scope, (log) => log.advice.checked({ ...record, issue: scope.task }))
+}
+
+/** Writes what was done with an advice. */
+export function writeAdviceDecided(record: AdviceDecidedRecord, scope: AdviceScope): void {
+  through(scope, (log) => log.advice.decided({ ...record, issue: scope.task }))
+}

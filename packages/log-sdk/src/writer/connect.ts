@@ -216,6 +216,14 @@ export type LogHandle = {
     stored(d: outside.ProposalStored): string | undefined
     decided(d: outside.ProposalDecided): string | undefined
   }
+  /** Each use of the Advisor and the decision on its advice, never the words. */
+  readonly advice: {
+    asked(d: outside.AdviceAsked): void
+    notAsked(d: outside.AdviceNotAsked): void
+    answered(d: outside.AdviceAnswered): void
+    checked(d: outside.AdviceChecked): void
+    decided(d: outside.AdviceDecided): void
+  }
   readonly custom: { recorded(name: string, fields: Readonly<Record<string, unknown>>): void }
   writeSpan(
     name: string,
@@ -580,6 +588,13 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
     proposal: {
       stored: id((d: outside.ProposalStored) => outside.proposalStored(core, d)),
       decided: id((d: outside.ProposalDecided) => outside.proposalDecided(core, d))
+    },
+    advice: {
+      asked: g((d: outside.AdviceAsked) => outside.adviceAsked(core, d)),
+      notAsked: g((d: outside.AdviceNotAsked) => outside.adviceNotAsked(core, d)),
+      answered: g((d: outside.AdviceAnswered) => outside.adviceAnswered(core, d)),
+      checked: g((d: outside.AdviceChecked) => outside.adviceChecked(core, d)),
+      decided: g((d: outside.AdviceDecided) => outside.adviceDecided(core, d))
     },
     custom: {
       recorded: g((name: string, fields: Readonly<Record<string, unknown>>) => custom(core, declarations, name, fields))

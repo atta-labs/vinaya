@@ -168,3 +168,76 @@ test('a record the local copy refused gives no event id, and a handle with recor
   expect(errors).toHaveLength(1)
   expect(harness({ destination: false }).handle.proposal.decided(decided)).toBeUndefined()
 })
+
+const advice = { issue: 12, round: 2, key: 'pause:usage-limit', adviceId: 'a-1' }
+
+test('an unknown agent, model, duration or token count of an advice is absent, never zero', () => {
+  const { handle, logs, errors } = harness()
+  handle.advice.answered({ ...advice, outcome: 'no_answer' })
+  handle.advice.checked({
+    ...advice,
+    agent: '',
+    model: undefined,
+    durationMs: Number.NaN,
+    inputTokens: null as unknown as number
+  })
+  expect(errors).toEqual([])
+  for (const record of logs.getFinishedLogRecords()) {
+    for (const key of [
+      A.codingAgent,
+      A.requestModel,
+      A.adviceDurationMs,
+      A.adviceInputTokens,
+      A.adviceOutputTokens,
+      A.adviceCacheReadInputTokens,
+      A.usageInputTokens
+    ]) {
+      expect(key in record.attributes).toBe(false)
+    }
+  }
+  expect(logs.getFinishedLogRecords()).toHaveLength(2)
+})
+
+test('the words of a question, an answer or a person are not in any record of an advice', () => {
+  const { handle, logs, errors } = harness()
+  const words = { question: 'secret question', answer: 'secret answer', check: 'secret check', why: 'secret reason' }
+  handle.advice.asked({ ...advice, ...words })
+  handle.advice.notAsked({ ...advice, ...words })
+  handle.advice.answered({ ...advice, ...words })
+  handle.advice.checked({ ...advice, ...words })
+  handle.advice.decided({ ...advice, ...words, decision: 'accepted', by: 'Ada' })
+  expect(errors).toEqual([])
+  const records = logs.getFinishedLogRecords()
+  expect(records).toHaveLength(5)
+  for (const record of records) expect(JSON.stringify(record.attributes)).not.toContain('secret')
+})
+
+test('an unknown outcome, decision or reason code and a missing task write nothing and are reported once', () => {
+  const calls: ((log: ReturnType<typeof harness>['handle']) => void)[] = [
+    (h) => h.advice.answered({ ...advice, outcome: 'holds' as 'ruling' }),
+    (h) => h.advice.checked({ ...advice, outcome: 'ruling' as 'holds' }),
+    (h) => h.advice.decided({ ...advice, decision: 'ignored' as 'posted', by: 'Ada' }),
+    (h) => h.advice.answered({ ...advice, reason: 'Because I said so' }),
+    (h) => h.advice.checked({ ...advice, reason: 'too-long' }),
+    (h) => h.advice.notAsked({ ...advice, reason: 'switched off' }),
+    (h) => h.advice.asked({ ...advice, issue: undefined as unknown as number }),
+    (h) => h.advice.notAsked({ ...advice, issue: 0 }),
+    (h) => h.advice.decided({ ...advice, issue: '12' as unknown as number, decision: 'posted', by: 'Ada' })
+  ]
+  for (const call of calls) {
+    const { handle, logs, errors } = harness()
+    call(handle)
+    expect(errors).toHaveLength(1)
+    expect(logs.getFinishedLogRecords()).toEqual([])
+  }
+})
+
+test('a ruling kind is kept only for a decision that posted a ruling', () => {
+  const { handle, logs } = harness()
+  const decided = { ...advice, by: 'Ada', rulingKind: 'answer' as const }
+  handle.advice.decided({ ...decided, decision: 'other_ruling' })
+  handle.advice.decided({ ...decided, decision: 'dismissed' })
+  const [posted, dismissed] = logs.getFinishedLogRecords()
+  expect(posted?.attributes[A.rulingKind]).toBe('answer')
+  expect(A.rulingKind in (dismissed?.attributes ?? {})).toBe(false)
+})

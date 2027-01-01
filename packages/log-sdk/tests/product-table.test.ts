@@ -16,6 +16,8 @@ type Row = {
   row: string
   /** The span's full name, or the event's name; exactly one. */
   span?: string
+  /** The event holds these fields and its stamps, nothing else. */
+  exact?: boolean
   event?: string
   fields: string[]
   setup?: (h: Handle) => void
@@ -697,6 +699,112 @@ const ROWS: Row[] = [
       })
   },
   {
+    row: 'log.advice.asked',
+    event: 'vinaya.advice.asked',
+    fields: ['vinaya.advice.issue', 'vinaya.round.number', 'vinaya.person.key', 'vinaya.advice.id'],
+    exact: true,
+    call: (h) => h.advice.asked({ issue: 12, round: 2, key: 'pause:usage-limit', adviceId: 'a-1' })
+  },
+  {
+    row: 'log.advice.notAsked',
+    event: 'vinaya.advice.not_asked',
+    fields: ['vinaya.advice.issue', 'vinaya.round.number', 'vinaya.person.key', 'vinaya.reason'],
+    exact: true,
+    call: (h) => h.advice.notAsked({ issue: 12, round: 2, key: 'pause:usage-limit', reason: 'switched_off' })
+  },
+  {
+    row: 'log.advice.answered',
+    event: 'vinaya.advice.answered',
+    fields: [
+      'vinaya.advice.issue',
+      'vinaya.round.number',
+      'vinaya.person.key',
+      'vinaya.advice.id',
+      'vinaya.agent.coding_agent',
+      'gen_ai.request.model',
+      'vinaya.advice.outcome',
+      'vinaya.reason',
+      'vinaya.advice.duration_ms',
+      'vinaya.advice.input_tokens',
+      'vinaya.advice.output_tokens',
+      'vinaya.advice.cache_read_input_tokens'
+    ],
+    exact: true,
+    call: (h) =>
+      h.advice.answered({
+        issue: 12,
+        round: 2,
+        key: 'pause:usage-limit',
+        adviceId: 'a-1',
+        outcome: 'ruling',
+        agent: 'claude',
+        model: 'opus',
+        reason: 'in_scope',
+        durationMs: 5,
+        inputTokens: 4,
+        outputTokens: 2,
+        cacheReadInputTokens: 1
+      })
+  },
+  {
+    row: 'log.advice.checked',
+    event: 'vinaya.advice.checked',
+    fields: [
+      'vinaya.advice.issue',
+      'vinaya.round.number',
+      'vinaya.person.key',
+      'vinaya.advice.id',
+      'vinaya.agent.coding_agent',
+      'gen_ai.request.model',
+      'vinaya.advice.outcome',
+      'vinaya.reason',
+      'vinaya.advice.duration_ms',
+      'vinaya.advice.input_tokens',
+      'vinaya.advice.output_tokens',
+      'vinaya.advice.cache_read_input_tokens'
+    ],
+    exact: true,
+    call: (h) =>
+      h.advice.checked({
+        issue: 12,
+        round: 2,
+        key: 'pause:usage-limit',
+        adviceId: 'a-1',
+        outcome: 'holds',
+        agent: 'claude',
+        model: 'opus',
+        reason: 'in_scope',
+        durationMs: 5,
+        inputTokens: 4,
+        outputTokens: 2,
+        cacheReadInputTokens: 1
+      })
+  },
+  {
+    row: 'log.advice.decided',
+    event: 'vinaya.advice.decided',
+    fields: [
+      'vinaya.advice.issue',
+      'vinaya.round.number',
+      'vinaya.person.key',
+      'vinaya.advice.id',
+      'vinaya.advice.decision',
+      'vinaya.actor',
+      'vinaya.ruling.kind'
+    ],
+    exact: true,
+    call: (h) =>
+      h.advice.decided({
+        issue: 12,
+        round: 2,
+        key: 'pause:usage-limit',
+        adviceId: 'a-1',
+        decision: 'posted',
+        by: 'Ada',
+        rulingKind: 'answer'
+      })
+  },
+  {
     row: 'log.custom.recorded',
     event: 'team.deployed',
     fields: ['count'],
@@ -736,6 +844,15 @@ for (const row of ROWS) {
         ? t.logs.getFinishedLogRecords().find((e) => e.eventName === row.event)?.attributes
         : t.spans.getFinishedSpans().find((s) => s.name === row.span)?.attributes
     if (attributes === undefined) throw new Error(`${row.row}: no record named "${wanted}" was written`)
+    // A row marked exact has its own fields and the stamps every event carries, nothing else.
+    if (row.exact === true) {
+      const stamps = ['vinaya.seq', 'vinaya.writer.id', 'vinaya.provenance', 'vinaya.trust', 'vinaya.event.id']
+      expect(
+        Object.keys(attributes)
+          .filter((k) => !stamps.includes(k))
+          .sort()
+      ).toEqual([...row.fields].sort())
+    }
     for (const field of row.fields) {
       if (!(field in attributes)) throw new Error(`${row.row}: "${wanted}" does not record ${field}`)
     }

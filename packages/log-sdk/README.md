@@ -89,6 +89,7 @@ Every record a handle writes carries the `version` field of this package's own `
 | Person | `asked`, `answered` |
 | Forge, action and command | `forge.validated`, `forge.refused`, `forge.written`, `action.verified`, `command.completed` |
 | Findings | `finding.judged`, `proposal.stored`, `proposal.decided`; each returns the event id of the record it wrote |
+| Advisor | `advice.asked`, `advice.notAsked`, `advice.answered`, `advice.checked`, `advice.decided`: each use of the Advisor and the decision on its advice, never the words |
 | Custom | `custom.recorded(name, fields)` |
 
 ### A run across processes

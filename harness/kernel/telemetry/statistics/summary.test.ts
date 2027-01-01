@@ -6,7 +6,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attala
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { readRunRecords } from './collect'
-import { known, SUMMARY_VERSION, summarizeRun } from './summary'
+import { known, stretchesOf, SUMMARY_VERSION, summarizeRun } from './summary'
 
 const TRACE = 'a'.repeat(32)
 const SEC = 1_000_000_000n
@@ -1417,5 +1417,35 @@ describe('summarizeRun: a round closed with changes and carried on', () => {
     const round = first([...closed(), turnAfter, approvals(41), event(E.stopRuleMet, 45, { [A.rule]: 'approved' })])
     expect(round?.outcome).toEqual({ known: true, value: 'green' })
     expect(round?.timeMs).toEqual({ known: true, value: 30_000 })
+  })
+})
+
+describe('summarizeRun: a record of the Advisor is no work of the run', () => {
+  const MINUTE = 60
+  /** A run with a sign of life and no end, writing at minutes 2, 3 and 30. */
+  const open: OtelRecord[] = [
+    writer(event(E.runStarted, MINUTE, { [A.runId]: 'run-1' }, 'started', RUN), 'runner'),
+    ...[2, 3, 30].map((minute) => writer(event(E.alive, minute * MINUTE, { [A.roundNumber]: 1 }), 'runner'))
+  ]
+  const advice = (minute: number, writerId: string, attributes: Attrs = {}) =>
+    writer(event(E.adviceDecided, minute * MINUTE, attributes), writerId)
+  const without = summarizeRun(open)
+
+  test.each([
+    ['after the last record, by the run writer', 50, 'runner'],
+    ['after the last record, by another writer', 50, 'command'],
+    ['in the middle of a silence, by the run writer', 17, 'runner'],
+    ['in the middle of a silence, by another writer', 17, 'command']
+  ])('%s leaves the stretches as they are', (_what, minute, writerId) => {
+    expect(without?.stretches).toEqual(known([{ startMs: 180_000, endMs: 1_800_000 }]))
+    expect(summarizeRun([...open, advice(minute, writerId)])?.stretches).toEqual(without?.stretches)
+    expect(stretchesOf([...open, advice(minute, writerId)])).toEqual(
+      without?.stretches as ReturnType<typeof stretchesOf>
+    )
+  })
+
+  test('one that names a higher round leaves the rounds as they are', () => {
+    const higher = advice(20, 'command', { [A.roundNumber]: 9, [A.round]: 9 })
+    expect(summarizeRun([...open, higher])).toEqual(without)
   })
 })

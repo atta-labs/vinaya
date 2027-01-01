@@ -76,7 +76,12 @@ export const EVENT_NAMES = {
   batchStartRefused: 'vinaya.batch.start_refused',
   findingJudged: 'vinaya.finding.judged',
   proposalStored: 'vinaya.proposal.stored',
-  proposalDecided: 'vinaya.proposal.decided'
+  proposalDecided: 'vinaya.proposal.decided',
+  adviceAsked: 'vinaya.advice.asked',
+  adviceNotAsked: 'vinaya.advice.not_asked',
+  adviceAnswered: 'vinaya.advice.answered',
+  adviceChecked: 'vinaya.advice.checked',
+  adviceDecided: 'vinaya.advice.decided'
 } as const
 
 export const ATTRIBUTE_NAMES = {
@@ -307,7 +312,16 @@ export const ATTRIBUTE_NAMES = {
   /** The whole proposal without its decisions, as JSON text. */
   proposalContent: 'vinaya.proposal.content',
   proposalDecision: 'vinaya.proposal.decision',
-  proposalDate: 'vinaya.proposal.date'
+  proposalDate: 'vinaya.proposal.date',
+  // The Advisor. Its tokens have names of their own: they are never tokens of the run's own agents.
+  adviceId: 'vinaya.advice.id',
+  adviceIssue: 'vinaya.advice.issue',
+  adviceOutcome: 'vinaya.advice.outcome',
+  adviceDecision: 'vinaya.advice.decision',
+  adviceDurationMs: 'vinaya.advice.duration_ms',
+  adviceInputTokens: 'vinaya.advice.input_tokens',
+  adviceOutputTokens: 'vinaya.advice.output_tokens',
+  adviceCacheReadInputTokens: 'vinaya.advice.cache_read_input_tokens'
 } as const
 
 /**

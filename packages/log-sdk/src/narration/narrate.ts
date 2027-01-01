@@ -1,6 +1,11 @@
 import { ATTRIBUTE_NAMES as A, EARLIER_EVENT_PREFIX, EVENT_NAMES as E, SPAN_NAMES as S } from '../contract/catalogue.js'
 import {
   actionVerifiedLine,
+  adviceAnsweredLine,
+  adviceAskedLine,
+  adviceCheckedLine,
+  adviceDecidedLine,
+  adviceNotAskedLine,
   agentFailedLine,
   aliveLine,
   batchTransitionLine,
@@ -508,6 +513,16 @@ function moreLines(
       return proposalStoredLine(codeOf(a[A.proposalId]))
     case E.proposalDecided:
       return proposalDecidedLine(codeOf(a[A.proposalId]), codeOf(a[A.proposalDecision]))
+    case E.adviceAsked:
+      return adviceAskedLine()
+    case E.adviceNotAsked:
+      return adviceNotAskedLine(codeOf(a[A.reason]))
+    case E.adviceAnswered:
+      return adviceAnsweredLine(codeOf(a[A.adviceOutcome]), codeOf(a[A.reason]))
+    case E.adviceChecked:
+      return adviceCheckedLine(codeOf(a[A.adviceOutcome]), codeOf(a[A.reason]))
+    case E.adviceDecided:
+      return adviceDecidedLine(codeOf(a[A.adviceDecision]))
     case E.batchStarted:
       return batchTransitionLine('starting', 'started')
     case E.batchTaskDispatched:
