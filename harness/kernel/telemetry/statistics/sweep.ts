@@ -21,6 +21,9 @@ import { execFile } from 'node:child_process'
 import { EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
 import { latestOpenStart, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import type { SweptRun } from '@attalabs/vinaya-log-sdk/writer'
+import { ghRunnerIn } from '../../adapters/code-host/github/forge-read'
+import { resolveTracker } from '../../adapters/tracker/resolve-tracker'
+import type { Task } from '../../adapters/tracker/tracker'
 import { type CollectServer, readRunRecords } from './collect'
 import { createStatisticsStore } from './store'
 import { adviceRecord, runWork, type RunSummary } from './summary'
@@ -245,13 +248,15 @@ function stateOf(output: string | undefined): string | null {
   }
 }
 
+const SWEEP_READ_TIMEOUT_MS = 15_000
+
 /**
  * A forge reader that runs `command` (by default `gh`) without blocking: its output when it exits 0, else
  * `undefined`. The Engine runner sweeps beside its own task, so a read never holds the runner's event loop while the
  * task's own children run; a read that takes more than `timeoutMs` is killed and reads as `undefined`, which leaves
  * the run open.
  */
-export function asyncGh(command = 'gh', prefix: readonly string[] = [], timeoutMs = 15_000): SweepGh {
+export function asyncGh(command = 'gh', prefix: readonly string[] = [], timeoutMs = SWEEP_READ_TIMEOUT_MS): SweepGh {
   return (args) =>
     new Promise((done) => {
       execFile(
@@ -263,8 +268,16 @@ export function asyncGh(command = 'gh', prefix: readonly string[] = [], timeoutM
     })
 }
 
-/** The forge as `gh` reads it for one repository. A work reference that is not an Issue number is never read. */
-export function ghSweepForge(gh: SweepGh, repository: string): SweepForge {
+type SweepTaskReader = (number: string, signal: AbortSignal) => Promise<Pick<Task, 'state'> | null>
+
+/** Read pull requests through the code host and task state through the tracker. */
+export function ghSweepForge(
+  gh: SweepGh,
+  repository: string,
+  readTask: SweepTaskReader = (number, signal) =>
+    resolveTracker(repository, { runner: ghRunnerIn({ signal }) }).getTask(number),
+  timeoutMs = SWEEP_READ_TIMEOUT_MS
+): SweepForge {
   return {
     async pullRequest(number) {
       const state = stateOf(await gh(['pr', 'view', String(number), '--repo', repository, '--json', 'state']))
@@ -273,8 +286,22 @@ export function ghSweepForge(gh: SweepGh, repository: string): SweepForge {
     async issue(workRef) {
       const number = /^#?(\d+)$/.exec(workRef)?.[1]
       if (number === undefined) return null
-      const state = stateOf(await gh(['issue', 'view', number, '--repo', repository, '--json', 'state']))
-      return state === 'open' || state === 'closed' ? state : null
+      const abort = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(null)
+          abort.abort()
+        }, timeoutMs)
+      })
+      try {
+        const task = await Promise.race([readTask(number.replace(/^0+(?=\d)/, ''), abort.signal), deadline])
+        return task?.state ?? null
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
     }
   }
 }

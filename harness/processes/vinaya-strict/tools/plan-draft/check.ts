@@ -24,6 +24,15 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import {
+  ghRunnerIn,
+  issueTitleReadFailure,
+  type IssueReading,
+  readIssueTitles
+} from '@harness/kernel/adapters/code-host/github/forge-read'
+import { parseRepositoryTarget } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Label } from '@harness/kernel/adapters/tracker/tracker'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { listTrackedFiles, readFileAtRevision } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -71,6 +80,12 @@ import {
 } from './draft'
 import { headFinding, inStagedRevision, publishedIssueOf } from './preview'
 
+export {
+  type IssueReading,
+  numbersThatAreNoIssue,
+  readIssueTitles
+} from '@harness/kernel/adapters/code-host/github/forge-read'
+
 export const CHECK_DRAFT_EDGES = 'plan-draft-edges'
 export const CHECK_DRAFT_COLLISION = 'plan-draft-collision'
 export const CHECK_DRAFT_CYCLE = 'plan-draft-cycle'
@@ -105,7 +120,7 @@ export type DraftCheckDeps = {
     retryCommand: string
   ) => FetchCollisionPeersResult | Promise<FetchCollisionPeersResult>
   /** Whether a label exists in this repository. Throws if the read fails. */
-  readLabel?: (name: string) => boolean
+  readLabel?: (name: string) => boolean | Promise<boolean>
   /** The `gh` command the Issues named `#<n>` are read with; throws as `gh` fails. Defaults to `gh` in `cwd`. */
   issueCommand?: (args: string[]) => string
   /** Where a task's Milestone comes from; `null` reads none, so the bare task-number edge check has no Milestone to read. Defaults to the label-driven lookup publication uses. */
@@ -122,91 +137,6 @@ const commandIn =
   (cwd: string): Gh =>
   (args) =>
     execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
-
-/** The repository of the checkout `gh` runs in, with the host it is on. */
-function repositoryTarget(gh: Gh): { repo: string; host: string } {
-  const view = JSON.parse(gh(['repo', 'view', '--json', 'nameWithOwner,url'])) as { nameWithOwner: string; url: string }
-  return { repo: view.nameWithOwner, host: new URL(view.url).hostname }
-}
-
-const failureText = (error: unknown): string => {
-  const stderr = (error as { stderr?: unknown } | null)?.stderr
-  if (typeof stderr === 'string' && stderr.trim() !== '') return stderr.trim()
-  return error instanceof Error ? error.message : String(error)
-}
-
-// --- numbers that are no Issue ------------------------------------------------------
-
-/**
- * The numbers the code host answered are no Issue: a mistyped edge, or the number of a pull request. The one reader
- * of that answer. Any other failure names none.
- */
-export function numbersThatAreNoIssue(error: unknown): number[] {
-  const message = error instanceof Error ? error.message : String(error)
-  const named = [...message.matchAll(/Could not resolve to an Issue with the number of (\d+)/g)]
-  return [...new Set(named.map((m) => Number(m[1])))]
-}
-
-/** The largest number the code host's query takes; a larger one is no Issue of any repository. */
-const LARGEST_NUMBER = 2_147_483_647
-
-export type IssueReading = {
-  /** The title of each asked number that is an Issue. */
-  titles: Map<number, string>
-  /** The asked numbers the code host answered are no Issue. */
-  missing: number[]
-  /** Why the other asked numbers got no answer; `null` when every number has one. */
-  failure: string | null
-}
-
-/**
- * Ask the code host, in one request, for the Issue of each number. It asks for the Issue itself: `gh issue view`
- * answers for a pull request too and cannot tell the two apart.
- */
-export async function readIssueTitles(
-  numbers: readonly number[],
-  gh: (args: string[]) => string | Promise<string>,
-  target: { owner: string; repo: string; host?: string }
-): Promise<IssueReading> {
-  const titles = new Map<number, string>()
-  const asked = numbers.filter((n) => n > 0 && n <= LARGEST_NUMBER)
-  const tooLarge = numbers.filter((n) => !asked.includes(n))
-  if (asked.length === 0) return { titles, missing: tooLarge, failure: null }
-  const fields = asked.map((n, i) => `i${i}: issue(number: ${n}) { title }`).join(' ')
-  let output = ''
-  let failed: unknown = null
-  try {
-    output = await gh([
-      'api',
-      'graphql',
-      ...(target.host ? ['--hostname', target.host] : []),
-      '-f',
-      `query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`,
-      '-f',
-      `owner=${target.owner}`,
-      '-f',
-      `repo=${target.repo}`
-    ])
-  } catch (error) {
-    // `gh` fails on any error in the answer and still prints it: the other numbers' Issues are in it.
-    failed = error
-    const stdout = (error as { stdout?: unknown }).stdout
-    output = typeof stdout === 'string' ? stdout : ''
-  }
-  try {
-    const parsed = JSON.parse(output) as { data?: { repository?: Record<string, { title?: string } | null> } }
-    asked.forEach((n, i) => {
-      const title = parsed.data?.repository?.[`i${i}`]?.title
-      if (title !== undefined) titles.set(n, title)
-    })
-  } catch {
-    // No readable answer: every number not named below stays unread.
-  }
-  const named = numbersThatAreNoIssue(failed ?? output).filter((n) => asked.includes(n))
-  const unread = asked.filter((n) => !titles.has(n) && !named.includes(n))
-  const failure = unread.length === 0 ? null : failed === null ? 'the answer held no Issue' : failureText(failed)
-  return { titles, missing: [...tooLarge, ...named], failure }
-}
 
 /**
  * The `#<n>` edges of the draft checked against the repository: a number that is no Issue is refused, and an Issue
@@ -231,11 +161,11 @@ async function issueEdgeFindings(draft: PlanDraft, edges: readonly DraftEdges[],
   const numbers = [...new Set(named.map(({ n }) => n))].sort((a, b) => a - b)
   let reading: IssueReading
   try {
-    const { repo, host } = repositoryTarget(gh)
+    const { repo, host } = parseRepositoryTarget(gh(['repo', 'view', '--json', 'nameWithOwner,url']))
     const [owner = '', name = ''] = repo.split('/')
     reading = await readIssueTitles(numbers, gh, { owner, repo: name, host })
   } catch (error) {
-    reading = { titles: new Map(), missing: [], failure: failureText(error) }
+    reading = { titles: new Map(), missing: [], failure: issueTitleReadFailure(error) }
   }
   const out: CheckError[] = []
   for (const { task, field, n } of named) {
@@ -275,50 +205,50 @@ async function issueEdgeFindings(draft: PlanDraft, edges: readonly DraftEdges[],
 }
 
 /** Resolve the repository in the publishing checkout. The staged clone only carries origin. */
-function repositoryLabelReader(cwd: string): (name: string) => boolean {
+function repositoryLabelReader(cwd: string): (name: string) => Promise<boolean> {
   const gh = commandIn(cwd)
-  let target: { repo: string; host: string } | undefined
-  let canListLabels = false
-  return (name) => {
-    target ??= repositoryTarget(gh)
-    const { repo, host } = target
-    const exists = labelExists(repo, name, (args) => gh([...args, '--hostname', host]))
-    if (!exists && !canListLabels) {
-      // A 404 can conceal the repository or insufficient access to its labels.
-      gh(['api', `repos/${repo}/labels?per_page=1`, '--hostname', host])
-      canListLabels = true
-    }
-    return exists
+  let listing: Promise<Label[]> | undefined
+  const labels = {
+    listLabels: () => (listing ??= readLabels())
   }
+  async function readLabels(): Promise<Label[]> {
+    const { repo, host } = parseRepositoryTarget(gh(['repo', 'view', '--json', 'nameWithOwner,url']))
+    return resolveTracker(repo, {
+      timeoutMs: 60_000,
+      runner: ghRunnerIn({ cwd, host })
+    }).listLabels()
+  }
+  return (name) => labelExists(labels, name)
 }
 
 /** Cache label reads for one check, including reads of suggested names. */
-function labelReader(read: NonNullable<DraftCheckDeps['readLabel']>): (name: string) => boolean {
+function labelReader(read: NonNullable<DraftCheckDeps['readLabel']>): (name: string) => Promise<boolean> {
   const cache = new Map<string, boolean>()
-  return (name) => {
+  return async (name) => {
     const known = cache.get(name)
     if (known !== undefined) return known
     try {
-      const exists = read(name)
+      const exists = await read(name)
       cache.set(name, exists)
       return exists
     } catch (error) {
-      const reason =
-        (error as { stderr?: string } | null)?.stderr?.trim() ||
-        (error instanceof Error ? error.message : String(error))
-      throw new Error(`Could not read repository label \`${name}\`: ${reason}`)
+      throw new Error(`Could not read repository label \`${name}\`: ${issueTitleReadFailure(error)}`)
     }
   }
 }
 
-function labelFindings(task: DraftTask, own: string | null, exists: (name: string) => boolean): CheckError[] {
+async function labelFindings(
+  task: DraftTask,
+  own: string | null,
+  exists: (name: string) => Promise<boolean>
+): Promise<CheckError[]> {
   if (task.issue !== null) return []
   const findings: CheckError[] = []
   for (const name of new Set(task.labels)) {
-    if (name === own || exists(name)) continue
+    if (name === own || (await exists(name))) continue
     const prefixed = `${LABEL_NAMESPACE}${name}`
     const suggestion =
-      !name.startsWith(LABEL_NAMESPACE) && exists(prefixed) ? ` The repository has \`${prefixed}\`.` : ''
+      !name.startsWith(LABEL_NAMESPACE) && (await exists(prefixed)) ? ` The repository has \`${prefixed}\`.` : ''
     findings.push(
       makeCheckError(
         CHECK_DRAFT_LABEL,
@@ -800,7 +730,7 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
       const proposals: CheckError[] = []
       const own = draft.singleIssue === true ? null : trancheLabel(draft.tranche)
       for (const task of ordered) {
-        const labels = labelFindings(task, own, exists)
+        const labels = await labelFindings(task, own, exists)
         const issue = publishedIssueOf(draft, task)
         const collected = await captureRefusal(() =>
           collectTaskIssueErrors(

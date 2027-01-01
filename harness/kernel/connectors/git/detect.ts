@@ -16,6 +16,9 @@ import {
   stripBlockFromContent
 } from '../../gates/ops.js'
 import { labelExists } from '../../gates/ring2-audits/ensure-label.js'
+import { ghRunnerIn } from '../../adapters/code-host/github/forge-read'
+import { parseRepositoryTarget } from '../../adapters/code-host/github/resolve-repo'
+import { resolveTracker } from '../../adapters/tracker/resolve-tracker'
 
 const execFileAsync = promisify(execFile)
 
@@ -292,22 +295,26 @@ export async function customHooksPath(repoRoot: string): Promise<string | null> 
   return v
 }
 
-/** gh-backed labels. Offline/test callers inject their own LabelGateway. */
+/** Use the tracker for the same repository that gh selects in the install checkout. */
 export function ghLabelGateway(repoRoot: string): LabelGateway {
+  const connect = async () => {
+    const { stdout } = await execFileAsync('gh', ['repo', 'view', '--json', 'nameWithOwner,url'], {
+      cwd: repoRoot,
+      timeout: 30_000
+    })
+    const { repo, host } = parseRepositoryTarget(stdout)
+    return resolveTracker(repo, { runner: ghRunnerIn({ cwd: repoRoot, host }) })
+  }
+  let connection: ReturnType<typeof connect> | undefined
+  const tracker = () =>
+    (connection ??= connect().catch((error: unknown) => {
+      connection = undefined
+      throw error
+    }))
   return {
-    async exists(name: string): Promise<boolean> {
-      try {
-        return await labelExists('{owner}/{repo}', name, (args) => execFileAsync('gh', args, { cwd: repoRoot }))
-      } catch {
-        // If we cannot read it, treat as absent and let create fail loudly
-        // rather than silently skipping.
-        return false
-      }
-    },
+    exists: async (name) => labelExists(await tracker(), name),
     async create(name: string, color: string, description: string): Promise<void> {
-      await execFileAsync('gh', ['label', 'create', name, '--color', color, '--description', description], {
-        cwd: repoRoot
-      })
+      await (await tracker()).ensureLabel({ name, color, description })
     }
   }
 }

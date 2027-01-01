@@ -88,7 +88,7 @@ export async function sendSweptEnds(repository: string, env: NodeJS.ProcessEnv):
   return `sent ${report.sent} line(s) to the Log server, set aside ${report.setAside.length}, failed ${report.failures.length}`
 }
 
-/** The sweep over a resolved place, reading the forge with `gh`, writing each end through the Log and sending it. */
+/** The sweep over a resolved place, reading the code host and tracker and sending each end through the Log. */
 export async function liveSweep(
   place: StatsPlace,
   server: CollectServer | undefined,
