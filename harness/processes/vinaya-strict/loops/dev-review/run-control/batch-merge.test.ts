@@ -15,6 +15,8 @@ import {
   decideMerge,
   mergeBlockers,
   defaultMergeStepDeps,
+  readBranchRequiredChecks,
+  unreportedRequiredChecks,
   describeMergeOutcome,
   inspectMerge,
   fetchMergeChecks,
@@ -108,6 +110,7 @@ function input(overrides: Partial<MergeInput> = {}, readingOverrides: Partial<Me
     expectedBranch: BRANCH,
     factoryMode: true,
     requiredCheck: null,
+    branchChecks: { names: [] },
     isReleasePr: false,
     now: Date.parse('2026-06-01T00:00:00Z'),
     ...overrides
@@ -400,6 +403,7 @@ describe('stepMerge', () => {
       repo,
       readFactoryMode: () => true,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -849,6 +853,7 @@ describe('stepMerge record failure', () => {
       repo,
       readFactoryMode: () => true,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -1100,6 +1105,7 @@ describe('readMergeReading binds verdicts by own patch', () => {
         expectedBranch: BRANCH,
         factoryMode: true,
         requiredCheck: null,
+        branchChecks: { names: [] },
         isReleasePr: false,
         now: Date.now()
       }
@@ -1120,6 +1126,7 @@ describe('readMergeReading binds verdicts by own patch', () => {
         expectedBranch: BRANCH,
         factoryMode: true,
         requiredCheck: null,
+        branchChecks: { names: [] },
         isReleasePr: false,
         now: Date.now()
       })
@@ -1359,6 +1366,7 @@ describe('the work a run has left on a pull request that waits', () => {
       repo,
       readFactoryMode: () => true,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -1534,6 +1542,7 @@ describe('default merge step asks for the check', () => {
       ),
       readPrincipals: () => PRINCIPALS,
       readReading: () => of,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPublishedHead: () => HEAD,
       isReleasePr: () => false,
       merge: async (pr) => {
@@ -1691,6 +1700,7 @@ describe('the merge step on a paused computer', () => {
       hostPause: () => pause,
       readFactoryMode: () => true,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -1758,6 +1768,7 @@ function noticeWorld(overrides: Partial<MergeStepDeps> = {}, failing: Partial<Me
     repo,
     readFactoryMode: () => true,
     readRequiredCheck: () => null,
+    readBranchRequiredChecks: () => ({ names: [] }),
     readPrincipals: () => PRINCIPALS,
     readReading: () => reading(),
     readPublishedHead: () => HEAD,
@@ -2642,6 +2653,7 @@ describe('the default merge step gives the notice', () => {
       hostPause: () => null,
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading({ rulingAfterPublication: true }),
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPublishedHead: () => HEAD,
       isReleasePr: () => false,
       merge: async () => {},
@@ -2793,6 +2805,7 @@ describe('no required check', () => {
     hostPause: () => null,
     readPrincipals: () => PRINCIPALS,
     readReading: () => of,
+    readBranchRequiredChecks: () => ({ names: [] }),
     readPublishedHead: () => HEAD,
     isReleasePr: () => false,
     merge: async () => {},
@@ -2887,6 +2900,7 @@ describe('a personal file that holds the merge', () => {
           hostPause: () => null,
           readPrincipals: () => PRINCIPALS,
           readReading: () => reading(),
+          readBranchRequiredChecks: () => ({ names: [] }),
           readPublishedHead: () => HEAD,
           isReleasePr: () => false,
           merge: async (pr) => {
@@ -2912,4 +2926,99 @@ describe('a personal file that holds the merge', () => {
       }
     })
   }
+})
+
+describe('the checks the base branch requires, read by the default merge dependencies', () => {
+  const rules = 'repos/acme/widgets/rules/branches/main*'
+  const branch = 'repos/acme/widgets/branches/main'
+  const open = `echo '{"protected":false}'`
+  const classic = `echo '{"protected":true,"protection":{"required_status_checks":{"contexts":["classic"],"checks":[{"context":"classic"}]}}}'`
+  const ruleset = `printf '"from ruleset"\\n'`
+  const refuse = 'echo "gh: Server Error (HTTP 500)" >&2; exit 1'
+  const planRequired =
+    'echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1'
+
+  async function withGh<T>(onRules: string, onBranch: string, run: () => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-rules-gh-'))
+    const savedPath = process.env.PATH
+    try {
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh\ncase "$4" in\n${rules}) ${onRules} ;;\n${branch}) ${onBranch} ;;\n*) exit 1 ;;\nesac\n`,
+        { mode: 0o755 }
+      )
+      process.env.PATH = `${dir}:${savedPath}`
+      return await run()
+    } finally {
+      process.env.PATH = savedPath
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  async function step(over: Partial<MergeReading> = {}) {
+    const merged: number[] = []
+    const deps: MergeStepDeps = {
+      ...defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), NO_PERSONAL_FILE),
+      hostPause: () => null,
+      readPrincipals: () => PRINCIPALS,
+      readReading: () => reading({ baseRef: 'main', mergeState: 'CLEAN', ...over }),
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: async (pr) => {
+        merged.push(pr)
+      },
+      recordWrite: () => {},
+      notice: undefined
+    }
+    return { outcome: await stepMerge(deps, 'plan', { id: '5' }, 77), merged }
+  }
+
+  test.each([
+    ['a ruleset', ruleset, open, 'the base branch requires from ruleset, which has not reported on the head'],
+    ['classic protection', ':', classic, 'the base branch requires classic, which has not reported on the head'],
+    ['a refused rules read', refuse, open, 'list of required checks could not be read (gh: Server Error (HTTP 500))'],
+    ['a refused branch read', ':', refuse, 'list of required checks could not be read (gh: Server Error (HTTP 500))'],
+    ['an answer that is no branch record', ':', "echo '{}'", "the branch's record could not be understood"]
+  ])('%s leaves a clean pull request unmerged', async (_name, onRules, onBranch, reason) => {
+    const { outcome, merged } = await withGh(onRules, onBranch, () => step())
+    expect(merged).toEqual([])
+    expect(outcome).toMatchObject({ kind: 'waiting', work: { kind: 'none' } })
+    expect(describeMergeOutcome(outcome)).toContain(reason)
+    expect(outcome).not.toHaveProperty('checksGreen')
+  })
+
+  test('a base that cannot be told is an unreadable list', async () => {
+    const { outcome, merged } = await withGh(':', open, () => step({ baseRef: undefined }))
+    expect(merged).toEqual([])
+    expect(describeMergeOutcome(outcome)).toContain("the pull request's base branch could not be told")
+  })
+
+  test.each([
+    ['an empty list', ':', open],
+    ['a plan that cannot require checks', planRequired, planRequired]
+  ])('%s merges as before', async (_name, onRules, onBranch) => {
+    const { outcome, merged } = await withGh(onRules, onBranch, () => step())
+    expect(outcome.kind).toBe('merged')
+    expect(merged).toEqual([77])
+  })
+
+  test('a missing name is unfinished to the notice, and a run set aside counts as reported', () => {
+    const missing = decideMerge(input({ branchChecks: { names: ['e2e'] } }))
+    expect(missing).toMatchObject({ kind: 'waiting', notice: { unfinished: true } })
+    const base = reading().checks
+    const setAside = { ...base, untold: [checkRun('e2e')] }
+    expect(unreportedRequiredChecks(['e2e'], setAside)).toEqual([])
+  })
+
+  test('a cancelled run is still rerun while the list names a check it would create', async () => {
+    const reruns = await withGh(ruleset, open, async () => {
+      const world = rerunWorld(cancelledReading({ baseRef: 'main' }), {
+        readBranchRequiredChecks: (base) => readBranchRequiredChecks(repo, base)
+      })
+      const outcome = await world.step()
+      expect(describeMergeOutcome(outcome)).toContain('from ruleset, which has not reported')
+      return world.reruns
+    })
+    expect(reruns).toEqual([10])
+  })
 })

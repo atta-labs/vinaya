@@ -122,6 +122,9 @@ import {
   type MergeChecks,
   namedCheckState,
   noCheckRequired,
+  type BranchRequiredChecks,
+  readBranchRequiredChecks,
+  unreportedRequiredChecks,
   waitedFor
 } from './batch-merge.js'
 import { readAdvisoryWorkflows, type RestWorkflowRun } from '../driver/gate-reading.js'
@@ -272,6 +275,7 @@ export type VibeShipDeps = {
 /**
  * Where the checks of the pushed commit stand: never an error while they still run. `noneRequired` marks a commit on
  * which neither the code host nor the default branch's configuration requires a check, so every reported one counts.
+ * `waitingOn` names what the base branch requires and has not reported; `listUnreadable` says why that could not be told.
  */
 export type RequiredChecksState = (
   | { state: 'green' }
@@ -280,7 +284,9 @@ export type RequiredChecksState = (
   | { state: 'unreported' }
   | { state: 'not_passed'; check: string; found: string }
   | { state: 'unreadable'; reason: string }
-) & { noneRequired?: true }
+  | { state: 'waiting' }
+  | { state: 'unlisted' }
+) & { noneRequired?: true; waitingOn?: string[]; listUnreadable?: string }
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 
@@ -372,17 +378,57 @@ export function requiredChecksStateOf(
   return unfinished ? { state: 'running' } : { state: 'green' }
 }
 
+/**
+ * The state with what the base branch requires laid over it. A name that has not reported, or a list that cannot be
+ * read, is never green; a red state stays red. Neither can say that nothing is required.
+ */
+function withBranchList(
+  state: RequiredChecksState,
+  checks: MergeChecks,
+  list: BranchRequiredChecks
+): RequiredChecksState {
+  const { noneRequired: _, ...rest } = state
+  if ('unreadable' in list) {
+    const listUnreadable = list.unreadable
+    return rest.state === 'green' ? { state: 'unlisted', listUnreadable } : { ...rest, listUnreadable }
+  }
+  const waitingOn = unreportedRequiredChecks(list.names, checks)
+  if (waitingOn.length === 0) return state
+  return rest.state === 'green' ? { state: 'waiting', waitingOn } : { ...rest, waitingOn }
+}
+
 /** The closing lines of a ship: how the checks on the pushed commit stand, and whether the pull request may merge. */
 export function requiredChecksMessage(head: string, checks: RequiredChecksState): string {
   const on = `${checks.noneRequired ? 'Checks' : 'Required checks'} on ${head}`
-  const notReady = `The pull request is not ready to merge while its ${checks.noneRequired ? 'checks' : 'required checks'} are not green.`
   if (checks.state === 'green')
     return `${on}: green. Every ${checks.noneRequired ? 'reported' : 'required'} check passed.`
-  if (checks.state === 'red') return `${on}: red (${checks.failed.join(', ')} failed). ${notReady}`
-  if (checks.state === 'not_passed') return `${on}: not passed (${checks.check} is ${checks.found}). ${notReady}`
-  if (checks.state === 'running') return `${on}: still running. ${notReady}`
-  if (checks.state === 'unreported') return `${on}: no check has reported yet. ${notReady}`
-  return `${on}: could not be read (${checks.reason}). ${notReady}`
+  const notReady = `The pull request is not ready to merge while its ${checks.noneRequired ? 'checks' : 'required checks'} are not green.`
+  const { waitingOn, listUnreadable } = checks
+  const waiting =
+    waitingOn === undefined
+      ? []
+      : [
+          `Waiting on ${waitingOn.join(', ')}, which the base branch requires and which ${waitingOn.length === 1 ? 'has' : 'have'} not reported.`
+        ]
+  const unlisted =
+    listUnreadable === undefined
+      ? []
+      : [
+          `Could not tell whether every required check reported: the base branch's list of required checks could not be read (${listUnreadable}).`
+        ]
+  const found =
+    checks.state === 'red'
+      ? [`red (${checks.failed.join(', ')} failed).`]
+      : checks.state === 'not_passed'
+        ? [`not passed (${checks.check} is ${checks.found}).`]
+        : checks.state === 'running'
+          ? ['still running.']
+          : checks.state === 'unreported'
+            ? ['no check has reported yet.']
+            : checks.state === 'unreadable'
+              ? [`could not be read (${checks.reason}).`]
+              : []
+  return `${on}: ${[...found, ...waiting, ...unlisted, notReady].join(' ')}`
 }
 
 /** The run name a ship's marker and the hook's deferred-tests record carry. */
@@ -440,6 +486,7 @@ export async function readRequiredChecks(
     checks?: () => MergeChecks | null
     workflowRuns?: () => RestWorkflowRun[] | null
     advisoryWorkflows?: () => readonly string[]
+    branchChecks?: (baseRef: string | undefined) => BranchRequiredChecks
   } = {}
 ): Promise<RequiredChecksState> {
   let required: RequiredCiPolicy | null
@@ -449,14 +496,16 @@ export async function readRequiredChecks(
     return { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
   }
   const checks = reads.checks ? reads.checks() : fetchMergeChecks(repo, pr)
-  if (checks === null) return requiredChecksStateOf(checks, head)
+  if (checks === null || checks.head !== head) return requiredChecksStateOf(checks, head)
+  const list = reads.branchChecks ? reads.branchChecks(checks.baseRef) : readBranchRequiredChecks(repo, checks.baseRef)
+  const judged = (state: RequiredChecksState): RequiredChecksState => withBranchList(state, checks, list)
   // With nothing required by the code host, a job that waits for another has no check run yet: its workflow run does.
   const nothingRequired = noCheckRequired(checks)
-  if (required === null && !nothingRequired) return requiredChecksStateOf(checks, head)
+  if (required === null && !nothingRequired) return judged(requiredChecksStateOf(checks, head))
   const runs = reads.workflowRuns ? reads.workflowRuns() : fetchWorkflowRuns(repo, head)
   if (runs === null) {
     const flag = nothingRequired && required === null ? { noneRequired: true as const } : {}
-    return { state: 'unreadable', reason: 'the workflow runs on the commit could not be read', ...flag }
+    return judged({ state: 'unreadable', reason: 'the workflow runs on the commit could not be read', ...flag })
   }
   const named =
     required === null ? null : { check: required.check, state: namedCheckState(checks, runs, head, required) }
@@ -465,7 +514,7 @@ export async function readRequiredChecks(
     : reads.advisoryWorkflows
       ? reads.advisoryWorkflows()
       : readAdvisoryWorkflows(() => loadTrustAnchorConfigStrict())
-  return requiredChecksStateOf(checks, head, named, { workflowRuns: runs, advisoryWorkflows })
+  return judged(requiredChecksStateOf(checks, head, named, { workflowRuns: runs, advisoryWorkflows }))
 }
 
 function run(command: string, args: readonly string[], cwd: string): ProgramRun {

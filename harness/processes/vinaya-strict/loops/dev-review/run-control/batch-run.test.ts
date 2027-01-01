@@ -1165,6 +1165,7 @@ describe('the batch over every plan and what it merges', () => {
     return {
       readFactoryMode: () => factoryMode,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => [],
       readReading: (pr: number) =>
         ({

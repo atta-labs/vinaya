@@ -101,6 +101,7 @@ test('status uses the default branch policy and shows the listed part, file and 
     tmpdir()
   )
   deps.readPrincipals = () => []
+  deps.readBranchRequiredChecks = () => ({ names: [] })
   deps.readPublishedHead = () => head
   deps.readChangedFiles = () => ({ baseOid: head, files: [changedFile] })
   deps.readReading = () => ({
@@ -1199,6 +1200,7 @@ test('status reads ready to merge and names the personal file that holds the mer
   w.forge.set('1', open(11))
   const deps = defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), folder)
   deps.readPrincipals = () => []
+  deps.readBranchRequiredChecks = () => ({ names: [] })
   deps.readPublishedHead = () => head
   deps.readReading = () => ({
     number: 11,
