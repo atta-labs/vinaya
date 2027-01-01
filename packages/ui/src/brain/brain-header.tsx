@@ -14,7 +14,7 @@ import {
   VinayaBrainIcon
 } from '../components'
 import { NextLink } from '../lib/next-link'
-import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from '../lib/texture'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
 import { BAR_SLIDE, useBarAway } from './bar-away'
@@ -198,11 +198,7 @@ export function BrainHeader({
                 <span className='sr-only'>Settings</span>
               </Button>
             </DialogTrigger>
-            <DialogContent
-              data-unlit=''
-              aria-label='Vinaya Brain settings'
-              className={cn('max-w-212 p-0', WINDOW_SURFACE)}
-            >
+            <DialogContent data-unlit='' aria-label='Vinaya Brain settings' className='max-w-212 p-0'>
               <BrainAbout {...facts} />
             </DialogContent>
           </Dialog>

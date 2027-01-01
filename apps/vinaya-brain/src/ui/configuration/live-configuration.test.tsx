@@ -164,7 +164,9 @@ for (const part of CONFIGURATION_PARTS) {
       expect(buttons).toEqual([expect.stringMatching(/^About: /)])
     }
     expect(container.querySelector('[data-slot="read-only"]')!.textContent).toBe('Read only')
-    expect(text()).toContain('to change one, edit vinaya.config.json in the project')
+    expect(text()).toContain(
+      'most are in vinaya.config.json in the project, and the info icon beside each one says where'
+    )
   })
 }
 
@@ -212,7 +214,7 @@ test('a visitor sees every setting and no sign about a computer of their own', a
   await show(answer(), '', { visitor: true })
   expect(text()).toContain('These are the settings Vinaya’s own team uses, read from the main branch on GitHub.')
   expect(text()).toContain('Your own project has its own, in vinaya.config.json.')
-  expect(text()).not.toContain('to change one, edit')
+  expect(text()).not.toContain('the info icon beside each one')
   expect(text()).not.toMatch(/can be yours|is yours|On this computer,/)
   expect(container.querySelector('[data-slot="own-badge"]')).toBeNull()
   expect(container.querySelectorAll('[data-setting]').length).toBeGreaterThan(20)
@@ -276,4 +278,18 @@ test('a configuration that could not be read says why and shows no settings', as
   expect(text()).toContain('Configuration could not be read')
   expect(text()).toContain('no repository here')
   expect(container.querySelector('[data-setting]')).toBeNull()
+})
+
+test('its windows wear the picked material, and name only the signs their section has', async () => {
+  await show(answer())
+  const open = async (label: string) => {
+    await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click())
+    return [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!
+  }
+  const own = await open('About your own values in Who decides')
+  expect(own.className).toContain('texture-titanium-toned')
+  expect(own.textContent).toContain('your own value can only be stricter than the team’s')
+  expect(own.textContent).not.toContain('you may use your own value here')
+  const about = await open('About: Start a plan without asking me')
+  expect(about.className).toContain('texture-titanium-toned')
 })
