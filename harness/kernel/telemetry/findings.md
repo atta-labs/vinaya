@@ -19,7 +19,7 @@ Without dates, the command takes the seven days ending at the newest recorded ru
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly processVersion?: string -->
 
-The thresholds are `minRuns`, one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed` for gate runs only, `writeRefusals` for the write path, `categoryFindings`, `taskRounds` and `taskMinutes`) and `expectedRuns`, the affected runs a silence must have been long enough to expect before it says anything ([the state](#the-state)); no configuration key changes it. `DEFAULT_THRESHOLDS` holds the defaults.
+The thresholds are `minRuns`, one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed` for gate runs only, `writeRefusals` for the write path, `categoryFindings`, `advice` with `adviceTasks` for the four [kinds about the Advisor](#when-the-advisor-does-not-help), `taskRounds` and `taskMinutes`) and `expectedRuns`, the affected runs a silence must have been long enough to expect before it says anything ([the state](#the-state)); no configuration key changes it. `DEFAULT_THRESHOLDS` holds the defaults.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export const DEFAULT_THRESHOLDS: FindingsThresholds = { -->
 
@@ -44,6 +44,25 @@ The thresholds are `minRuns`, one count threshold per kind (`refusals`, `pauses`
 | `slow-publication` | `slow-publication:approval-to-publication` | approved changes whose publication took more than thirty minutes | none |
 | `refused-start` | `refused-start:<kind>` | starts refused with that kind before a run existed | none |
 | `stopped-build` | `stopped-build:<kind>` | builds stopped with that kind before their batch started | none |
+| `advice-held-back` | check outcome: `wrong`, `not_proven` or `unchecked` | checked answers with that outcome, over at least `adviceTasks` tasks | answers that were checked |
+| `advice-not-followed` | decision: `posted_changed`, `other_ruling` or `dismissed` | ready answers with that newest decision, over at least `adviceTasks` tasks | ready answers with a recorded decision |
+| `advice-not-asked` | reason the Advisor was not asked | questions not asked for that reason, over at least `adviceTasks` tasks | questions |
+| `advice-no-answer` | the session that gave none: `advisor` or `checker` | sessions of that kind that gave no answer, over at least `adviceTasks` tasks | sessions of that kind that were started |
+
+## When the Advisor does not help
+
+Four kinds are read from each summary's `advice`, one entry for each question of a pause ([statistics.md](statistics.md#records-of-the-advisor)). Each needs `advice` cases (3) in at least `adviceTasks` tasks (2); the configured `count` sets `advice`. Their minutes read unknown, since no time is measured: a pause is never charged to the Advisor. None of them names a cause.
+
+- **Held back.** A question with a check record is a checked answer, and every outcome but `holds` held it back. This is the check doing its work: the finding says what repeated and never calls it a fault.
+- **Not followed.** A ready answer is a ruling whose check says it holds. Its newest decision counts: `posted_changed`, `other_ruling` and `dismissed` did not follow it, `posted` and `accepted` did. A ready answer without a recorded decision is in neither the count nor the denominator.
+- **Not asked.** A reason that is the project's own choice (`switched_off`, `daily_limit`), the Advisor not being set (`not_set`) and a question only a person may decide (`person_only`) give no finding. A record with no reason is in no count, since the reason is never inferred. All these questions stay in the denominator.
+- **No answer.** `advisor` counts the questions asked whose answer reads `no_answer`, over every question asked. `checker` counts the checks that read `unchecked`, over every check recorded, so one such check is also an answer held back. An answer or a check with no record is counted as neither.
+
+A summary with no `advice`, such as one of an older version, is left out of the count and the denominator and is never read as no questions.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:const ADVICE_KINDS: readonly AdviceKind[] = [ -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:const CHOSEN_NOT_TO_ASK: ReadonlySet<string> = new Set(['switched_off', 'not_set', 'daily_limit', 'person_only']) -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:advice: count -->
 
 ## How time is measured
 
@@ -273,7 +292,7 @@ A file that does not match its digest, a records file the list does not name, an
 A finding notices a problem at a moment when the problem's `candidateFindings` holds its key, it lists one of the problem's tasks, and the moment is not before the problem's start. A `task-over-threshold` finding never notices a problem.
 
 - **`caught`** — a finding that names the exact check or refusal noticed it: `check-refusal`, `check-not-passing` or `write-refusal`.
-- **`vague`** — only a wider finding noticed it: a pause, a ruling, a category or a severe run.
+- **`vague`** — only a wider finding noticed it: a pause, a ruling, a category, a severe run or a finding about the Advisor.
 - **`missed`** — no finding noticed it.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:const EXACT: ReadonlySet<FindingKind> = new Set(['check-refusal', 'check-not-passing', 'write-refusal']) -->
