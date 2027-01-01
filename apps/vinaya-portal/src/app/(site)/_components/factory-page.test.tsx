@@ -159,7 +159,9 @@ describe('what the factory page says is true today', () => {
 
   it('says who approves, what the merge switch leaves to a person, and that every act is recorded', () => {
     expect(page.body.textContent).toContain('Only a named Principal can approve that exact plan.')
-    expect(page.body.textContent).toContain('A person still merges a release and a vibe issue.')
+    expect(page.body.textContent).toContain(
+      'A person still merges a release, and a vibe issue unless its own switch is on.'
+    )
     expect(page.getElementById('switches')?.textContent).toContain('Every act is in the Log')
     expect(page.getElementById('switches')?.textContent).toContain('Read from the default branch only')
   })

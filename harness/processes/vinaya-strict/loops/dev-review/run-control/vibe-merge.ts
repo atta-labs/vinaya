@@ -33,6 +33,8 @@ export type VibeMergeDeps = {
   /** The base branch the pull request conflicts with at `head`, or `null`. */
   conflictsWith: (pr: number, head: string) => string | null
   sleep: (ms: number) => Promise<void>
+  /** The present time, in milliseconds. */
+  now?: () => number
   out: (line: string) => void
 }
 
@@ -106,7 +108,9 @@ async function waitAndMerge(deps: VibeMergeDeps, input: VibeMergeInput): Promise
   })
   deps.out(`vibeAutoMerge is on: waiting for the checks on ${head}, then merging ${url}.`)
 
-  let waited = 0
+  const now = deps.now ?? Date.now
+  const started = now()
+  let slept = 0
   let stalled = 0
   let red = 0
   let refused = 0
@@ -148,13 +152,14 @@ async function waitAndMerge(deps: VibeMergeDeps, input: VibeMergeInput): Promise
     if (red >= RED_READINGS || stalled >= MERGE_WAIT_LIMIT_MS || refused >= REFUSED_MERGES) {
       return held(`${describeMergeOutcome(outcome)}.`)
     }
-    if (waited >= VIBE_MERGE_WAIT_BOUND_MS) {
+    // The reads take their own time, so the clock bounds the wait; the sleeps still do where a test's clock stands.
+    if (Math.max(slept, now() - started) >= VIBE_MERGE_WAIT_BOUND_MS) {
       return held(`timed out after ${VIBE_MERGE_WAIT_BOUND_MS / 60_000} minutes: ${describeMergeOutcome(outcome)}.`)
     }
-    const now = describeMergeOutcome(outcome)
-    if (now !== said) deps.out(`Waiting: ${now}`)
-    said = now
+    const state = describeMergeOutcome(outcome)
+    if (state !== said) deps.out(`Waiting: ${state}`)
+    said = state
     await deps.sleep(VIBE_MERGE_POLL_MS)
-    waited += VIBE_MERGE_POLL_MS
+    slept += VIBE_MERGE_POLL_MS
   }
 }
