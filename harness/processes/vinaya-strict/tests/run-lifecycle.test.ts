@@ -1894,9 +1894,11 @@ describe('a run no batch holds merges its own published pull request', () => {
         readPrincipals: () => [],
         readPublishedHead: () => head,
         isReleasePr: () => false,
+        readBranchRequiredChecks: () => ({ names: ['unit'] }),
         readReading: () => ({
           number: 502,
           branch: 'task/plan/5',
+          baseRef: 'main',
           author: 'someone',
           head,
           mergeable: 'MERGEABLE',

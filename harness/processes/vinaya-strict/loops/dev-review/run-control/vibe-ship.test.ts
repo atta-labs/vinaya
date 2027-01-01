@@ -1275,6 +1275,113 @@ describe('vibe ship --approve ends saying how the required checks stand', () => 
   })
 })
 
+describe('closing lines when the base branch requires a check by name', () => {
+  const head = 'c'.repeat(40)
+  const check = (name: string, required: boolean, conclusion = 'SUCCESS'): MergeCheckRun => ({
+    name,
+    required,
+    status: 'COMPLETED',
+    conclusion,
+    stepCount: 1,
+    checkSuiteId: 1,
+    startedAt: '2026-01-01T00:00:00Z'
+  })
+  const line = async (
+    runs: MergeCheckRun[],
+    names: string[],
+    statuses: MergeCommitStatus[] = [],
+    asked: (string | undefined)[] = []
+  ) =>
+    requiredChecksMessage(
+      head,
+      await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
+        requiredCheck: () => null,
+        checks: () => ({ head, baseRef: 'release', runs, statuses }),
+        workflowRuns: () => [],
+        advisoryWorkflows: () => [],
+        branchChecks: (base) => {
+          asked.push(base)
+          return { names }
+        }
+      })
+    )
+  const notReady = 'The pull request is not ready to merge while its required checks are not green.'
+
+  it('names the absent one of two required, with the other passed', async () => {
+    const asked: (string | undefined)[] = []
+    const message = await line([check('unit', true)], ['unit', 'e2e'], [], asked)
+    expect(message).toBe(
+      `Required checks on ${head}: Waiting on e2e, which the base branch requires and which has not reported. ${notReady}`
+    )
+    expect(asked).toEqual(['release'])
+  })
+
+  it('names every required one when all are absent and other checks passed', async () => {
+    const message = await line([check('lint', false)], ['unit', 'e2e'])
+    expect(message).toContain('Waiting on unit, e2e, which the base branch requires and which have not reported.')
+    expect(message).toContain(notReady)
+    expect(message).not.toContain(': green')
+  })
+
+  it('is red beside a failed check, and still names the absent one', async () => {
+    const message = await line([check('unit', true, 'FAILURE')], ['unit', 'e2e'])
+    expect(message).toStartWith(`Required checks on ${head}: red (unit failed). Waiting on e2e,`)
+    expect(message).toContain(notReady)
+  })
+
+  it('counts a commit status of that name as reported', async () => {
+    const message = await line(
+      [check('unit', true)],
+      ['unit', 'ci/external'],
+      [{ context: 'ci/external', required: true, state: 'SUCCESS' }]
+    )
+    expect(message).toBe(`Required checks on ${head}: green. Every required check passed.`)
+  })
+
+  async function withGh(script: string): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'vibe-ship-rules-'))
+    const savedPath = process.env.PATH
+    try {
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$4" in\n${script}\n*) exit 1 ;;\nesac\n`, { mode: 0o755 })
+      process.env.PATH = `${dir}:${savedPath}`
+      return requiredChecksMessage(
+        head,
+        await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
+          requiredCheck: () => null,
+          checks: () => ({ head, baseRef: 'main', runs: [check('unit', true)], statuses: [] })
+        })
+      )
+    } finally {
+      process.env.PATH = savedPath
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const rules = 'repos/acme/widgets/rules/branches/main*'
+  const branch = 'repos/acme/widgets/branches/main'
+  const open = `echo '{"protected":false}'`
+  const refuse = 'echo "gh: Resource not accessible (HTTP 403)" >&2; exit 1'
+  const planRequired =
+    'echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1'
+
+  it.each([
+    ['rules', `${rules}) ${refuse} ;;\n${branch}) ${open} ;;`],
+    ['branch', `${rules}) : ;;\n${branch}) ${refuse} ;;`]
+  ])('a refused %s read says it could not tell, never green', async (_read, script) => {
+    const message = await withGh(script)
+    expect(message).toContain('Could not tell whether every required check reported')
+    expect(message).toContain('gh: Resource not accessible (HTTP 403)')
+    expect(message).toContain(notReady)
+    expect(message).not.toContain(': green')
+  })
+
+  it.each([
+    ['nothing required', `${rules}) : ;;\n${branch}) ${open} ;;`],
+    ['a plan that cannot require checks', `${rules}) ${planRequired} ;;\n${branch}) ${open} ;;`]
+  ])('with %s it answers as before', async (_name, script) => {
+    expect(await withGh(script)).toBe(`Required checks on ${head}: green. Every required check passed.`)
+  })
+})
+
 describe('vibe ship --approve refuses when the worktree install fails', () => {
   it('names the install and pushes nothing', async () => {
     const w = world()
@@ -2644,6 +2751,7 @@ describe('closing lines name the declared check', () => {
     const lint = { ...base, name: 'lint', required: true, checkSuiteId: 1, status: 'COMPLETED', conclusion: 'SUCCESS' }
     const state = await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
       requiredCheck: () => policy,
+      branchChecks: () => ({ names: [] }),
       checks: () => ({
         head,
         runs: check ? [lint, { ...base, name: policy.check, ...check }] : [lint],
@@ -2723,6 +2831,7 @@ describe('closing lines with nothing required by the code host', () => {
   }): Promise<{ state: Awaited<ReturnType<typeof readRequiredChecks>>; message: string }> {
     const state = await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
       requiredCheck: () => (input.configured ? policy : null),
+      branchChecks: () => ({ names: [] }),
       checks: () => ({ head, runs: input.runs ?? [], statuses: input.statuses ?? [] }),
       workflowRuns: () => (input.workflowRuns === undefined ? [] : input.workflowRuns),
       advisoryWorkflows: () => input.advisory ?? []
@@ -3676,6 +3785,7 @@ describe('vibe ship with vibeAutoMerge', () => {
       repo: { owner: 'acme', repo: 'widgets' },
       readFactoryMode: () => true,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => ['principal-login'],
       readPublishedHead: () => head(),
       readReading: () => ({
@@ -3757,6 +3867,27 @@ describe('vibe ship with vibeAutoMerge', () => {
     expect(again.kind, again.message).toBe('updated')
     expect(again.message).toContain('Merged already')
     expect(host.merges).toHaveLength(1)
+  })
+
+  it('on and a required name absent: does not merge, and merges once it has passed', async () => {
+    const w = world()
+    const names = ['ci', 'e2e']
+    const host = autoMerge(w, { check: 'SUCCESS' }, { readBranchRequiredChecks: () => ({ names }) })
+    const reading = host.steps.readReading
+    let reported = false
+    host.steps.readReading = (...args) => {
+      const seen = reading(...args)
+      if (seen && reported) seen.checks.runs.push({ ...seen.checks.runs[0]!, name: 'e2e' })
+      return seen
+    }
+    w.deps.sleep = async () => {
+      expect(host.merges).toEqual([])
+      reported = true
+    }
+    const message = await ship(w)
+    expect(host.lines.join('\n')).toContain('the base branch requires e2e, which has not reported on the head')
+    expect(host.merges).toEqual([`7 ${head(w)}`])
+    expect(message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
   })
 
   it('on and red: merges nothing and says which check', async () => {

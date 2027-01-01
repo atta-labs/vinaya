@@ -550,6 +550,7 @@ function codeHost(w: ReturnType<typeof world>) {
     repo,
     readFactoryMode: () => state.factory,
     readRequiredCheck: () => null,
+    readBranchRequiredChecks: () => ({ names: [] }),
     readPrincipals: () => [],
     readReading: () => {
       state.reads += 1
