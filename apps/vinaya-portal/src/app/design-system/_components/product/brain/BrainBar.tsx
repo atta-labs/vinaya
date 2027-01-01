@@ -7,8 +7,7 @@ import { OnScreen, Row } from '../../sheet'
 const SCREENS = [
   { label: 'Mission Control', href: '#brain-bar', active: true },
   { label: 'Statistics', href: '#brain-bar', active: false },
-  { label: 'Findings', active: false },
-  { label: 'Proposals', active: false }
+  { label: 'Findings', active: false }
 ] as const
 
 const nothing = () => {}
