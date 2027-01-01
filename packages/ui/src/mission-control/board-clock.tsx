@@ -6,15 +6,7 @@
  */
 import { Fragment } from 'react'
 import { seatTitle, type TaskView } from '@vinaya/mission-control'
-import {
-  ACTIVITY_GLYPH_STATE_LABELS,
-  ActivityGlyph,
-  Button,
-  FrameSurface,
-  PullRequestIcon,
-  StatusMark,
-  Text
-} from '../components'
+import { ACTIVITY_GLYPH_STATE_LABELS, ActivityGlyph, Button, FrameSurface, StatusMark, Text } from '../components'
 import { clockText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
 import { cn } from '../lib/utils'
 import {
@@ -223,26 +215,6 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
   )
 }
 
-/** Where a merged task's pull request was merged, on a line of its own under the boxes, so it never covers one. */
-function MergedAt({ task, window }: { task: TaskView; window: ClockWindow }) {
-  if (task.prState !== 'merged' || task.prStateSince === null || task.prStateSince <= window.from) return null
-  return (
-    <div className='relative mr-2 h-6 min-w-0 @min-[1100px]/board:col-start-2 @min-[1100px]/board:row-start-2'>
-      <span
-        className='absolute flex items-center gap-1 whitespace-nowrap'
-        // held inside the axis: near its end the marker stands against the right edge
-        style={placeOf(window, task.prStateSince) > 0.8 ? { right: 0 } : { left: at(window, task.prStateSince) }}
-        data-clock-part='merged'
-      >
-        <PullRequestIcon state='merged' size='sm' />
-        <Text as='span' size='xs' family='mono' tone='muted'>
-          PR {task.pr}
-        </Text>
-      </span>
-    </div>
-  )
-}
-
 /** The facts of one task beside its track: what the Line view's row says. */
 function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; onOpen: Open }) {
   const { task, repository, repositoryId } = row
@@ -385,7 +357,6 @@ export function ClockView({
             <FrameSurface className={cn('grid grid-cols-1 gap-3 px-4 py-3', COLUMNS, ROW_EDGES[row.task.state])}>
               <Facts row={row} animated={animated} onOpen={onOpen} />
               <Track row={row} window={window} now={now} animated={animated} />
-              <MergedAt task={row.task} window={window} />
               <Now row={row} now={now} animated={animated} onOpen={onOpen} />
             </FrameSurface>
           </li>
