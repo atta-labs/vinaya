@@ -20,7 +20,12 @@ export type StatisticsGroup = {
 
 /** The answers by what they ask about. */
 export const STATISTICS_TOPICS: readonly StatisticsGroup[] = [
-  { id: 'outcome', title: 'Outcome', line: 'Do runs finish, and in how many rounds?', answers: ['q1', 'q10', 'q9'] },
+  {
+    id: 'outcome',
+    title: 'Outcome',
+    line: 'Do runs finish, and in how many rounds?',
+    answers: ['q1', 'q10', 'q9', 'advisor']
+  },
   { id: 'reviews', title: 'Reviews', line: 'What do the reviewers send back?', answers: ['q2', 'confidence', 'q8'] },
   { id: 'checks', title: 'Checks', line: 'What do the checks catch?', answers: ['q6', 'q5', 'q7'] },
   { id: 'time', title: 'Time and cost', line: 'What does a finished task take?', answers: ['q4', 'q3'] }

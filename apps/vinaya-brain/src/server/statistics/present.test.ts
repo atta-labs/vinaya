@@ -6,6 +6,7 @@ import {
   type SeatSummary,
   unknown
 } from '@harness/kernel/telemetry/statistics/summary.ts'
+import { ADVICE_RUNS } from '@harness/kernel/telemetry/statistics/advice-runs.fixture.ts'
 import { STATISTICS_ANSWER_IDS, type StatisticsFilters } from '@vinaya/statistics'
 import {
   filterRuns,
@@ -225,7 +226,8 @@ describe('the picture', () => {
       'Q8',
       'Q9',
       'Q10',
-      'Q11'
+      'Q11',
+      'Q12'
     ])
     expect(picture.coverage).toEqual({ read: 4, used: 2, unfinished: 1, noWorkReference: 1, vibe: 0, tests: 0 })
     expect(picture.gap).toBeNull()
@@ -496,6 +498,91 @@ describe('the picture', () => {
     expect(q10?.bars.map((b) => b.state)).toEqual(['too-few', 'too-few', 'too-few'])
     expect(q10?.bars[1]?.value).toBe('1 run · too few')
     expect(q10?.note?.lead).toBe('Too few runs')
+  })
+})
+
+describe('does the Advisor help', () => {
+  const plain = [run('a'), run('b'), run('c')]
+  const runs = [
+    run('a', { advice: ADVICE_RUNS.a }),
+    run('b', { advice: ADVICE_RUNS.b }),
+    run('c', { advice: ADVICE_RUNS.c })
+  ]
+  const pictureOf = (summaries: RunSummary[]) => {
+    const picture = presentStatisticsPicture(summaries, ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    return picture
+  }
+  const advisorOf = (summaries: RunSummary[]) => {
+    const found = pictureOf(summaries).answers.find((a) => a.id === 'advisor')
+    if (!found) throw new Error('no answer of the Advisor')
+    return found
+  }
+
+  test('the figure, every bar and what each share is of', () => {
+    const answer = advisorOf(runs)
+    expect([answer.number, answer.question, answer.figure, answer.figureLabel]).toEqual([
+      'Q12',
+      'Does the Advisor help?',
+      '6/13',
+      'questions asked got a ready answer'
+    ])
+    expect(answer.bars.map((b) => `${b.label} | ${b.value}`)).toEqual([
+      'asked | 13 of 15 questions',
+      'not asked: daily limit | 1 of 2 questions not asked',
+      'not asked: not recorded | 1 of 2 questions not asked',
+      'answer: no answer | 1 of 13 questions asked',
+      'answer: not recorded | 1 of 13 questions asked',
+      'answer: left to a person | 1 of 13 questions asked',
+      'answer: refused | 1 of 13 questions asked',
+      'answer: a ruling | 9 of 13 questions asked',
+      'check: holds | 6 of 9 checks',
+      'check: not proven | 1 of 9 checks',
+      'check: not checked | 1 of 9 checks',
+      'check: wrong | 1 of 9 checks',
+      'ready, accepted | 1 of 6 ready answers',
+      'ready, dismissed | 1 of 6 ready answers',
+      'ready, another ruling posted | 1 of 6 ready answers',
+      'ready, posted as written | 1 of 6 ready answers',
+      'ready, posted with changes | 1 of 6 ready answers',
+      'ready, no decision recorded | 1 of 6 ready answers',
+      'Advisor: claude opus | 12 of 12 Advisor sessions · 12m 00s · 14K tokens',
+      'checking agent: codex gpt | 8 of 9 checking agent sessions · 4m 00s · 4K tokens',
+      'checking agent: not recorded not recorded | 1 of 9 checking agent sessions · time unknown · tokens unknown'
+    ])
+    expect(answer.line).toBe(
+      'Of 6 ready answers: 1 accepted, 1 dismissed, 1 another ruling posted, 1 posted as written, 1 posted with changes, 1 with no decision recorded'
+    )
+    expect(answer.coverage).toBe('3 runs · 15 questions')
+    const detail = presentStatisticsDetail('advisor', runs, ALL, NOW, READ)
+    expect(detail?.rows.map((r) => r.key)).toEqual(answer.bars.map((b) => b.label))
+  })
+
+  test('a period without a question says none was recorded and draws no share', () => {
+    const answer = advisorOf(plain)
+    expect(answer.figure).toBeNull()
+    expect(answer.figureLabel).toBe('no question to the Advisor was recorded')
+    expect(answer.line).toBe('No question to the Advisor was recorded')
+    expect(answer.bars).toEqual([])
+    expect(answer.segments).toBeUndefined()
+    expect(answer.unknowns).toEqual([])
+    expect(presentStatisticsDetail('advisor', plain, ALL, NOW, READ)?.rows).toEqual([])
+  })
+
+  test('a period whose questions were never asked shows no share of the asked', () => {
+    const notAsked = ADVICE_RUNS.a.filter((q) => !q.asked)
+    const answer = advisorOf([run('a', { advice: notAsked })])
+    expect(answer.figure).toBeNull()
+    expect(answer.figureLabel).toBe('the Advisor was asked about none of 1 question')
+    expect(answer.bars.map((b) => `${b.label} | ${b.value}`)).toEqual([
+      'asked | 0 of 1 question',
+      'not asked: daily limit | 1 of 1 question not asked'
+    ])
+  })
+
+  test('the other answers are equal with and without the records', () => {
+    const others = (summaries: RunSummary[]) => pictureOf(summaries).answers.filter((a) => a.id !== 'advisor')
+    expect(others(runs)).toEqual(others(plain))
   })
 })
 

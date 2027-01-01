@@ -512,8 +512,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     expect(judged.value['command-guard']?.refusalReasons).toEqual({ known: true, value: { 'hook-bypass': 4 } })
   })
 
-  test('the summary version is 20', () => {
-    expect(SUMMARY_VERSION).toBe(20)
+  test('the summary version is past 20, so a summary stored without the questions of the Advisor is read again', () => {
+    expect(SUMMARY_VERSION).toBeGreaterThan(20)
   })
 })
 
@@ -1447,5 +1447,113 @@ describe('summarizeRun: a record of the Advisor is no work of the run', () => {
   test('one that names a higher round leaves the rounds as they are', () => {
     const higher = advice(20, 'command', { [A.roundNumber]: 9, [A.round]: 9 })
     expect(summarizeRun([...open, higher])).toEqual(without)
+  })
+})
+
+describe('summarizeRun: the questions of the Advisor', () => {
+  const record = (name: string, time: number, key: string, extra: Attrs = {}) =>
+    event(name, time, { [A.adviceIssue]: 9, [A.roundNumber]: 1, [A.questionKey]: key, ...extra })
+  const turn = (name: string, time: number, key: string, outcome: string, extra: Attrs = {}) =>
+    record(name, time, key, { [A.adviceId]: `advice-${key}`, [A.adviceOutcome]: outcome, ...extra })
+  const decided = (time: number, key: string, decision: string) =>
+    record(E.adviceDecided, time, key, { [A.adviceId]: `advice-${key}`, [A.adviceDecision]: decision })
+  const questionsOf = (records: OtelRecord[]) => summarizeRun([...baseRun(), ...records])?.advice ?? []
+
+  const spent: Attrs = {
+    [A.codingAgent]: 'claude',
+    [A.requestModel]: 'opus',
+    [A.adviceDurationMs]: 5000,
+    [A.adviceInputTokens]: 1000,
+    [A.adviceOutputTokens]: 100,
+    [A.adviceCacheReadInputTokens]: 10
+  }
+  const full = [
+    record(E.adviceAsked, 200, 'k1', { [A.adviceId]: 'advice-k1' }),
+    turn(E.adviceAnswered, 210, 'k1', 'ruling', spent),
+    turn(E.adviceChecked, 220, 'k1', 'holds', { ...spent, [A.codingAgent]: 'codex', [A.requestModel]: 'gpt' }),
+    // Given out of time order: the newest counts, not the last read.
+    decided(240, 'k1', 'dismissed'),
+    decided(230, 'k1', 'posted')
+  ]
+
+  test('a question asked, answered, checked and decided twice holds the newest decision and both sessions', () => {
+    const [question, ...more] = questionsOf(full)
+    expect(more).toEqual([])
+    expect(question).toMatchObject({
+      round: 1,
+      key: 'k1',
+      asked: true,
+      answer: known('ruling'),
+      check: known('holds'),
+      decision: known('dismissed')
+    })
+    expect(question?.advisor).toEqual({
+      recorded: true,
+      agent: known('claude'),
+      model: known('opus'),
+      durationMs: known(5000),
+      inputTokens: known(1000),
+      outputTokens: known(100),
+      cacheReadTokens: known(10)
+    })
+    expect(question?.checker).toMatchObject({ agent: known('codex'), model: known('gpt') })
+  })
+
+  test('one not asked holds its reason, and says nothing once the question is asked', () => {
+    const notAsked = record(E.adviceNotAsked, 190, 'k1', { [A.reason]: 'daily_limit' })
+    const [question] = questionsOf([notAsked])
+    expect(question).toMatchObject({ asked: false, notAskedReason: known('daily_limit') })
+    expect(question?.answer.known).toBe(false)
+    expect(question?.advisor.recorded).toBe(false)
+    const joined = questionsOf([notAsked, ...full])
+    expect(joined).toHaveLength(1)
+    expect(joined[0]?.asked).toBe(true)
+  })
+
+  test('one without an answer reads its answer, check and decision unknown', () => {
+    const [question] = questionsOf([record(E.adviceAsked, 200, 'k2', { [A.adviceId]: 'advice-k2' })])
+    expect(question).toMatchObject({
+      asked: true,
+      answer: { known: false, reason: 'no answer recorded' },
+      check: { known: false, reason: 'no check recorded' },
+      decision: { known: false, reason: 'no decision recorded' }
+    })
+  })
+
+  test('an agent, model, duration or token count a record does not hold stays unknown', () => {
+    const [question] = questionsOf([turn(E.adviceAnswered, 210, 'k3', 'person')])
+    const advisor = question?.advisor
+    expect(advisor?.recorded).toBe(true)
+    expect(
+      [
+        advisor?.agent,
+        advisor?.model,
+        advisor?.durationMs,
+        advisor?.inputTokens,
+        advisor?.outputTokens,
+        advisor?.cacheReadTokens
+      ].map((figure) => figure?.known)
+    ).toEqual([false, false, false, false, false, false])
+  })
+
+  test('a record read twice counts once', () => {
+    const notAsked = record(E.adviceNotAsked, 190, 'k4')
+    expect(questionsOf([...full, ...full, notAsked, notAsked])).toEqual(questionsOf([...full, notAsked]))
+    expect(questionsOf([notAsked, notAsked])).toHaveLength(1)
+  })
+
+  test('the seats, tokens, time and pauses are the same with and without the records', () => {
+    const pause = span(S.pause, 150, 180, {}, RUN)
+    const run = [
+      ...baseRun(),
+      event(E.pauseStarted, 150, {}, 'started', pause.spanId),
+      pause,
+      span(`${S.agent} seat-a`, 110, 140, { [A.agentName]: 'seat-a', [A.usageInputTokens]: 7 }, RUN)
+    ]
+    const without = summarizeRun(run)
+    const { advice, ...rest } = summarizeRun([...run, ...full]) ?? {}
+    expect(advice).toHaveLength(1)
+    expect(without?.advice).toBeUndefined()
+    expect(rest).toEqual({ ...without })
   })
 })
