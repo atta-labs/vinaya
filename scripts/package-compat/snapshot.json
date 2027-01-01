@@ -248,6 +248,7 @@
         "dist/types/harness/processes/vinaya-strict/tools/doctrine/doctrine-map.d.ts",
         "dist/types/harness/processes/vinaya-strict/tools/legacy-markers.d.ts",
         "dist/types/harness/processes/vinaya-strict/tools/prose-rules.d.ts",
+        "dist/types/harness/processes/vinaya-strict/tools/pull-request/body-layout.d.ts",
         "dist/types/harness/processes/vinaya-strict/tools/task-contract/brief-validation.d.ts",
         "dist/types/harness/processes/vinaya-strict/tools/task-contract/forge/labels.d.ts",
         "dist/types/harness/processes/vinaya-strict/tools/task-contract/objectives.d.ts",
