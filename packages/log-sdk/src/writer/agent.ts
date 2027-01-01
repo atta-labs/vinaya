@@ -128,7 +128,7 @@ export function sent(core: WriterCore, options: AgentSent): SpanParent {
   }
 }
 
-/** Token usage goes on the agent span as GenAI usage attributes; it is the one place for tokens. */
+/** Token usage goes on the agent span as GenAI usage attributes; it is the one place for the run's own agents' tokens. */
 export function usageRecorded(core: WriterCore, usage: UsageRecorded): void {
   const ref = usage.agent ?? core.current.agent
   if (ref === undefined) throw new Error('no agent is open')

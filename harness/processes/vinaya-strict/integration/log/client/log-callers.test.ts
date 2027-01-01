@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 
 /**
  * The sink's callers, checked against the real source tree — a passing
@@ -1594,10 +1593,16 @@ describe("the harness's writers of the Advisor's records", () => {
     )
     // A file where the folder belongs: nothing can be written under it.
     if (block) writeFileSync(join(root, '.vinaya'), '')
-    const result = await spawnBudgetedAsync([process.execPath, script], {
+    // No static import of a helper: this file's import graph stays free, since the test selector keys on that graph.
+    const inherited = Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('VINAYA_') && key !== 'GITHUB_ACTIONS'
+    )
+    const child = Bun.spawnSync([process.execPath, script], {
       cwd: root,
-      env: { ...stripVinayaEnv(), HOME: root, VINAYA_REPO: 'example/test' }
+      env: { ...Object.fromEntries(inherited), HOME: root, VINAYA_REPO: 'example/test' },
+      timeout: 18_000
     })
+    const result = { status: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString() }
     const copies = (readdirSync(root, { recursive: true }) as string[])
       .filter((file) => file.endsWith('.logs.jsonl') && file.includes('advice-run~'))
       .map((file) => join(root, file))
