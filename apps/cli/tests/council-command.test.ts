@@ -1822,6 +1822,100 @@ describe('council advise writes its records to the Log', () => {
   })
 })
 
+describe('council advise records through the process’s own Log', () => {
+  const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
+  const source = (path: string): string => JSON.stringify(join(REPO_ROOT, path))
+
+  /**
+   * Asks one question in a process whose home and runtime folder are its own, with a stored escalation record and no
+   * stand-in for the Log. `blocked` puts a file where the local copy's folder belongs.
+   */
+  const askInAProcess = (blocked: boolean) => {
+    const base = join(root, `live-${counter++}`)
+    const runtimeDir = join(base, 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    if (blocked) writeFileSync(join(base, '.vinaya'), '')
+    const script = join(base, 'ask.ts')
+    writeFileSync(
+      script,
+      `
+        import { adviseQuestion } from ${source('harness/processes/vinaya-strict/tools/council/advise.ts')}
+        import { controlStoreRoot } from ${source('harness/kernel/effects/effects.ts')}
+        import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from ${source('harness/kernel/connectors/checkpoint/control-store/local.ts')}
+        import { runRecorder } from ${source('harness/kernel/log/run-recorder.ts')}
+        const pause = ${JSON.stringify(held())}
+        const deps = defaultControlStoreDeps(controlStoreRoot)
+        const owned = acquireOwnership(deps, 7, 'test')
+        writeEscalation(deps, 7, owned.epoch, {
+          escalationId: pause.escalationId, round: 1, head: pause.head, branch: pause.branch, pr: null,
+          runId: 'the-paused-run', pid: 1, host: 'h', reason: 'escalation', attemptedRecovery: 'none',
+          requestedDecision: 'ruling', recipient: 'principal', briefHash: null, objectivesVersion: null,
+          rulingOrdinal: 0, policyDigest: 'p', recordedAt: '2026-12-22T00:00:00.000Z'
+        })
+        const result = await adviseQuestion(
+          {
+            pause,
+            setting: () => (${JSON.stringify(ADVISOR)}),
+            hostPaused: () => null,
+            taskFacts: () => ({ brief: 'the brief', rulings: [], surface: { in: ['*'], out: [] } }),
+            readRun: () => [],
+            readRefusals: () => [],
+            repoRoot: () => ${JSON.stringify(repo)},
+            runtimeDir: ${JSON.stringify(runtimeDir)},
+            processes: { self: () => ({ pid: 1, startedAt: null }), alive: () => false },
+            now: () => new Date(),
+            timeoutMs: 1000
+          },
+          async (session) => ({
+            cancelled: false, terminal: 'success', errors: [], hasResult: true, sessionId: 's',
+            raw: session.role === 'council-advisor' ? ${JSON.stringify(ruled())} : ${JSON.stringify(judged_('holds'))}
+          })
+        )
+        await runRecorder().drain()
+        process.stdout.write(result.kind === 'asked' ? result.record.outcome.kind : result.kind)
+      `
+    )
+    const inherited = Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('VINAYA_') && key !== 'GITHUB_ACTIONS'
+    )
+    const child = Bun.spawnSync([process.execPath, script], {
+      cwd: base,
+      env: {
+        ...Object.fromEntries(inherited),
+        HOME: base,
+        VINAYA_REPO: 'example/test',
+        VINAYA_RUNTIME_DIR: runtimeDir
+      },
+      timeout: 18_000,
+      killSignal: 'SIGKILL'
+    })
+    const lines = (readdirSync(base, { recursive: true }) as string[])
+      .filter((file) => file.endsWith('.logs.jsonl') && file.includes('the-paused-run~'))
+      .flatMap((file) => readFileSync(join(base, file), 'utf8').trim().split('\n'))
+    const names = lines
+      .flatMap((line) => JSON.parse(line).resourceLogs)
+      .flatMap((resource) => resource.scopeLogs)
+      .flatMap((scope) => scope.logRecords)
+      .map((record) => record.eventName)
+    return { status: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString(), names }
+  }
+
+  test('the records stand under the run the stored escalation record names', () => {
+    const asked = askInAProcess(false)
+    expect(asked.status, asked.stderr).toBe(0)
+    expect(asked.stdout).toBe('ruling')
+    expect(asked.names).toEqual(['asked', 'answered', 'checked'].map((what) => `vinaya.advice.${what}`))
+  })
+
+  test('with a Log folder that cannot be written the question ends the same, with at most warnings', () => {
+    const asked = askInAProcess(true)
+    expect(asked.status, asked.stderr).toBe(0)
+    expect(asked.stdout).toBe('ruling')
+    expect(asked.names).toEqual([])
+    for (const line of asked.stderr.split('\n').filter((l) => l !== '')) expect(line).toStartWith('vinaya: ')
+  })
+})
+
 /** The kept file of another question, started now: what the daily limit counts. */
 function keptElsewhere(runtimeDir: string): void {
   mkdirSync(join(runtimeDir, 'advisor'), { recursive: true })

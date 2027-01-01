@@ -173,6 +173,20 @@ describe('a read-only session', () => {
     expect(facts.durationMs).toBeGreaterThanOrEqual(0)
   })
 
+  test('leaves out the cache figure a Claude Code session did not report', async () => {
+    const { spawnFn } = fakeSpawn([
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        session_id: 's',
+        structured_output: { ok: true },
+        usage: { input_tokens: 11, output_tokens: 7 }
+      })
+    ])
+    const facts = await startReadOnlySession(request('claude-code'), spawnFn)
+    expect(facts.usage).toEqual({ inputTokens: 11, outputTokens: 7 })
+  })
+
   test('reads how long a Codex session ran and its tokens, leaving out what it did not report', async () => {
     const login = mkdtempSync(join(tmpdir(), 'read-only-session-login-'))
     folders.push(login)

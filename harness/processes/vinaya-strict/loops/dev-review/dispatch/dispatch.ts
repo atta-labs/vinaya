@@ -2461,6 +2461,26 @@ export function parseClaudeUsage(stdout: string): { input: number; output: numbe
   return null
 }
 
+/** The cache-read tokens of that same terminal `usage` object, or `undefined` when it reports none: never a zero for a missing figure. */
+export function parseClaudeReportedCacheRead(stdout: string): number | undefined {
+  const lines = stdout.split('\n').filter((l) => l.trim().length > 0)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const u = (
+        JSON.parse(lines[i] as string) as {
+          usage?: { input_tokens?: unknown; output_tokens?: unknown; cache_read_input_tokens?: unknown }
+        }
+      ).usage
+      if (u && typeof u.input_tokens === 'number' && typeof u.output_tokens === 'number') {
+        return typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : undefined
+      }
+    } catch {
+      // not a JSON line — keep scanning backwards, never a guessed shape
+    }
+  }
+  return undefined
+}
+
 /** The cache tokens of the same terminal `usage` object `parseClaudeUsage` reads, or `null` when no such object parsed. */
 export function parseClaudeCacheUsage(stdout: string): { read: number; creation: number } | null {
   const lines = stdout.split('\n').filter((l) => l.trim().length > 0)

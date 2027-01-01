@@ -585,12 +585,56 @@ describe('what the Log is told of the sessions', () => {
     })
   }
 
-  test('a session whose copy cannot be made still ends what was asked', async () => {
+  const told = (s: Setup) => s.written.map((w) => [w.what, w.outcome, w.reason])
+
+  test('a first session that cannot be started is a question not asked', async () => {
     const s = setup({ request: { scratchParent: join(tmp(), 'not', 'there') } })
     expect((await s.outcome())?.kind).toBe('no_answer')
-    expect(s.written.map((w) => [w.what, w.outcome, w.reason])).toEqual([
+    expect(s.sessions).toEqual([])
+    expect(told(s)).toEqual([['not_asked', undefined, 'facts_unreadable']])
+  })
+
+  test('a check that cannot be started has no record of a check', async () => {
+    const s: Setup = setup({
+      onSession: () => {
+        s.request.scratchParent = join(tmp(), 'not', 'there')
+      }
+    })
+    expect((await s.outcome())?.kind).toBe('unchecked')
+    expect(s.sessions).toHaveLength(1)
+    expect(told(s)).toEqual([
       ['asked', undefined, undefined],
-      ['answered', 'no_answer', 'provider_error']
+      ['answered', 'ruling', undefined]
     ])
+  })
+
+  test('an error in reading an answer keeps the time and tokens of its session', async () => {
+    const raw = Object.defineProperty({}, 'advice', {
+      enumerable: true,
+      get: () => {
+        throw new Error('unreadable')
+      }
+    })
+    const s = setup({ advisor: { raw, ...spent } })
+    expect((await s.outcome())?.kind).toBe('no_answer')
+    expect(s.written[1]).toEqual({
+      what: 'answered',
+      ...head_(),
+      agent: 'claude-code',
+      model: 'm-1',
+      outcome: 'no_answer',
+      reason: 'provider_error',
+      ...figures
+    })
+  })
+
+  test('a kept file that cannot be counted stops the command and records that nothing was asked', async () => {
+    const s = setup()
+    const folder = adviceFolder(s.request.runtimeDir)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'another.json'), 'not json')
+    await expect(s.ask()).rejects.toThrow('is not valid')
+    expect(s.sessions).toEqual([])
+    expect(told(s)).toEqual([['not_asked', undefined, 'facts_unreadable']])
   })
 })

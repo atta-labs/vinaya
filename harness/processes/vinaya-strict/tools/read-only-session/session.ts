@@ -33,7 +33,7 @@ import {
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   detectUsageLimit,
-  parseClaudeCacheUsage,
+  parseClaudeReportedCacheRead,
   parseClaudeUsageUnits,
   parseCodexUsageUnits,
   type UsageLimit
@@ -112,8 +112,8 @@ function sessionUsage(agent: ReadOnlySessionAgent, stdout: string): SessionUsage
   const claude = agent === 'claude-code'
   const { units } = (claude ? parseClaudeUsageUnits : parseCodexUsageUnits)(stdout)
   if (units.input === null || units.output === null) return undefined
-  // Codex's cache parser reads an unreported figure as zero, so its own reported one is taken.
-  const cacheRead = claude ? parseClaudeCacheUsage(stdout)?.read : (units.cache ?? undefined)
+  // The cache parsers read an unreported figure as zero, so only a reported one is taken.
+  const cacheRead = claude ? parseClaudeReportedCacheRead(stdout) : (units.cache ?? undefined)
   return {
     inputTokens: units.input,
     outputTokens: units.output,

@@ -198,7 +198,7 @@ Each use of the Advisor, and each time it was not asked, is in the Log. The reco
 
 | Record | When it is written | What it adds |
 | --- | --- | --- |
-| `vinaya.advice.asked` | the command starts on a question, once its file is made and the limit counted again | the id of the kept outcome |
+| `vinaya.advice.asked` | the first session is about to start: the file is made, the limit counted again and the copy of the code ready | the id of the kept outcome |
 | `vinaya.advice.answered` | the first session has ended and code has checked its answer | the id; the session's agent, model, time and tokens; the outcome: `ruling`, `person`, `refused` or `no_answer` |
 | `vinaya.advice.checked` | the second session has ended | the id; that session's agent, model, time and tokens; the outcome: `holds`, `wrong`, `not_proven` or `unchecked` |
 | `vinaya.advice.not_asked` | a question gets no session | why, as one of the codes below |
@@ -212,15 +212,17 @@ A reason is written only for a refused answer, a question without an answer and 
 | `setting_unreadable` | the setting cannot be read from the default branch |
 | `person_only` | the question offers `widen_surface` |
 | `computer_paused` | this computer is paused |
-| `facts_unreadable` | the head is no commit, or the brief, rulings or Surface cannot be read |
+| `facts_unreadable` | the head is no commit; the brief, rulings or Surface, or a kept file the limit counts, cannot be read; or what the first session is handed cannot be made |
 | `not_started` | the run could not start the command |
+
+A session that never starts gets no `answered` or `checked` record, even when an outcome is kept for it. A session that ran and then met an error keeps its time and tokens, with the reason `provider_error`.
 
 A question whose outcome is kept already writes nothing, and neither does a pause without an accepted question. A run that starts the command writes nothing itself; one that does not, because the setting is off or cannot be read or the start fails, writes that one record. A later ask of a question that got no session, or a run restarted while it waits, writes `not_asked` again.
 
 Writing a record starts no sign of life for the run, and a Log that cannot be written changes nothing the command prints, keeps or returns.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advice-log.ts contains:export type NotAskedCode = -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:recordAdviceAsked(log, pause, id) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:if (role === ADVISOR_ROLE) recordAdviceAsked(log, pause, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:recordAdviceNotAsked( -->
 
 ### The setting and the limit

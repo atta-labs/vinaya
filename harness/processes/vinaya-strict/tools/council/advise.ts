@@ -759,7 +759,16 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
   if (paused !== null) return unasked('computer_paused', paused)
   ensureRunDir(folder, runtimeDir)
   const limit = `the limit of ${setting.perDay} question(s) in 24 hours is reached`
-  if (startedSince(folder, request.now()) >= setting.perDay) return unasked('limit', limit)
+  /** The kept questions of the last day; a file that cannot be read stops the command, as recorded. */
+  const counted = (): number => {
+    try {
+      return startedSince(folder, request.now())
+    } catch (error) {
+      recordAdviceNotAsked(log, pause, 'facts_unreadable')
+      throw error
+    }
+  }
+  if (counted() >= setting.perDay) return unasked('limit', limit)
 
   const repoRoot = request.repoRoot()
   if (!isCommit(repoRoot, pause.head))
@@ -789,11 +798,10 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
   }
   if (!createRecord(file, record)) return kept(readRecord(file) as AdviceRecord)
   // Counted again with this file in it: two commands that both saw room do not both pass it.
-  if (startedSince(folder, request.now()) > setting.perDay) {
+  if (counted() > setting.perDay) {
     rmSync(file, { force: true })
     return unasked('limit', limit)
   }
-  recordAdviceAsked(log, pause, id)
   const keep = (state: AdviceRecord['state'], outcome: AdviceOutcome | null): void => {
     record = { ...record, state, outcome }
     replaceRecord(file, record)
@@ -809,9 +817,16 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
     recorded.checked = true
     recordAdviceChecked(log, pause, id, { ...checker, ...spent, ...result })
   }
+  /** What each session that was launched has taken so far; a session that never started has no entry. */
+  const ran = new Map<AdviseSession['role'], Spent>()
   let outcome: AdviceOutcome
   try {
     outcome = await sessions(request, setting, facts, questionText(accepted), launch, {
+      launching: (role) => {
+        if (role === ADVISOR_ROLE) recordAdviceAsked(log, pause, id)
+        ran.set(role, {})
+      },
+      returned: (role, spent) => void ran.set(role, spent),
       checking: (ruling) =>
         keep('checking', { kind: 'unchecked', reason: 'interrupted', detail: 'the check did not finish', ruling }),
       answered,
@@ -822,11 +837,13 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
       record.outcome?.kind === 'unchecked'
         ? { ...record.outcome, reason: 'provider_error', detail: errorText(error) }
         : { kind: 'no_answer', reason: 'provider_error', detail: errorText(error) }
-    // The record of the session that met the error is still to be written, and says what is kept.
-    if (outcome.kind === 'no_answer' && !recorded.answered)
-      answered({ outcome: 'no_answer', reason: 'provider_error' }, {})
-    else if (outcome.kind === 'unchecked' && !recorded.checked)
-      checked({ outcome: 'unchecked', reason: 'provider_error' }, {})
+    // A session that ran still gets its record, which says what is kept; one that never started gets none.
+    const first = ran.get(ADVISOR_ROLE)
+    const second = ran.get(CHECKER_ROLE)
+    if (first === undefined) recordAdviceNotAsked(log, pause, 'facts_unreadable')
+    else if (!recorded.answered) answered({ outcome: 'no_answer', reason: 'provider_error' }, first)
+    else if (second !== undefined && !recorded.checked)
+      checked({ outcome: 'unchecked', reason: 'provider_error' }, second)
   }
   // Written before the outcome says it is done, so that whoever reads it finds the file to post.
   if (outcome.kind === 'ruling') {
@@ -852,6 +869,10 @@ const spentBy = ({ durationMs, usage }: ReadOnlySessionFacts): Spent => ({
 type Ended<O extends string> = (result: { outcome: O; reason?: string }, spent: Spent) => void
 
 interface Progress {
+  /** A session is about to start, on a copy that could be made. */
+  launching: (role: AdviseSession['role']) => void
+  /** The launched session came back, or failed, having taken this much. */
+  returned: (role: AdviseSession['role'], spent: Spent) => void
   /** A ruling passed the checks and its check is about to start. */
   checking: (ruling: string) => void
   answered: Ended<NonNullable<AnsweredFields['outcome']>>
@@ -889,6 +910,7 @@ async function sessions(
       mkdirSync(scratch)
       let shown: ReadOnlySessionFacts
       const begun = Date.now()
+      progress.launching(role)
       try {
         shown = await launch({
           role,
@@ -905,6 +927,7 @@ async function sessions(
         return { ...failed, detail: withheld(failed.detail), spent: { durationMs: Date.now() - begun } }
       }
       const spent = spentBy(shown)
+      progress.returned(role, spent)
       const answered = sessionAnswer(shown)
       if (!('answer' in answered)) return { reason: answered.reason, detail: withheld(answered.detail), spent }
       return {
