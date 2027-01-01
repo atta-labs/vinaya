@@ -1,14 +1,23 @@
 /**
  * The questions every recorded fact already answers, over run summaries
  * (`harness/kernel/telemetry/statistics.md`, "The questions"): Questions 1, 3,
- * 4 and 10 and the confidence comparison. Each is a pure function over a list
+ * 4 and 10, the confidence comparison and what the Advisor was asked and answered. Each is a pure function over a list
  * of `RunSummary`: no I/O and no clock. A run that has not finished, or that
  * names no work reference, is counted in the coverage and in no figure. A
  * figure the summaries do not hold reads unknown with a reason, never zero,
  * and each figure names the run ids it was built from.
  */
 
-import { type Figure, known, type RunSummary, type SeatSummary, type TimeTotal, unknown } from './summary'
+import {
+  type AdviceQuestion,
+  type AdviceSession,
+  type Figure,
+  known,
+  type RunSummary,
+  type SeatSummary,
+  type TimeTotal,
+  unknown
+} from './summary'
 
 /** A run's id, or its trace id when the run recorded no id: the key a reader opens a run by. */
 export function runKeyOf(run: RunSummary): string {
@@ -569,4 +578,175 @@ export function confidenceComparison(summaries: readonly RunSummary[]): Confiden
   }
   rounds.sort((a, b) => byText(a.workRef, b.workRef) || byText(a.runId, b.runId) || a.round - b.round)
   return { rounds, coverage: coverageOf(summaries, parts, unknowns) }
+}
+
+// ---------------------------------------------------------------------------
+// Does the Advisor help?
+
+/** The outcome, decision, reason, agent or model of a question whose records name none. */
+export const ADVICE_UNRECORDED = 'not recorded'
+
+export type AdviceOutcomeCount = { readonly outcome: string } & Counted
+export type AdviceReasonCount = { readonly reason: string } & Counted
+export type AdviceDecisionCount = { readonly decision: string } & Counted
+
+/** The sessions of one of the two agents on one coding agent and model. */
+export type AdviceUse = {
+  readonly session: 'advisor' | 'checker'
+  readonly agent: string
+  readonly model: string
+  readonly sessions: number
+  readonly runIds: readonly string[]
+  /** Added over the sessions that recorded it; unknown when none did. */
+  readonly durationMs: Figure<number>
+  readonly sessionsWithoutDuration: number
+  readonly inputTokens: Figure<number>
+  readonly outputTokens: Figure<number>
+  readonly cacheReadTokens: Figure<number>
+  /** Sessions that lack their input or their output tokens. */
+  readonly sessionsWithoutTokens: number
+}
+
+/** Every count is of questions; its `runIds` are the runs that hold them, each once. */
+export type AdviceQuestions = {
+  readonly total: Counted
+  readonly asked: Counted
+  readonly notAsked: Counted
+  /** Shares of the questions not asked. */
+  readonly notAskedByReason: readonly AdviceReasonCount[]
+  /** Shares of the questions asked. */
+  readonly answersOfAsked: readonly AdviceOutcomeCount[]
+  /** The questions asked that hold a check, and the checks by outcome as shares of them. */
+  readonly checked: Counted
+  readonly checksByOutcome: readonly AdviceOutcomeCount[]
+  /** Rulings whose check says they hold, and what a person did with them as shares of them. */
+  readonly ready: Counted
+  readonly readyByDecision: readonly AdviceDecisionCount[]
+  readonly readyWithoutDecision: Counted
+  readonly use: readonly AdviceUse[]
+}
+
+export type AdvisorAnswer = {
+  /** Unknown when no run used holds a question: none was recorded, which is not a count of zero. */
+  readonly questions: Figure<AdviceQuestions>
+  readonly coverage: Coverage
+}
+
+export const NO_ADVICE_REASON = 'no question to the Advisor was recorded'
+
+type Asked = { readonly key: string; readonly question: AdviceQuestion }
+
+const tally = (entries: readonly Asked[]): Counted => ({
+  count: entries.length,
+  runIds: sortedKeys(new Set(entries.map((e) => e.key)))
+})
+
+const named = (figure: Figure<string>): string => (figure.known ? figure.value : ADVICE_UNRECORDED)
+
+function groupedBy(entries: readonly Asked[], of: (q: AdviceQuestion) => Figure<string>): [string, Counted][] {
+  const groups = new Map<string, Asked[]>()
+  for (const entry of entries) {
+    const name = named(of(entry.question))
+    groups.set(name, [...(groups.get(name) ?? []), entry])
+  }
+  return sortedKeys(groups.keys()).map((name) => [name, tally(groups.get(name) as Asked[])])
+}
+
+function adviceUse(entries: readonly Asked[]): AdviceUse[] {
+  return (['advisor', 'checker'] as const).flatMap((session) => {
+    const groups = new Map<string, { key: string; of: AdviceSession }[]>()
+    for (const { key, question } of entries) {
+      const of = question[session]
+      if (!of.recorded) continue
+      const group = JSON.stringify([named(of.agent), named(of.model)])
+      groups.set(group, [...(groups.get(group) ?? []), { key, of }])
+    }
+    return sortedKeys(groups.keys()).map((group): AdviceUse => {
+      const mine = groups.get(group) as { key: string; of: AdviceSession }[]
+      const [agent, model] = JSON.parse(group) as [string, string]
+      const sum = (pick: (s: AdviceSession) => Figure<number>, what: string): Figure<number> => {
+        const values = mine.flatMap(({ of }) => {
+          const figure = pick(of)
+          return figure.known ? [figure.value] : []
+        })
+        return values.length === 0 ? unknown(`no ${what} recorded`) : known(values.reduce((a, b) => a + b, 0))
+      }
+      return {
+        session,
+        agent,
+        model,
+        sessions: mine.length,
+        runIds: sortedKeys(new Set(mine.map((m) => m.key))),
+        durationMs: sum((s) => s.durationMs, 'duration'),
+        sessionsWithoutDuration: mine.filter(({ of }) => !of.durationMs.known).length,
+        inputTokens: sum((s) => s.inputTokens, 'input tokens'),
+        outputTokens: sum((s) => s.outputTokens, 'output tokens'),
+        cacheReadTokens: sum((s) => s.cacheReadTokens, 'cache-read tokens'),
+        sessionsWithoutTokens: mine.filter(({ of }) => !of.inputTokens.known || !of.outputTokens.known).length
+      }
+    })
+  })
+}
+
+/** The figures a session's record lacks, once for each run: what the answer cannot add up. */
+function adviceUnknowns(entries: readonly Asked[]): UnknownFigure[] {
+  const out = new Map<string, UnknownFigure>()
+  for (const { key, question } of entries) {
+    for (const [session, name] of [
+      ['advisor', 'advisor'],
+      ['checker', 'checkingAgent']
+    ] as const) {
+      const of = question[session]
+      if (!of.recorded) continue
+      const figures: [string, Figure<unknown>][] = [
+        ['Agent', of.agent],
+        ['Model', of.model],
+        ['Duration', of.durationMs],
+        ['InputTokens', of.inputTokens],
+        ['OutputTokens', of.outputTokens]
+      ]
+      for (const [what, figure] of figures) {
+        const at = `run ${key}.${name}${what}`
+        if (!figure.known) out.set(at, { figure: at, reason: figure.reason })
+      }
+    }
+  }
+  return [...out.values()]
+}
+
+/** What the records say of each question of a pause: asked or not, what came of it and what it took. */
+export function advisorUse(summaries: readonly RunSummary[]): AdvisorAnswer {
+  const parts = partition(summaries)
+  const entries: Asked[] = parts.used.flatMap(({ run, key }) =>
+    (run.advice ?? []).map((question) => ({ key, question }))
+  )
+  const coverage = coverageOf(summaries, parts, adviceUnknowns(entries))
+  if (entries.length === 0) return { questions: unknown(NO_ADVICE_REASON), coverage }
+
+  const asked = entries.filter((e) => e.question.asked)
+  const notAsked = entries.filter((e) => !e.question.asked)
+  // A question with no check record is in no count of checks.
+  const checked = asked.filter((e) => e.question.checker.recorded)
+  const ready = asked.filter(
+    ({ question: q }) => q.answer.known && q.answer.value === 'ruling' && q.check.known && q.check.value === 'holds'
+  )
+  return {
+    questions: known({
+      total: tally(entries),
+      asked: tally(asked),
+      notAsked: tally(notAsked),
+      notAskedByReason: groupedBy(notAsked, (q) => q.notAskedReason).map(([reason, c]) => ({ reason, ...c })),
+      answersOfAsked: groupedBy(asked, (q) => q.answer).map(([outcome, c]) => ({ outcome, ...c })),
+      checked: tally(checked),
+      checksByOutcome: groupedBy(checked, (q) => q.check).map(([outcome, c]) => ({ outcome, ...c })),
+      ready: tally(ready),
+      readyByDecision: groupedBy(
+        ready.filter((e) => e.question.decision.known),
+        (q) => q.decision
+      ).map(([decision, c]) => ({ decision, ...c })),
+      readyWithoutDecision: tally(ready.filter((e) => !e.question.decision.known)),
+      use: adviceUse(asked)
+    }),
+    coverage
+  }
 }

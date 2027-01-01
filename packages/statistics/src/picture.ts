@@ -6,7 +6,10 @@ import type { StatisticsFilters, StatisticsProcessRuns } from './filters'
  * a share: a screen never counts, rounds or decides what is unknown.
  */
 
-/** The eleven answers, under the harness's question ids: the ten numbered questions and the confidence comparison. */
+/**
+ * The twelve answers, under the harness's question ids: the ten numbered questions, the confidence comparison and
+ * whether the Advisor helps.
+ */
 export const STATISTICS_ANSWER_IDS = [
   'q1',
   'q2',
@@ -18,7 +21,8 @@ export const STATISTICS_ANSWER_IDS = [
   'q8',
   'q9',
   'q10',
-  'confidence'
+  'confidence',
+  'advisor'
 ] as const
 export type StatisticsAnswerId = (typeof STATISTICS_ANSWER_IDS)[number]
 
@@ -54,7 +58,7 @@ export type StatisticsSegment = { readonly share: number; readonly tone: Statist
 /** One answer as its card shows it. */
 export type StatisticsAnswer = {
   readonly id: StatisticsAnswerId
-  /** The number the screen shows: `Q1` … `Q11`. */
+  /** The number the screen shows: `Q1` … `Q12`. */
   readonly number: string
   readonly question: string
   /** The headline figure in words; `null` when the Log cannot give the whole answer. */

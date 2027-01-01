@@ -1017,7 +1017,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     },
-    postIssuePauseComment: (_task, _branch, _round, reason) => {
+    postIssuePauseComment: async (_task, _branch, _round, reason) => {
       markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     }

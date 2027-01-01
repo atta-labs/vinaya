@@ -1,5 +1,5 @@
 /**
- * `vinaya stats` — collects this repository's run summaries into the statistics store and prints the eleven
+ * `vinaya stats` — collects this repository's run summaries into the statistics store and prints the twelve
  * Statistics answers (`harness/kernel/telemetry/statistics.md`), then the batches the store holds.
  *
  * Before collecting, unless `--local` is given, each run's pull request facts (opened, CI, conflicts, merge, a later

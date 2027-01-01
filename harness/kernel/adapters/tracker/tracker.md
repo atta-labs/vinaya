@@ -30,6 +30,11 @@
 - `listComments(ref)` — the task's comments, oldest first.
 - `postComment(ref, body)` — appends a comment and returns it.
 - `editComment(ref, comment, body)` — replaces a comment's body and returns it.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:await tracker.postComment(ref, markedCommentBody(marker, body)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:await tracker.listComments(ref) -->
+Vinaya posts its marked comments on a task with `postComment`, and looks with `listComments` for one whose post got no answer.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:throw withoutBody(err, fields) -->
+The GitHub adapter leaves the body it was sending out of a failed write's error.
 - `listLabels()` — every label the tracker has.
 - `ensureLabel(label)` — returns the label of that name, creating it when absent; an existing label is left as it is.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:countTasksByLabel(prefix: string): Promise<LabelTaskCount[]> -->

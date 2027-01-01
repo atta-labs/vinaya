@@ -141,6 +141,96 @@ export const PERSON_NEEDED_PAUSE_CODES: readonly string[] = [
 /** What one role is doing in a round, from its dispatch records. */
 export type AgentState = 'working' | 'done' | 'escalated' | 'failed'
 
+/** What the Advisor, or the agent that checks its answer, is doing on one question of a pause. */
+export const ADVICE_SESSION_STATES = ['not_started', 'working', 'done', 'no_word'] as const
+export type AdviceSessionState = (typeof ADVICE_SESSION_STATES)[number]
+
+/** The closed lists the words of an advice come from. A recorded word outside its list reads as `unknown`. */
+export const ADVICE_ANSWER_WORDS: readonly string[] = ['ruling', 'person', 'refused', 'no_answer']
+export const ADVICE_CHECK_WORDS: readonly string[] = ['holds', 'wrong', 'not_proven', 'unchecked']
+export const ADVICE_DECISION_WORDS: readonly string[] = [
+  'posted',
+  'posted_changed',
+  'other_ruling',
+  'accepted',
+  'dismissed'
+]
+/** Why a pause was not asked about, or why a session ended as it did. */
+export const ADVICE_REASON_WORDS: readonly string[] = [
+  // not asked
+  'switched_off',
+  'not_set',
+  'no_question',
+  'person_only',
+  'host_paused',
+  'daily_limit',
+  'unreadable',
+  // a session that gave no answer
+  'usage_limit',
+  'sign_in_refused',
+  'agent_missing',
+  'timed_out',
+  'cancelled',
+  'context_exhausted',
+  'resumed',
+  'missing',
+  'provider_error',
+  // an answer refused
+  'malformed',
+  'incoherent',
+  'uncited',
+  'unverified',
+  'outside_surface',
+  'html_comment',
+  'repeats_message',
+  // a check left unmade
+  'interrupted',
+  'unusable'
+]
+
+/** The most advice entries one round keeps: the newest. */
+export const ADVICE_PER_ROUND_MAX = 16
+
+/** One session on a question: the Advisor's, or the checking agent's. A figure not recorded is `null`, never zero. */
+export type AdviceSession = {
+  state: AdviceSessionState
+  agent: string | null
+  model: string | null
+  startedAt: number | null
+  endedAt: number | null
+  durationMs: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadInputTokens: number | null
+  outcome: string | null
+  reason: string | null
+}
+
+/**
+ * One question of a pause, and what the Advisor did with it. The Advisor and the checking agent are not seats of the
+ * round: they count in none of its turns, verdicts, tokens or time.
+ */
+export type AdviceEntry = {
+  /** The key of the pause's question. */
+  key: string
+  /** `null` when the question was not asked of the Advisor. */
+  adviceId: string | null
+  asked: boolean
+  /** Why it was not asked; `null` when it was, or no reason was recorded. */
+  reason: string | null
+  /** Whether this is the question of the pause that is open now. */
+  open: boolean
+  advisor: AdviceSession
+  checker: AdviceSession
+  /** The person's newest decision on the advice; `null` while none is recorded. */
+  decision: { decision: string; at: number | null } | null
+  /** The records read of the two sessions, and what has happened to the pause and its run. */
+  answered: boolean
+  checked: boolean
+  pauseEnded: boolean
+  runOver: boolean
+}
+
 /** The Developer's stated confidence at the round's gate read; `null` on the round when none was read. */
 export type Confidence = {
   /** A whole number 0–100, or `null` when the statement was missing or malformed. */
@@ -179,6 +269,8 @@ export type RoundPicture = {
    * returned. The task's own totals (`TaskPicture.tokens`) also count spans that name no round.
    */
   tokens?: Record<string, RoleTokens>
+  /** One entry for each question of a pause in this round, oldest first; absent while none is recorded. */
+  advice?: AdviceEntry[]
 }
 
 /** Tokens one role spent on this task, summed over its turns whose usage was recorded. */
@@ -206,6 +298,8 @@ export type FeedLine = {
   text: string
   personNeeded: boolean
   command: string | null
+  /** A record that says nothing of where the task is, such as the Advisor's: the now line passes over it. */
+  aside?: boolean
   /** An entry made from an ended span: the span's length in ms, start to end. `null` for a point event or an unreadable span. */
   lengthMs?: number | null
 }
@@ -214,6 +308,17 @@ export type FeedLine = {
 export type RecordTime = Pick<OtelRecord, 'time' | 'writerId' | 'seq'> & { receivedAt: number }
 
 export type TaskSignals = {
+  /** The key of the question asked of a person about the pause that is open now. */
+  pauseQuestion?: string
+  /** The span of the open pause. */
+  pauseSpan?: string
+  /** The trace of the run that paused last, and whether that run is over. */
+  pauseRun?: string
+  pauseRunOver?: boolean
+  /** The keys of the questions whose pause has ended, the newest `ADVICE_PER_ROUND_MAX`. */
+  endedQuestions?: string[]
+  /** The newest record that ended a pause: a record of the Advisor made before it belongs to a pause that has ended. */
+  pauseEndedAt?: RecordTime
   /** An open pause: its code and three-value reason, as recorded, and its cause when it is one of the known causes. */
   pause: { code: string | null; reason: string | null; cause?: string } | null
   /** An open handoff to a person, apart from the infrastructure question. */

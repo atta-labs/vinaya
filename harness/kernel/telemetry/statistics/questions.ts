@@ -8,6 +8,7 @@
 
 import { QUESTIONS } from '../questions'
 import {
+  advisorUse,
   changeSizeBands,
   completionByModel,
   confidenceComparison,
@@ -25,7 +26,7 @@ import {
 import type { RunSummary } from './summary'
 
 export type StatisticsQuestion<Answer> = {
-  /** The question's number; `null` for the confidence comparison, which the ten do not number. */
+  /** The question's number; `null` for the confidence comparison and the Advisor's, which the ten do not number. */
   readonly number: number | null
   readonly title: string
   /** A pure function over run summaries: no I/O, no clock. */
@@ -43,8 +44,9 @@ export const STATISTICS_QUESTIONS = {
   q8: { number: QUESTIONS.q8.number, title: 'Which runs stop on a finding that was not fixed?', run: repeatStops },
   q9: { number: QUESTIONS.q9.number, title: QUESTIONS.q9.title, run: outcomesByInstructionVersion },
   q10: { number: QUESTIONS.q10.number, title: QUESTIONS.q10.title, run: changeSizeBands },
-  confidence: { number: QUESTIONS.confidence.number, title: QUESTIONS.confidence.title, run: confidenceComparison }
-} satisfies Record<`q${number}` | 'confidence', StatisticsQuestion<unknown>>
+  confidence: { number: QUESTIONS.confidence.number, title: QUESTIONS.confidence.title, run: confidenceComparison },
+  advisor: { number: null, title: 'Does the Advisor help?', run: advisorUse }
+} satisfies Record<`q${number}` | 'confidence' | 'advisor', StatisticsQuestion<unknown>>
 
 export type StatisticsQuestionId = keyof typeof STATISTICS_QUESTIONS
 

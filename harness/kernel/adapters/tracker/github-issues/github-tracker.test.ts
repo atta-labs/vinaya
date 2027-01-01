@@ -448,6 +448,18 @@ describe('GitHub Issues tracker requests', () => {
     expect(post).toContain('-f title=T -f body=B -f labels[]=a -f labels[]=b -f assignees[]=me -F milestone=3')
   })
 
+  it('leaves the body it was sending out of a failed write', async () => {
+    const failing = createGitHubTracker({
+      repository: REPO,
+      runner: async (args) => {
+        throw new Error(`Command failed: gh ${args.join(' ')}`)
+      }
+    })
+    const posting = failing.postComment('5', 'a long private pause body')
+    await expect(posting).rejects.toThrow('body=(omitted)')
+    await expect(posting).rejects.not.toThrow('a long private pause body')
+  })
+
   it('updates title and body in one request, and clears a body with an empty one', async () => {
     const script = scriptedGitHub({ issues: [issue({ number: 5, body: 'old' })] })
     const changed = await tracker(script).updateTask('5', { title: 'New', body: null })

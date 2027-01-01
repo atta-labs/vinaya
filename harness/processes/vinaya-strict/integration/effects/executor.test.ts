@@ -16,7 +16,8 @@ import {
   type ControlStoreDeps,
   defaultControlStoreDeps,
   readEffect,
-  StaleEpochWriteError
+  StaleEpochWriteError,
+  writeEffect
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   createEffectExecutor,
@@ -27,6 +28,8 @@ import {
 } from '@harness/kernel/effects/effects'
 import type { ActionRecord } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '../log/client/local-copy-fixture'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { postTaskComment, reconcileTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 
 let dir: string
 let deps: ControlStoreDeps
@@ -49,6 +52,97 @@ function executorFor(task: number, ownerId = 'owner-a'): EffectExecutor {
   if (!acquired.acquired) throw new Error('test setup: could not acquire a control-store epoch')
   return new EffectExecutor(deps, task, acquired.epoch)
 }
+
+describe('asynchronous task comment effects', () => {
+  it('refuses a verified record that holds no url, without posting again', async () => {
+    const identity = {
+      operation: 'issue-comment',
+      target: 'issue:1',
+      inputVersion: 1,
+      payloadDigest: sha256Hex('body')
+    }
+    const acquired = acquireOwnership(deps, 1, 'owner-a')
+    if (!acquired.acquired) throw new Error('test setup: could not acquire a control-store epoch')
+    writeEffect(deps, 1, acquired.epoch, 'pause', {
+      ...identity,
+      status: 'verified',
+      recordedAt: new Date().toISOString()
+    })
+    await expect(
+      new EffectExecutor(deps, 1, acquired.epoch).executeAsync({
+        key: 'pause',
+        identity,
+        poster: async () => {
+          throw new Error('must not post again')
+        },
+        reconcile: async () => ({ outcome: 'absent' })
+      })
+    ).rejects.toThrow('with no url')
+  })
+
+  it('records intent, then recovers a lost response after restart without reposting', async () => {
+    const tracker = createMemoryTracker({ user: 'ada' })
+    const { ref } = await tracker.createTask({ title: 'A task' })
+    const source = async () => tracker
+    const bytes = '<!-- marker -->\nbody\r\n\n'
+    const identity = { operation: 'issue-comment', target: ref, inputVersion: 1, payloadDigest: sha256Hex(bytes) }
+    const executor = executorFor(1)
+    const reconcile = reconcileTaskComment(ref, async () => ['Ada'], source)
+    const key = 'comment'
+    await expect(
+      executor.executeAsync({
+        key,
+        identity,
+        reconcile,
+        poster: async () => {
+          expect(readEffect(deps, 1, key)).toMatchObject({ status: 'ok', value: { status: 'started' } })
+          await postTaskComment(ref, '<!-- marker -->', 'body\r\n', source)
+          throw new Error('response lost')
+        }
+      })
+    ).rejects.toThrow('response lost')
+    const comments = await tracker.listComments(ref)
+    expect(comments.map((comment) => comment.body)).toEqual([bytes])
+    const recovered = await executorFor(1, 'restarted').executeAsync({
+      key,
+      identity,
+      reconcile,
+      poster: async () => {
+        throw new Error('must not post again')
+      }
+    })
+    expect(comments[0]?.url).toBe(recovered)
+    expect(await tracker.listComments(ref)).toEqual(comments)
+  })
+
+  it('lets another writer acquire the task store while a post waits, and reports the landed post without writing over them', async () => {
+    const identity = {
+      operation: 'issue-comment',
+      target: 'issue:1',
+      inputVersion: 1,
+      payloadDigest: sha256Hex('body')
+    }
+    let finish!: (url: string) => void
+    const post = new Promise<string>((resolve) => {
+      finish = resolve
+    })
+    const pending = executorFor(1).executeAsync({
+      key: 'pause',
+      identity,
+      poster: () => post,
+      reconcile: async () => ({ outcome: 'absent' })
+    })
+    executorFor(1, 'other-writer').execute({
+      key: 'independent',
+      identity: { ...identity, operation: 'pr-comment', target: 'pr:2' },
+      poster: () => 'other URL',
+      reconcile: neverReconcile
+    })
+    finish('pause URL')
+    expect(await pending).toBe('pause URL')
+    expect(readEffect(deps, 1, 'pause')).toMatchObject({ status: 'ok', value: { status: 'started' } })
+  })
+})
 
 describe('EffectExecutor', () => {
   it('persists the effect intent through the control store before the poster is ever called (O1)', () => {

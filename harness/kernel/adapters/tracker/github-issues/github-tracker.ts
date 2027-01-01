@@ -123,6 +123,21 @@ function describe(err: unknown): string {
   return detail && !message.includes(detail) ? `${message} (${detail})` : message
 }
 
+/**
+ * A failed `gh` call names its whole command line, which holds the body it was sending. The body is taken out, so it
+ * reaches no error text and none of its words is read as the failure's cause.
+ */
+function withoutBody(err: unknown, fields: Field[]): unknown {
+  const body = fields.find((f) => f.name === 'body')?.value
+  if (!body || !(err instanceof Error)) return err
+  const held = err as Error & { cmd?: string }
+  const hide = (text: string) => text.split(`body=${body}`).join('body=(omitted)')
+  held.message = hide(held.message)
+  if (held.stack !== undefined) held.stack = hide(held.stack)
+  if (held.cmd !== undefined) held.cmd = hide(held.cmd)
+  return held
+}
+
 /** True only for an HTTP 404 answer — the one response that confirms a thing does not exist. */
 function isNotFound(err: unknown): boolean {
   return !(err instanceof SyntaxError) && /\(HTTP 404\)/.test(execErrorText(err))
@@ -326,7 +341,12 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     fields: Field[],
     subject: string
   ): Promise<T> => {
-    const out = await runBoundedAsync(runner, ['api', '-X', method, path, ...fieldArgs(fields)], subject, 0)
+    let out: string
+    try {
+      out = await runBoundedAsync(runner, ['api', '-X', method, path, ...fieldArgs(fields)], subject, 0)
+    } catch (err) {
+      throw withoutBody(err, fields)
+    }
     return (out.trim() === '' ? null : JSON.parse(out)) as T
   }
 

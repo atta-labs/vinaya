@@ -71,6 +71,11 @@ export type PullRequestStateName = (typeof PULL_REQUEST_STATE_NAMES)[number]
 
 /** The most seats one round sends. */
 export const SEATS_PER_ROUND_MAX = 16
+/** The most advice entries one round sends: the newest. */
+export const ADVICE_PER_ROUND_MAX = 16
+/** What the Advisor, or the agent that checks its answer, is doing on one question. */
+export const ADVICE_STATE_NAMES = ['not_started', 'working', 'done', 'no_word'] as const
+export type AdviceStateName = (typeof ADVICE_STATE_NAMES)[number]
 /** The most turns one seat of one round sends. */
 export const TURNS_PER_SEAT_MAX = 20
 
@@ -128,6 +133,35 @@ export type SeatView = {
   turns?: SeatTurnView[]
 }
 
+/** One session on a question of a pause. A figure not recorded is `null`, never zero. */
+export type AdviceSessionView = {
+  state: AdviceStateName
+  agent: string | null
+  model: string | null
+  startedAt: number | null
+  endedAt: number | null
+  durationMs: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadInputTokens: number | null
+  /** A word of the server's closed list, or `unknown`; `null` while none is recorded. */
+  outcome: string | null
+  reason: string | null
+}
+
+/** One question of a pause and what the Advisor did with it. Neither session is a seat of the round. */
+export type AdviceView = {
+  asked: boolean
+  /** Why the question was not asked of the Advisor; `null` when it was, or no reason was recorded. */
+  reason: string | null
+  /** Whether this is the question of the pause that is open now. */
+  open: boolean
+  advisor: AdviceSessionView
+  checker: AdviceSessionView
+  /** The person's newest decision on the advice. */
+  decision: { decision: string; at: number | null } | null
+}
+
 export type RoundView = {
   n: number
   startedAt: number | null
@@ -143,6 +177,8 @@ export type RoundView = {
   findings: FindingCountsView | null
   /** Tokens by role from this round's agent turns only (at most 16 roles); unknown stays `null`, never zero. */
   tokens?: TokensView
+  /** One entry for each question of a pause, at most `ADVICE_PER_ROUND_MAX`; absent when none, and on earlier frames. */
+  advice?: AdviceView[]
 }
 
 /**
@@ -338,6 +374,30 @@ function isTokens(v: unknown): boolean {
   )
 }
 
+function isAdviceSession(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    typeof v.state === 'string' &&
+    (ADVICE_STATE_NAMES as readonly string[]).includes(v.state) &&
+    [v.agent, v.model, v.outcome, v.reason].every(isNullableBoundedText) &&
+    [v.startedAt, v.endedAt, v.durationMs, v.inputTokens, v.outputTokens, v.cacheReadInputTokens].every(isNullableTime)
+  )
+}
+
+// The words are only bounded here: a newer server may name one this page does not know.
+function isAdvice(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    typeof v.asked === 'boolean' &&
+    typeof v.open === 'boolean' &&
+    isNullableBoundedText(v.reason) &&
+    isAdviceSession(v.advisor) &&
+    isAdviceSession(v.checker) &&
+    (v.decision === null ||
+      (isRecord(v.decision) && isBoundedText(v.decision.decision) && isNullableTime(v.decision.at)))
+  )
+}
+
 function isRound(v: unknown): boolean {
   return (
     isRecord(v) &&
@@ -347,7 +407,9 @@ function isRound(v: unknown): boolean {
     v.reviewers.every(isReviewer) &&
     Array.isArray(v.seats) &&
     v.seats.length <= SEATS_PER_ROUND_MAX &&
-    v.seats.every(isSeat)
+    v.seats.every(isSeat) &&
+    (v.advice === undefined ||
+      (Array.isArray(v.advice) && v.advice.length <= ADVICE_PER_ROUND_MAX && v.advice.every(isAdvice)))
   )
 }
 
