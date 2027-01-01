@@ -1218,24 +1218,6 @@ export function exhaustedPause(flowKey: LoadedProcess['flowKey']): { reason: Pau
 /** Version 2's allowance of repair turns after approval on top of the review rounds, so the Engine still bounds a run whose CI never turns green. */
 export const V2_APPROVED_REPAIR_ALLOWANCE = 10
 
-/**
- * Version 2's review-round cap when the repository's trusted config sets none. The shared default (three) stays what
- * version 1 and the standalone loop run under; the task's time budget bounds a version 2 run beside this cap.
- */
-export const V2_DEFAULT_MAX_ROUNDS = 8
-
-/**
- * The trusted default-branch config as `flow` reads it. Version 2 gets `reviewPolicy.maxRounds` of
- * `V2_DEFAULT_MAX_ROUNDS` only when the raw field is absent — a missing config file and an empty review policy
- * included — decided on presence before the shared resolution, so an explicit three stays three and an invalid
- * explicit value still reaches the shared refusal. Every other flow's config is returned as read.
- */
-export function withFlowDefaultMaxRounds(flow: string | undefined, config: VinayaConfig | null): VinayaConfig | null {
-  if (flow !== 'v2') return config
-  if (config?.reviewPolicy?.maxRounds !== undefined) return config
-  return { ...config, reviewPolicy: { ...config?.reviewPolicy, maxRounds: V2_DEFAULT_MAX_ROUNDS } }
-}
-
 export function withPolicyCeilings(loaded: LoadedProcess, runDir: string, maxRounds: number): LoadedProcess {
   if (!Number.isInteger(maxRounds) || maxRounds < 1) return loaded
   const flow = parseYaml(readFileSync(loaded.flowPath, 'utf8')) as {
@@ -5257,9 +5239,8 @@ export async function liveTaskInput(
   let readPolicy: ReturnType<typeof reviewPolicyForLoop> | null = null
   const policyNow = (): ReturnType<typeof reviewPolicyForLoop> => {
     if (readPolicy === null) {
-      // The selected flow supplies its own round default; the local pacing override and the shared validation apply after.
       const trusted = lookups.loadTrustedConfig ?? loadTrustAnchorConfigOrThrow
-      readPolicy = (lookups.policy ?? reviewPolicyForLoop)(() => withFlowDefaultMaxRounds(args.flow, trusted()))
+      readPolicy = (lookups.policy ?? reviewPolicyForLoop)(trusted)
     }
     return readPolicy
   }
