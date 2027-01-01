@@ -535,6 +535,7 @@ export const PROCESS_KEYS = [
   'briefSchema',
   'reviewPolicy',
   'factoryMode',
+  'vibeAutoMerge',
   'batch',
   'scopeBoundary',
   'planning',

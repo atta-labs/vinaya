@@ -29,6 +29,7 @@ const VINAYA_KEYS = [
   'dispatch',
   'batch',
   'factoryMode',
+  'vibeAutoMerge',
   'hardSettings',
   'riskyChanges',
   'scopeBoundary',

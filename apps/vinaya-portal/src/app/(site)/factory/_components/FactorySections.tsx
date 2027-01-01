@@ -65,7 +65,7 @@ export function CommandSteps({ level }: { level?: HeadingLevel }) {
       heading='One command, twice'
       level={level}
       commands={STEPS}
-      lead='With the merge switch on, Vinaya merges each green, approved pull request. A person still merges a release and a vibe issue.'
+      lead='With the merge switch on, Vinaya merges each green, approved pull request. A person still merges a release, and a vibe issue unless its own switch is on.'
       link={{ href: GUIDE, label: 'Read the guide' }}
     />
   )
@@ -137,7 +137,7 @@ function LimitRow({ limit }: { limit: Limit }) {
 }
 
 /** What a person does whatever the merge switch says. */
-const PERSON = ['Approving the plan', 'A ruling when a run stops', 'Merging a release or a vibe issue'] as const
+const PERSON = ['Approving the plan', 'A ruling when a run stops', 'Merging a release'] as const
 
 /** Across the section, under the limits: what stays with a person, its three acts in one row. */
 function AlwaysAPerson() {
