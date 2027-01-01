@@ -29,7 +29,9 @@ import {
 import { batchProcessRecordPath, claimBatchProcess, releaseBatchProcess } from './batch-background.js'
 import type { ProcessSnapshot } from '../dispatch/dispatch.js'
 import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
-import { refusalFindings, WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import { planTrancheHasIssues, readForgeLogin, refusalFindings, WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 import { findingsRefusal } from '@harness/workflow/thinking/planner/tools/planner-tools.js'
 import type { BuildStopKind } from './start-refusal.js'
 
@@ -325,6 +327,31 @@ function world(over: Partial<BuildDeps> = {}): World {
 const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ document: FILE, agent }, w.deps)
 const fingerprintOf = (message: string): string => /Fingerprint: (\S+)/.exec(message)?.[1] ?? 'none printed'
 const planners = (w: World) => w.calls.filter((call) => call.startsWith('dispatch')).length
+
+describe('a build over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  it('plans, publishes and starts the batch, and no call is refused', async () => {
+    const tracker = createMemoryTracker({ user: 'principal-login' })
+    let asked = 0
+    const source = async () => {
+      asked++
+      return tracker
+    }
+    const guard = refusingGh()
+    try {
+      const w = world({
+        readActor: () => readForgeLogin(source),
+        trancheHasIssues: (tranche) => planTrancheHasIssues(tranche, source)
+      })
+      const waiting = await first(w)
+      const started = await runBuild({ approve: fingerprintOf(waiting.message) }, w.deps)
+      expect(started.kind, started.message).toBe('started')
+      expect(asked).toBeGreaterThan(0)
+      expect(guard.refused()).toEqual([])
+    } finally {
+      guard.restore()
+    }
+  })
+})
 
 describe('the named model and a failed sign-in', () => {
   it('runs the Planner and the batch on the named model', async () => {

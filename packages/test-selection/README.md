@@ -139,8 +139,8 @@ trailing commas and throws on malformed text or a non-object value.
   many files (`bun.lock#zod`, a package's source folder for a read under its
   `dist/`) carries the count of its most-opened file. The loader opens a module
   once per process, so an `opens` count above 1 means one file was read as
-  data. A version-1 record, and a version-2 entry lacking any of these facts,
-  selects as it always did.
+  data. A version-1 entry has no open counts, child opens or coverage for
+  selection to use. A version-2 entry may omit any of those facts.
 
 <!-- VINAYA:CLAIM: packages/test-selection/src/selector.ts contains:const lockParser = policyLockParser ?? (basename(change.path) === 'bun.lock' ? readBunLockIdentity : undefined) -->
 <!-- VINAYA:CLAIM: packages/test-selection/src/selector.ts contains:names === null ? [anyDependencyRead(change.path)] -->
@@ -163,16 +163,18 @@ cannot when it is:
 - **earlier** — the test could not be recorded at the record's commit, so the
   record holds the entry an earlier one had (`record-earlier`).
 
-The static rules then decide the test as they do without a record, and the plan
-names it under `records.fallbacks`. What the entry lists only adds: a change
-between the base and the head that reaches what it says the test read or listed
-adds a `recorded-read` reason beside the static ones. Two exceptions still leave
-an exactly read, modified file (not the test itself) out: a declared settled
-change, and changed exported names the test's imports never reach. The rules
-that rest on what happened during the recorded run (manifest dependency lists,
-unentered bodies) do not apply, and no stored pass is keyed by such an entry. A
-test with no entry at all, and every test when no record of the comparison
-commit is within reach, has the static rules only: nothing better is known.
+With a reachable record, every change that changes a file selects a test with
+no entry (`no-record`) or an earlier entry (`record-earlier`). The plan gives
+the reason under `records.fallbacks` and beside the required test. Without a
+reachable record, the static rules decide every test.
+
+For outdated and incomplete entries, the static rules still apply and the plan
+names the fallback under `records.fallbacks`. For all three kinds of fallback
+entry, a change between the base and the head that reaches a recorded read or
+listing adds a `recorded-read` reason. An exactly read, modified file other
+than the test itself can go by a declared settled change or the unreached-names
+rule below. Manifest dependency lists and unentered bodies require an entry
+that can decide the test, and stored passes use no such fallback entry as a key.
 
 A reader from before entries of this kind added tests leaves a test with any
 `fallback` value, `earlier` included, to the static rules alone.
@@ -182,7 +184,8 @@ a reason in the plan, in five independent ways. All five require a modified
 file that the test read directly. The test file itself always runs when changed.
 
 - *Unreached names* — only the exported names the test's imports never reach
-  changed (`unreached-names`).
+  changed (`unreached-names`). A recorded child process open of the file keeps
+  the read eligible to select the test, even when those names are unreached.
 - *Unentered bodies* (`unentered-bodies`) — the safe rule. Every changed file
   the test opened must pass every condition, and any fact the record lacks
   keeps the test. The file: it is a modified, non-test `.ts` file, both texts
@@ -529,9 +532,10 @@ npx test-selection --help
 - `--record <file>` — a read record (`ReadRecord`, checked with
   `isReadRecord`), passed to `selectTests` as its `records` with
   `process.platform` as the platform. A test with a valid record is decided by
-  what it read; every other test, and every test when the record's commit
-  cannot be compared with the base, by static selection, to which an outdated,
-  incomplete or earlier entry can still add (below).
+  what it read. If the record's commit can be compared with the base, a test
+  with no entry or an earlier entry is selected for every file change.
+  Outdated and incomplete entries add to static selection. If the record's
+  commit cannot be compared with the base, static selection applies to every test.
 - `--fetch-record` — finds a read record itself and passes it as `--record`
   would. Given together with `--record` it is refused (exit 2). It needs the
   GitHub CLI `gh` on the `PATH`, a login or a `GH_TOKEN`, and, inside a
@@ -737,9 +741,9 @@ the record keeps per source file. The trace takes no `status=successful`
 filter, which would drop the failed lookups the record keeps; an open counts
 as successful when its printed result, on a `<... resumed>` line too, is a
 descriptor. Each process keeps its own working folder (`chdir`, `fchdir`),
-shared by its threads. A file whose run does not exit 0 gets no record of this run (a merge given
-`--earlier` may keep an older entry, which only adds), so its
-selection stays static, and the recorder logs the end of what that run printed
+shared by its threads. A file whose run does not exit 0 gets no entry for this run.
+A merge given `--earlier` may keep an older entry. Either way, a reachable record
+selects that test for every file change. The recorder logs the end of what that run printed
 right after the file's failure line: it reads the run's standard output and
 standard error as they come, keeps only the newest 40 lines, and cuts those to
 their newest 4,000 characters. A file that passes logs no output, and the

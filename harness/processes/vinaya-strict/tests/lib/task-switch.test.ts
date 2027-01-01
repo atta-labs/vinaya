@@ -16,6 +16,7 @@ import { emptyCheckpoint } from '@langchain/langgraph'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import { parseSwitchFlags } from '../../../../../apps/cli/src/commands/task-switch'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../tracker-only-world'
 import {
   pauseStatePath,
   readPauseState,
@@ -76,6 +77,18 @@ function deps(overrides: Partial<SwitchTaskDeps> = {}): SwitchTaskDeps {
 
 /** Deps whose checkpoint records a run that already completed: nothing in it can be continued, so a switch sets it aside. */
 const ended = { readCheckpointEnd: async () => 'completed' as const }
+
+describe('`vinaya task switch` over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  afterEach(removeTrackerOnlyWorlds)
+
+  it('resolves the Issue’s address and switches it, and no call is refused', () => {
+    const world = trackerOnlyWorld()
+    const run = world.cli(['task', 'switch', '--issue', '9401', '--agent', 'codex'], undefined, world.checkout())
+    // The restart that follows renders the brief, which asks the code host over HTTP: with no token it stops there.
+    expect(`${run.stdout}${run.stderr}`).toContain('task 9401 was switched to codex')
+    expect(world.refused()).toEqual([])
+  }, 90_000)
+})
 
 describe('switchTask', () => {
   it('refuses with a live driver, naming its pid and changing nothing', async () => {

@@ -1,4 +1,9 @@
-import { postTaskComment, repositoryTracker } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import {
+  postTaskComment,
+  quietRepositoryTracker,
+  repositoryTracker,
+  type TrackerSource
+} from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,7 +20,6 @@ import {
   outsideTaskBranch,
   type ClosingPullRequest
 } from '@harness/workflow/tools/edge-resolve'
-import { readIssueBody } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import { parseRationaleFields } from '@harness/workflow/tools/task-contract/brief-render'
 import { resolveModelFromRationale } from '@harness/workflow/tools/task-contract/dispatch-task'
 import { isPlainModelName } from '@harness/workflow/tools/task-contract/agent-model'
@@ -28,7 +32,7 @@ import {
   writePersonAnswered,
   writePersonAsked
 } from '@harness/kernel/log/outside-log.js'
-import { markerComments } from '../driver/developer-dispatch.js'
+import { fetchTaskComments, markerComments, readTask } from '../driver/developer-dispatch.js'
 import {
   describeUsageLimitPause,
   isGitHubConnectionFailure,
@@ -266,7 +270,7 @@ export type BatchControllerDeps = {
   /** Posts a marked comment on a task's Issue and returns its URL; a failure throws. Absent: the batch posts no comment. */
   postIssueComment?: (issue: number, marker: string, body: string) => string | Promise<string>
   /** The code host's creation time of an Issue comment, by its id; a failure rejects. Absent: no creation time is read. */
-  readCommentCreatedAt?: (commentId: number) => Promise<string>
+  readCommentCreatedAt?: (issue: number, commentId: number) => Promise<string>
   /** Records one question to a person. Absent: nobody is asked. */
   askPerson?: (record: PersonAskedRecord, scope: RecordScope) => void
   /** Records a person question's answer. Absent: none is recorded. */
@@ -567,9 +571,12 @@ export function chooseTaskLaunch(
   }
 }
 
-/** The Issue's agent, model and suggested agent class, read from its body on the code host. */
-export function readTaskIssueSelection(issue: number): TaskIssueSelection {
-  const body = readIssueBody(issue)
+/** The Issue's agent, model and suggested agent class, read from its description on the tracker. */
+export async function readTaskIssueSelection(
+  issue: number,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<TaskIssueSelection> {
+  const body = (await readTask(issue, source, 1)).body ?? ''
   return {
     header: readIssueAgentAndModel(body),
     agentClassField: parseRationaleFields(body).suggestedAgentClass
@@ -1570,7 +1577,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const id = /#issuecomment-(\d+)/.exec(refusal.commentUrl)?.[1]
       try {
         if (id !== undefined && deps.readCommentCreatedAt) {
-          const createdAt = await deps.readCommentCreatedAt(Number(id))
+          const createdAt = await deps.readCommentCreatedAt(task.issue, Number(id))
           refusal = noteStartRefusal(deps.runtimeDir, scope, task.id, { commentCreatedAt: createdAt }) ?? refusal
         }
       } catch (error) {
@@ -2946,7 +2953,8 @@ function budgetOfAnswer(raw: unknown): CodeHostBudget | null {
  */
 export function createForgeReaders(
   repo: BatchScope['repo'],
-  commands: ForgeCommands = defaultForgeCommands
+  commands: ForgeCommands = defaultForgeCommands,
+  source: TrackerSource = () => repositoryTracker(`${repo.owner}/${repo.repo}`)
 ): Pick<BatchControllerDeps, 'readForge' | 'readOutsideMerged'> & {
   readCodeHostBudget: () => CodeHostBudget | null
   readNotPlanned: NonNullable<BatchControllerDeps['readNotPlanned']>
@@ -2962,17 +2970,10 @@ export function createForgeReaders(
   const readIssue = async (issue: number): Promise<IssueAnswer> => {
     const held = answered.get(issue)
     if (held) return held
-    return JSON.parse(
-      await commands.gh([
-        'issue',
-        'view',
-        String(issue),
-        '--repo',
-        `${repo.owner}/${repo.repo}`,
-        '--json',
-        'state,stateReason'
-      ])
-    ) as IssueAnswer
+    const task = await (await source()).getTask(String(issue))
+    // An Issue that is not there is no answer about its state: the read fails, never reads as open.
+    if (task === null) throw new Error(`there is no Issue #${issue}`)
+    return { state: task.state.toUpperCase(), stateReason: task.closeReason?.toUpperCase() ?? null }
   }
 
   const readForge: BatchControllerDeps['readForge'] = async (batch, tasks) => {
@@ -3147,19 +3148,20 @@ export function createForgeReaders(
  * The Principal rulings a task received: the newest ruling ordinal on its Issue plus the newest on its merged pull
  * request. Each reference numbers its own rulings upward from one, so the newest ordinal is that reference's count.
  */
-export function defaultReadRulings(repo: BatchScope['repo']): NonNullable<BatchControllerDeps['readRulings']> {
+export function defaultReadRulings(
+  repo: BatchScope['repo'],
+  source: TrackerSource = () => repositoryTracker(`${repo.owner}/${repo.repo}`),
+  run: ForgeCommands['gh'] = gh
+): NonNullable<BatchControllerDeps['readRulings']> {
   return async (task, pullRequest) => {
     const principals = resolveTrustedPrincipals()
-    const comments = async (kind: 'issue' | 'pr', ref: number) =>
-      markerComments(
-        await gh([kind, 'view', String(ref), '--repo', `${repo.owner}/${repo.repo}`, '--json', 'comments'])
-      )
-    const onIssue = newestPrincipalRulingOrdinal(await comments('issue', task.issue), principals, task.issue)
-    const onPullRequest =
-      pullRequest === null
-        ? 0
-        : newestPrincipalRulingOrdinal(await comments('pr', pullRequest), principals, pullRequest)
-    return onIssue + onPullRequest
+    const taskComments = await fetchTaskComments(task.issue, 'defaultReadRulings', source)
+    const onIssue = newestPrincipalRulingOrdinal(taskComments, principals, task.issue)
+    if (pullRequest === null) return onIssue
+    const pullComments = markerComments(
+      await run(['pr', 'view', String(pullRequest), '--repo', `${repo.owner}/${repo.repo}`, '--json', 'comments'])
+    )
+    return onIssue + newestPrincipalRulingOrdinal(pullComments, principals, pullRequest)
   }
 }
 
@@ -3167,31 +3169,30 @@ export function defaultReadRulings(repo: BatchScope['repo']): NonNullable<BatchC
 export function defaultBatchReadDeps(
   base: Pick<BatchReadDeps, 'runtimeDir' | 'repo'>,
   commands?: ForgeCommands,
-  roomSources?: RoomSources
+  roomSources?: RoomSources,
+  source?: TrackerSource
 ): BatchReadDeps {
   return {
     ...base,
     // The repository's own folder stands for its worktrees, whose folder may not exist yet.
     room: createRoomReaders([defaultTaskStartDeps.repoRoot() ?? process.cwd(), base.runtimeDir], roomSources),
     hostPause: () => readHostPause(hostPauseFolder(base.runtimeDir)),
-    ...createForgeReaders(base.repo, commands),
+    ...createForgeReaders(base.repo, commands, source),
     readRun: (task, batch) => readRunOnThisHost(task, batch),
     readCheckoutDigest: () => readCheckoutDigest(defaultTaskStartDeps.repoRoot() ?? process.cwd())
   }
 }
 
-/** The code host's creation time of one Issue comment, from its REST answer. */
-export function createCommentTimeReader(repo: BatchScope['repo']): (commentId: number) => Promise<string> {
-  return async (commentId) => {
-    const answer = await gh([
-      'api',
-      `repos/${repo.owner}/${repo.repo}/issues/comments/${commentId}`,
-      '--jq',
-      '.created_at'
-    ])
-    const createdAt = answer.trim()
-    if (Number.isNaN(Date.parse(createdAt)))
-      throw new Error(`the code host answered no creation time for comment ${commentId}`)
+/** The creation time of one comment of a task, as the tracker holds it. */
+export function createCommentTimeReader(
+  repo: BatchScope['repo'],
+  source: TrackerSource = () => repositoryTracker(`${repo.owner}/${repo.repo}`)
+): (issue: number, commentId: number) => Promise<string> {
+  return async (issue, commentId) => {
+    const comments = await (await source()).listComments(String(issue))
+    const createdAt = comments.find((comment) => comment.ref === String(commentId))?.createdAt
+    if (createdAt === undefined || Number.isNaN(Date.parse(createdAt)))
+      throw new Error(`the tracker answered no creation time for comment ${commentId}`)
     return new Date(createdAt).toISOString()
   }
 }
@@ -3209,7 +3210,8 @@ export function createDefaultBatchController(
     ...defaultMergeStepDeps(base.repo),
     hostPause: () => readHostPause(hostPauseFolder(base.runtimeDir))
   }
-  const chooseLaunch = createLaunchChooser(batch)
+  const tracker: TrackerSource = () => repositoryTracker(`${base.repo.owner}/${base.repo.repo}`)
+  const chooseLaunch = createLaunchChooser(batch, (issue) => readTaskIssueSelection(issue, tracker))
   return createBatchController(batch, {
     ...defaultBatchReadDeps(base),
     readRulings: defaultReadRulings(base.repo),
@@ -3221,8 +3223,7 @@ export function createDefaultBatchController(
     chooseLaunch,
     startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,
-    postIssueComment: (issue, marker, body) =>
-      postTaskComment(String(issue), marker, body, () => repositoryTracker(`${base.repo.owner}/${base.repo.repo}`)),
+    postIssueComment: (issue, marker, body) => postTaskComment(String(issue), marker, body, tracker),
     recordStart,
     readCommentCreatedAt: createCommentTimeReader(base.repo),
     askPerson: writePersonAsked,

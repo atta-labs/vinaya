@@ -56,6 +56,9 @@ import {
   readyCiPlanCommand
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
+import { readForgeLogin } from './planner-seat.js'
+import { recordVibeWork, trackerIssueStart } from './vibe-record.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
@@ -473,6 +476,56 @@ describe('vibe ship at a usage limit', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('The Planner dispatch on codex failed: usage-limit.')
     expect(dispatches).toBe(1)
+  })
+})
+
+describe('vibe ship over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  it('ships the branch, then answers for the shipped one, and no call is refused', async () => {
+    const tracker = createMemoryTracker({ user: 'principal-login', reference: () => String(ISSUE) })
+    await tracker.createTask({ title: 'Feat(src): The feature', body: SHORT_BODY, labels: [] })
+    let asked = 0
+    const recordedWork: string[] = []
+    const w = world()
+    const source = async () => {
+      asked++
+      // The Planner's tools in this world write the Issue to its own map: the tracker holds what they wrote.
+      const written = w.issues.get(ISSUE)
+      if (written) await tracker.updateTask(String(ISSUE), written)
+      return tracker
+    }
+    const guard = refusingGh()
+    try {
+      const principals = () => ['principal-login']
+      const deps: VibeShipDeps = {
+        ...w.deps,
+        readActor: () => readForgeLogin(source),
+        readIssue: (issue) => readShippedIssue(issue, source),
+        // The recording step is the real one, its Issue read over the tracker; only its records and Log are stand-ins.
+        recordWork: async (input) => {
+          const said = await recordVibeWork(input, {
+            runtimeDir: () => w.runtime,
+            now: Date.now,
+            readWork: () => [],
+            readIssue: trackerIssueStart(source),
+            recorder: () => ({ handle: () => undefined, drain: async () => {}, failed: () => false })
+          })
+          recordedWork.push(said)
+          return said
+        },
+        reviewCovers: (pr, issue, head) =>
+          readReviewCovers(pr, issue, head, { source, pullRequestComments: async () => [], principals })
+      }
+      await runVibeShip({ agent: 'codex' }, deps)
+      const shipped = await runVibeShip({ approve: FINGERPRINT }, deps)
+      expect(shipped.kind, shipped.message).toBe('opened')
+      expect(recordedWork).toEqual(['The Log records nothing here, so the work is not recorded.'])
+      const afterShipping = asked
+      await runVibeShip({ agent: 'codex' }, deps)
+      expect(asked).toBeGreaterThan(afterShipping)
+      expect(guard.refused()).toEqual([])
+    } finally {
+      guard.restore()
+    }
   })
 })
 

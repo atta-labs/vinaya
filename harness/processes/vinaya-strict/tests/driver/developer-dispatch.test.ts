@@ -46,7 +46,7 @@ import {
   type MarkerComment,
   branchLookupsAfterStart,
   developerBranchAndTitleFor,
-  issueStartWithLabels,
+  readIssueStartWithLabels,
   ownRepoPrForBranch,
   withDeveloperModelsLine
 } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
@@ -1546,7 +1546,7 @@ describe('the one start read gives the branch on its own', () => {
       milestone: null,
       body: ''
     }
-    const read = issueStartWithLabels(task, () => startRead)
+    const read = await readIssueStartWithLabels(task, () => startRead)
     const lookups = branchLookupsAfterStart(
       read,
       () => 'unused',

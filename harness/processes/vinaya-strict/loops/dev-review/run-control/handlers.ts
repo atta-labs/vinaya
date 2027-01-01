@@ -94,6 +94,14 @@ async function currentTaskStatusRows(selector: TaskStatusSelector = null): Promi
 }
 
 export async function taskStatusHandler(input: unknown): Promise<TaskToolCallResult<TaskStatusResult>> {
+  return readTaskStatus(input)
+}
+
+/** `task_status` over one tracker; without one, the status reader's own. */
+export async function readTaskStatus(
+  input: unknown,
+  source?: TrackerSource
+): Promise<TaskToolCallResult<TaskStatusResult>> {
   const parsed = TaskStatusInputSchema.safeParse(input)
   if (!parsed.success) return fail(taskToolError('validation', parsed.error.issues[0]?.message ?? 'invalid input'))
   const { task, cursor, limit } = parsed.data
@@ -101,7 +109,7 @@ export async function taskStatusHandler(input: unknown): Promise<TaskToolCallRes
   // The one read this handler makes — its rows AND the table rendered from them.
   // `task_status` is the one caller that wants the pull-request columns, so it is
   // the one that asks for them.
-  const view = await gatherTaskStatusList(task ?? null, 'read')
+  const view = await gatherTaskStatusList(task ?? null, 'read', source)
   // `view.rows` already carries only what `task` selected (the reader filtered
   // before building), and this keeps the same rule as the one predicate either
   // side of that boundary applies.

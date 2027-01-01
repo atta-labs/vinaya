@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
-import { promisify } from 'node:util'
 import {
   type BatchScope,
   DRIVER_LOCK_FILENAME,
@@ -9,6 +7,7 @@ import {
   runPath,
   tasksExecutionRoot
 } from '@harness/kernel/run-paths'
+import { repositoryTracker, type TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { numbersThatAreNoIssue } from '@harness/workflow/tools/plan-draft/check'
 import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
@@ -30,30 +29,19 @@ import { escapeDiagnostic, validatePlan } from './batch-start'
  * code host and this host's records, and writes nothing.
  */
 
-/** The most open Issues one read lists. An answer that reaches it may be incomplete and is refused. */
-export const OPEN_ISSUE_LIMIT = 1000
-
 export type OpenIssue = { number: number; labels: readonly { name: string }[]; updatedAt?: string }
 
-/** Every open Issue of the repository in one read that no plan filters. */
-export async function listOpenIssues(repo: BatchScope['repo']): Promise<OpenIssue[]> {
-  const { stdout } = await promisify(execFile)(
-    'gh',
-    [
-      'issue',
-      'list',
-      '--repo',
-      `${repo.owner}/${repo.repo}`,
-      '--state',
-      'open',
-      '--json',
-      'number,labels,updatedAt',
-      '--limit',
-      String(OPEN_ISSUE_LIMIT)
-    ],
-    { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }
-  )
-  return JSON.parse(stdout) as OpenIssue[]
+/** Every open Issue of the repository in one list that no plan filters, to its last page; a failed list rejects. */
+export async function listOpenIssues(
+  repo: BatchScope['repo'],
+  source: TrackerSource = () => repositoryTracker(`${repo.owner}/${repo.repo}`)
+): Promise<OpenIssue[]> {
+  const tasks = await (await source()).listTasks({ state: 'open', omitBody: true })
+  return tasks.map((task) => ({
+    number: Number(task.ref),
+    labels: task.labels.map((name) => ({ name })),
+    updatedAt: task.updatedAt
+  }))
 }
 
 export type QueueDeps = {
@@ -104,11 +92,6 @@ async function readPlans(
   kept?: Map<string, KeptPlan>
 ): Promise<Plan[]> {
   const open = listedOpen ?? (await deps.listOpenIssues())
-  if (open.length >= OPEN_ISSUE_LIMIT) {
-    throw new Error(
-      `Cannot list the open tasks: the read of open Issues reached its ${OPEN_ISSUE_LIMIT}-Issue limit, so the list would be incomplete.`
-    )
-  }
   const names = new Map<string, string[]>()
   for (const issue of open) {
     const name = findTrancheSlug(issue.labels.map((l) => l.name))

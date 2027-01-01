@@ -24,7 +24,7 @@ function parseArgs(args: string[]): { includeLegacy: boolean; json: boolean } {
 
 export async function taskSweepCommand(args: string[]): Promise<void> {
   const { includeLegacy, json } = parseArgs(args)
-  const result = runTaskSweep({ includeLegacy })
+  const result = await runTaskSweep({ includeLegacy })
 
   if (json) {
     printJson(result)
