@@ -61,13 +61,13 @@ const SPIN = { duration: 0.8, ease: [0.25, 1, 0.5, 1] } as const
 const PULSE = { duration: 0.45, ease: 'easeInOut' } as const
 
 /** A theme's own value for one colour field in one scheme — data from the CMS theme document, not a colour of ours. */
-function themeColor(theme: CMSTheme, scheme: ColorScheme, field: string): string | undefined {
+export function themeColor(theme: CMSTheme, scheme: ColorScheme, field: string): string | undefined {
   const raw = theme[scheme]?.[field] ?? theme[scheme === 'dark' ? 'light' : 'dark']?.[field]
   return typeof raw === 'string' ? raw : (raw as { value?: string } | undefined)?.value
 }
 
 /** The page's current colour scheme, following the toggle as it flips `data-theme`. */
-function useScheme(): ColorScheme {
+export function useScheme(): ColorScheme {
   const [scheme, setScheme] = useState<ColorScheme>('dark')
   useEffect(() => {
     const read = () =>
@@ -304,19 +304,21 @@ function HexItems({
   })
 }
 
+/** Holds a visitor's saved theme against the themes a control offers, as soon as that control is on the page. */
+export function useThemeRefresh(themes: CMSTheme[]) {
+  const { refresh } = useTheme()
+  useEffect(() => refresh(themes), [refresh, themes])
+}
+
 function useThemeRadio(themes: CMSTheme[]) {
   const { theme, setTheme } = useTheme()
+  useThemeRefresh(themes)
   return {
     value: theme?._id ?? null,
     onValueChange: (id: string) => {
       const next = themes.find((t) => t._id === id)
       if (!next || next._id === theme?._id) return
       setTheme(next)
-      // The page's canvases (the hero skies, the fabric, the motes) repaint when <html>'s data-theme changes, as the
-      // colour-scheme toggle changes it. A theme swap rewrites only the theme's style tag, so write data-theme again,
-      // same value: that still tells every one of them to read the new colours.
-      const root = document.documentElement
-      root.setAttribute('data-theme', root.getAttribute('data-theme') ?? '')
     }
   }
 }
@@ -921,7 +923,10 @@ function HexOption({
   /** What the hexagon shows, told whether it is pointed at or focused. */
   children: (hot: boolean) => React.ReactNode
 }) {
-  const panel = Ariakit.useHovercardContext()
+  // the panel it stands in: a hovercard (the bar's switch) or a popover (the Brain's)
+  const hovercard = Ariakit.useHovercardContext()
+  const popover = Ariakit.usePopoverContext()
+  const panel = hovercard ?? popover
   const reduce = useReducedMotion() ?? false
   const [hot, setHot] = useState(false)
   const [turns, setTurns] = useState(0)

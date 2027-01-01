@@ -460,8 +460,8 @@ describe('last sign and motion', () => {
         container.querySelector('[data-task-row] [data-state-icon="running"]')?.getAttribute('data-state-motion')
       ).toBe('moving')
       expect(container.innerHTML.match(/motion-safe:animate-pulse/g)).toHaveLength(1)
-      const about = container.querySelector('[data-header-control="settings"]') as HTMLElement
-      await act(async () => about.click())
+      const look = container.querySelector('[data-header-control="look"]') as HTMLElement
+      await act(async () => look.click())
       const toggle = dom.window.document.querySelector('[data-board-control="motion"]') as HTMLElement
       await act(async () => toggle.click())
       expect(container.querySelector('[data-board-status]')?.getAttribute('data-motion')).toBe('paused')
@@ -1190,7 +1190,7 @@ describe('the connected list', () => {
       )
     )
     try {
-      await act(async () => (container.querySelector('[data-header-control="settings"]') as HTMLElement).click())
+      await act(async () => (container.querySelector('[data-header-control="about"]') as HTMLElement).click())
       const choose = async (name: 'repository' | 'workflow', expected: string[], pick: number) => {
         const trigger = document.querySelector(`[data-about-choice="${name}"]`) as HTMLElement
         await act(async () => trigger.click())

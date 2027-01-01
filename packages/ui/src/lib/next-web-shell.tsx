@@ -6,6 +6,7 @@ import { COLOR_SCHEME_ATTRIBUTE, COLOR_SCHEME_COOKIE, type ColorScheme, resolveC
 import { CookieNameProvider } from './cookie-name-context'
 import { buildMaterialScript } from './material'
 import { ThemeProvider } from './theme-context'
+import { buildThemeScript } from './theme-storage'
 
 // Injected as the first <script> in <head> during dev only.
 // Runs synchronously before Turbopack's HMR bootstrap — guarantees extension
@@ -108,7 +109,13 @@ export async function NextWebShell({
         {branding?.appleTouchIcon?.url && <link rel='apple-touch-icon' href={branding.appleTouchIcon.url} />}
       </head>
       <body className='min-h-screen bg-background text-foreground'>
-        {themeCSS && <style id={styleId} dangerouslySetInnerHTML={{ __html: themeCSS }} />}
+        {themeCSS && (
+          <>
+            <style id={styleId} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeCSS }} />
+            {/* a visitor's own theme takes the site's place before the page under it is painted */}
+            <script dangerouslySetInnerHTML={{ __html: buildThemeScript(styleId) }} />
+          </>
+        )}
         <ThemeProvider theme={theme as CMSTheme | null} styleId={styleId}>
           <CookieNameProvider cookieName={cookieName}>{children}</CookieNameProvider>
         </ThemeProvider>

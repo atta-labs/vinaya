@@ -288,3 +288,4 @@ export {
   type ThemeSwitchProps,
   type ThemeSwitchRowProps
 } from './theme-switch'
+export { ThemeButton, type ThemeButtonProps } from './theme-button'
