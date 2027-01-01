@@ -31,14 +31,13 @@ import { execFile, execFileSync } from 'node:child_process'
 import { chmodSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, sep, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
-import { issueBranchName } from '@harness/workflow/tools/task-contract/task-branch-identity'
-import { hasLabel } from '@harness/workflow/tools/task-contract/forge/labels'
+import type { TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import {
   developerBranchFor as realDeveloperBranchFor,
+  engineTrackerSource,
   fetchPrBody as realFetchPrBody,
   taskFromPrBody as realTaskFromPrBody
 } from '../driver/developer-dispatch.js'
-import { sh as driverSh } from '../driver/gate-reading.js'
 import { isDriverPidAlive as realIsDriverPidAlive } from '../driver/pause-resume.js'
 import { GLOBAL_VINAYA_HOME } from '@harness/workflow/integration/config/compose.js'
 import {
@@ -110,22 +109,22 @@ export class IssueNotFoundError extends Error {
   }
 }
 
-/** `gh issue view` on a number with no Issue fails with GraphQL's "Could not resolve to an Issue with the number of N". */
-function isIssueNotFound(err: unknown): boolean {
-  const stderr = (err as { stderr?: unknown } | null)?.stderr
-  return /could not resolve to an issue/i.test(typeof stderr === 'string' ? stderr : String(stderr ?? ''))
-}
-
-/** Throws on any read failure — the caller reads that as "forge unreadable," never as a fabricated state. Throws `IssueNotFoundError` only for the forge's not-found answer. */
-export function fetchIssueState(issue: number, repo: string): IssueState {
-  let out: string
-  try {
-    out = sh('gh', ['issue', 'view', String(issue), '--repo', repo, '--json', 'state'])
-  } catch (err) {
-    if (isIssueNotFound(err)) throw new IssueNotFoundError(issue)
-    throw err
-  }
-  return (JSON.parse(out) as { state: IssueState }).state
+/**
+ * The Issue's state, read from the tracker of `repo`. Rejects on any read failure — the caller reads that as "forge
+ * unreadable," never as a fabricated state — and with `IssueNotFoundError` only for the tracker's answer that there is
+ * no such Issue. That answer removes a folder, and a repository this login cannot see answers "not found" too, so it
+ * counts only once a listing of the same repository answers.
+ */
+export async function fetchIssueState(
+  issue: number,
+  repo: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<IssueState> {
+  const tracker = await source(repo)
+  const task = await tracker.getTask(String(issue))
+  if (task !== null) return task.state === 'open' ? 'OPEN' : 'CLOSED'
+  await tracker.listTasks({ state: 'all', limit: 1, omitBody: true })
+  throw new IssueNotFoundError(issue)
 }
 
 /** `null` when no pull request (of any state) has ever had `branch` as its head — a real, distinguishable answer from a read failure, which throws instead. `--state all` is deliberate: an OPEN-only lookup could never observe MERGED/CLOSED, the two states that decide `finished`. */
@@ -151,10 +150,10 @@ export type TaskSweepDeps = {
   isDriverPidAlive: (pid: number) => boolean
   readDriverLockForScope: (root: string, scope: RunScope) => DriverLockRecord | null
   readPauseStateForScope: (root: string, scope: RunScope) => PauseStateRecord | null
-  fetchIssueState: (issue: number, repo: string) => IssueState
-  developerBranchFor: (issue: number) => string
-  fetchPrForBranch: (branch: string) => PrLookup | null
-  fetchPrBody: (pr: number) => string
+  fetchIssueState: (issue: number, repo: string) => IssueState | Promise<IssueState>
+  developerBranchFor: (issue: number) => string | Promise<string>
+  fetchPrForBranch: (branch: string) => PrLookup | null | Promise<PrLookup | null>
+  fetchPrBody: (pr: number) => string | Promise<string>
   taskFromPrBody: (body: string) => number | null
   rm: (path: string) => void
   resolveRepo: () => { owner: string; repo: string } | null
@@ -215,35 +214,13 @@ export function removeTree(path: string): void {
   rmSync(path, { recursive: true, force: true })
 }
 
-const ISSUE_TITLE_SHAPE = /^\[([^\]]+)\]\s+(\d+)\s+[—-]/
-
-/**
- * The developer's branch, read without waiting, for the synchronous sweep: the shapes
- * `developerBranchFor` (`developer-dispatch.ts`) derives. Each read has the driver's attempts and time limit.
- */
-export function developerBranchForSync(issueNumber: number): string {
-  const read = (field: string) =>
-    JSON.parse(driverSh('gh', ['issue', 'view', String(issueNumber), '--json', field])) as {
-      labels: { name: string }[]
-      title: string
-    }
-  const labels = read('labels').labels.map((l) => l.name)
-  if (!hasLabel('tranche', labels)) return issueBranchName(issueNumber)
-  const { title } = read('title')
-  const m = ISSUE_TITLE_SHAPE.exec(title)
-  if (m) return `task/${m[1]}/${m[2]}`
-  throw new Error(
-    `developerBranchForSync: Issue #${issueNumber}'s title \`${title}\` does not match the \`[<tranche>] <n> — …\` shape, but it carries a vinaya/tranche:* label — cannot derive the developer's branch.`
-  )
-}
-
 export const defaultTaskSweepDeps: TaskSweepDeps = {
   runtimeDir: runtimeDirForThisRepo,
   isDriverPidAlive: realIsDriverPidAlive,
   readDriverLockForScope,
   readPauseStateForScope,
   fetchIssueState,
-  developerBranchFor: developerBranchForSync,
+  developerBranchFor: realDeveloperBranchFor,
   fetchPrForBranch,
   fetchPrBody: realFetchPrBody,
   taskFromPrBody: realTaskFromPrBody,
@@ -252,131 +229,27 @@ export const defaultTaskSweepDeps: TaskSweepDeps = {
   commitExistsInThisRepo
 }
 
-/**
- * The task Issue number this scope's classification runs against — `null`
- * when there genuinely is none to resolve (an `unscoped` dispatch, or a
- * `{pr}` scope whose body carries no `Closes #N`) or when reading it failed
- * (a `{pr}` scope whose body could not be fetched at all). The caller reads
- * `null` alongside the reason it was returned with, since the two failure
- * shapes above both mean "cannot classify," never "finished."
- */
-function resolveIssueForScope(scope: RunScope, deps: TaskSweepDeps): { issue: number | null; reason?: string } {
-  if (typeof scope === 'number') return { issue: scope }
-  if (scope === 'unscoped') {
-    return {
-      issue: null,
-      reason: 'unscoped dispatch folder — no Issue or PR to check against the forge'
-    }
-  }
-  let body: string
-  try {
-    body = deps.fetchPrBody(scope.pr)
-  } catch (err) {
-    return {
-      issue: null,
-      reason: `could not read PR #${scope.pr}'s body to resolve its task: ${message(err)}`
-    }
-  }
-  const issue = deps.taskFromPrBody(body)
-  if (issue === null) {
-    return {
-      issue: null,
-      reason: `PR #${scope.pr}'s body carries no \`Closes #N\` reference — cannot resolve its task`
-    }
-  }
-  return { issue }
-}
+/** What a classification reads — the part `TaskSweepDeps` and `TaskSweepAsyncDeps` share. */
+export type ClassifyDeps = Pick<
+  TaskSweepDeps,
+  | 'isDriverPidAlive'
+  | 'readDriverLockForScope'
+  | 'readPauseStateForScope'
+  | 'fetchIssueState'
+  | 'developerBranchFor'
+  | 'fetchPrForBranch'
+  | 'fetchPrBody'
+  | 'taskFromPrBody'
+  | 'resolveRepo'
+>
 
-/**
- * O1/O4 — the entire keep-policy. A live driver wins outright, checked
- * before any forge read (Traps to avoid: "never remove a folder whose
- * driver lock names a live process"). Only then does a forge read decide
- * `finished` (Issue closed, or its pull request merged/closed) versus
- * `open`/`paused`; any read failure, or a scope with nothing to check
- * against the forge at all, is `unknown` — kept, and said so, never
- * removed (O1: "removes nothing when the forge cannot be read"). The one
- * exception is the forge's own not-found answer for the Issue
- * (`IssueNotFoundError`): that folder is an orphan, classified `finished`.
- */
+/** `classifyTaskFolderAsync` over `vinaya task sweep`'s own readers. */
 export function classifyTaskFolder(
   scope: RunScope,
   root: string,
-  deps: TaskSweepDeps = defaultTaskSweepDeps
-): TaskFolderClass {
-  const lock = deps.readDriverLockForScope(root, scope)
-  if (lock && deps.isDriverPidAlive(lock.pid)) {
-    return {
-      kind: 'live',
-      reason: `driver lock names live pid ${lock.pid} (started ${lock.startedAt})`
-    }
-  }
-
-  const resolved = resolveIssueForScope(scope, deps)
-  if (resolved.issue === null)
-    return {
-      kind: 'unknown',
-      reason: resolved.reason ?? 'could not resolve a task to check'
-    }
-  const issue = resolved.issue
-
-  // The Issue lookup must name this folder's repository: a missing Issue deletes the folder, so never read it from whatever repo `gh` infers from the cwd.
-  const repo = deps.resolveRepo()
-  if (!repo)
-    return {
-      kind: 'unknown',
-      reason: `could not resolve the repository to look up Issue #${issue} in`
-    }
-
-  let issueState: IssueState
-  try {
-    issueState = deps.fetchIssueState(issue, `${repo.owner}/${repo.repo}`)
-  } catch (err) {
-    if (err instanceof IssueNotFoundError) return { kind: 'finished', reason: `${err.message} (orphaned folder)` }
-    return {
-      kind: 'unknown',
-      reason: `could not read Issue #${issue}'s state from the forge: ${message(err)}`
-    }
-  }
-  if (issueState === 'CLOSED') return { kind: 'finished', reason: `Issue #${issue} is closed` }
-
-  let branch: string
-  try {
-    branch = deps.developerBranchFor(issue)
-  } catch (err) {
-    return {
-      kind: 'unknown',
-      reason: `could not derive Issue #${issue}'s developer branch: ${message(err)}`
-    }
-  }
-
-  let pr: PrLookup | null
-  try {
-    pr = deps.fetchPrForBranch(branch)
-  } catch (err) {
-    return {
-      kind: 'unknown',
-      reason: `could not read the pull request for branch \`${branch}\`: ${message(err)}`
-    }
-  }
-
-  if (pr && pr.state !== 'OPEN') {
-    return {
-      kind: 'finished',
-      reason: `Issue #${issue} is open but PR #${pr.number} is ${pr.state.toLowerCase()}`
-    }
-  }
-
-  const pause = deps.readPauseStateForScope(root, scope)
-  if (pause) {
-    return {
-      kind: 'paused',
-      reason: `paused (${pause.reason})${pr ? `, PR #${pr.number} open` : ', no pull request yet'}`
-    }
-  }
-
-  return pr
-    ? { kind: 'open', reason: `Issue #${issue} open, PR #${pr.number} open` }
-    : { kind: 'open', reason: `Issue #${issue} open, no pull request yet` }
+  deps: ClassifyDeps = defaultTaskSweepDeps
+): Promise<TaskFolderClass> {
+  return classifyTaskFolderAsync(scope, root, deps)
 }
 
 // --- removal safety (Traps to avoid) ----------------------------------------
@@ -410,7 +283,10 @@ function describeScope(scope: RunScope): string {
 }
 
 /** O1/O2 — the entire sweep of the current, unified layout: every folder under `tasksExecutionRoot`, classified and removed iff `finished`. `excludeScope` is the driver's own guard against sweeping the very task it is about to run (the driver) — never dropped by a standalone `task sweep` invocation, which has none. */
-export function sweepModernTasks(deps: TaskSweepDeps = defaultTaskSweepDeps, excludeScope?: RunScope): SweepReport {
+export async function sweepModernTasks(
+  deps: TaskSweepDeps = defaultTaskSweepDeps,
+  excludeScope?: RunScope
+): Promise<SweepReport> {
   const root = deps.runtimeDir()
   let names: string[]
   try {
@@ -432,7 +308,7 @@ export function sweepModernTasks(deps: TaskSweepDeps = defaultTaskSweepDeps, exc
       continue
     }
     const folderPath = runPath(root, scope, { area: 'task' })
-    const cls = classifyTaskFolder(scope, root, deps)
+    const cls = await classifyTaskFolder(scope, root, deps)
     if (cls.kind === 'finished') {
       try {
         assertSafeToRemove(folderPath, root)
@@ -458,32 +334,18 @@ function scopesEqual(a: RunScope, b: RunScope): boolean {
 }
 
 // --- async lookups + concurrent modern-layout sweep -------------------------
-// The driver's own start-of-run call (the driver) never uses the
-// synchronous `classifyTaskFolder`/`sweepModernTasks` above: each folder
-// there costs several sequential, blocking `gh` calls, and a driver running
-// them one after another for every folder under `tasksExecutionRoot` starves
-// the event loop that carries a concurrently dispatched agent's own output
-// (Traps to avoid). Everything below is a non-blocking mirror of the same
-// keep-policy, reached ONLY from the driver's own call — `vinaya task sweep`
-// keeps using the synchronous functions above, unchanged.
+// The driver's own start-of-run call (the driver) never uses the sequential
+// `sweepModernTasks` above: each folder there costs several `gh` calls, the
+// pull request ones blocking, and a driver running them one after another for
+// every folder under `tasksExecutionRoot` starves the event loop that carries a
+// concurrently dispatched agent's own output (Traps to avoid). Its pull request
+// lookups below do not block, and its folders are classified a few at a time.
 
 const execFileAsync = promisify(execFile)
 
 async function shAsync(cmd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(cmd, args, { encoding: 'utf8' })
   return stdout.trim()
-}
-
-/** Async twin of `fetchIssueState` — same `gh` call and result shape, non-blocking. */
-export async function fetchIssueStateAsync(issue: number, repo: string): Promise<IssueState> {
-  let out: string
-  try {
-    out = await shAsync('gh', ['issue', 'view', String(issue), '--repo', repo, '--json', 'state'])
-  } catch (err) {
-    if (isIssueNotFound(err)) throw new IssueNotFoundError(issue)
-    throw err
-  }
-  return (JSON.parse(out) as { state: IssueState }).state
 }
 
 /** Async twin of `fetchPrForBranch` — same `gh` call and result shape, non-blocking. */
@@ -571,7 +433,7 @@ export const defaultTaskSweepAsyncDeps: TaskSweepAsyncDeps = {
   isDriverPidAlive: realIsDriverPidAlive,
   readDriverLockForScope,
   readPauseStateForScope,
-  fetchIssueState: fetchIssueStateAsync,
+  fetchIssueState,
   developerBranchFor: realDeveloperBranchFor,
   fetchPrForBranch: fetchPrForBranchAsync,
   fetchPrBody: fetchPrBodyAsync,
@@ -584,9 +446,17 @@ export const defaultTaskSweepAsyncDeps: TaskSweepAsyncDeps = {
   removeWorktree: removeWorktreeAsync
 }
 
+/**
+ * The task Issue number this scope's classification runs against — `null`
+ * when there genuinely is none to resolve (an `unscoped` dispatch, or a
+ * `{pr}` scope whose body carries no `Closes #N`) or when reading it failed
+ * (a `{pr}` scope whose body could not be fetched at all). The caller reads
+ * `null` alongside the reason it was returned with, since the two failure
+ * shapes above both mean "cannot classify," never "finished."
+ */
 async function resolveIssueForScopeAsync(
   scope: RunScope,
-  deps: TaskSweepAsyncDeps
+  deps: ClassifyDeps
 ): Promise<{ issue: number | null; reason?: string }> {
   if (typeof scope === 'number') return { issue: scope }
   if (scope === 'unscoped') {
@@ -615,17 +485,20 @@ async function resolveIssueForScopeAsync(
 }
 
 /**
- * Async twin of `classifyTaskFolder` — identical keep-policy, identical
- * reason strings for identical forge answers (O4), the only difference
- * being non-blocking lookups. Kept as a full mirror rather than sharing an
- * implementation because the sync original's own deps (`TaskSweepDeps`) are
- * load-bearing for `vinaya task sweep`'s existing, unmodified tests — this
- * function exists only for the driver's own start-of-run call.
+ * O1/O4 — the entire keep-policy. A live driver wins outright, checked
+ * before any forge read (Traps to avoid: "never remove a folder whose
+ * driver lock names a live process"). Only then does a forge read decide
+ * `finished` (Issue closed, or its pull request merged/closed) versus
+ * `open`/`paused`; any read failure, or a scope with nothing to check
+ * against the forge at all, is `unknown` — kept, and said so, never
+ * removed (O1: "removes nothing when the forge cannot be read"). The one
+ * exception is the tracker's own not-found answer for the Issue
+ * (`IssueNotFoundError`): that folder is an orphan, classified `finished`.
  */
 export async function classifyTaskFolderAsync(
   scope: RunScope,
   root: string,
-  deps: TaskSweepAsyncDeps = defaultTaskSweepAsyncDeps
+  deps: ClassifyDeps = defaultTaskSweepAsyncDeps
 ): Promise<TaskFolderClass> {
   const lock = deps.readDriverLockForScope(root, scope)
   if (lock && deps.isDriverPidAlive(lock.pid)) {
@@ -1179,12 +1052,12 @@ function unattributable(reason: string): LegacyAttribution {
  * missing PR or an unresolvable sha could equally mean "gone", not
  * "elsewhere."
  */
-function attributeBareTaskFolder(
+async function attributeBareTaskFolder(
   taskDir: string,
   task: number,
   currentRepo: string | null,
   deps: TaskSweepDeps
-): LegacyAttribution {
+): Promise<LegacyAttribution> {
   if (currentRepo === null) {
     return unattributable('this repository could not be resolved to compare against')
   }
@@ -1209,7 +1082,7 @@ function attributeBareTaskFolder(
     const found = branchAndPrFrom(raw)
     if (!found) continue
     try {
-      const pr = deps.fetchPrForBranch(found.branch)
+      const pr = await deps.fetchPrForBranch(found.branch)
       if (pr && pr.number === found.pr) return { kind: 'this-repo', scope: task }
     } catch {
       // Forge unreadable for this record — try the next one, or the round-verdict fallback below.
@@ -1255,11 +1128,11 @@ function currentRepoSegment(deps: TaskSweepDeps): {
  * `finished` — every other entry, attributable or not, is only ever
  * reported.
  */
-export function sweepLegacyLayout(
+export async function sweepLegacyLayout(
   removeAttributed: boolean,
   deps: TaskSweepDeps = defaultTaskSweepDeps,
   home: string = GLOBAL_VINAYA_HOME
-): LegacyReport {
+): Promise<LegacyReport> {
   const root = deps.runtimeDir()
   const repo = currentRepoSegment(deps)
   const entries: LegacyEntry[] = []
@@ -1276,8 +1149,8 @@ export function sweepLegacyLayout(
       for (const name of names) {
         if (!/^\d+$/.test(name)) continue
         const task = Number(name)
-        const attribution = attributeBareTaskFolder(join(dir, name), task, repo.full, deps)
-        entries.push(buildLegacyEntry(dirname, join(dir, name), attribution, root, deps, removeAttributed, home))
+        const attribution = await attributeBareTaskFolder(join(dir, name), task, repo.full, deps)
+        entries.push(await buildLegacyEntry(dirname, join(dir, name), attribution, root, deps, removeAttributed, home))
       }
     } else if (dirname === LEGACY_LOOPS) {
       for (const repoDirName of names) {
@@ -1300,7 +1173,7 @@ export function sweepLegacyLayout(
                     reason: 'filename does not carry a bare Issue number'
                   }
           entries.push(
-            buildLegacyEntry(dirname, join(repoDir, logName), attribution, root, deps, removeAttributed, home)
+            await buildLegacyEntry(dirname, join(repoDir, logName), attribution, root, deps, removeAttributed, home)
           )
         }
       }
@@ -1317,7 +1190,7 @@ export function sweepLegacyLayout(
           const m = DISPATCH_RESUME_RE.exec(recordName)
           const attribution = attributeDispatchResumeRecord(m, repoDirName, repo.segment)
           entries.push(
-            buildLegacyEntry(dirname, join(repoDir, recordName), attribution, root, deps, removeAttributed, home)
+            await buildLegacyEntry(dirname, join(repoDir, recordName), attribution, root, deps, removeAttributed, home)
           )
         }
       }
@@ -1330,14 +1203,14 @@ export function sweepLegacyLayout(
         // still be verified from, since a task-resume record carries no
         // folder of its own to inspect.
         const attribution = m
-          ? attributeBareTaskFolder(
+          ? await attributeBareTaskFolder(
               join(legacyTopLevelDir(home, LEGACY_CONTROL_STORE), m[1] as string),
               Number(m[1]),
               repo.full,
               deps
             )
           : unattributableNoTask()
-        entries.push(buildLegacyEntry(dirname, join(dir, name), attribution, root, deps, removeAttributed, home))
+        entries.push(await buildLegacyEntry(dirname, join(dir, name), attribution, root, deps, removeAttributed, home))
       }
     } else if (dirname === LEGACY_DRIVERS) {
       // An operator's own ad hoc `> ~/.vinaya/drivers/<name>.out` redirect —
@@ -1349,7 +1222,7 @@ export function sweepLegacyLayout(
       // exactly the guess the Traps forbid.
       for (const name of names) {
         entries.push(
-          buildLegacyEntry(dirname, join(dir, name), unattributableNoTask(), root, deps, removeAttributed, home)
+          await buildLegacyEntry(dirname, join(dir, name), unattributableNoTask(), root, deps, removeAttributed, home)
         )
       }
     } else {
@@ -1360,7 +1233,7 @@ export function sweepLegacyLayout(
       // construction, never a guess.
       for (const name of names) {
         entries.push(
-          buildLegacyEntry(dirname, join(dir, name), unattributableNoTask(), root, deps, removeAttributed, home)
+          await buildLegacyEntry(dirname, join(dir, name), unattributableNoTask(), root, deps, removeAttributed, home)
         )
       }
     }
@@ -1384,8 +1257,10 @@ export function sweepLegacyLayout(
     if (!/^\d+$/.test(name)) continue
     const task = Number(name)
     const taskDir = join(outboxTaskFoldersRoot, name)
-    const attribution = attributeBareTaskFolder(taskDir, task, repo.full, deps)
-    entries.push(buildLegacyOutboxTaskEntry(taskDir, attribution, root, deps, removeAttributed, outboxTaskFoldersRoot))
+    const attribution = await attributeBareTaskFolder(taskDir, task, repo.full, deps)
+    entries.push(
+      await buildLegacyOutboxTaskEntry(taskDir, attribution, root, deps, removeAttributed, outboxTaskFoldersRoot)
+    )
   }
 
   return { entries }
@@ -1421,7 +1296,7 @@ function buildLegacyEntry(
   deps: TaskSweepDeps,
   removeAttributed: boolean,
   home: string
-): LegacyEntry {
+): Promise<LegacyEntry> {
   return buildLegacyEntryUnder(
     dirname,
     path,
@@ -1443,7 +1318,7 @@ function buildLegacyOutboxTaskEntry(
   deps: TaskSweepDeps,
   removeAttributed: boolean,
   safeRoot: string
-): LegacyEntry {
+): Promise<LegacyEntry> {
   return buildLegacyEntryUnder(
     LEGACY_OUTBOX_TASK_FOLDERS_LABEL,
     taskDir,
@@ -1455,7 +1330,7 @@ function buildLegacyOutboxTaskEntry(
   )
 }
 
-function buildLegacyEntryUnder(
+async function buildLegacyEntryUnder(
   dirname: LegacyEntry['dirname'],
   path: string,
   attribution: LegacyAttribution,
@@ -1463,10 +1338,10 @@ function buildLegacyEntryUnder(
   deps: TaskSweepDeps,
   removeAttributed: boolean,
   safeRoot: string
-): LegacyEntry {
+): Promise<LegacyEntry> {
   if (attribution.kind !== 'this-repo') return { dirname, path, attribution, removed: false }
 
-  const cls = classifyTaskFolder(attribution.scope, root, deps)
+  const cls = await classifyTaskFolder(attribution.scope, root, deps)
   if (!removeAttributed || cls.kind !== 'finished') {
     return { dirname, path, attribution, class: cls, removed: false }
   }
@@ -1484,13 +1359,13 @@ function buildLegacyEntryUnder(
 export type TaskSweepResult = { modern: SweepReport; legacy: LegacyReport }
 
 /** The ONE function `commands/task-sweep.ts` calls, and the ONE function the driver calls at the start of every run (the driver) — never both halves reached separately by a caller composing them itself. */
-export function runTaskSweep(
+export async function runTaskSweep(
   options: { includeLegacy: boolean },
   deps: TaskSweepDeps = defaultTaskSweepDeps,
   excludeScope?: RunScope,
   home: string = GLOBAL_VINAYA_HOME
-): TaskSweepResult {
-  const modern = sweepModernTasks(deps, excludeScope)
-  const legacy = sweepLegacyLayout(options.includeLegacy, deps, home)
+): Promise<TaskSweepResult> {
+  const modern = await sweepModernTasks(deps, excludeScope)
+  const legacy = await sweepLegacyLayout(options.includeLegacy, deps, home)
   return { modern, legacy }
 }

@@ -12,6 +12,7 @@ import {
   taskEscalationReadHandler,
   taskStatusHandler
 } from '@harness/workflow/loops/dev-review/run-control/handlers.js'
+import { trackerGhCases } from '../../tracker-gh.js'
 import { PR_FACTS_READS_PER_STATUS_READ } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import {
   buildReviewRecord,
@@ -114,30 +115,29 @@ describe('task_status lists an unfrozen task as not started; task_escalation_rea
   // only comment is an ordinary reply). `task_status` now lists BOTH — the
   // planned one as `not started` (O4) — while `task_escalation_read`'s resolver
   // resolves ONLY the frozen one.
-  const stubbedGh = `#!/bin/sh
+  const stubbedGh = (trackerDir: string) => `#!/bin/sh
 if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  cat <<'JSON'
-[
-  {"number":8801,"title":"[demo] 1 — a frozen task","labels":[{"name":"vinaya/tranche:demo"}]},
-  {"number":8802,"title":"[demo] 2 — a planned task, brief not frozen","labels":[{"name":"vinaya/tranche:demo"}]}
-]
-JSON
-  exit 0
-fi
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  case "$3" in
-    8801) cat <<'JSON'
-{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}]}
-JSON
-    ;;
-    *) cat <<'JSON'
-{"comments":[{"body":"just an ordinary reply, no frozen brief","author":{"login":"someone-else"}}]}
-JSON
-    ;;
-  esac
-  exit 0
-fi
+${trackerGhCases(
+  trackerDir,
+  'attalabs/vinaya',
+  [
+    {
+      number: 8801,
+      title: '[demo] 1 — a frozen task',
+      labels: ['vinaya/tranche:demo'],
+      comments: [
+        { body: '<!-- vinaya:brief:v1 -->\nBrief hash: deadbeef\n\nA brief body.', author: { login: 'daniboomerang' } }
+      ]
+    },
+    {
+      number: 8802,
+      title: '[demo] 2 — a planned task, brief not frozen',
+      labels: ['vinaya/tranche:demo'],
+      comments: [{ body: 'just an ordinary reply, no frozen brief', author: { login: 'someone-else' } }]
+    }
+  ],
+  [8801]
+)}
 if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
   echo '[]'
   exit 0
@@ -161,7 +161,7 @@ process.stdout.write('O3_RESULT:' + JSON.stringify({ status, frozen, planned }) 
     const binDir = join(home, 'bin')
     mkdirSync(binDir, { recursive: true })
     const gh = join(binDir, 'gh')
-    writeFileSync(gh, stubbedGh, { mode: 0o755 })
+    writeFileSync(gh, stubbedGh(join(home, 'tracker')), { mode: 0o755 })
     chmodSync(gh, 0o755)
     const scriptPath = join(import.meta.dir, `.o3-omit-unfrozen-fixture-${process.pid}-${Date.now()}.ts`)
     writeFileSync(scriptPath, fixtureScript)
@@ -1003,30 +1003,29 @@ describe('a named task_status read spends its budget on the row it named (F1)', 
   // every row was built, so a named read of a task listing past the budget got
   // `not read` in all five pull-request columns and an Operator had no way to
   // read them at all.
-  const ISSUE_LIST = JSON.stringify(
-    Array.from({ length: 7 }, (_, i) => ({
-      number: 9001 + i,
-      title: `[demo] ${i + 1} — a frozen task`,
-      labels: [{ name: 'vinaya/tranche:demo' }]
-    }))
-  )
+  const ISSUES = Array.from({ length: 7 }, (_, i) => ({
+    number: 9001 + i,
+    title: `[demo] ${i + 1} — a frozen task`,
+    labels: ['vinaya/tranche:demo'],
+    comments: [
+      { body: '<!-- vinaya:brief:v1 -->\nBrief hash: deadbeef\n\nA brief body.', author: { login: 'daniboomerang' } }
+    ]
+  }))
 
-  const stubbedGh = `#!/bin/sh
+  // Each read of one task's own comments is counted; the list and the search name every task and are not.
+  const stubbedGh = (trackerDir: string) => `#!/bin/sh
 COUNT_FILE="$VINAYA_TEST_COUNT_FILE"
 if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  cat <<'JSON'
-${ISSUE_LIST}
-JSON
-  exit 0
-fi
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  echo "issue-view $3" >> "$COUNT_FILE"
-  cat <<'JSON'
-{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}]}
-JSON
-  exit 0
-fi
+case "$*" in
+  "api repos/attalabs/vinaya/issues/"*"/comments?"*)
+    echo "comments-read $(echo "$2" | sed 's|.*/issues/||; s|/comments.*||')" >> "$COUNT_FILE" ;;
+esac
+${trackerGhCases(
+  trackerDir,
+  'attalabs/vinaya',
+  ISSUES,
+  ISSUES.map((issue) => issue.number)
+)}
 if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
   case "$4" in
     task/demo/*)
@@ -1067,7 +1066,7 @@ process.stdout.write('F1_RESULT:' + JSON.stringify({ listing, named, escalation 
     const binDir = join(home, 'bin')
     mkdirSync(binDir, { recursive: true })
     const gh = join(binDir, 'gh')
-    writeFileSync(gh, stubbedGh, { mode: 0o755 })
+    writeFileSync(gh, stubbedGh(join(home, 'tracker')), { mode: 0o755 })
     chmodSync(gh, 0o755)
     const countFile = join(home, 'gh-calls.txt')
     writeFileSync(countFile, '')
@@ -1115,7 +1114,7 @@ process.stdout.write('F1_RESULT:' + JSON.stringify({ listing, named, escalation 
       expect(listed.filter((cells) => cells.includes('not read'))).toHaveLength(0)
 
       // The NAMED read builds only that row, so its own columns are read — and
-      // it costs one Issue read, not one per open task.
+      // it costs one task's comments, not every open task's.
       const namedRows = rowsOf(parsed.named.result?.table ?? '')
       expect(namedRows).toHaveLength(1)
       expect(namedRows[0]?.includes('not read')).toBe(false)
@@ -1123,26 +1122,182 @@ process.stdout.write('F1_RESULT:' + JSON.stringify({ listing, named, escalation 
       expect(parsed.named.result?.items.map((i) => i.issue)).toEqual([9007])
 
       // The whole point, and what a listing-order budget spend would break: the
-      // named read touches ONE task's Issue and ONE pull request, not every open
+      // named read touches ONE task's comments and ONE pull request, not every open
       // task's.
       const calls = readFileSync(countFile, 'utf8')
       const afterNamed = (calls.split('NAMED_READ_STARTS\n')[1] ?? '').split('REF_RESOLUTION_STARTS\n')[0] ?? ''
       const namedCalls = afterNamed.split('\n').filter((l) => l.trim() !== '')
-      expect(namedCalls).toEqual(['issue-view 9007', 'pr-view 9007'])
+      expect(namedCalls).toEqual(['comments-read 9007', 'pr-view 9007'])
 
-      // A ref resolution reads a row's Issue and its pull-request NUMBER and
+      // A ref resolution reads a row's comments and its pull-request NUMBER and
       // nothing else, so it makes NO pull-request read at all — the payload would
       // be discarded, and `task_pr_read` re-fetches the same rollup and the same
       // comments itself.
       expect(parsed.escalation.ok).toBe(true)
       const afterResolution = calls.split('REF_RESOLUTION_STARTS\n')[1] ?? ''
       const resolutionCalls = afterResolution.split('\n').filter((l) => l.trim() !== '')
-      expect(resolutionCalls).toEqual(['issue-view 9007'])
+      expect(resolutionCalls).toEqual(['comments-read 9007'])
     } finally {
       rmSync(scriptPath, { force: true })
       rmSync(home, { recursive: true, force: true })
     }
   }, 40_000)
+})
+
+// A status read of the tracker that hangs must end at its own limit, measured on a clock the test moves by hand, and
+// leave the tool server free for its next call. The tracker, the status read and the server are the real ones.
+describe('a status read of the tracker that does not finish ends twenty seconds after it began (O2)', () => {
+  const ghForTheRest = `#!/bin/sh
+if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi
+if [ "$1" = "pr" ] && [ "$2" = "list" ]; then echo '[]'; exit 0; fi
+echo "gh stub: unhandled: $*" >&2
+exit 1
+`
+
+  const fixtureScript = `
+import { PassThrough } from 'node:stream'
+import { createTaskToolsMcpServer, defaultTaskToolHandlers } from '../../../integration/server.js'
+import { readTaskStatus } from '../../../loops/dev-review/run-control/handlers.js'
+import { createStatusTrackerSource } from '../../../tools/task-contract/forge/task-tracker.js'
+
+// The controlled clock: no timer fires until it is moved.
+let now = 0
+let timerId = 0
+const timers = new Map<number, { at: number; fire: () => void }>()
+globalThis.setTimeout = ((fire: () => void, ms = 0) => {
+  const key = ++timerId
+  timers.set(key, { at: now + ms, fire })
+  return { key, ref() { return this }, unref() { return this } }
+}) as unknown as typeof setTimeout
+globalThis.clearTimeout = ((handle?: { key: number }) => {
+  if (handle) timers.delete(handle.key)
+}) as unknown as typeof clearTimeout
+const advance = (ms: number) => {
+  now += ms
+  for (const [key, timer] of [...timers]) {
+    if (timer.at > now) continue
+    timers.delete(key)
+    timer.fire()
+  }
+}
+const settle = async () => {
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+}
+
+// Which page of the label history never answers.
+const hangingPage = Number(process.env.VINAYA_TEST_HANGING_PAGE)
+let hang = true
+let hung = false
+const issue = {
+  number: 9101,
+  title: '[demo] 1 — a held task',
+  state: 'open',
+  labels: [{ name: 'vinaya/tranche:demo' }, { name: 'vinaya/blocked' }],
+  html_url: 'https://github.com/attalabs/vinaya/issues/9101',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z'
+}
+const labeled = { event: 'labeled', label: { name: 'vinaya/blocked' }, actor: { login: 'daniboomerang' }, created_at: '2026-01-01T00:00:00Z' }
+const source = createStatusTrackerSource(async (args, _maxBuffer, signal) => {
+  const [command, path = ''] = args
+  if (command === 'repo') return 'attalabs/vinaya\\n'
+  if (path.includes('/comments?')) return '[]'
+  if (path.includes('/timeline?')) {
+    const page = Number(/[?&]page=(\\d+)/.exec(path)?.[1])
+    if (hang && page === hangingPage) {
+      hung = true
+      return new Promise<string>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+    }
+    return JSON.stringify(hang ? Array.from({ length: 100 }, () => labeled) : [labeled])
+  }
+  if (/issues\\/9101$/.test(path)) return JSON.stringify(issue)
+  if (path.startsWith('repos/attalabs/vinaya/issues?')) return JSON.stringify([issue])
+  throw new Error('unhandled tracker request: ' + args.join(' '))
+})
+
+const server = createTaskToolsMcpServer({
+  serverVersion: '0',
+  callerContext: { caller: null },
+  handlers: { ...defaultTaskToolHandlers, task_status: (input) => readTaskStatus(input, source) }
+})
+const input = new PassThrough()
+const output = new PassThrough()
+const answers: Array<{ id: number; at: number; text: string }> = []
+output.setEncoding('utf8')
+output.on('data', (chunk: string) => {
+  for (const line of chunk.split('\\n').filter(Boolean)) {
+    answers.push({ id: JSON.parse(line).id, at: now, text: line })
+  }
+})
+void server.serve(input, output)
+const call = (id: number) =>
+  input.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'task_status', arguments: {} } }) + '\\n')
+call(1)
+call(2)
+while (!hung) await settle()
+advance(19_999)
+await settle()
+const answeredEarly = answers.length
+hang = false
+advance(1)
+while (answers.length < 2) await settle()
+process.stdout.write('O2_RESULT:' + JSON.stringify({ answeredEarly, answers }) + '\\n')
+process.exit(0)
+`
+
+  for (const [name, hangingPage] of [
+    ['a read that never answers', 1],
+    ['a read whose first page comes and whose second never does', 2]
+  ] as const) {
+    it(`${name}: the row is marked at twenty seconds and the next call is answered`, () => {
+      const repoRoot = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
+      const home = mkdtempSync(join(tmpdir(), 'vinaya-o2-limit-'))
+      const binDir = join(home, 'bin')
+      mkdirSync(binDir, { recursive: true })
+      const gh = join(binDir, 'gh')
+      writeFileSync(gh, ghForTheRest, { mode: 0o755 })
+      chmodSync(gh, 0o755)
+      const scriptPath = join(import.meta.dir, `.o2-limit-fixture-${process.pid}-${Date.now()}.ts`)
+      writeFileSync(scriptPath, fixtureScript)
+
+      try {
+        const stdout = execFileSync('bun', [scriptPath], {
+          cwd: repoRoot,
+          encoding: 'utf8',
+          timeout: 18_000,
+          killSignal: 'SIGKILL',
+          env: {
+            ...stripVinayaEnv(process.env),
+            HOME: home,
+            PATH: `${binDir}:${process.env.PATH ?? ''}`,
+            VINAYA_REPO: 'attalabs/vinaya',
+            GITHUB_REPOSITORY: 'attalabs/vinaya',
+            VINAYA_TEST_HANGING_PAGE: String(hangingPage)
+          }
+        })
+        const line = stdout.split('\n').find((l) => l.startsWith('O2_RESULT:'))
+        expect(line).toBeDefined()
+        const parsed = JSON.parse((line as string).slice('O2_RESULT:'.length)) as {
+          answeredEarly: number
+          answers: Array<{ id: number; at: number; text: string }>
+        }
+        expect(parsed.answeredEarly).toBe(0)
+        expect(parsed.answers.map((a) => [a.id, a.at])).toEqual([
+          [1, 20_000],
+          [2, 20_000]
+        ])
+        // The held task's row is listed, with the label history marked as not read.
+        expect(parsed.answers[0]?.text).toContain('9101')
+        expect(parsed.answers[0]?.text).toContain('could not be read')
+        // The next call reads it all.
+        expect(parsed.answers[1]?.text).toContain('daniboomerang')
+        expect(parsed.answers[1]?.text).not.toContain('could not be read')
+      } finally {
+        rmSync(scriptPath, { force: true })
+        rmSync(home, { recursive: true, force: true })
+      }
+    }, 40_000)
+  }
 })
 
 /**

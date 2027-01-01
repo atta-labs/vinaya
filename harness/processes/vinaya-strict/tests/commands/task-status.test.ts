@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { trackerGhCases } from '../tracker-gh.js'
 
 /**
  * `vinaya task status` end-to-end, against a `gh` stub on `PATH` and a
@@ -260,32 +261,24 @@ if [ "$1" = "api" ] && [ "$2" = "repos/acme/widget/contents/vinaya.config.json" 
   exit 0
 fi
 # The head's workflow runs: none, so the table judges its check runs alone.
+${trackerGhCases(
+  dir,
+  'acme/widget',
+  ISSUES.map((issue) => ({
+    ...issue,
+    // 605 has no outbox directory: a read of its comments is not answered, so it fails loudly (O2).
+    ...(issue.number === 605
+      ? {}
+      : {
+          comments: [
+            issue.number === 606 ? principalComment('just an ordinary reply, no frozen brief') : frozenBriefComment()
+          ]
+        })
+  })),
+  // The search for a frozen brief is a hint: it names every Issue, and each is checked by its own comments.
+  ISSUES.map((issue) => issue.number)
+)}
 if [ "$1" = "api" ]; then
-  exit 0
-fi
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  cat <<'JSON'
-${JSON.stringify(ISSUES)}
-JSON
-  exit 0
-fi
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  case "$3" in
-    605)
-      echo "gh stub: issue view unexpectedly called for Issue 605 (no outbox dir — must be pre-filtered, O2)" >&2
-      exit 1
-      ;;
-    606)
-      cat <<'JSON'
-${JSON.stringify({ comments: [principalComment('just an ordinary reply, no frozen brief')] })}
-JSON
-      ;;
-    *)
-      cat <<'JSON'
-${JSON.stringify({ comments: [frozenBriefComment()] })}
-JSON
-      ;;
-  esac
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "list" ]; then

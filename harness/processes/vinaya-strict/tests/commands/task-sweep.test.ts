@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { programCommandLine } from '../../tools/programs.js'
+import { trackerGhCases } from '../tracker-gh.js'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -76,9 +77,15 @@ function stubGh(home: string): string {
   const dir = join(home, 'fake-forge')
   mkdirSync(dir, { recursive: true })
   const gh = join(dir, 'gh')
-  const stateCases = Object.entries(ISSUE_STATE)
-    .map(([n, state]) => `    ${n}) echo '${JSON.stringify({ state })}' ;;`)
-    .join('\n')
+  const taskCases = trackerGhCases(
+    dir,
+    'acme/widget',
+    Object.entries(ISSUE_STATE).map(([n, state]) => ({
+      number: Number(n),
+      title: `Task ${n}`,
+      state: state === 'OPEN' ? 'open' : 'closed'
+    }))
+  )
   const prCases = Object.entries(PR_BY_BRANCH)
     .map(
       ([branch, pr]) =>
@@ -86,17 +93,7 @@ function stubGh(home: string): string {
     )
     .join('\n')
   const script = `#!/bin/sh
-if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--repo" ] && [ "$5" = "acme/widget" ] && [ "$6" = "--json" ] && [ "$7" = "state" ]; then
-  case "$3" in
-${stateCases}
-    *) echo "gh stub: unhandled issue view state for $3" >&2; exit 1 ;;
-  esac
-  exit 0
-fi
-if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
-  echo '{"labels":[]}'
-  exit 0
-fi
+${taskCases}
 if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
   case "$4" in
 ${prCases}

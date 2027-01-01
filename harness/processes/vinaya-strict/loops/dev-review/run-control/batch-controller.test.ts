@@ -25,6 +25,9 @@ import {
   createLaunchChooser,
   describeDispatch,
   createForgeReaders,
+  createCommentTimeReader,
+  defaultReadRulings,
+  readTaskIssueSelection,
   type ForgeCommands,
   type ForgeTaskReading,
   type TaskIssueSelection,
@@ -45,6 +48,7 @@ import { createTaskStartHandler, pruneDeadStartClaims } from './start'
 import type { BatchRunReading } from './batch-eligibility'
 import {
   type BatchRecord,
+  type BatchTask,
   dispatchClaimPath,
   readDispatchClaim,
   readStartRefusal,
@@ -1252,13 +1256,15 @@ describe('the default code host readers', () => {
   test('an Issue the answer does not hold is read on its own, and a failed request rejects', async () => {
     const batch = batchWithOutside()
     const { commands, calls } = fakeCommands({ pullRequests: {}, issues: {} })
-    const readers = createForgeReaders(repo, {
-      ...commands,
-      gh: async (args) =>
-        args[0] === 'issue' ? JSON.stringify({ state: 'CLOSED', stateReason: 'COMPLETED' }) : commands.gh(args)
-    })
+    const tracker = createMemoryTracker({ reference: () => '777' })
+    await tracker.createTask({ title: 'outside the batch' })
+    await tracker.updateTask('777', { state: 'closed', closeReason: 'completed' })
+    const readers = createForgeReaders(repo, commands, async () => tracker)
     expect(await readers.readOutsideMerged(777)).toBe(true)
     expect(calls).toHaveLength(0)
+    // A number the tracker holds no task for is no answer about its state.
+    const absent = createForgeReaders(repo, commands, async () => createMemoryTracker())
+    await expect(absent.readOutsideMerged(777)).rejects.toThrow('there is no Issue #777')
     const failing = createForgeReaders(repo, {
       ...commands,
       gh: async () => {
@@ -3596,3 +3602,61 @@ test('a running batch whose read fails for another reason reads again and then g
 })
 import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+
+describe("the batch's reads beside its snapshot, on the tracker", () => {
+  async function trackerWithTask(body: string) {
+    const tracker = createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
+    const task = await tracker.createTask({ title: 'a task', body })
+    return { tracker, source: async () => tracker, issue: Number(task.ref) }
+  }
+
+  test("a task's agent, model and agent class come from its description", async () => {
+    const { source, issue } = await trackerWithTask('**Suggested agent-class** — standard')
+    expect((await readTaskIssueSelection(issue, source)).agentClassField).toContain('standard')
+    await expect(readTaskIssueSelection(issue + 1, source)).rejects.toThrow(`there is no Issue #${issue + 1}`)
+  })
+
+  test("a comment's time is the one the tracker holds, and a comment it does not hold is a failed read", async () => {
+    const { tracker, source, issue } = await trackerWithTask('')
+    const comment = await tracker.postComment(String(issue), 'a note')
+    const [held] = await tracker.listComments(String(issue))
+    const read = createCommentTimeReader(repo, async () => ({
+      ...tracker,
+      listComments: async () => [
+        { ...(held as NonNullable<typeof held>), ref: '42', createdAt: '2026-01-02T03:04:05Z' }
+      ]
+    }))
+    expect(comment).toBeDefined()
+    expect(await read(issue, 42)).toBe('2026-01-02T03:04:05.000Z')
+    await expect(read(issue, 43)).rejects.toThrow('no creation time for comment 43')
+    await expect(
+      createCommentTimeReader(repo, async () => createMemoryTracker({ faults: { listComments: 'offline' } }))(issue, 42)
+    ).rejects.toThrow('offline')
+    expect(await source()).toBe(tracker)
+  })
+
+  test("rulings on a task are read from the tracker, its pull request's from the code host", async () => {
+    const { source, issue } = await trackerWithTask('')
+    // The Principals are read from the default branch's configuration, which this `gh` answers.
+    const bin = mkdtempSync(join(tmpdir(), 'vinaya-batch-principals-'))
+    const config = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${config}'\n`)
+    chmodSync(join(bin, 'gh'), 0o755)
+    const savedPath = process.env.PATH
+    process.env.PATH = `${bin}:${savedPath}`
+    const asked: string[][] = []
+    const read = defaultReadRulings(repo, source, async (args) => {
+      asked.push(args)
+      return JSON.stringify({ comments: [] })
+    })
+    const task = makeBatch([{ id: '1' }]).tasks[0] as BatchTask
+    expect(await read({ ...task, issue }, null)).toBe(0)
+    expect(asked).toEqual([])
+    expect(await read({ ...task, issue }, 12)).toBe(0)
+    expect(asked.map((args) => args.slice(0, 3))).toEqual([['pr', 'view', '12']])
+    const offline = defaultReadRulings(repo, async () => createMemoryTracker({ faults: { listComments: 'offline' } }))
+    await expect(offline({ ...task, issue }, null)).rejects.toThrow('offline')
+    process.env.PATH = savedPath
+    rmSync(bin, { recursive: true, force: true })
+  })
+})

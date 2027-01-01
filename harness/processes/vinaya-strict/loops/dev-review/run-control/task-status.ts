@@ -50,6 +50,12 @@ import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/brief-validation'
 import { taskPhaseLabel } from '@harness/workflow/tools/task-phase-history'
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
+import {
+  readWithinStatusLimit,
+  statusTrackerSource,
+  type TrackerSource
+} from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 import {
@@ -61,7 +67,14 @@ import {
 } from './task-run-engine.js'
 import { describeRunWait, liveRoomWait } from './run-wait.js'
 import { noPushResumeCommandFor } from '../driver/pause-resume.js'
-import { findOpenPrForBranch, type OpenPrListing, ownRepoPrForBranch } from '../driver/developer-dispatch.js'
+import {
+  fetchIssueRulings,
+  fetchNewestIssueRulingOrdinal,
+  fetchRulingKind,
+  findOpenPrForBranch,
+  type OpenPrListing,
+  ownRepoPrForBranch
+} from '../driver/developer-dispatch.js'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import {
   DRIVER_LOCK_FILENAME,
@@ -95,7 +108,9 @@ import {
   readStartClaims,
   resolvePauseDisposition,
   pauseRuledCancel,
+  defaultPauseRulingDeps,
   type PauseDisposition,
+  type PauseRulingDeps,
   type StartRecord
 } from './start.js'
 import { readTaskPrFacts, sanitizeForgeText, type TaskPrFacts, type TaskPrRead } from './pr-facts.js'
@@ -103,13 +118,14 @@ import { getProcessSnapshot, type ProcessSnapshot } from '../dispatch/dispatch.j
 import { describeUsageLimitPause } from '../driver/round-assess.js'
 
 /**
- * The ceiling on one `gh` read this file makes — the SAME bounds
- * `task-status-history.ts` raises for its own, and for the same reason: these
- * reads are synchronous (one `gh issue list`, plus one `gh issue view` per open
- * task), and the long-lived task-tool server chains every request through one
- * promise, so a `gh` that hangs here would hold every other task's queued call
- * behind it. A task Issue's comment payload also passes `execFileSync`'s own
- * 1 MiB default, which is why the buffer is raised rather than left to throw.
+ * The ceiling on one synchronous `gh` or `git` call this file makes — the SAME
+ * bounds `task-status-history.ts` raises for its own, and for the same reason:
+ * the long-lived task-tool server chains every request through one promise, so a
+ * `gh` that hangs here would hold every other task's queued call behind it. A
+ * batched answer also passes `execFileSync`'s own 1 MiB default, which is why
+ * the buffer is raised rather than left to throw. The reads of tasks and their
+ * comments go through the tracker, under the same twenty seconds
+ * (`readWithinStatusLimit`).
  */
 const GH_READ_TIMEOUT_MS = 20_000
 const MAX_GH_OUTPUT_BYTES = 64 * 1024 * 1024
@@ -151,42 +167,33 @@ type TaskRef = (
   labels?: string[]
 }
 
-type RawIssue = { number: number; title: string; labels: Array<{ name: string }> }
-
-/** Generous, not a bound (Traps to avoid: this is a glance, not a dashboard) — every repo this shipped against carries far fewer than this many simultaneously open task Issues. */
-const OPEN_ISSUE_LIST_LIMIT = 200
-
 /**
- * Every open Issue, tagged by which identity it carries
- * (`resolveTaskIssueRef`'s tranche shape, or backlog when that resolution
- * fails) — one `gh issue list` call, no tranche slug known in advance. A
- * backlog tag here is not yet a claim that the Issue is a real dispatched
- * task — `gatherTaskStatusList` narrows that with a cheap, local pre-filter
- * before ever asking the forge whether one carries a frozen brief.
+ * The open task Issues a status read is about, each tagged by which identity it
+ * carries (`resolveTaskIssueRef`'s tranche shape, or backlog when that
+ * resolution fails), newest first as the tracker lists them. A named Issue is
+ * read on its own and a named tranche task through its plan's label; a listing
+ * reads every open Issue, to the last page. A backlog tag here is not yet a
+ * claim that the Issue is a real dispatched task — `gatherTaskStatusList`
+ * narrows that with a cheap, local pre-filter before it reads the comments.
  */
-function listOpenTaskIssues(): TaskRef[] {
-  const raw = sh('gh', [
-    'issue',
-    'list',
-    '--state',
-    'open',
-    '--json',
-    'number,title,labels',
-    '--limit',
-    String(OPEN_ISSUE_LIST_LIMIT)
-  ])
-  const issues = JSON.parse(raw) as RawIssue[]
-  const refs: TaskRef[] = []
-  for (const issue of issues) {
-    const labels = issue.labels.map((l) => l.name)
+async function listOpenTaskIssues(selector: TaskStatusSelector, source: TrackerSource): Promise<TaskRef[]> {
+  const issues = await readWithinStatusLimit(source, async (tracker) => {
+    if (selector !== null && 'issue' in selector) {
+      const task = await tracker.getTask(String(selector.issue))
+      return task === null || task.state !== 'open' ? [] : [task]
+    }
+    // `backlog` names no plan: its rows are found in the whole list.
+    const labels = selector === null || selector.tranche === 'backlog' ? [] : [trancheLabel(selector.tranche)]
+    return tracker.listTasks({ state: 'open', omitBody: true, ...(labels.length > 0 ? { labels } : {}) })
+  })
+  return issues.map((issue): TaskRef => {
+    const number = Number(issue.ref)
+    const labels = [...issue.labels]
     const ref = resolveTaskIssueRef(issue.title, labels)
-    refs.push(
-      ref
-        ? { kind: 'tranche', tranche: ref.trancheSlug, id: ref.taskId, issue: issue.number, labels }
-        : { kind: 'backlog', issue: issue.number, labels }
-    )
-  }
-  return refs
+    return ref
+      ? { kind: 'tranche', tranche: ref.trancheSlug, id: ref.taskId, issue: number, labels }
+      : { kind: 'backlog', issue: number, labels }
+  })
 }
 
 /** The branch this ref's developer worked on — `task/<tranche>/<id>` for a tranche task, `task/issue-<n>` for a backlog one — the same two shapes `developerBranchFor` derives, mirrored here rather than reached for (that function is `async`-shaped around a live label/title fetch this file already has in hand). */
@@ -215,51 +222,39 @@ function hasOutboxDir(root: string, task: number): boolean {
 }
 
 /**
- * The one search phrase set behind `listBriefCandidateIssues`: every spelling of
- * the frozen-brief marker joined by `OR` and restricted by a single
- * `in:comments`, which applies to every term of the query — so a brief posted
- * before the rename is still found, and an Issue carrying both spellings is one
- * result, never counted twice the way two separate searches added together
- * would count it.
+ * The phrases behind `listBriefCandidateIssues`: every spelling of the
+ * frozen-brief marker, so a brief posted before the rename is still found. The
+ * tracker searches one phrase at a time.
  */
-export const BRIEF_CANDIDATE_SEARCH: string = `${markerSpellings(FROZEN_BRIEF_MARKER)
-  .map((spelling) => `"${spelling}"`)
-  .join(' OR ')} in:comments`
+export const BRIEF_CANDIDATE_PHRASES: readonly string[] = markerSpellings(FROZEN_BRIEF_MARKER)
 
 /**
- * The open Issues whose comments mention a frozen brief's marker — ONE forge
- * query however many there are, so a listing finds the planned backlog tasks
- * without reading the comments of every open Issue. A candidate list, not a
+ * The open Issues that mention a frozen brief's marker — one search for each
+ * spelling, however many Issues there are, so a listing finds the planned backlog
+ * tasks without reading the comments of every open Issue. A candidate list, not a
  * claim: the phrase can also sit in an ordinary comment, so a row is shown only
- * once `hasFrozenBrief` has read that Issue's own brief. A failed query finds
- * none — the listing then shows what the outbox accounts for, as it did before.
+ * once `hasFrozenBrief` has read that Issue's own brief. A failed search finds
+ * nothing — the listing then shows what the outbox accounts for, as it did before.
  */
-function listBriefCandidateIssues(): Set<number> {
-  try {
-    const raw = sh('gh', [
-      'issue',
-      'list',
-      '--state',
-      'open',
-      '--search',
-      BRIEF_CANDIDATE_SEARCH,
-      '--json',
-      'number',
-      '--limit',
-      String(OPEN_ISSUE_LIST_LIMIT)
-    ])
-    return new Set((JSON.parse(raw) as Array<{ number: number }>).map((issue) => issue.number))
-  } catch {
-    return new Set()
-  }
+async function listBriefCandidateIssues(source: TrackerSource): Promise<Set<number>> {
+  const searches = await Promise.allSettled(
+    BRIEF_CANDIDATE_PHRASES.map((text) =>
+      readWithinStatusLimit(source, (tracker) => tracker.listTasks({ state: 'open', text, omitBody: true }))
+    )
+  )
+  return new Set(
+    searches.flatMap((search) => (search.status === 'fulfilled' ? search.value.map((task) => Number(task.ref)) : []))
+  )
 }
 
 type RawComment = { body: string; author?: { login?: string } | null }
 
-function fetchIssueComments(issue: number): { body: string; author: string | null }[] {
-  const raw = sh('gh', ['issue', 'view', String(issue), '--json', 'comments'])
-  const parsed = JSON.parse(raw) as { comments: RawComment[] }
-  return parsed.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
+async function fetchIssueComments(
+  issue: number,
+  source: TrackerSource
+): Promise<{ body: string; author: string | null }[]> {
+  const comments = await readWithinStatusLimit(source, (tracker) => tracker.listComments(String(issue)))
+  return comments.map(({ body, author }) => ({ body, author }))
 }
 
 /** Computed once per command invocation and threaded through — not re-fetched per task, which would cost one redundant forge round trip per open task Issue. Throws `PrincipalsUnresolvedError` when no list resolves, never an empty list: an empty list trusts nobody and would read every task as having no frozen brief. */
@@ -268,8 +263,8 @@ function principalAllowlist(): string[] {
 }
 
 /** True iff the Issue carries a principal-authored, frozen `vinaya:brief:v<k>` comment (either spelling) — the same resolver the driver's own `fetchFrozenBrief` uses, read here for its presence rather than its content. */
-function hasFrozenBrief(issue: number, allowlist: readonly string[], reads: ForgeReads): boolean {
-  return resolveNewestFrozenBrief(reads.comments(issue), allowlist as string[]) !== null
+async function hasFrozenBrief(issue: number, allowlist: readonly string[], reads: ForgeReads): Promise<boolean> {
+  return resolveNewestFrozenBrief(await reads.comments(issue), allowlist as string[]) !== null
 }
 
 /** The open pull request on this ref's developer branch, or `null` — `findOpenPrForBranch` unchanged, `branchForRef` deriving the tranche or backlog branch name the same way every other reader in this codebase derives it. */
@@ -280,11 +275,36 @@ function findPrForRef(ref: TaskRef): { number: number } | null {
 
 /** The two forge facts a row is built from, however they were read. */
 type ForgeReads = {
-  comments: (issue: number) => { body: string; author: string | null }[]
+  comments: (issue: number) => Promise<{ body: string; author: string | null }[]>
   openPr: (ref: TaskRef) => { number: number } | null
 }
 
-const readsPerTask: ForgeReads = { comments: fetchIssueComments, openPr: findPrForRef }
+function readsPerTask(source: TrackerSource): ForgeReads {
+  return { comments: (issue) => fetchIssueComments(issue, source), openPr: findPrForRef }
+}
+
+/** How many comment reads of one task run beside each other when a listing falls back to them. */
+const COMMENT_READS_AT_ONCE = 4
+
+/** Starts the reads of these Issues' comments, a few at a time; each keeps its own answer or failure for its row. */
+async function readCommentsAFewAtATime(
+  issues: readonly number[],
+  source: TrackerSource
+): Promise<Map<number, Promise<{ body: string; author: string | null }[]>>> {
+  const answers = new Map<number, Promise<{ body: string; author: string | null }[]>>()
+  let next = 0
+  const worker = async () => {
+    while (next < issues.length) {
+      const issue = issues[next++] as number
+      const answer = fetchIssueComments(issue, source)
+      answers.set(issue, answer)
+      // The row that awaits this answer reports its failure; here it only makes way for the next read.
+      await answer.catch(() => {})
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(COMMENT_READS_AT_ONCE, issues.length) }, worker))
+  return answers
+}
 
 /** Tasks in one request: each brings up to 100 comments, and the answer has to arrive within one read's timeout. */
 const TASKS_PER_REQUEST = 50
@@ -325,26 +345,35 @@ ${fields.join('\n')}
 /**
  * The listing's forge facts, asked for once. What the answer does not hold whole — an Issue with more comments than
  * came back (an older one can hold the brief), a pull request list that may be cut short — is read per task, and a
- * failed request leaves every task to those reads.
+ * failed request leaves every task to those reads. The comment reads among them run a few at a time.
  */
-function batchedReadsFor(refs: readonly TaskRef[]): ForgeReads {
+async function batchedReadsFor(refs: readonly TaskRef[], source: TrackerSource): Promise<ForgeReads> {
   const answered: BatchedRepository = {}
+  let failed = false
   try {
     for (let at = 0; at < refs.length; at += TASKS_PER_REQUEST) {
       Object.assign(answered, requestTaskFacts(refs.slice(at, at + TASKS_PER_REQUEST)))
     }
   } catch {
-    return readsPerTask
+    failed = true
   }
+  const held = (issue: number) => {
+    const found = failed ? undefined : (answered[`i${issue}`] as BatchedComments)?.comments
+    return found && found.totalCount <= found.nodes.length ? found : null
+  }
+  const perTask = await readCommentsAFewAtATime(
+    refs.map((ref) => ref.issue).filter((issue) => held(issue) === null),
+    source
+  )
   return {
-    comments: (issue) => {
-      const found = (answered[`i${issue}`] as BatchedComments)?.comments
-      if (!found || found.totalCount > found.nodes.length) return readsPerTask.comments(issue)
+    comments: async (issue) => {
+      const found = held(issue)
+      if (found === null) return perTask.get(issue) ?? fetchIssueComments(issue, source)
       return found.nodes.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
     },
     openPr: (ref) => {
-      const found = answered[`p${ref.issue}`] as BatchedPulls
-      if (!found || found.pageInfo.hasNextPage) return readsPerTask.openPr(ref)
+      const found = failed ? undefined : (answered[`p${ref.issue}`] as BatchedPulls)
+      if (!found || found.pageInfo.hasNextPage) return findPrForRef(ref)
       const pr = ownRepoPrForBranch(found.nodes, branchForRef(ref))
       return pr ? { number: pr.number } : null
     }
@@ -384,11 +413,8 @@ function isDriverPidAlive(pid: number): boolean {
 /**
  * The `{owner,repo}` `loopLogPathFor` needs, resolved synchronously and
  * locally rather than via the forge-state modules' own `resolveRepo`
- * (which this file's `sh()`-based, synchronous read style deliberately
- * mirrors instead of importing — `resolveRepo` is `async`, and this file's
- * two command-facing entry points are called synchronously today by
- * `commands/task-status.ts`, out of this task's Surface; making them
- * `async` would force an edit there too). Same resolution order and same
+ * which `deriveLoopState`, a synchronous reader of local records, cannot
+ * await). Same resolution order and same
  * URL shapes `resolve-repo.ts` parses — `VINAYA_REPO` first, then `git remote
  * get-url origin` — duplicated in miniature rather than shared, since the
  * shared version is the one thing here that can't be reused without an
@@ -1821,6 +1847,19 @@ export function renderTaskStatusTable(
   return lines
 }
 
+/** The ruling reads of a paused row, each through the tracker under the status read limit. */
+function statusRulingDeps(source: TrackerSource): PauseRulingDeps {
+  return {
+    ...defaultPauseRulingDeps,
+    fetchIssueRulings: (issue) =>
+      readWithinStatusLimit(source, (tracker) => fetchIssueRulings(issue, async () => tracker)),
+    fetchNewestIssueRulingOrdinal: (issue) =>
+      readWithinStatusLimit(source, (tracker) => fetchNewestIssueRulingOrdinal(issue, async () => tracker)),
+    fetchRulingKind: (rulingId) =>
+      readWithinStatusLimit(source, (tracker) => fetchRulingKind(rulingId, async () => tracker))
+  }
+}
+
 /**
  * A backlog ref renders through the SAME row shape as a tranche one —
  * `tranche` reads `backlog`, `id` reads the Issue number, everything else (PR
@@ -1865,7 +1904,7 @@ export function claimDepsForOneRead(): StartClaimDeps {
  * names no limit — so a default-sized answer never carries a column nothing read.
  *
  * It IS a ceiling, and it exists for the reason a review named: these reads are
- * synchronous, and the long-lived task-tool server chains every request through
+ * synchronous `gh` calls, and the long-lived task-tool server chains every request through
  * one promise, so an unbounded number of them would hold every other task's
  * queued call behind a listing of a busy repository, and a `gh` that hangs would
  * hold it behind one subprocess (bounded in turn by
@@ -1970,9 +2009,10 @@ async function buildRow(
   readComments: PrCommentReader,
   claimDeps: StartClaimDeps,
   readPrFacts: PrFactsReader,
-  reads: ForgeReads = readsPerTask
+  source: TrackerSource,
+  reads: ForgeReads = readsPerTask(source)
 ): Promise<{ row: TaskStatusRow; briefFrozen: boolean }> {
-  const started = hasFrozenBrief(ref.issue, allowlist, reads)
+  const started = await hasFrozenBrief(ref.issue, allowlist, reads)
   const root = runtimeDir()
   const base = rowIdentityFor(ref)
   // A claim written against a tranche ordinal is matched by that ordinal — the
@@ -2025,7 +2065,9 @@ async function buildRow(
   // already the truth and never a pause; a published round means the pause was
   // superseded, which the disposition reads as `none`.
   const disposition: PauseDisposition | null =
-    derived.kind === 'running' || derived.kind === 'starting' ? null : await resolvePauseDisposition(ref.issue, root)
+    derived.kind === 'running' || derived.kind === 'starting'
+      ? null
+      : await resolvePauseDisposition(ref.issue, root, statusRulingDeps(source))
   const held = disposition !== null && disposition !== 'none' ? readPauseState(root, ref.issue) : null
   const state: TaskLoopState =
     held !== null && derived.kind !== 'paused'
@@ -2087,7 +2129,9 @@ async function buildRow(
       // that reads `paused` (whether derived so or recovered from a killed
       // pause above), and already computed, never read twice.
       pauseDisposition: state.kind === 'paused' ? disposition : null,
-      ...(state.kind === 'paused' && disposition === 'ruled' && (await pauseRuledCancel(ref.issue, root))
+      ...(state.kind === 'paused' &&
+      disposition === 'ruled' &&
+      (await pauseRuledCancel(ref.issue, root, statusRulingDeps(source)))
         ? { ruledCancel: true as const }
         : {}),
       ...runnerReading
@@ -2160,7 +2204,8 @@ export type TaskStatusListView = {
  */
 export async function gatherTaskStatusList(
   selector: TaskStatusSelector = null,
-  prFacts: PrFactsReadMode = 'read'
+  prFacts: PrFactsReadMode = 'read',
+  source: TrackerSource = statusTrackerSource
 ): Promise<TaskStatusListView> {
   const allowlist = principalAllowlist()
   const root = runtimeDir()
@@ -2173,7 +2218,7 @@ export async function gatherTaskStatusList(
   const briefFrozenIssues = new Set<number>()
   let briefCandidates: Set<number> | null = null
   const candidates: { ref: TaskRef; unstartedBacklog: boolean }[] = []
-  for (const ref of listOpenTaskIssues()) {
+  for (const ref of await listOpenTaskIssues(selector, source)) {
     // A named read builds ONLY the row it named — before any per-row read is
     // made, so the pull-request budget is spent on that row rather than on
     // whatever happened to list ahead of it. Filtering the rows AFTER building
@@ -2190,21 +2235,28 @@ export async function gatherTaskStatusList(
     // tranche task Issue, a not-yet-frozen (planned) one as `not started`.
     const unstartedBacklog = ref.kind === 'backlog' && !hasOutboxDir(root, ref.issue)
     if (unstartedBacklog && selector === null) {
-      briefCandidates ??= listBriefCandidateIssues()
+      briefCandidates ??= await listBriefCandidateIssues(source)
       if (!briefCandidates.has(ref.issue)) continue
     }
     candidates.push({ ref, unstartedBacklog })
   }
   // A named read keeps to the reads of its one row.
-  const reads = selector === null ? batchedReadsFor(candidates.map((c) => c.ref)) : readsPerTask
+  const reads =
+    selector === null
+      ? await batchedReadsFor(
+          candidates.map((c) => c.ref),
+          source
+        )
+      : readsPerTask(source)
   for (const { ref, unstartedBacklog } of candidates) {
     let built: Awaited<ReturnType<typeof buildRow>>
     try {
-      built = await buildRow(ref, allowlist, history, readComments, claimDeps, readPrFacts, reads)
+      built = await buildRow(ref, allowlist, history, readComments, claimDeps, readPrFacts, source, reads)
     } catch (error) {
       // A search hit is only a candidate: one whose own read fails is not a
       // task this listing can show, and must not take the other rows with it.
-      if (unstartedBacklog) continue
+      // A task the caller named is never dropped that way.
+      if (unstartedBacklog && selector === null) continue
       throw error
     }
     // A backlog Issue with no frozen brief and no run is not a task: left out.
@@ -2215,7 +2267,7 @@ export async function gatherTaskStatusList(
     rows.push(built.row)
     if (built.briefFrozen) briefFrozenIssues.add(built.row.issue)
     // A read that only resolves an Issue number prints no table, so it asks no timeline.
-    const line = prFacts === 'read' ? await heldTaskLine(ref, built.row) : null
+    const line = prFacts === 'read' ? await heldTaskLine(ref, built.row, source) : null
     if (line !== null) held.push(line)
   }
   // Read once for both places it is printed; a read that only resolves an Issue number prints neither.
@@ -2239,14 +2291,22 @@ export type SingleTaskStatus =
       resumeCommand: string | null
     }
 
-async function heldTaskLine(ref: TaskRef, row: TaskStatusRow): Promise<HeldTaskLine | null> {
-  const hold = await taskHoldFromLabels(ref.issue, ref.labels ?? [])
+async function heldTaskLine(ref: TaskRef, row: TaskStatusRow, source: TrackerSource): Promise<HeldTaskLine | null> {
+  const hold = await taskHoldFromLabels(ref.issue, ref.labels ?? [], (issue) =>
+    readWithinStatusLimit(source, (tracker) => tracker.listLabelEvents(String(issue)))
+  )
   return hold === null ? null : { tranche: row.tranche, id: row.id, issue: row.issue, hold }
 }
 
 /** O2's entire read for the single-task form — the ONE function `commands/task-status.ts` calls for it, same discipline as `gatherTaskStatusList`. O4: a planned task with no frozen brief reads as a `not_started` `ok` row here too, never the retired `no_brief` refusal. */
-export async function gatherSingleTaskStatus(tranche: string, id: string): Promise<SingleTaskStatus> {
-  const ref = listOpenTaskIssues().find((r) => r.kind === 'tranche' && r.tranche === tranche && r.id === id)
+export async function gatherSingleTaskStatus(
+  tranche: string,
+  id: string,
+  source: TrackerSource = statusTrackerSource
+): Promise<SingleTaskStatus> {
+  const ref = (await listOpenTaskIssues({ tranche, id }, source)).find(
+    (r) => r.kind === 'tranche' && r.tranche === tranche && r.id === id
+  )
   if (!ref) return { kind: 'not_found' }
 
   const allowlist = principalAllowlist()
@@ -2256,7 +2316,8 @@ export async function gatherSingleTaskStatus(tranche: string, id: string): Promi
     phaseHistoryLookup(allowlist),
     prCommentReaderForOneStatusRead(),
     claimDepsForOneRead(),
-    prFactsReaderFor(allowlist)
+    prFactsReaderFor(allowlist),
+    source
   )
 
   const root = runtimeDir()
@@ -2275,7 +2336,7 @@ export async function gatherSingleTaskStatus(tranche: string, id: string): Promi
           pause
         )
       : null
-  const line = await heldTaskLine(ref, row)
+  const line = await heldTaskLine(ref, row, source)
   const table = renderTaskStatusTable([row], defaultTaskStatusTableDeps, line === null ? [] : [line])
   return { kind: 'ok', row, table, verdictLines, resumeCommand }
 }
