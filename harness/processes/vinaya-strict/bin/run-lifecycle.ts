@@ -702,7 +702,7 @@ export interface ResumeDeps {
   /** Why the Engine may not continue the task's pause — the removed runner recorded it — or null when it may; absent, none. */
   removedRunnerRefusal?: (root: string, task: number) => string | null
   /** Why a resume of this task may not start at all; `null` when it may. Asked before anything is read or used up. */
-  startRefusal?: (task: number) => string | null
+  startRefusal?: (task: number) => string | null | Promise<string | null>
 }
 
 export const liveResumeDeps: ResumeDeps = {
@@ -1617,7 +1617,7 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
   const task = deps.taskFromPrBody(deps.fetchPrBody(pr))
   if (task === null) return refuse(`PR #${pr}'s body carries no \`Closes #N\` reference — cannot derive its task.`)
   // A start held by the task's Issue is refused here, before a ruling is read or used up.
-  const blocked = deps.startRefusal?.(task) ?? null
+  const blocked = (await deps.startRefusal?.(task)) ?? null
   if (blocked !== null) return refuse(blocked)
   // Refused before anything is read or consumed: a pause the removed runner recorded cannot be continued.
   const otherRunner = deps.removedRunnerRefusal?.(root, task) ?? null

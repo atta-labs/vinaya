@@ -865,15 +865,6 @@ export async function fetchSourceRevision(
   return extractSourceRevision(await fetchFrozenBrief(issueNumber, source)) ?? NO_SOURCE_REVISION
 }
 
-/** A read of the task Issue's title; `once` asks for a single attempt with no retry backoff. */
-export type IssueTitleRead = (issueNumber: number, options?: { once?: boolean }) => string
-
-/** `once` makes a single attempt with no retry backoff — for a best-effort read whose failure only means no title is recorded. */
-export function fetchIssueTitle(issueNumber: number, options: { once?: boolean } = {}): string {
-  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title'], options.once ? { attempts: 1 } : {})
-  return (JSON.parse(out) as { title: string }).title
-}
-
 /** The one Issue read a fresh loop start makes: its title, address, labels, milestone and body. */
 export type IssueStartRead = (issueNumber: number) => {
   title?: string | null
@@ -1013,11 +1004,6 @@ export function branchLookupsAfterStart<Title extends AsyncTitleRead, Labels ext
             return fetchTitle(n, options)
           }) as AsyncTitleRead as Title)
   }
-}
-
-export function fetchIssueLabels(issueNumber: number): string[] {
-  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'labels'])
-  return (JSON.parse(out) as { labels: { name: string }[] }).labels.map((l) => l.name)
 }
 
 /**
@@ -1225,62 +1211,22 @@ const ISSUE_TITLE_SHAPE = /^\[([^\]]+)\]\s+(\d+)\s+[—-]/
  * (a malformed tranche-task title on a labeled Issue), not a backlog Issue,
  * and still throws.
  */
-export function developerBranchFor(
+export async function developerBranchFor(
   issueNumber: number,
-  fetchTitle: IssueTitleRead = fetchIssueTitle,
-  fetchLabels: (n: number) => string[] = fetchIssueLabels
-): string {
-  return developerBranchAndTitleFor(issueNumber, fetchTitle, fetchLabels).branch
-}
-
-/**
- * The task Issue's title, or `undefined` when the read fails or gives an empty
- * title — for a loop start whose branch needs no title, so a title the Log
- * only records can never refuse the start. One attempt, no retry backoff: a
- * read that fails costs one call and records no title.
- */
-export function issueTitleOrNone(
-  issueNumber: number,
-  fetchTitle: IssueTitleRead = fetchIssueTitle
-): string | undefined {
-  try {
-    const title = fetchTitle(issueNumber, { once: true })
-    return typeof title === 'string' && title.length > 0 ? title : undefined
-  } catch {
-    return undefined
-  }
+  fetchTitle: AsyncTitleRead = readTaskTitle,
+  fetchLabels: AsyncLabelsRead = readTaskLabels
+): Promise<string> {
+  return (await developerBranchAndTitleFor(issueNumber, fetchTitle, fetchLabels)).branch
 }
 
 /**
  * `developerBranchFor`, also returning the task Issue's title — the one title
  * read a driver makes at loop start, so the loop records it in `loop_started`
- * without a second forge read. A tranche task's title is the one the branch
+ * without a second read. A tranche task's title is the one the branch
  * derivation reads; a backlog task's branch needs none, so its title is read
  * once here, and a read that fails leaves `title` absent rather than refusing.
  */
-export function developerBranchAndTitleFor(
-  issueNumber: number,
-  fetchTitle: IssueTitleRead = fetchIssueTitle,
-  fetchLabels: (n: number) => string[] = fetchIssueLabels
-): { branch: string; title?: string } {
-  const labels = fetchLabels(issueNumber)
-  if (!hasLabel('tranche', labels)) {
-    const title = issueTitleOrNone(issueNumber, fetchTitle)
-    return { branch: issueBranchName(issueNumber), ...(title === undefined ? {} : { title }) }
-  }
-  return trancheBranchOf(issueNumber, fetchTitle(issueNumber))
-}
-
-function trancheBranchOf(issueNumber: number, title: string): { branch: string; title: string } {
-  const m = ISSUE_TITLE_SHAPE.exec(title)
-  if (m) return { branch: `task/${m[1]}/${m[2]}`, title }
-  throw new Error(
-    `developerBranchFor: Issue #${issueNumber}'s title \`${title}\` does not match the \`[<tranche>] <n> — …\` shape, but it carries a vinaya/tranche:* label — cannot derive the developer's branch.`
-  )
-}
-
-/** `developerBranchAndTitleFor` with reads that answer later: the Engine's own start. */
-export async function readDeveloperBranchAndTitle(
+export async function developerBranchAndTitleFor(
   issueNumber: number,
   fetchTitle: AsyncTitleRead = readTaskTitle,
   fetchLabels: AsyncLabelsRead = readTaskLabels
@@ -1289,10 +1235,19 @@ export async function readDeveloperBranchAndTitle(
   if (hasLabel('tranche', labels)) return trancheBranchOf(issueNumber, await fetchTitle(issueNumber))
   let title: string | undefined
   try {
+    // One attempt: a title the Log only records can never refuse the start.
     const read = await fetchTitle(issueNumber, { once: true })
     if (typeof read === 'string' && read.length > 0) title = read
   } catch {}
   return { branch: issueBranchName(issueNumber), ...(title === undefined ? {} : { title }) }
+}
+
+function trancheBranchOf(issueNumber: number, title: string): { branch: string; title: string } {
+  const m = ISSUE_TITLE_SHAPE.exec(title)
+  if (m) return { branch: `task/${m[1]}/${m[2]}`, title }
+  throw new Error(
+    `developerBranchFor: Issue #${issueNumber}'s title \`${title}\` does not match the \`[<tranche>] <n> — …\` shape, but it carries a vinaya/tranche:* label — cannot derive the developer's branch.`
+  )
 }
 
 /**

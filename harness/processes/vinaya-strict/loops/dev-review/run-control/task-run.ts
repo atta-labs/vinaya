@@ -201,9 +201,9 @@ export type RunTaskDeps = {
   /** The pause of this computer, read before the task is prepared. */
   hostPause?: () => HostPause | null
   /** The task's Issue, found by reading only, so its labels are read before the preparation writes. */
-  findTaskIssue?: (input: RunTaskInput) => number | null
+  findTaskIssue?: (input: RunTaskInput) => number | null | Promise<number | null>
   /** The blocked label of that Issue. */
-  taskHold?: (issue: number) => TaskHold | null
+  taskHold?: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   runnerConfig?: () => ReturnType<typeof loadConfig>
   engine?: Partial<EngineRunnerDeps>
 
@@ -211,7 +211,7 @@ export type RunTaskDeps = {
   prepareIssueTask: (input: { issue: number }) => Promise<PrepareTaskResult>
   assembleAndRenderBrief: (tranche: string, taskId: string) => Promise<AssembleAndRenderBriefResult>
   assembleAndRenderBriefForIssue: (issueNumber: number) => Promise<AssembleAndRenderBriefResult>
-  developerBranchFor: (issueNumber: number) => string
+  developerBranchFor: (issueNumber: number) => string | Promise<string>
   findOpenPrForBranch: (branch: string) => OpenPrRef | null
   /**
    * True only when this task's driver lock names a
@@ -561,14 +561,14 @@ export async function resolveIssueForRunTask(
 }
 
 /** The refusal the blocked label of the task's Issue gives a start, read before its preparation, or `null`. */
-export function runTaskHoldRefusal(
+export async function runTaskHoldRefusal(
   input: RunTaskInput,
   deps: Pick<RunTaskDeps, 'findTaskIssue' | 'taskHold'>
-): string | null {
+): Promise<string | null> {
   const { findTaskIssue, taskHold } = deps
   if (!taskHold) return null
   const find = () => (findTaskIssue ? findTaskIssue(input) : 'issue' in input ? input.issue : null)
-  return taskHoldStartRefusal(find, taskHold)?.message ?? null
+  return (await taskHoldStartRefusal(find, taskHold))?.message ?? null
 }
 
 /** The Engine check `runTask` makes, re-exported so the `task run` command makes the same one before it prepares. */
@@ -593,7 +593,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   if (pause !== null) {
     throw new RunTaskRefusedError(`runTask: ${taskLabel} — ${hostPauseRefusalText(pause)}`, 'host_paused')
   }
-  const held = runTaskHoldRefusal(input, deps)
+  const held = await runTaskHoldRefusal(input, deps)
   if (held !== null) throw new RunTaskRefusedError(`runTask: ${taskLabel} — ${held}`, startRefusalKind(held))
   const issue = await resolveIssueForRunTask(input, deps)
   deps.resolvedIssue?.(issue)
@@ -618,7 +618,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     reported ??
     (explicitModel !== undefined ? 'command-line' : resolvedModel !== undefined ? 'agent-class' : 'agent-default')
   console.error(`vinaya task run: ${taskLabel} — ${describeModelResolution(modelSource, resolvedModel)}`)
-  const branch = deps.developerBranchFor(issue)
+  const branch = await deps.developerBranchFor(issue)
 
   // This check-then-act read has a real, accepted race window — two
   // concurrent `runTask` calls for the same task can both read no open PR
@@ -969,7 +969,7 @@ async function widenSurfaceBeforeRun(
     issue = input.issue
   }
 
-  const openPr = deps.findOpenPrForBranch(deps.developerBranchFor(issue))
+  const openPr = deps.findOpenPrForBranch(await deps.developerBranchFor(issue))
   const { escalationId } = widenSurfaceEscalationOf(issue, label, widen.readFacts(issue), openPr?.number ?? null)
 
   // The run that follows the widening starts on the Engine, which cannot continue a run the removed runner recorded:

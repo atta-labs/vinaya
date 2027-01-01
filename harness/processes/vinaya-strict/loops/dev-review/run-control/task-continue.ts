@@ -77,9 +77,9 @@ export type TaskContinueDeps = CutOffDeps & {
   pid: number
   room: () => RoomReaders
   hostPause: () => HostPause | null
-  taskHold: (issue: number) => TaskHold | null
+  taskHold: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   /** Reads the task's address and Issue state. Throws when they cannot be read. */
-  task: (issue: number) => ContinuedTask
+  task: (issue: number) => ContinuedTask | Promise<ContinuedTask>
   /** Whether the branch has a merged pull request. Throws when that cannot be read. */
   mergedPr: (branch: string) => boolean
   recorded: (issue: number) => Promise<RecordedRun>
@@ -178,13 +178,13 @@ async function planRun(issue: number, deps: TaskContinueDeps): Promise<Plan> {
     const pause = deps.hostPause()
     if (pause !== null) return leave(name, describeHostPause(pause))
 
-    const task = deps.task(issue)
+    const task = await deps.task(issue)
     const { ref } = task
     if (!('issue' in ref)) name = `run #${issue} (${ref.tranche} ${ref.id})`
     const branch = 'issue' in ref ? `task/issue-${ref.issue}` : `task/${ref.tranche}/${ref.id}`
     if (deps.mergedPr(branch)) return leave(name, 'it has a merged pull request')
     if (!task.open) return leave(name, 'its Issue is closed')
-    const held = deps.taskHold(issue)
+    const held = await deps.taskHold(issue)
     if (held !== null) return leave(name, taskHoldRefusalText(issue, held), held.kind === 'unreadable')
 
     const disposition = await deps.disposition(issue)
@@ -455,9 +455,9 @@ export async function readRecordedRun(
   return JSON.parse(stdout) as RecordedRun
 }
 
-function readContinuedTask(issue: number): ContinuedTask {
-  const branch = developerBranchFor(issue)
-  const facts = readTaskIssueFacts(issue)
+async function readContinuedTask(issue: number): Promise<ContinuedTask> {
+  const branch = await developerBranchFor(issue)
+  const facts = await readTaskIssueFacts(issue)
   if (facts.kind !== 'issue') {
     throw new Error(facts.kind === 'unreadable' ? facts.detail : `Issue #${issue} does not exist`)
   }

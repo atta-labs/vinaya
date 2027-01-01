@@ -81,6 +81,14 @@ beforeAll(() => {
     gh,
     `#!/bin/sh
 if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi
+# The tracker's own requests. A single Issue's title has no task shape, so the fresh-start readiness check, which
+# needs a forge token, is skipped as a failed branch read.
+if [ "$1" = "repo" ] && [ "$2" = "view" ]; then echo 'attalabs/vinaya'; exit 0; fi
+case "$* " in
+  "api repos/attalabs/vinaya/issues?"*) echo '[{"number":9401,"title":"[demo] 1 — Protocol fixture task","state":"open","labels":[{"name":"vinaya/tranche:demo"}],"html_url":"https://github.com/attalabs/vinaya/issues/9401","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"},{"number":9402,"title":"[demo] 2 — Protocol fixture task","state":"open","labels":[{"name":"vinaya/tranche:demo"}],"html_url":"https://github.com/attalabs/vinaya/issues/9402","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]'; exit 0 ;;
+  "api repos/attalabs/vinaya/issues/9401 "*) echo '{"number":9401,"title":"A fixture task","state":"open","labels":[{"name":"vinaya/tranche:demo"}],"html_url":"https://github.com/attalabs/vinaya/issues/9401","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}'; exit 0 ;;
+  "api repos/attalabs/vinaya/issues/9402 "*) echo '{"number":9402,"title":"A fixture task","state":"open","labels":[{"name":"vinaya/tranche:demo"}],"html_url":"https://github.com/attalabs/vinaya/issues/9402","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}'; exit 0 ;;
+esac
 if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
   cat <<'JSON'
 [
@@ -90,8 +98,7 @@ if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
 JSON
   exit 0
 fi
-# The labels answer the hold read. The branch read finds a tranche label and no title, so the fresh-start readiness
-# check, which needs a forge token, is skipped as a failed read.
+# The frozen brief the status read looks for.
 if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
   cat <<'JSON'
 {"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}],"labels":[{"name":"vinaya/tranche:demo"}]}

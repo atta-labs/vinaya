@@ -87,6 +87,25 @@ async function runGh(args: string[]): Promise<string> {
  */
 export const quietRepositoryTracker: TrackerSource = createRepositoryTracker(createGhRepository())
 
+/** The bound on one request a start makes of the tracker. */
+const START_READ_TIMEOUT_MS = 60_000
+
+/**
+ * The tracker a start asks about its task: that of the repository `gh` acts on. Every call is bounded, the
+ * repository lookup too, and waits without blocking, so the process answers its signals.
+ */
+export const startTrackerSource: TrackerSource = createRepositoryTracker(
+  createGhRepository(async (args) => {
+    const { stdout } = await execFileAsync('gh', args, {
+      encoding: 'utf8',
+      timeout: START_READ_TIMEOUT_MS,
+      killSignal: 'SIGKILL'
+    })
+    return stdout
+  }),
+  (name) => resolveTracker(name, { timeoutMs: START_READ_TIMEOUT_MS })
+)
+
 const ISSUE_REF = /^#?(\d+)$/
 const ISSUE_URL_REF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i
 

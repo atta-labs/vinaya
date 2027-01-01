@@ -2215,7 +2215,7 @@ export async function gatherTaskStatusList(
     rows.push(built.row)
     if (built.briefFrozen) briefFrozenIssues.add(built.row.issue)
     // A read that only resolves an Issue number prints no table, so it asks no timeline.
-    const line = prFacts === 'read' ? heldTaskLine(ref, built.row) : null
+    const line = prFacts === 'read' ? await heldTaskLine(ref, built.row) : null
     if (line !== null) held.push(line)
   }
   // Read once for both places it is printed; a read that only resolves an Issue number prints neither.
@@ -2239,8 +2239,8 @@ export type SingleTaskStatus =
       resumeCommand: string | null
     }
 
-function heldTaskLine(ref: TaskRef, row: TaskStatusRow): HeldTaskLine | null {
-  const hold = taskHoldFromLabels(ref.issue, ref.labels ?? [])
+async function heldTaskLine(ref: TaskRef, row: TaskStatusRow): Promise<HeldTaskLine | null> {
+  const hold = await taskHoldFromLabels(ref.issue, ref.labels ?? [])
   return hold === null ? null : { tranche: row.tranche, id: row.id, issue: row.issue, hold }
 }
 
@@ -2275,7 +2275,7 @@ export async function gatherSingleTaskStatus(tranche: string, id: string): Promi
           pause
         )
       : null
-  const line = heldTaskLine(ref, row)
+  const line = await heldTaskLine(ref, row)
   const table = renderTaskStatusTable([row], defaultTaskStatusTableDeps, line === null ? [] : [line])
   return { kind: 'ok', row, table, verdictLines, resumeCommand }
 }

@@ -759,6 +759,13 @@ describe('GitHub Issues tracker reads', () => {
     }
   })
 
+  it('answers absent for a deleted Issue, never for a repository with Issues turned off', async () => {
+    const deleted = tracker(scriptedGitHub({ fail: () => httpError(410, 'This issue was deleted') }))
+    expect(await deleted.getTask('1')).toBeNull()
+    const off = tracker(scriptedGitHub({ fail: () => httpError(410, 'Issues are disabled for this repo') }))
+    await expect(off.getTask('1')).rejects.toThrow('HTTP 410')
+  })
+
   it('throws, never lists nothing, when a list cannot be read or parsed', async () => {
     const down = await tracker(scriptedGitHub({ fail: () => new Error('network down') }))
       .listTasks()

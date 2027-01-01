@@ -91,7 +91,7 @@ The bounded readers in `../../code-host/github/forge-read.ts` keep live reads un
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:new TrackerError(operation, describe(err), { cause: err }) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:error.type === 'NOT_FOUND' -->
-Every failure is a `TrackerError` naming the operation, with the underlying error as its cause and the available `gh` stderr in its message. A confirmed missing Issue returns `null` from `getTask` and fails writes and comment calls. A token without access to a private repository can receive a missing response for that repository. Authentication, transport, parse, oversize and incomplete-snapshot failures reject the operation.
+Every failure is a `TrackerError` naming the operation, with the underlying error as its cause and the available `gh` stderr in its message. A confirmed missing Issue, a deleted one included, returns `null` from `getTask` and fails writes and comment calls. A token without access to a private repository can receive a missing response for that repository. Authentication, transport, parse, oversize and incomplete-snapshot failures reject the operation.
 
 ## Resolver
 

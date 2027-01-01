@@ -17,13 +17,7 @@ import { defaultControlStoreDeps, readResolution } from '@harness/kernel/connect
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 import { type AgentVendor, type DispatchEffort, isDispatchEffort } from '../dispatch/dispatch.js'
-import {
-  developerBranchAndTitleFor,
-  developerBranchFor,
-  fetchIssueLabels,
-  fetchIssueTitle,
-  findOpenPrForBranch
-} from '../driver/developer-dispatch.js'
+import { developerBranchAndTitleFor, developerBranchFor, findOpenPrForBranch } from '../driver/developer-dispatch.js'
 import {
   answersPause,
   escalationIdFor,
@@ -77,7 +71,7 @@ export type SwitchTaskDeps = {
   /** The pause of this computer, read before anything is stopped or moved. */
   hostPause?: () => HostPause | null
   /** The blocked label of the task's Issue, read before anything is stopped or moved. */
-  taskHold?: (task: number) => TaskHold | null
+  taskHold?: (task: number) => TaskHold | null | Promise<TaskHold | null>
   readRunner: (task: number) => RecordedRunner
   /** The pid of the live driver holding the task's lock, or null. */
   liveDriverPid: (task: number) => number | null
@@ -94,7 +88,7 @@ export type SwitchTaskDeps = {
    */
   pauseCancelled?: (task: number) => boolean
   /** Whether the task's branch carries commits beyond main or has a pull request. */
-  hasPublishedWork: (task: number) => boolean
+  hasPublishedWork: (task: number) => boolean | Promise<boolean>
   /**
    * Makes a held pause record name the new agent and model, so `--resume` on the new agent is accepted too; true when a
    * pause was held and rewritten. Nothing else of the pause changes.
@@ -170,7 +164,7 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
       message: `vinaya task switch: ${hostPauseRefusalText(hostPause)} Nothing was changed.`
     }
   }
-  const held = deps.taskHold?.(task) ?? null
+  const held = (await deps.taskHold?.(task)) ?? null
   if (held !== null) {
     return { kind: 'refused', message: `vinaya task switch: ${taskHoldRefusalText(task, held)} Nothing was changed.` }
   }
@@ -206,7 +200,7 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
   const runDir = engineRunDirectory(task, deps.runtimeDir)
   const database = join(runDir, CHECKPOINT_FILES[0])
   const record = existsSync(database) ? await deps.readCheckpointRecord(database) : null
-  const publishedWork = deps.hasPublishedWork(task)
+  const publishedWork = await deps.hasPublishedWork(task)
   // The Engine continues a checkpoint on either agent, so one it can still continue stays where it is. One it cannot
   // is set aside: a cancelled, completed or exhausted run has nothing to continue, and a checkpoint with no recorded
   // agent (or one that cannot be read) is refused by the run.
@@ -365,15 +359,15 @@ export async function readCheckpointEndFromFile(file: string, task: number): Pro
 }
 
 /** Whether the task's branch has a pull request or commits beyond main, read from the forge and the local git. */
-export function realHasPublishedWork(
+export async function realHasPublishedWork(
   task: number,
   deps: {
-    developerBranchFor: (issue: number) => string
+    developerBranchFor: (issue: number) => string | Promise<string>
     findOpenPrForBranch: (branch: string) => unknown
     commitsBeyondMain: (branch: string) => number
   }
-): boolean {
-  const branch = deps.developerBranchFor(task)
+): Promise<boolean> {
+  const branch = await deps.developerBranchFor(task)
   return deps.findOpenPrForBranch(branch) !== null || deps.commitsBeyondMain(branch) > 0
 }
 
@@ -482,8 +476,8 @@ export type TaskSwitchRequest = ({ tranche: string; n: number } | { issue: numbe
 
 /** The reads that tell a `--issue` request whether its Issue is a tranche task; injectable so no forge is needed. */
 export type SwitchResolution = {
-  fetchLabels?: (issue: number) => string[]
-  fetchTitle?: (issue: number, options?: { once?: boolean }) => string
+  fetchLabels?: (issue: number) => string[] | Promise<string[]>
+  fetchTitle?: (issue: number, options?: { once?: boolean }) => string | Promise<string>
   /** The switch's own dependencies; the live ones over this repository when absent. */
   switchDeps?: SwitchTaskDeps
 }
@@ -493,12 +487,8 @@ export type SwitchResolution = {
  * standalone dispatch's own branch derivation; the `--issue` form for an Issue without a tranche label. Throws when
  * the Issue cannot be read or carries a tranche label with a malformed title.
  */
-export function resolveIssueAddress(issue: number, resolution: SwitchResolution = {}): TaskAddress {
-  const { branch } = developerBranchAndTitleFor(
-    issue,
-    resolution.fetchTitle ?? fetchIssueTitle,
-    resolution.fetchLabels ?? fetchIssueLabels
-  )
+export async function resolveIssueAddress(issue: number, resolution: SwitchResolution = {}): Promise<TaskAddress> {
+  const { branch } = await developerBranchAndTitleFor(issue, resolution.fetchTitle, resolution.fetchLabels)
   const tranche = /^task\/([^/]+)\/(\d+)$/.exec(branch)
   return tranche ? { tranche: tranche[1] as string, n: Number.parseInt(tranche[2] as string, 10) } : { issue }
 }
@@ -518,7 +508,7 @@ export async function runTaskSwitch(
   if ('issue' in request) {
     task = request.issue
     try {
-      address = resolveIssueAddress(task, resolution)
+      address = await resolveIssueAddress(task, resolution)
     } catch (err) {
       throw new Error(
         `vinaya task switch: could not resolve the address of Issue #${task}; nothing was changed: ${err instanceof Error ? err.message : String(err)}`
