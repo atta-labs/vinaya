@@ -1,5 +1,6 @@
 import { thresholdsOf } from '@harness/kernel/telemetry/findings-live'
 import {
+  isHardSetting,
   resolveAgentLocalPorts,
   resolveAgentPackageServers,
   resolveCollisionThreshold,
@@ -15,7 +16,7 @@ import {
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy'
 import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture'
 import type { SettingReading, SettingValue } from './answer'
-import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, type NumberUnit } from './settings'
+import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, type NumberUnit, OWN_SETTINGS } from './settings'
 
 /**
  * Turns one parsed configuration into what the Configuration screen shows. Pure: whatever depends on the computer
@@ -318,5 +319,9 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
 
   const readings: Record<string, SettingReading> = { ...review.readings }
   for (const [id, value, more] of entries) readings[id] = more ? { value, more } : { value }
+  for (const { id, key } of OWN_SETTINGS) {
+    const reading = readings[id]
+    if (reading && isHardSetting(key, config.hardSettings ?? [])) readings[id] = { ...reading, locked: true }
+  }
   return { readings, changedHere: review.changedHere }
 }

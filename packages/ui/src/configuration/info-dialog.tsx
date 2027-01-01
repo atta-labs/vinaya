@@ -6,7 +6,7 @@ import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { ExternalLink } from 'lucide-react'
 import type { SettingReading } from '@vinaya/configuration'
-import { OWN_FILE, OWN_SETTINGS, type Setting, type SettingSection } from '@vinaya/configuration'
+import { OWN_FILE, type Setting, type SettingSection } from '@vinaya/configuration'
 import { valueWords } from './words'
 
 export type About = { setting: Setting; section: SettingSection['id']; reading: SettingReading | undefined }
@@ -17,8 +17,8 @@ function inConfigFile({ setting, section }: About): boolean {
 }
 
 function whoWords({ setting, reading }: About): string {
-  // asked of the list, because a visitor's page takes the mark off the setting itself
-  if (!OWN_SETTINGS.some((own) => own.id === setting.id)) return 'The team, for everyone.'
+  if (reading?.locked) return 'The team, for everyone. The team locked it, so no developer can change it alone.'
+  if (!setting.own) return 'The team, for everyone.'
   if (reading?.team === undefined) {
     return `The team, for everyone. And each developer, only for their own computer, in the file ${OWN_FILE} in the project folder.`
   }

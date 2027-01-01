@@ -315,7 +315,7 @@ describe('the configuration route', () => {
   it('shows the team’s value for a limit the team locks', async () => {
     put('vinaya.config.local.json', { reviewPolicy: { maxRounds: 5, maxTaskMinutes: 60 } })
     const { answer } = await ask({ fetch: answering({ hardSettings: ['reviewPolicy.maxRounds'] }) })
-    expect(read(answer).readings['reviewPolicy.maxRounds']).toEqual({ value: '8' })
+    expect(read(answer).readings['reviewPolicy.maxRounds']).toEqual({ value: '8', locked: true })
     expect(read(answer).readings['reviewPolicy.maxTaskMinutes']).toEqual({ value: '1', team: '3 hours' })
     expect(read(answer).changedHere).toBe(1)
   })

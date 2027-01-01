@@ -16,12 +16,12 @@ export const PART_PARAM = 'part'
 
 const TITLE = 'Configuration could not be read'
 
-/** The part with no setting a developer may change for their own computer, so no sign on the page speaks of one. */
-const teamOnly = (part: ConfigurationPart): ConfigurationPart => ({
+/** The part where only the settings `mayOwn` keeps can be a developer's own, so no sign or text speaks of another. */
+const ownOnlyWhere = (part: ConfigurationPart, mayOwn: (setting: string) => boolean): ConfigurationPart => ({
   ...part,
   sections: part.sections.map((section) => ({
     ...section,
-    settings: section.settings.map(({ own: _, ...setting }) => setting)
+    settings: section.settings.map(({ own, ...setting }) => (own && mayOwn(setting.id) ? { ...setting, own } : setting))
   }))
 })
 
@@ -59,11 +59,12 @@ export function LiveConfiguration({
     )
   }
 
+  const { readings } = read.value
   const part = CONFIGURATION_PARTS.find((each) => each.id === params.get(PART_PARAM)) ?? CONFIGURATION_PARTS[0]!
   return (
     <ConfigurationView
       answer={read.value}
-      part={visitor ? teamOnly(part) : part}
+      part={ownOnlyWhere(part, (id) => !visitor && !readings[id]?.locked)}
       visitor={visitor}
       onPart={(id) => {
         router.replace(addressWith(pathname, params, { [PART_PARAM]: id }), { scroll: false })

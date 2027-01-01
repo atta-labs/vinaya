@@ -58,6 +58,7 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
     const logs = team.config?.logs || undefined
     const headers = [logs?.headers, logs?.readHeaders, logs?.otlp?.headers]
     const keyNames = [...LOG_KEY_NAMES, ...headers.flatMap((each) => credentialVarNames(each ?? {}))]
+    // a folder's own file stands in for the team's here too: its locks count as every other value of it does
     const own = deps.mode === 'laptop' ? readLocalFile(repository.root, team.config?.hardSettings ?? []) : null
     const answer: ConfigurationAnswer = {
       state: 'read',

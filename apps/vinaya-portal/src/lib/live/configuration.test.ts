@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { CONFIGURATION_PARTS } from '@vinaya/configuration'
 import { createLiveConfiguration } from './configuration'
 
@@ -10,6 +10,11 @@ const answering = (body: string, status = 200) => {
   }
   return { asked, fetch }
 }
+
+const realFetch = globalThis.fetch
+afterEach(() => {
+  globalThis.fetch = realFetch
+})
 
 describe('the live Configuration', () => {
   it('reads the one public file of Vinaya’s own repository, with no credential', async () => {
@@ -38,5 +43,16 @@ describe('the live Configuration', () => {
   it('says so when GitHub gives no usable file', async () => {
     for (const { fetch } of [answering('', 404), answering('{ no')])
       expect((await createLiveConfiguration({ fetch, env: {} })()).state).toBe('not-read')
+  })
+
+  it('asks no second address when GitHub gives nothing, and lets nobody keep that answer', async () => {
+    const { asked, fetch } = answering('', 404)
+    globalThis.fetch = fetch as unknown as typeof globalThis.fetch
+    mock.module('server-only', () => ({}))
+    const { GET } = await import('@/app/api/live/configuration/route')
+    const response = await GET()
+    expect(((await response.json()) as { state: string }).state).toBe('not-read')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(asked.length).toBe(1)
   })
 })

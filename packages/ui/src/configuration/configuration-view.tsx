@@ -129,12 +129,7 @@ export function ConfigurationView({
             <Text as='p' variant='lead' tone='muted' className='mt-4 mb-0'>
               {part.does}
             </Text>
-            <ConfigurationNote
-              answer={answer}
-              part={part}
-              visitor={visitor}
-              onPick={(setting) => pick(setting, rowId(setting))}
-            />
+            <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
             {part.sections.map((each) => {
               const can = each.settings.filter((setting) => setting.own).length
               const mine = each.settings.filter((setting) => marks.has(setting.id)).length
@@ -178,11 +173,10 @@ export function ConfigurationView({
                 </section>
               )
             })}
-            {answer.source === 'github' && (
-              <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
-                Read from the main branch on GitHub.
-              </Text>
-            )}
+            <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
+              {visitor ? 'These are the settings Vinaya’s own team uses' : 'These are the team’s settings'}
+              {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here.
+            </Text>
           </div>
         </div>
         <div
