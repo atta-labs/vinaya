@@ -140,6 +140,7 @@
         "scripts/ci/record-due.test.ts",
         "scripts/ci/mutate-changes.test.ts",
         "scripts/ci/safety-check.test.ts",
+        "scripts/ci/site-preview.test.ts",
         "scripts/test-suites/real-replay.test.ts",
         "scripts/test-suites/alias-readers.test.ts",
         "scripts/marker-rewrite/rewrite-open-threads.test.ts",
@@ -509,6 +510,34 @@
         }
       ],
       "reason": "Each reads the workflow that re-runs the advisory macOS sandbox job from disk and asserts its trigger, permissions and steps."
+    },
+    {
+      "id": "site-preview-files",
+      "kind": "config",
+      "paths": [
+        ".github/workflows/site-preview.yml",
+        "apps/vinaya-portal/vercel.json",
+        "apps/vinaya-portal/package.json"
+      ],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": ["scripts/ci/site-preview.test.ts"]
+        }
+      ],
+      "reason": "The preview test reads the preview workflow, the site's Vercel file and the site's dependencies from disk."
+    },
+    {
+      "id": "site-preview-programs",
+      "kind": "spawn",
+      "paths": ["scripts/vercel-ignore-build.sh", "scripts/ci/site-preview.ts"],
+      "readers": [
+        {
+          "kind": "code",
+          "tests": ["scripts/ci/site-preview.test.ts"]
+        }
+      ],
+      "reason": "The preview test starts the ignored-build script and the preview program as their own processes, outside any import."
     },
     {
       "id": "test-independence-workflow",
