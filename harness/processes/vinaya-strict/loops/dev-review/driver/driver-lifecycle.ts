@@ -709,12 +709,12 @@ export interface LoopHistorySeed {
  * summary, a reopened pull request) seeds its rounds, so the next round is
  * numbered after the last marker on the forge rather than restarting at one.
  */
-export function seedLoopHistory(facts: {
-  fetchLoopHistory: (prNumber: number | null) => ReconstructedJournal
+export async function seedLoopHistory(facts: {
+  fetchLoopHistory: (prNumber: number | null) => ReconstructedJournal | Promise<ReconstructedJournal>
   prNumber: number | null
   state: LoopState
-}): LoopHistorySeed {
-  const loopHistory = facts.fetchLoopHistory(facts.prNumber)
+}): Promise<LoopHistorySeed> {
+  const loopHistory = await facts.fetchLoopHistory(facts.prNumber)
   const newest = loopHistory.rounds[loopHistory.rounds.length - 1]
   const historyApplies = newest !== undefined && !isConcludedJournal(loopHistory)
   if (!historyApplies) return { loopHistory, historyApplies, state: facts.state }

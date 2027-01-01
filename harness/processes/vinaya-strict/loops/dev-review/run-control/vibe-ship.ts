@@ -65,7 +65,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
+import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
+import {
+  listPullRequestRestComments,
+  type RestPullRequestComment
+} from '@harness/kernel/adapters/code-host/github/pull-request-rest.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
   loadTrustAnchorConfigStrict,
@@ -602,15 +606,13 @@ export async function readShippedIssue(
   }
 }
 
-type GhComment = { body?: string | null; created_at: string; user?: { login?: string } | null }
-
 /** The opening line of a frozen brief comment, under the current or an earlier marker prefix. */
 const FROZEN_BRIEF_LINE = /^<!--\s*[\w-]+:brief:v\d+\s*-->/
 
 /** What `readReviewCovers` reads: the Issue from the tracker, the pull request from the code host. */
 export type ReviewCoverReaders = {
   source: TrackerSource
-  pullRequestComments: (pr: number) => Promise<GhComment[]>
+  pullRequestComments: (pr: number) => Promise<RestPullRequestComment[]>
   principals: () => string[]
 }
 
@@ -619,7 +621,7 @@ const LIVE_REVIEW_COVER_READERS: ReviewCoverReaders = {
   pullRequestComments: async (pr) => {
     const repository = LIVE.readRepository()
     if (repository === undefined) throw new Error('the repository could not be read')
-    return ghApiGetAllPagesAsync<GhComment>(`repos/${repository}/issues/${pr}/comments`)
+    return listPullRequestRestComments(repository, pr)
   },
   principals: () => resolveTrustedPrincipals()
 }

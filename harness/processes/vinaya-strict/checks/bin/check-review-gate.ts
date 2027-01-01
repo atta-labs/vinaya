@@ -54,7 +54,7 @@ import { assembleReviewGateInput } from '@harness/workflow/loops/dev-review/revi
 
 const CHECK_NAME = 'review-gate'
 
-function main(): void {
+async function main(): Promise<void> {
   const prNumberStr = process.env.PR_NUMBER
   if (!prNumberStr) {
     // No PR to evaluate yet (local dev, pre-push before a PR exists).
@@ -62,7 +62,7 @@ function main(): void {
   }
 
   const prNumber = Number(prNumberStr)
-  const assembly = assembleReviewGateInput(prNumber)
+  const assembly = await assembleReviewGateInput(prNumber)
   if (!assembly.ok) {
     // Every unresolvable input fact fails this check closed — an unresolvable
     // head, base, policy, objectives version or frozen brief hash is a

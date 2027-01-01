@@ -213,7 +213,7 @@ register's guarantees and its retired entries there.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:export function recoverLoopState( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:export function readPauseState(root: string, task: number): PauseState | null { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts contains:export function fetchLoopHistory(prNumber: number | null): ReconstructedJournal { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts contains:export async function fetchLoopHistory(prNumber: number | null): Promise<ReconstructedJournal> { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"id": "INV-096", -->
 The map treats the Vinaya Log as telemetry, never as control truth. The
 recovery reads the audit traced are the control store's loop state

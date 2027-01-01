@@ -52,15 +52,34 @@ import { afterAll, describe, expect, it } from 'bun:test'
 
 const BIN_PATH = join(import.meta.dir, 'bin', 'check-surface-scope.ts')
 
-function writeFakeGh(dir: string, body: string): void {
+/**
+ * A `gh` answering the tracker's requests about Issue 541: its row, carrying `body`, or the failure `fail` names.
+ * Every request is recorded in `calls.log` beside it.
+ */
+function writeFakeGh(dir: string, body: string, options: { fail?: string; pullRequest?: boolean } = {}): void {
   const p = join(dir, 'gh')
+  const row = JSON.stringify({
+    number: 541,
+    title: 't',
+    body,
+    state: 'open',
+    labels: [],
+    html_url: 'https://github.com/o/r/issues/541',
+    created_at: '2026-10-18T09:00:00Z',
+    updated_at: '2026-10-18T09:00:00Z',
+    ...(options.pullRequest ? { pull_request: {} } : {})
+  })
+  const answer = options.fail
+    ? `echo '${options.fail}' >&2; exit 1`
+    : `printf '%s' '${row.replace(/'/g, "'\\\\''")}'; exit 0`
   writeFileSync(
     p,
     `#!/bin/sh
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  printf '%s' '${body.replace(/'/g, "'\\''")}'
-  exit 0
-fi
+echo "$*" >> '${join(dir, 'calls.log')}'
+case "$*" in
+  "repo view"*) echo 'o/r'; exit 0 ;;
+  "api repos/o/r/issues/541 "*) ${answer} ;;
+esac
 echo "unhandled fake gh call in surface-scope issue-mode test: $*" >&2
 exit 1
 `
@@ -114,7 +133,7 @@ function issueBranchFixture(files: string[], surface: string): { root: string; b
   }
   execFileSync('git', ['add', '-A'], { cwd: root })
   execFileSync('git', ['commit', '-q', '-m', 'Feat: a change'], { cwd: root })
-  writeFakeGh(binDir, JSON.stringify({ body: surface }))
+  writeFakeGh(binDir, surface)
   return { root, binDir }
 }
 
@@ -127,6 +146,8 @@ function runIssueBranch(fixture: { root: string; binDir: string }, prBody: strin
       BRANCH: 'task/issue-541',
       BASE_SHA: 'main',
       VINAYA_REPO: '',
+      GH_REPO: '',
+      GITHUB_ACTIONS: '',
       PR_BODY: prBody,
       PR_BODY_FILE: ''
     }
@@ -439,12 +460,7 @@ describe('surface-scope check-bin — a backlog Issue branch (task/issue-<n>) re
       execFileSync('git', ['add', '-A'], { cwd: root })
       execFileSync('git', ['commit', '-q', '-m', 'Feat: an out-of-scope change'], { cwd: root })
 
-      writeFakeGh(
-        binDir,
-        JSON.stringify({
-          body: '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n'
-        })
-      )
+      writeFakeGh(binDir, '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n')
 
       const result = Bun.spawnSync(['bun', BIN_PATH], {
         cwd: root,
@@ -496,12 +512,7 @@ describe('surface-scope check-bin — a backlog Issue branch (task/issue-<n>) re
       execFileSync('git', ['add', '-A'], { cwd: root })
       execFileSync('git', ['commit', '-q', '-m', 'Feat: an in-scope change'], { cwd: root })
 
-      writeFakeGh(
-        binDir,
-        JSON.stringify({
-          body: '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n'
-        })
-      )
+      writeFakeGh(binDir, '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n')
 
       const result = Bun.spawnSync(['bun', BIN_PATH], {
         cwd: root,
@@ -1156,7 +1167,7 @@ function checkEnv(binDir: string): Record<string, string> {
 function runSurfaceBin(root: string, inGlobs: string[]) {
   const binDir = mkdtempSync(join(tmpdir(), 'generated-gh-'))
   try {
-    writeFakeGh(binDir, JSON.stringify({ body: `## Surface\n\nin: ${inGlobs.join(', ')}\nout: zz-unused\n` }))
+    writeFakeGh(binDir, `## Surface\n\nin: ${inGlobs.join(', ')}\nout: zz-unused\n`)
     return Bun.spawnSync(['bun', BIN_PATH], {
       cwd: root,
       env: checkEnv(binDir),
@@ -1174,7 +1185,7 @@ async function runRegisteredSurface(root: string, inGlobs: string[]) {
   const binDir = mkdtempSync(join(tmpdir(), 'generated-gh-'))
   const before = process.cwd()
   try {
-    writeFakeGh(binDir, JSON.stringify({ body: `## Surface\n\nin: ${inGlobs.join(', ')}\nout: zz-unused\n` }))
+    writeFakeGh(binDir, `## Surface\n\nin: ${inGlobs.join(', ')}\nout: zz-unused\n`)
     process.chdir(root)
     const [outcome] = await runChecks([spec], {
       parallel: 1,
@@ -1727,4 +1738,54 @@ describe('surface-scope check-bin — installed dependencies are looked for only
   it('searches once it has found the verifier', async () => {
     expect(await searched(true)).toHaveLength(1)
   }, 60_000)
+})
+
+describe('surface-scope check-bin — the task is read through the tracker', () => {
+  const surface = '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n'
+  const requests = (binDir: string) => readFileSync(join(binDir, 'calls.log'), 'utf8').trim().split('\n')
+
+  it("asks the tracker for the task's row, once", () => {
+    const fixture = issueBranchFixture(['apps/cli/src/in-scope.ts'], surface)
+    try {
+      expect(runIssueBranch(fixture, 'body').exitCode).toBe(0)
+      expect(requests(fixture.binDir).filter((line) => line.startsWith('api '))).toEqual([
+        'api repos/o/r/issues/541 --include'
+      ])
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+      rmSync(fixture.binDir, { recursive: true, force: true })
+    }
+  })
+
+  for (const [name, fail] of [
+    ['that does not exist', 'gh: Not Found (HTTP 404)'],
+    ['the tracker could not read', 'gh: Server Error (HTTP 500)']
+  ] as const) {
+    it(`refuses a task ${name}`, () => {
+      const fixture = issueBranchFixture(['apps/cli/src/in-scope.ts'], surface)
+      try {
+        writeFakeGh(fixture.binDir, surface, { fail })
+        const result = runIssueBranch(fixture, 'body')
+        expect(result.exitCode).toBe(1)
+        expect(result.stderr.toString()).toContain("could not fetch Issue #541's body")
+      } finally {
+        rmSync(fixture.root, { recursive: true, force: true })
+        rmSync(fixture.binDir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  it("judges a pull request number on that pull request's body, as before", () => {
+    const fixture = issueBranchFixture(['docs/missed.md'], surface)
+    try {
+      writeFakeGh(fixture.binDir, surface, { pullRequest: true })
+      const result = runIssueBranch(fixture, 'body')
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr.toString()).toContain('docs/missed.md')
+      expect(requests(fixture.binDir).filter((line) => line.startsWith('api '))).toHaveLength(1)
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+      rmSync(fixture.binDir, { recursive: true, force: true })
+    }
+  })
 })
