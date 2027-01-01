@@ -11,6 +11,7 @@
  * `brief-authoring` skill and `brief-developer` contract define.
  */
 
+import { splitPrBody } from '../pull-request/body-layout'
 import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { type AnchorField, anchoredRegion, stripCode } from '@harness/kernel/gates/checks/anchored-region'
 import { COMMENT_MARKER_PREFIX_CURRENT, COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../legacy-markers'
@@ -35,6 +36,14 @@ export type BriefSectionResult = { status: 'pass' | 'fail'; errors: string[] }
 export function headerRegion(prBody: string): string {
   const m = prBody.match(/^##\s/m)
   return m?.index !== undefined ? prBody.slice(0, m.index) : prBody
+}
+
+/**
+ * A pull-request body's header block: below the report's title when it has one, so the summary above it is never
+ * read as a field. A body with no title reads as `headerRegion` does. An Issue body is read by `headerRegion`.
+ */
+export function prHeaderRegion(prBody: string): string {
+  return headerRegion(splitPrBody(prBody).report)
 }
 
 /** A line that starts with `Repairs:`, or that holds the bold label anywhere. */
@@ -79,7 +88,7 @@ export function readRepairsLine(body: string): { numbers: number[]; error: strin
  */
 function headerField(prBody: string, labelPattern: string, anchor?: AnchorField): string | null {
   const anchored = anchor !== undefined ? anchoredRegion(prBody, anchor, REGION_PREFIXES) : null
-  const region = anchored ?? headerRegion(prBody)
+  const region = anchored ?? prHeaderRegion(prBody)
   const re = new RegExp(`^(?:\\*\\*)?\\s*${labelPattern}\\s*(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*([^\\n·]+)`, 'im')
   const m = region.match(re)
   if (!m) return null

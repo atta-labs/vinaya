@@ -54,6 +54,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkForgeTitle } from '../../task-contract/brief-validation'
+import { completeForWriting, withBodyArguments } from '../linked-body'
+import { isEarlierLayout } from '../../../loops/dev-review/v2/pull-request-summary'
 import { checkSinglePlanPr, trancheSlugFromTopologyPath, type OpenPrFiles } from '../../single-plan-pr'
 
 const REPO_ROOT = join(import.meta.dirname, '../../../../../..')
@@ -97,6 +99,20 @@ function fetchPrHeadBranch(prRef: string): string {
     fail(
       `could not parse \`gh pr view ${prRef} --json headRefName\` output — refusing to fall back to the local checkout's branch.`
     )
+  }
+}
+
+function fetchPrBodyAndTitle(prRef: string): { body: string; title: string } {
+  try {
+    const parsed = JSON.parse(
+      execFileSync('gh', ['pr', 'view', prRef, '--json', 'body,title'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+    ) as { body?: string | null; title?: string }
+    return { body: parsed.body ?? '', title: parsed.title ?? '' }
+  } catch {
+    fail(`could not read PR ${prRef}'s body and title from the forge. Check gh auth/network and retry.`)
   }
 }
 
@@ -246,7 +262,7 @@ function extractTitle(args: string[]): string | null {
   return null
 }
 
-export function main(): void {
+export async function main(): Promise<void> {
   const argv = process.argv.slice(2)
   const validateOnly = argv.includes('--validate-only')
   const args = argv.filter((a) => a !== '--validate-only')
@@ -272,7 +288,7 @@ export function main(): void {
     branch = process.env.BRANCH || currentBranch()
   }
   const bodyResult = locateBody(bodyArgs)
-  const body = bodyResult?.body ?? null
+  let body = bodyResult?.body ?? null
   const title = extractTitle(bodyArgs)
 
   if (body === null && !isEdit) {
@@ -285,6 +301,23 @@ export function main(): void {
   if (title !== null) {
     const t = checkForgeTitle(title)
     if (t.status === 'fail') fail(t.errors[0] as string)
+  }
+
+  // The same contract as `pr create`/`pr edit`: the gates grade, and `gh` receives, the completed body. A title-only
+  // edit of a body in the earlier layout writes the body too, from the live one.
+  let completed: string | null = null
+  if (body === null && isEdit) {
+    const live = fetchPrBodyAndTitle(ghArgs[0] as string)
+    if (isEarlierLayout(live.body)) body = live.body
+  }
+  if (body !== null) {
+    const result = await completeForWriting(
+      body,
+      title ?? (isEdit ? fetchPrBodyAndTitle(ghArgs[0] as string).title : null)
+    )
+    if (!result.ok) fail(result.reason)
+    completed = result.body
+    body = result.body
   }
 
   console.log(`[open-pr] validating against branch \`${branch}\`…`)
@@ -334,7 +367,10 @@ export function main(): void {
     process.exit(0)
   }
 
-  const { finalArgs, cleanup } = resolveShippableArgs(bodyArgs, bodyResult)
+  const { args: finalArgs, cleanup } =
+    completed === null
+      ? { args: resolveShippableArgs(bodyArgs, bodyResult).finalArgs, cleanup: () => {} }
+      : withBodyArguments(bodyArgs, completed)
   try {
     const finalGhArgs = isEdit ? [ghArgs[0] as string, ...finalArgs] : finalArgs
     const ghCmd = isEdit ? ['pr', 'edit', ...finalGhArgs] : ['pr', 'create', ...finalGhArgs]
@@ -347,5 +383,5 @@ export function main(): void {
 
 if (import.meta.main) {
   process.chdir(REPO_ROOT)
-  main()
+  await main()
 }

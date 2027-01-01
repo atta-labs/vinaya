@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { programCommandLine } from '../../programs.js'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { linkedIssueGh } from '../../../tests/linked-issue-gh.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', '..', 'apps', 'cli')
 const REPO_ROOT = join(CLI_ROOT, '..', '..')
@@ -36,7 +37,11 @@ const FULL_PR_CONFIG = {
 
 type CliResult = { status: number; stdout: string; stderr: string }
 
-function runCli(args: string[], opts: { cwd: string; input?: string }): CliResult {
+// The Issue a body's closing line names is read for its summary: every run here meets this stand-in `gh`.
+const forge = linkedIssueGh()
+afterAll(forge.cleanup)
+
+function runCli(args: string[], opts: { cwd: string; input?: string; env?: Record<string, string> }): CliResult {
   try {
     // `GITHUB_ACTIONS`, left in place, makes the registry checks this
     // command runs resolve their gate observation's log destination through
@@ -44,7 +49,7 @@ function runCli(args: string[], opts: { cwd: string; input?: string }): CliResul
     // its own "not recording" line onto this process's stderr the first
     // time it fires per process — exactly the stream every assertion below
     // parses as pure `CheckError` JSON.
-    const env = { ...process.env }
+    const env: Record<string, string | undefined> = { ...process.env, ...(opts.env ?? forge.env) }
     delete env.GITHUB_ACTIONS
     const stdout = execFileSync('bun', programCommandLine(args) ?? [INDEX, ...args], {
       cwd: opts.cwd,
@@ -283,18 +288,15 @@ describe('vinaya pr create --validate-only — rings.ring1_forgeWriteInterceptio
  */
 describe('vinaya pr create --validate-only — runs the registry PR_BODY checks (task 12, #387)', () => {
   it('refuses the PR #394-as-opened body, naming pr-report-density among the findings', () => {
-    const r = runCli(
-      [
-        'pr',
-        'create',
-        '--validate-only',
-        '--body-file',
-        join(PR_BIN_FIXTURES, 'pr-body-394-as-opened.md'),
-        '--title',
-        'Fix: x'
-      ],
-      { cwd: REPO_ROOT }
-    )
+    // A folded block is refused before any check reads the body, so the body goes in without the one it had.
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-pr-394-'))
+    const unfolded = join(dir, 'body.md')
+    const opened = readFileSync(join(PR_BIN_FIXTURES, 'pr-body-394-as-opened.md'), 'utf8')
+    writeFileSync(unfolded, opened.replace(/<details>[\s\S]*<\/details>/, ''), 'utf8')
+    const r = runCli(['pr', 'create', '--validate-only', '--body-file', unfolded, '--title', 'Fix: x'], {
+      cwd: REPO_ROOT
+    })
+    rmSync(dir, { recursive: true, force: true })
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('"check":"pr-report-density"')
   })
@@ -423,5 +425,75 @@ describe('vinaya pr create --validate-only — refuses a Premise about the PR’
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('pr-premise-own-additions')
     expect(r.stderr).toContain('HEAD_ONLY_SYMBOL')
+  })
+})
+
+describe('vinaya pr create and edit — the bytes that reach the forge', () => {
+  const OPENING = 'This change covers keep the list saved.\n\n# Details for the agents\n\n'
+  const CLEAN = readFileSync(join(FORGE_FIXTURES, 'pr-clean-body.md'), 'utf8')
+  let cwd: string
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-pr-bytes-'))
+    writeFileSync(join(cwd, 'vinaya.config.json'), readFileSync(join(REPO_ROOT, 'vinaya.config.json'), 'utf8'), 'utf8')
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'x',
+      GIT_AUTHOR_EMAIL: 'x@x.com',
+      GIT_COMMITTER_NAME: 'x',
+      GIT_COMMITTER_EMAIL: 'x@x.com'
+    }
+    execFileSync('git', ['init', '-q', '-b', 'fix/clean-body'], { cwd })
+    execFileSync('git', ['add', '.'], { cwd, env: gitEnv })
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd, env: gitEnv })
+  })
+  afterEach(() => {
+    rmSync(cwd, { recursive: true, force: true })
+  })
+
+  function write(verb: 'create' | 'edit', body: string, options: Parameters<typeof linkedIssueGh>[0] = {}) {
+    const gh = linkedIssueGh(options)
+    const file = join(cwd, 'body.md')
+    writeFileSync(file, body, 'utf8')
+    const head = verb === 'create' ? ['pr', 'create'] : ['pr', 'edit', '7']
+    const result = runCli([...head, '--body-file', file, '--title', 'Fix: x'], { cwd, env: gh.env })
+    const sent = gh.sent()
+    gh.cleanup()
+    return { ...result, sent }
+  }
+
+  for (const verb of ['create', 'edit'] as const) {
+    it(`${verb} sends the task's summary, then the report`, () => {
+      const r = write(verb, CLEAN)
+      expect(r.status, r.stderr).toBe(0)
+      expect(r.sent?.startsWith(OPENING), r.sent ?? 'nothing sent').toBe(true)
+      expect(r.sent?.split('# Details for the agents')).toHaveLength(2)
+    })
+
+    it(`${verb} writes nothing when the linked Issue cannot be read`, () => {
+      const r = write(verb, CLEAN, { unreadable: true })
+      expect(r.status).toBe(1)
+      expect(r.stderr).toContain('the linked task could not be read')
+      expect(r.sent).toBeNull()
+    })
+
+    it(`${verb} refuses a folded block that holds text, and keeps a code example of one`, () => {
+      const folded = write(verb, `${CLEAN}\n<details>\nkept text\n</details>\n`)
+      expect(folded.status).toBe(1)
+      expect(folded.stderr).toContain('"check":"pr-body"')
+      expect(folded.sent).toBeNull()
+
+      const example = write(verb, `${CLEAN}\n\`\`\`\n<details>\n\`\`\`\n`)
+      expect(example.status, example.stderr).toBe(0)
+      expect(example.sent).toContain('```\n<details>\n```')
+    })
+  }
+
+  it('an unlinked pull request keeps the plain summary its author wrote', () => {
+    const unlinked = CLEAN.replace(/^.*Closes #\d+.*\n/m, '')
+    expect(unlinked).not.toContain('Closes #')
+    const r = write('edit', `The list is kept.\n\n# Details for the agents\n\n${unlinked}`)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.sent?.startsWith('The list is kept.\n\n# Details for the agents\n\n'), r.sent ?? '').toBe(true)
   })
 })

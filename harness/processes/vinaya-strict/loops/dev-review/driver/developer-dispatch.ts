@@ -6,6 +6,7 @@
  * (rulings, developer stops, objectives edits), and open-PR/branch lookup.
  */
 
+import { reportHeader, splitPrBody } from '@harness/workflow/tools/pull-request/body-layout'
 import { execFile } from 'node:child_process'
 import {
   appendFileSync,
@@ -2138,12 +2139,14 @@ export function renderDeveloperModelsLine(runs: readonly DeveloperModelRun[]): s
  */
 export function withDeveloperModelsLine(body: string, runs: readonly DeveloperModelRun[]): string {
   if (runs.length === 0) return body
-  const headingAt = body.search(/^##\s/m)
-  const header = headingAt === -1 ? body : body.slice(0, headingAt)
+  // The header is the report's: a line of the summary above the report's title is never rewritten.
+  const { reportStart } = splitPrBody(body)
+  const header = reportHeader(body)
   const forLine = /^\*\*For:\*\*.*$/m
   if (!forLine.test(header)) return body
   return (
+    body.slice(0, reportStart) +
     header.replace(forLine, () => `**For:** ${renderDeveloperModelsLine(runs)}`) +
-    (headingAt === -1 ? '' : body.slice(headingAt))
+    body.slice(reportStart + header.length)
   )
 }

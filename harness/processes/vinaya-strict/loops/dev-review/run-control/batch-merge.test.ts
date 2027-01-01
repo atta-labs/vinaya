@@ -3022,3 +3022,32 @@ describe('the checks the base branch requires, read by the default merge depende
     expect(reruns).toEqual([10])
   })
 })
+
+describe('the merge decision over a body that opens with a summary', () => {
+  const WAIT = 'vinaya check principal-test-plan-wait'
+  const report = withLiveRecord('Closes #1\n\n## Test Plan\n\n- [ ] **[principal]** open the page\n', [
+    { command: 'bun test older.test.ts', head: MOVED, outcome: 'passed', passCount: 3 }
+  ])
+  const opened = `This change covers the page.\n\n# Details for the agents\n\n${report}`
+  const decide = (body: string) =>
+    decideMerge(
+      input({}, withChecks([required, checkRun(WAIT, { conclusion: 'FAILURE' })], [], { body })) as MergeInput
+    )
+
+  test('an unticked Test Plan item and a stale live record block it as they block the earlier layout', () => {
+    const decision = decide(opened)
+    const reason = waitingReasons(decision).join(' ')
+    expect(reason).toContain('unticked [principal] open the page')
+    expect(reason).toContain(`was recorded at head ${MOVED}, not the current head ${HEAD}`)
+    expect(decision).toEqual(decide(report))
+  })
+
+  test('the step waits and merges nothing', async () => {
+    for (const body of [report, opened]) {
+      const { said, run } = noticeWorld({ readReading: () => openItem(body) })
+      const outcome = describeMergeOutcome(await run(5))
+      expect(outcome).toContain('unticked [principal] open the page')
+      expect(said.comments[0]).toContain('unticked [principal] open the page')
+    }
+  })
+})

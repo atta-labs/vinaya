@@ -1049,7 +1049,7 @@ export function checkClosesNTopology(
       return {
         ok: false,
         expectedIssue,
-        message: `closes-n: PR body does not contain \`Closes #${expectedIssue}\` (required for branch "${branch}"). Add it to the PR body Summary section.`
+        message: `closes-n: PR body does not contain \`Closes #${expectedIssue}\` (required for branch "${branch}"). Add it between the \`VINAYA:CLOSES\` anchor pair at the top of the report, below the \`# Details for the agents\` heading.`
       }
     }
     return { ok: true, expectedIssue }
@@ -1086,7 +1086,7 @@ export function checkClosesNTopology(
     return {
       ok: false,
       expectedIssue,
-      message: `closes-n: PR body does not contain \`Closes #${expectedIssue}\` (required for task "${taskId}" in tranche "${trancheSlug}"). Add it to the PR body Summary section.`
+      message: `closes-n: PR body does not contain \`Closes #${expectedIssue}\` (required for task "${taskId}" in tranche "${trancheSlug}"). Add it between the \`VINAYA:CLOSES\` anchor pair at the top of the report, below the \`# Details for the agents\` heading.`
     }
   }
 

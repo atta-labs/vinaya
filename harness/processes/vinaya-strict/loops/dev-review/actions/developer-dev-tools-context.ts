@@ -37,6 +37,7 @@ import {
 import { addEvidenceSection, realEvidenceBlock } from '@harness/workflow/tools/pr-report/evidence-section.js'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import type { FetchDocumentationInput, FetchDocumentationResult } from '@harness/kernel/tools/fetch-documentation.js'
+import type { LinkedTask } from '../v2/pull-request-summary.js'
 
 /** A validation verdict for a PR body — the driver's own PR-body gate, injected so the loop supplies the real one. */
 export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }
@@ -48,7 +49,12 @@ export type ProtectedChangeRefusal = () => Promise<{ ok: false; error: DevToolRe
  * The Developer's tools context with the judgement a call asks before anything of the branch runs. Each wrapper that
  * rebuilds the context member by member passes it on.
  */
-export type DeveloperToolContext = DevToolContext & { protectedChangeRefusal?: ProtectedChangeRefusal }
+export type DeveloperToolContext = Omit<DevToolContext, 'openPullRequest' | 'updatePullRequestBody'> & {
+  protectedChangeRefusal?: ProtectedChangeRefusal
+  /** `task` is the linked task a caller already read for this attempt; absent, the context reads it. */
+  openPullRequest: (title: string, body: string, task?: LinkedTask) => ReturnType<DevToolContext['openPullRequest']>
+  updatePullRequestBody: (body: string, task?: LinkedTask) => ReturnType<DevToolContext['updatePullRequestBody']>
+}
 
 /**
  * The irreducible side effects the gate-backed context delegates to. Each is a
@@ -62,6 +68,14 @@ export type DeveloperDevToolDeps = {
   commitAndPush: (header: string) => Promise<DevToolResult<{ pushedHead: string; note?: string }>>
   /** The project's own commit format, read at each publication; absent or `null` keeps Vinaya's format. */
   commitFormat?: () => CommitFormat | null
+  /**
+   * The body with its summary from the linked task, read once for this attempt unless `task` already holds it. A
+   * refusal leaves nothing written. Absent, the body goes on as sent.
+   */
+  completeBody?: (
+    body: string,
+    task?: LinkedTask
+  ) => Promise<{ ok: true; body: string } | { ok: false; error: DevToolRefusal }>
   /** The driver's PR-body gate — validates a body before it is written to the forge. Async-tolerant: the loop's real gate runs `vinaya pr create`'s body checks. */
   validatePrBody: (body: string, title?: string) => BodyValidation | Promise<BodyValidation>
   /** Open the task's PR with an already-validated title/body. */
@@ -218,10 +232,15 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): Devel
           }
         })
       ),
-    openPullRequest: (title, submittedBody) =>
+    openPullRequest: (title: string, submittedBody: string, task?: LinkedTask) =>
       publication('open_pull_request', () =>
         gate('open_pull_request', async () => {
-          const body = addEvidenceSection(submittedBody)
+          let body = addEvidenceSection(submittedBody)
+          if (deps.completeBody) {
+            const completed = await deps.completeBody(body, task)
+            if (!completed.ok) return completed
+            body = completed.body
+          }
           const validated = await deps.validatePrBody(body, title)
           if (!validated.ok) {
             if (validated.outage === true) return forgeOutageRefusal('pr-body-gate', validated.reason, 'not_started')
@@ -235,10 +254,15 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): Devel
           return effect('open_pull_request', () => deps.openPullRequest(title, body))
         })
       ),
-    updatePullRequestBody: (submittedBody) =>
+    updatePullRequestBody: (submittedBody: string, task?: LinkedTask) =>
       publication('update_pull_request_body', () =>
         gate('update_pull_request_body', async () => {
-          const body = addEvidenceSection(submittedBody, await liveEvidenceBlock())
+          let body = addEvidenceSection(submittedBody, await liveEvidenceBlock())
+          if (deps.completeBody) {
+            const completed = await deps.completeBody(body, task)
+            if (!completed.ok) return completed
+            body = completed.body
+          }
           const validated = await deps.validatePrBody(body)
           if (!validated.ok) {
             if (validated.outage === true) return forgeOutageRefusal('pr-body-gate', validated.reason, 'not_started')

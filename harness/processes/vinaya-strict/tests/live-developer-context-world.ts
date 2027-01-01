@@ -145,6 +145,7 @@ export function fakeDeps(world: World): EngineDeveloperOperations {
       throw new Error('no lease push expected')
     },
     restoreWorktreeHead: () => true,
+    readLinkedTask: async () => ({ title: '[t] 1 — Fix(x): Keep the list saved', body: '' }),
     validatePrBodyForCreate: async () => [],
     openTaskPullRequest: (input: { title: string; body: string }) => {
       world.opened.push({ title: input.title, body: input.body })

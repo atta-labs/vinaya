@@ -18,6 +18,8 @@ import {
   validateForgeWrite
 } from '../../task-contract/forge/forge-write'
 import { checkBareDigits } from '../../body-bare-digits-logic'
+import { completeForWriting, withBodyArguments } from '../linked-body'
+import { isEarlierLayout } from '../../../loops/dev-review/v2/pull-request-summary'
 import { FROZEN_BRIEF_MARKER } from '../../legacy-markers'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 
@@ -82,6 +84,23 @@ function runGhWrite(ghCmd: string[], ghArgs: string[], bodyResult: BodyResult | 
   }
 }
 
+/** The completed body, or the refusal that stops the command before anything is written. */
+async function completedOrRefuse(body: string, title: string | null, retryCommand: string): Promise<string> {
+  const completed = await completeForWriting(body, title)
+  if (completed.ok) return completed.body
+  refuse([makeCheckError('pr-body', completed.reason, `Fix what it names, then re-run \`${retryCommand}\`.`)])
+}
+
+/** Hands `gh` exactly the completed bytes the gates graded, whatever body flag the command was given. */
+function writeCompleted(ghCmd: string[], ghArgs: string[], body: string, json: boolean): void {
+  const shipped = withBodyArguments(ghArgs, body)
+  try {
+    runGhWrite(ghCmd, shipped.args, null, json)
+  } finally {
+    shipped.cleanup()
+  }
+}
+
 // --- edit-mode forge context (hard-refuse on any fetch/parse failure) --------
 
 /**
@@ -90,10 +109,10 @@ function runGhWrite(ghCmd: string[], ghArgs: string[], bodyResult: BodyResult | 
  * and its changed files (premise coverage). A failed fetch is a HARD
  * refusal, never a fall-back to the local checkout's diff.
  */
-function fetchPrForgeContext(prRef: string): { changedFiles: string[]; branch: string } {
+function fetchPrForgeContext(prRef: string): { changedFiles: string[]; branch: string; body: string; title: string } {
   let viewOut: string
   try {
-    viewOut = execFileSync('gh', ['pr', 'view', prRef, '--json', 'headRefName,files'], {
+    viewOut = execFileSync('gh', ['pr', 'view', prRef, '--json', 'headRefName,files,body,title'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -106,7 +125,7 @@ function fetchPrForgeContext(prRef: string): { changedFiles: string[]; branch: s
       )
     ])
   }
-  let parsed: { headRefName?: string; files?: Array<{ path: string }> }
+  let parsed: { headRefName?: string; files?: Array<{ path: string }>; body?: string | null; title?: string }
   try {
     parsed = JSON.parse(viewOut)
   } catch {
@@ -132,7 +151,7 @@ function fetchPrForgeContext(prRef: string): { changedFiles: string[]; branch: s
   // headRefName is already fetched and hard-validated above; returning it lets
   // `pr edit` apply the same branch grammar as `pr create` rather than
   // grading every PR body as if it were a task branch's.
-  return { changedFiles, branch: parsed.headRefName ?? '' }
+  return { changedFiles, branch: parsed.headRefName ?? '', body: parsed.body ?? '', title: parsed.title ?? '' }
 }
 
 /**
@@ -376,10 +395,9 @@ export async function prCreateCommand(args: string[]): Promise<void> {
     ])
   }
 
-  // No split any more: the brief lives on the Issue's `vinaya:brief:v1`
-  // comment, never riding along inside the PR body — `body` is simply the
-  // raw body every gate below grades and `gh` receives.
-  const body = rawBody
+  // The brief lives on the Issue's `vinaya:brief:v1` comment, never in this body. The body every gate below grades,
+  // and `gh` receives, is the completed one: the summary, then the report.
+  const body = await completedOrRefuse(rawBody as string, title, RETRY_CREATE)
 
   const sections = resolveSections('pr', RETRY_CREATE)
   const changedFiles = localChangedFiles()
@@ -425,7 +443,7 @@ export async function prCreateCommand(args: string[]): Promise<void> {
     reportPass(json, 'pr create')
     return
   }
-  runGhWrite(['pr', 'create'], ghArgs, bodyResult, json)
+  writeCompleted(['pr', 'create'], ghArgs, body, json)
 }
 
 export async function prEditCommand(args: string[]): Promise<void> {
@@ -446,7 +464,7 @@ export async function prEditCommand(args: string[]): Promise<void> {
   const ghArgs = rest.slice(1)
 
   const bodyResult = locateBodyOrRefuse(ghArgs, RETRY_EDIT)
-  const body = bodyResult?.body ?? null
+  let body = bodyResult?.body ?? null
   const title = extractTitle(ghArgs)
 
   if (body === null && title === null) {
@@ -462,10 +480,14 @@ export async function prEditCommand(args: string[]): Promise<void> {
   const sections = resolveSections('pr', RETRY_EDIT)
   let changedFiles: string[] = []
   let branch = ''
+  // A title-only edit of a pull request whose body is in the earlier layout writes the body too, from the live one.
+  const live = body === null ? fetchPrForgeContext(prRef) : null
+  if (live !== null && isEarlierLayout(live.body)) body = live.body
   if (body !== null) {
-    const ctx = fetchPrForgeContext(prRef)
+    const ctx = live ?? fetchPrForgeContext(prRef)
     changedFiles = ctx.changedFiles
     branch = ctx.branch
+    body = await completedOrRefuse(body, title ?? ctx.title, RETRY_EDIT)
   }
 
   const errors =
@@ -488,7 +510,8 @@ export async function prEditCommand(args: string[]): Promise<void> {
     reportPass(json, 'pr edit')
     return
   }
-  runGhWrite(['pr', 'edit', prRef], ghArgs, bodyResult, json)
+  if (body === null) runGhWrite(['pr', 'edit', prRef], ghArgs, bodyResult, json)
+  else writeCompleted(['pr', 'edit', prRef], ghArgs, body, json)
 }
 
 // Run as a program (`vinaya-pr`): started through the shared program entry.

@@ -2043,8 +2043,10 @@ describe('invariants asserted on the shared context', () => {
     const world = makeWorld({ pr: { number: 7 }, prBody: PR_BODY, changed: [OUTSIDE] })
     const result = await createLiveDeveloperContext(paramsFor(world)).refreshEvidence()
     expect(result).toEqual({ ok: true, result: { head: 'head-0', checksPassed: true, evidence: 'evidence' } })
-    expect(world.bodyWrites).toHaveLength(1)
-    expect(world.bodyWrites[0]).toContain(OUTSIDE)
+    // A body of the earlier layout is converted whole first, then the record is written into the converted body.
+    expect(world.bodyWrites).toHaveLength(2)
+    for (const body of world.bodyWrites) expect(body.startsWith('This change covers keep the list saved.')).toBe(true)
+    expect(world.bodyWrites[1]).toContain(OUTSIDE)
   })
 
   test('INV-121: refresh_evidence with no open pull request is refused, writing nothing', async () => {
@@ -3553,3 +3555,45 @@ for (const agent of ['claude', 'codex'] as const) {
     }
   })
 }
+
+describe('the summary on an immediate publication', () => {
+  const OPENING = 'This change covers keep the list saved.\n\n# Details for the agents\n\n'
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`the body opened and the body edited both start with it (${agent})`, async () => {
+      const world = makeWorld()
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const context = createLiveDeveloperContext({ ...paramsFor(world, state), agent })
+      await context.publishChanges(HEADER)
+      expect((await context.openPullRequest('[t] 8 — Title', PR_BODY)).ok).toBe(true)
+      const opened = world.opened[0]!.body
+      expect(opened.startsWith(`${OPENING}## Report\n\nbody`)).toBe(true)
+
+      expect((await context.updatePullRequestBody('## Report\n\nthe second text')).ok).toBe(true)
+      const edited = world.bodyWrites.at(-1)!
+      expect(edited.startsWith(`${OPENING}## Report\n\nthe second text`)).toBe(true)
+      expect(edited.split('# Details for the agents')).toHaveLength(2)
+    })
+
+  test('a task that cannot be read reaches no body writer', async () => {
+    const world = makeWorld()
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const deps = {
+      ...fakeDeps(world),
+      readLinkedTask: async () => {
+        throw new Error('the tracker did not answer')
+      }
+    }
+    const context = createLiveDeveloperContext(paramsFor(world, state, deps))
+    await context.publishChanges(HEADER)
+    const opened = await context.openPullRequest('[t] 8 — Title', PR_BODY)
+    expect(opened.ok).toBe(false)
+    if (!opened.ok) expect(opened.error.output).toContain('the linked task could not be read')
+    world.pr = { number: 7 }
+    expect((await context.updatePullRequestBody(PR_BODY)).ok).toBe(false)
+    expect(world.opened).toEqual([])
+    expect(world.bodyWrites).toEqual([])
+  })
+})

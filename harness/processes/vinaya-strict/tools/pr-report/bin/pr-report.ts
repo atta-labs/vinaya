@@ -19,6 +19,8 @@ import {
   UnresolvableMergeBaseError
 } from '../pr-report-engine.js'
 import { runBodyChecks } from '../../task-contract/forge/forge-write'
+import { completeForWriting } from '../../pull-request/linked-body'
+import { isEarlierLayout } from '../../../loops/dev-review/v2/pull-request-summary'
 
 // Re-exported so every existing import of this command file's own path
 // (`harness/processes/vinaya-strict/checks/bin/check-evidence-fresh.ts`'s `agentCommandText`/
@@ -137,6 +139,23 @@ function failureAccount(result: ReportResult): string {
 
 const USAGE = 'Usage: vinaya-pr-report [--write <body-file> | --push <pr> [--body-file <path>]]'
 
+/** `body` completed for a write to pull request `pr`, or the command's refusal with nothing pushed. */
+async function completedOrExit(body: string, pr: string): Promise<string> {
+  let title: string
+  try {
+    title = await gh(['pr', 'view', pr, '--json', 'title', '-q', '.title'])
+  } catch (err) {
+    console.error(
+      `vinaya pr report: refused — could not read PR ${pr}'s title: ${err instanceof Error ? err.message : String(err)}. Nothing was pushed.`
+    )
+    process.exit(1)
+  }
+  const completed = await completeForWriting(body, title.trim())
+  if (completed.ok) return completed.body
+  console.error(`vinaya pr report: refused — ${completed.reason} Nothing was pushed.`)
+  process.exit(1)
+}
+
 export async function prReportCommand(args: string[], testOverrides?: { gateRunner?: GateRunner }): Promise<void> {
   const writeIdx = args.indexOf('--write')
   const writePath = writeIdx !== -1 ? args[writeIdx + 1] : undefined
@@ -208,7 +227,23 @@ export async function prReportCommand(args: string[], testOverrides?: { gateRunn
   // sends — never the stale live body fetched just above, which exists
   // here only so the live-splice branch (no `--body-file`) has something to
   // splice into.
-  const bodyFileSource = bodyFilePath !== undefined ? readFileSync(bodyFilePath, 'utf8') : undefined
+  let bodyFileSource = bodyFilePath !== undefined ? readFileSync(bodyFilePath, 'utf8') : undefined
+  // A whole body pushed from a file is completed like any other write, before a gate grades it or `gh` receives it.
+  if (pushPr && bodyFileSource !== undefined) bodyFileSource = await completedOrExit(bodyFileSource, pushPr)
+  // A region-only push never converts a body of the earlier layout: a whole write through the body checks does, first.
+  if (pushPr && bodyFileSource === undefined && isEarlierLayout(preEditBody as string)) {
+    preEditBody = await completedOrExit(preEditBody as string, pushPr)
+    await runBodyChecks(preEditBody, process.env.BRANCH ?? '', Number(pushPr), `vinaya-pr-report --push ${pushPr}`)
+    try {
+      await ghEditBody(pushPr, preEditBody)
+    } catch (err) {
+      console.error(
+        `vinaya pr report: refused — \`gh pr edit ${pushPr}\` failed: ${err instanceof Error ? err.message : String(err)}. Nothing was pushed.`
+      )
+      process.exit(1)
+    }
+    process.env.PR_BODY = preEditBody
+  }
   if (bodyFileSource !== undefined) {
     process.env.PR_BODY = bodyFileSource
   }
