@@ -2,7 +2,7 @@
 
 Status: draft
 
-Statistics is the Brain screen that says what the Log adds up to. It answers ten questions, plus a comparison of stated confidence with the review outcome. Each answer is a figure, or unknown with the reason, and says how many runs it rests on.
+Statistics is the Brain screen that says what the Log adds up to. It answers ten questions, plus a comparison of stated confidence with the review outcome and whether the Advisor helps. Each answer is a figure, or unknown with the reason, and says how many runs it rests on.
 
 ## What it never shows
 
@@ -27,6 +27,16 @@ At `/statistics`. From the top:
 
 A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers run records the process name `superpowers` and a GSD run `gsd`, so those two filters find their runs; a run with any other name, or with neither a name nor a version, counts under no process.
 
+## Does the Advisor help?
+
+The twelfth answer, `Q12`, stands last under the **Outcome** topic and opens at `/statistics/advisor`. It reads the questions of pauses that the runs used recorded, as [`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md) counts them. A question of a run that has not ended is counted once the run ends.
+
+- **Figure.** The ready answers over the questions asked. A ready answer is a ruling whose check says it holds.
+- **Bars.** Questions asked, of all questions; questions not asked by reason, of those not asked; answers by outcome, of the questions asked; checks by outcome, of the checks; ready answers by what a person did, with those without a recorded decision, of the ready answers; and the Advisor's and the checking agent's sessions by agent and model, of that agent's sessions, with their time and tokens (input, its cache reads included, and output). Each bar's words say what its share is of, and the card holds every bar.
+- **Nothing recorded.** A period without a question reads "Not known", with "no question to the Advisor was recorded", and draws no bar. A share of nothing is not drawn.
+
+The answer describes and does not say whether the Advisor is good. Its time and tokens are in no other answer. The demo Log holds no record of the Advisor, so its answer says that none was recorded; the fixed copy of real answers and the demo's fixed answers were taken without this question and leave it out.
+
 ## Vibe issues
 
 A view of their own, picked with **Vibe issues**, offered only for Vinaya strict with no project chosen and only when a vibe issue was first reviewed in the period. It has Overview and List, and no topics. An issue belongs to the period of its first review and keeps every review it had, however long before that its work started. Eight cards, `V1` to `V8`, with no page of their own: how many issues were approved, reviews per issue, how the reviews ended, the time from the first review to the merge, the reviewers' tokens, the reviewers' models, the Developer's tokens and time, and the models that did the work. `V1` to `V6` read the run each review records, `V7` and `V8` the run each ship records of the work; a work run is never counted as a review. An issue with no record of its work, or with a ship that lacks a token count, is left out of the median and said to be. A merge is joined by the Issue number a merge record names, and only the live page reads those records: elsewhere the card says so.
@@ -47,14 +57,14 @@ On the board, the last three offer **Try again**, which reads the Log again.
 
 ## One answer opened
 
-At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage counts as tiles, then a framed table with one row per key and the runs behind the picked key. An answer that could not be read, or has no run behind it, shows the board's state in its place.
+At `/statistics/<answer>`, where `<answer>` is `q1` to `q10`, `confidence` or `advisor`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage counts as tiles, then a framed table with one row per key and the runs behind the picked key. An answer that could not be read, or has no run behind it, shows the board's state in its place.
 
 - **The table.** Each answer names its own columns. Q1's are started, green, paused, escalated, the rounds each green run took (as one bar split into round 1, round 2, and round 3 or later, with the counts) and the median time to green. Pressing a row picks it. The table lays itself out by its own width: below 700px a row becomes a block of labelled values two to a line, and a table of one value column keeps each key and its value on one line.
 - **Runs behind.** The picked key's runs: each run's state (green, escalated, paused, stopped), its title, repository and work reference, process and version, rounds and time, and a link to its Mission Control task page. A run the sweep ended says so, with the sweep's reason, and is never shown as paused.
 
 ## Where the figures come from
 
-The Brain counts nothing itself. It reads each repository's Log the way `vinaya stats` does ([`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md)): `collectSummaries` reads the same Log source Mission Control follows (the log server's records route, or the repository's local Log folder), summarises each run once into the repository's statistics store under `<runtimeDir>/statistics`, and the eleven questions are answered by `STATISTICS_QUESTIONS` over those summaries. A finished run whose files did not change is not read again.
+The Brain counts nothing itself. It reads each repository's Log the way `vinaya stats` does ([`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md)): `collectSummaries` reads the same Log source Mission Control follows (the log server's records route, or the repository's local Log folder), summarises each run once into the repository's statistics store under `<runtimeDir>/statistics`, and the twelve questions are answered by `STATISTICS_QUESTIONS` over those summaries. A finished run whose files did not change is not read again.
 
 The translator (`presentStatisticsPicture` and `presentStatisticsDetail`, in the shared package `@vinaya/statistics-reading`; `src/server/statistics/present.ts` re-exports it) turns those answers into the picture the components draw: it filters the runs by period and process, writes every figure and every unknown reason in plain words, and lists the runs behind each key. It is a pure function of the summaries, the filters and the clock.
 

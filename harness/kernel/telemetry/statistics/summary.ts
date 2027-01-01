@@ -113,7 +113,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 20
+export const SUMMARY_VERSION = 21
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -205,7 +205,40 @@ export type SendBackSummary = {
   readonly testsOmitted: number
 }
 
+/** One session a record of the Advisor describes. A figure the record does not hold is unknown, never zero. */
+export type AdviceSession = {
+  /** Whether the session's own record was read: the answer's for the Advisor, the check's for the checking agent. */
+  readonly recorded: boolean
+  readonly agent: Figure<string>
+  readonly model: Figure<string>
+  readonly durationMs: Figure<number>
+  readonly inputTokens: Figure<number>
+  readonly outputTokens: Figure<number>
+  readonly cacheReadTokens: Figure<number>
+}
+
+/** What the records of the Advisor say of one question of a pause. */
+export type AdviceQuestion = {
+  readonly round: number | null
+  /** The key of the pause's question. */
+  readonly key: string
+  readonly asked: boolean
+  /** Why the Advisor was not asked: a short code. Unknown when it was asked, or the record names no reason. */
+  readonly notAskedReason: Figure<string>
+  /** The answer's outcome, the check's outcome and the newest decision on the advice. */
+  readonly answer: Figure<string>
+  readonly check: Figure<string>
+  readonly decision: Figure<string>
+  readonly advisor: AdviceSession
+  readonly checker: AdviceSession
+}
+
 export type RunSummary = {
+  /**
+   * One entry per question of a pause that a record of the Advisor names; absent when none does. No other figure of
+   * the summary reads those records.
+   */
+  readonly advice?: readonly AdviceQuestion[]
   /**
    * The `SUMMARY_VERSION` the summary was built with, stamped when collecting stores it. A summary stored before
    * versions were kept has none.
@@ -850,6 +883,82 @@ export function adviceRecord(record: OtelRecord): boolean {
   return record.name.startsWith('vinaya.advice.')
 }
 
+function sessionOf(record: OtelRecord | undefined, absent: string): AdviceSession {
+  const attrs = record?.attributes ?? {}
+  const why = (what: string): string => (record === undefined ? absent : `no ${what} recorded`)
+  return {
+    recorded: record !== undefined,
+    agent: figureOf(str(attrs, A.codingAgent), why('agent')),
+    model: figureOf(str(attrs, A.requestModel), why('model')),
+    durationMs: figureOf(num(attrs, A.adviceDurationMs), why('duration')),
+    inputTokens: figureOf(num(attrs, A.adviceInputTokens), why('input tokens')),
+    outputTokens: figureOf(num(attrs, A.adviceOutputTokens), why('output tokens')),
+    cacheReadTokens: figureOf(num(attrs, A.adviceCacheReadInputTokens), why('cache-read tokens'))
+  }
+}
+
+/** The pause's question a record of the Advisor names, or `null` when it names none. */
+function adviceQuestionOf(record: OtelRecord): string | null {
+  const key = str(record.attributes, A.questionKey)
+  return key === null
+    ? null
+    : JSON.stringify([num(record.attributes, A.adviceIssue), num(record.attributes, A.roundNumber), key])
+}
+
+/**
+ * One entry per question of a pause, in the order of its first record. The records of one advice are joined by its id,
+ * a record read twice counts once and of several of one kind the newest counts. A not-asked record is joined by its
+ * pause's question and says nothing once an advice on that question is recorded.
+ */
+function adviceOf(records: readonly OtelRecord[]): AdviceQuestion[] {
+  const unique = [...new Map(records.map((r) => [identityOf(r), r])).values()].sort(byTime)
+  const idOf = (r: OtelRecord): string | null => str(r.attributes, A.adviceId)
+  const byId = new Map<string, OtelRecord[]>()
+  for (const r of unique) {
+    const id = idOf(r)
+    if (id !== null && r.name !== E.adviceNotAsked) byId.set(id, [...(byId.get(id) ?? []), r])
+  }
+  const questions = new Map<string, OtelRecord[]>()
+  for (const r of unique) {
+    const question = adviceQuestionOf(r)
+    if (question !== null) questions.set(question, [...(questions.get(question) ?? []), r])
+  }
+  return [...questions.values()].flatMap((mine): AdviceQuestion[] => {
+    const newest = mine.filter((r) => r.name !== E.adviceNotAsked && idOf(r) !== null).at(-1)
+    const advice = newest === undefined ? [] : (byId.get(idOf(newest) as string) as OtelRecord[])
+    const notAsked = mine.filter((r) => r.name === E.adviceNotAsked).at(-1)
+    const named = newest ?? notAsked
+    if (named === undefined) return []
+    const asked = newest !== undefined
+    const of = (name: string): OtelRecord | undefined => advice.filter((r) => r.name === name).at(-1)
+    const answered = of(E.adviceAnswered)
+    const checked = of(E.adviceChecked)
+    const decided = of(E.adviceDecided)
+    const figure = (record: OtelRecord | undefined, key: string, none: string, unnamed: string): Figure<string> =>
+      !asked
+        ? unknown('the Advisor was not asked')
+        : record === undefined
+          ? unknown(none)
+          : figureOf(str(record.attributes, key), unnamed)
+    const absent = (none: string): string => (asked ? none : 'the Advisor was not asked')
+    return [
+      {
+        round: num(named.attributes, A.roundNumber),
+        key: str(named.attributes, A.questionKey) as string,
+        asked,
+        notAskedReason: asked
+          ? unknown('the Advisor was asked')
+          : figureOf(str(named.attributes, A.reason), 'no reason recorded'),
+        answer: figure(answered, A.adviceOutcome, 'no answer recorded', 'no outcome recorded'),
+        check: figure(checked, A.adviceOutcome, 'no check recorded', 'no outcome recorded'),
+        decision: figure(decided, A.adviceDecision, 'no decision recorded', 'no decision recorded'),
+        advisor: sessionOf(answered, absent('no answer recorded')),
+        checker: sessionOf(checked, absent('no check recorded'))
+      }
+    ]
+  })
+}
+
 /** What a process of the run wrote in doing the run's work: neither a forge fact nor a record of the Advisor. */
 export function runWork(record: OtelRecord): boolean {
   return !forgeFact(record) && !adviceRecord(record)
@@ -1207,7 +1316,9 @@ function checkJudgedOf(
  * run's; a run is never keyed by its work reference.
  */
 export function summarizeRun(all: readonly OtelRecord[]): RunSummary | null {
-  // No figure reads a record of the Advisor: not a time, a round, a writer, nor what its resource or stamps name.
+  // No figure but `advice` reads a record of the Advisor: not a time, a round, a writer, nor what its resource or
+  // stamps name.
+  const advice = adviceOf(all.filter(adviceRecord))
   const records = all.filter((r) => !adviceRecord(r))
   const runSpan = records.find(
     (r) => r.kind === 'span' && r.name !== '' && hasName(r, S.run) && r.parentSpanId === null
@@ -1326,6 +1437,7 @@ export function summarizeRun(all: readonly OtelRecord[]): RunSummary | null {
   const exitError = lastExit === undefined ? null : str(lastExit.attributes, A.errorType)
 
   return {
+    ...(advice.length === 0 ? {} : { advice }),
     runId: figureOf(own(A.runId), 'no run id recorded'),
     traceId: anchor.traceId,
     workRef: figureOf(own(A.workRef) ?? resourceOf(A.workRef), 'no work reference recorded'),

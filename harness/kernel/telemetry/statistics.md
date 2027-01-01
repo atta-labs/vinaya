@@ -50,10 +50,24 @@ Review pairs come from verdict event identities. The reader keeps distinct verdi
 
 ## Records of the Advisor
 
-The records of a use of the Advisor and of the decision on its advice (`vinaya.advice.*`) are no work of the run: one may be written days after the run's last record, by the run's own writer or by another. `adviceRecord` in `summary.ts` is the one test for them. The summary reads none of them, so a run's summary is the same with and without them: its stretches of silence, its last round, its writers and its tokens, which stand under names of their own. A writer that wrote only such records is no writer of the run's own, and the sweep counts none of them as the run's last record, so a dead run is closed at the same time with and without them.
+The records of a use of the Advisor and of the decision on its advice (`vinaya.advice.*`) are no work of the run: one may be written days after the run's last record, by the run's own writer or by another. `adviceRecord` in `summary.ts` is the one test for them. Only `advice`, below, reads them, so every other figure of a run's summary is the same with and without them: its stretches of silence, its last round, its writers and its tokens, which stand under names of their own. A writer that wrote only such records is no writer of the run's own, and the sweep counts none of them as the run's last record, so a dead run is closed at the same time with and without them.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/summary.ts contains:const records = all.filter((r) => !adviceRecord(r)) -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/sweep.ts contains:const runWriters = new Set(own.filter(runWork).map((r) => r.writerId)) -->
+
+### The questions of a pause
+
+`advice` holds one entry for each question of a pause that these records name, in the order of its first record; a run with none has no `advice`. A question is the task's Issue, the round and the key of the pause's question. The records of one advice are joined by its id (`vinaya.advice.id`), a not-asked record by its question. A record read twice counts once, and of several records of one kind for one advice the newest counts, so an advice posted and later dismissed reads `dismissed`. A not-asked record says nothing once an advice on the same question is recorded. Should one question hold two advice ids, the one with the newest record counts.
+
+| Field | Read from |
+| --- | --- |
+| `round`, `key` | `vinaya.round.number` and the question key |
+| `asked`, `notAskedReason` | asked when any record of an advice names the question; otherwise the `vinaya.reason` of the not-asked record |
+| `answer`, `check` | `vinaya.advice.outcome` of the answered and of the checked record |
+| `decision` | `vinaya.advice.decision` of the newest decided record |
+| `advisor`, `checker` | of the answered and of the checked record: the coding agent, the requested model, `vinaya.advice.duration_ms` and the input, output and cache-read token counts. `recorded` says whether that record was read |
+
+Each figure a record does not hold is unknown with a reason, never zero. The tokens of an advice are in no seat of the summary.
 
 ## Stretches without a record
 
@@ -187,7 +201,7 @@ A batch writes its events (`vinaya.batch.*`) to the Log under a run id of its ow
 
 ## The questions
 
-`STATISTICS_QUESTIONS` in `harness/kernel/telemetry/statistics/questions.ts` maps each question to its number, its title and a pure function over a list of `RunSummary`: no I/O, no clock. Numbers and titles are read from the earlier map (`harness/kernel/telemetry/questions/index.ts`), so the two maps keep one wording. The five answers of the first table are in `harness/kernel/telemetry/statistics/answers-recorded.ts`, the six of the second in `harness/kernel/telemetry/statistics/answers-partial.ts`; the earlier questions stay untouched. The map holds all eleven entries.
+`STATISTICS_QUESTIONS` in `harness/kernel/telemetry/statistics/questions.ts` maps each question to its number, its title and a pure function over a list of `RunSummary`: no I/O, no clock. Numbers and titles are read from the earlier map (`harness/kernel/telemetry/questions/index.ts`), so the two maps keep one wording. The five answers of the first table are in `harness/kernel/telemetry/statistics/answers-recorded.ts`, the six of the second in `harness/kernel/telemetry/statistics/answers-partial.ts`; the earlier questions stay untouched. The map holds those eleven and a twelfth, `advisor`, [whether the Advisor helps](#does-the-advisor-help).
 
 Every answer states its coverage: `runsRead`, `runsUsed`, `unfinishedLeftOut` (the run span has not ended), `noWorkRefLeftOut` (finished, no work reference) and `unknowns`, each figure it could not compute with its reason. A run left out is counted there and in no figure, so `runsRead` is `runsUsed` plus the two left-out counts. Every figure names the run ids it was built from (`runIds`: the run id, or the trace id when the run recorded none), so a reader can open the runs behind it. An unknown is never zero: a sum is known only when every run behind it recorded it.
 
@@ -216,6 +230,19 @@ Each answers with what the summaries hold and reads every other figure unknown w
 
 A green run's green round uses the run's round count defined above, including its fallback when no record names a round. Model values are reported as recorded, with one exception: a name a turn asked for (`sonnet`) and did not report is read as the exact model another turn of the same run reported for it, when exactly one was reported. A coding agent's name is not a model, so a run whose seats name no model sits under the unknown reason. A run with no agent span keeps its run-start values as recorded, since the run start records no coding agent to tell them apart.
 
+### Does the Advisor help?
+
+The twelfth answer (`advisor`, no number, titled in `questions.ts`) reads the `advice` of the runs used, as every answer does: a run that has not ended is left out, so a question of a run still paused is counted once the run ends. It describes and draws no conclusion about the Advisor.
+
+- **Questions.** All of them, those asked, and those not asked, these by reason (`not recorded` for a record with none).
+- **Answers and checks.** The questions asked by answer outcome (`not recorded` for one with no answer), and the questions with a check record by check outcome.
+- **Ready answers.** A ready answer is a ruling whose check says it holds. They are counted by the newest decision, and those with no recorded decision apart, as such.
+- **Time and tokens.** For the Advisor and for the checking agent, by coding agent and model: the sessions, their duration and their input, output and cache-read tokens, each added over the sessions that recorded it and unknown when none did, with how many sessions lack a figure. A figure a session lacks is also listed in the coverage's unknowns.
+
+When the runs used hold no question, `questions` is unknown with the reason `no question to the Advisor was recorded`, never a count of zero. A stored summary of an older version is read again, as [the store](#collecting-and-the-store) says, so a question recorded before a computer held the summary's `advice` is counted where the run's records can still be read whole.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/answers-recorded.ts contains:export function advisorUse(summaries: readonly RunSummary[]): AdvisorAnswer { -->
+
 ## The sweep
 
 A run stays open when its process stopped before writing the end: it paused and exited, was killed, or was replaced by a later run of the same task. `sweepOpenRuns` in `harness/kernel/telemetry/statistics/sweep.ts` closes those runs. It takes the store's unfinished summaries as the open runs, reads each one's records whole (`readRunRecords`: the local copy and, when given, the server's `run` filter), and decides by `decideSweep`, first match wins:
@@ -239,4 +266,4 @@ Two callers run it, both through `harness/kernel/telemetry/statistics-live.ts`, 
 
 After the workflow blocks it prints one `Batches` block over every batch the store holds: how many, how many ended, the first and last time recorded, refused starts by kind (refusals and tasks), the checks and commit statuses that held tasks back, most tasks first (a task counted once per tranche), and one line per batch. With no batch stored it prints `Batches: none were read.`
 
-`--json` prints the same answers as one JSON object keyed by question (`q1` to `q10` and `confidence`, over all runs) and two added keys: `byWorkflow`, holding the same eleven answers per workflow name, and `batches`, holding the figures of the `Batches` block. `--local` collects the local copy only and makes no request. A server that cannot be reached or refuses the read credential prints one line on standard error naming the failure (for a refusal, the variable to set), and the command answers from the store and exits 0; a store that cannot be written exits 1 naming its folder.
+`--json` prints the same answers as one JSON object keyed by question (`q1` to `q10`, `confidence` and `advisor`, over all runs) and two added keys: `byWorkflow`, holding the same twelve answers per workflow name, and `batches`, holding the figures of the `Batches` block. `--local` collects the local copy only and makes no request. A server that cannot be reached or refuses the read credential prints one line on standard error naming the failure (for a refusal, the variable to set), and the command answers from the store and exits 0; a store that cannot be written exits 1 naming its folder.

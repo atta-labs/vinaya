@@ -68,13 +68,15 @@ function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
 const notPassed = (name: string, result: string) => ({ name, version: 'v1', result, round: 1 })
 
 describe('the map', () => {
-  test('holds all eleven entries with the earlier numbers and titles, and runs each over no summaries', () => {
-    expect(Object.keys(STATISTICS_QUESTIONS)).toHaveLength(11)
+  test('holds all twelve entries, the earlier eleven with their numbers and titles, and runs each over no summaries', () => {
+    expect(Object.keys(STATISTICS_QUESTIONS)).toHaveLength(12)
     for (const id of Object.keys(STATISTICS_QUESTIONS) as (keyof typeof STATISTICS_QUESTIONS)[]) {
+      expect(STATISTICS_QUESTIONS[id].run([]).coverage.runsRead).toBe(0)
+      // The Advisor's question is asked of the Log alone: the earlier map does not hold it.
+      if (id === 'advisor') continue
       expect(STATISTICS_QUESTIONS[id].number).toBe(QUESTIONS[id].number)
       // two questions are asked of the Log differently here than of a session's records
       if (id !== 'q7' && id !== 'q8') expect(STATISTICS_QUESTIONS[id].title).toBe(QUESTIONS[id].title)
-      expect(STATISTICS_QUESTIONS[id].run([]).coverage.runsRead).toBe(0)
     }
   })
 

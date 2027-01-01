@@ -70,7 +70,7 @@ describe('the demo history', () => {
       if (picture.kind !== 'answers') continue
       expect(picture.coverage.used).toBeGreaterThan(0)
       expect(picture.processRuns?.[process]).toBe(picture.coverage.used)
-      expect(picture.answers.length).toBe(11)
+      expect(picture.answers.length).toBe(12)
       known[process] = picture.answers.filter((a) => a.figure !== null).map((a) => a.number)
       unknown[process] = picture.answers.filter((a) => a.figure === null).map((a) => a.number)
       for (const answer of picture.answers) {
@@ -78,7 +78,7 @@ describe('the demo history', () => {
         expect(detail).not.toBeNull()
       }
     }
-    // Every answer is known for vinaya-strict. The hooks that record Superpowers and GSD runs see no local checks,
+    // Every answer but the Advisor's is known for vinaya-strict. The hooks that record Superpowers and GSD runs see no local checks,
     // no CI result, no change size and no stated confidence, so those answers stay unknown; a run that stopped on no
     // repeated finding is a known 0.
     const HOOK_KNOWN = ['Q1', 'Q2', 'Q3', 'Q4', 'Q8', 'Q9']
@@ -96,8 +96,11 @@ describe('the demo history', () => {
     )
     if (strict.kind !== 'answers') throw new Error('vinaya-strict has no answers')
     expect(strict.processRuns).toEqual({ 'vinaya-strict': 12, superpowers: 4, gsd: 4 })
-    // The demo records a CI result with its commit, so every answer is known.
-    expect(unknown['vinaya-strict']).toEqual([])
+    // The demo records a CI result with its commit, so every other answer is known.
+    // The demo Log holds no record of the Advisor: its question says none was recorded.
+    expect(unknown['vinaya-strict']).toEqual(['Q12'])
+    const advisor = strict.answers.find((a) => a.id === 'advisor')
+    expect([advisor?.figureLabel, advisor?.bars]).toEqual(['no question to the Advisor was recorded', []])
 
     const all = presentStatisticsPicture(
       summaries,
