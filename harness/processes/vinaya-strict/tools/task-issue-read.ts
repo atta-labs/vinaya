@@ -67,10 +67,17 @@ const processCache = new Map<string, TaskIssue>()
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** The repository `gh` itself was told to act on by `GH_REPO`, which may carry a host first; `null` when unset. */
+/**
+ * The repository `gh` itself was told to act on by `GH_REPO`; `null` when unset.
+ * `GH_REPO` may carry a host first. `gh issue view` followed that host and
+ * `gh api` does not, so it is handed on as `GH_HOST`.
+ */
 export function ghNamedRepository(env: NodeJS.ProcessEnv = process.env): { owner: string; repo: string } | null {
-  const [owner, repo] = (env.GH_REPO?.trim() ?? '').split('/').slice(-2)
-  return owner && repo ? { owner, repo } : null
+  const parts = (env.GH_REPO?.trim() ?? '').split('/')
+  const [owner, repo] = parts.slice(-2)
+  if (!owner || !repo) return null
+  if (parts.length === 3 && parts[0]) env.GH_HOST = parts[0]
+  return { owner, repo }
 }
 
 /**

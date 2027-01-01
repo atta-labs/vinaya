@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { readTaskIssue, RETRY_WAITS_MS, type TaskIssue } from './task-issue-read'
+import { ghNamedRepository, readTaskIssue, RETRY_WAITS_MS, type TaskIssue } from './task-issue-read'
 
 const ROW = {
   number: 7,
@@ -164,5 +164,19 @@ describe('readTaskIssue', () => {
     expect((await readTaskIssue(7, 'o/r', { ...t.deps, retry: false })).outcome).toBe('failed')
     expect(t.waits).toEqual([])
     expect(t.calls).toHaveLength(1)
+  })
+})
+
+describe('ghNamedRepository', () => {
+  it('hands a host named in GH_REPO on to gh, over one already set', () => {
+    const env: NodeJS.ProcessEnv = { GH_REPO: 'github.example.com/o/r', GH_HOST: 'github.com' }
+    expect(ghNamedRepository(env)).toEqual({ owner: 'o', repo: 'r' })
+    expect(env.GH_HOST).toBe('github.example.com')
+  })
+
+  it('leaves the host alone when GH_REPO names none', () => {
+    const env: NodeJS.ProcessEnv = { GH_REPO: 'o/r' }
+    expect(ghNamedRepository(env)).toEqual({ owner: 'o', repo: 'r' })
+    expect(env.GH_HOST).toBeUndefined()
   })
 })

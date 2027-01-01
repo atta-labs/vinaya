@@ -226,6 +226,22 @@ describe('check-dispatch-readiness: the task read through the GitHub tracker, re
     expect(message).not.toContain('does not resolve')
   })
 
+  it('reads from the host GH_REPO names, as gh issue view did', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'dispatch-readiness-host-bin-'))
+    try {
+      const log = join(binDir, 'hosts.log')
+      writeFileSync(
+        join(binDir, 'gh'),
+        `#!/bin/sh\ncase "$2" in repos/o/r/issues/541) echo "$GH_HOST" >> '${log}' ;; esac\necho 'gh: Bad credentials (HTTP 401)' >&2\nexit 1\n`,
+        { mode: 0o755 }
+      )
+      await runBin(binDir, { BRANCH: 'task/issue-541', GH_REPO: 'github.example.com/o/r' })
+      expect(readFileSync(log, 'utf8')).toBe('github.example.com\n')
+    } finally {
+      rmSync(binDir, { recursive: true, force: true })
+    }
+  })
+
   it('a tranche label', async () => {
     expect(await messages(tranche)).toEqual([trancheRefusal])
   })

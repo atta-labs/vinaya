@@ -38,7 +38,11 @@ import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-
 import { REGION_PREFIXES } from '../../tools/legacy-markers'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 import { type IssueComment, resolveTaskFrozenBrief } from '../frozen-brief'
-import { exitOnIncompleteForgeSnapshot, snapshotBody } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
+import {
+  exitOnIncompleteForgeSnapshot,
+  snapshotBody,
+  snapshotIssue
+} from '@harness/kernel/adapters/code-host/github/forge-snapshot'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
@@ -161,6 +165,9 @@ async function readCommentsOfTask(issueNumber: number | null): Promise<(issue: n
   if (issueNumber === null) return () => []
   const repository = await taskRepository()
   try {
+    // A task the saved copy records as not found answers here, as it is: the
+    // tracker would report it like a live "not found", which gets a further request.
+    snapshotIssue(issueNumber)
     const tracker = resolveTracker(repository)
     const comments = (await tracker.listComments(String(issueNumber))).map((comment) => ({
       body: comment.body,

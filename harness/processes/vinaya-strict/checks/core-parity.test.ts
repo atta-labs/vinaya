@@ -237,6 +237,22 @@ exit 1
     expect(result.requests).toBe('')
   })
 
+  it('sends nothing for a task the saved copy records as not found', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-shape-saved-missing-'))
+    const save = (name: string, value: unknown) => writeFileSync(join(dir, name), JSON.stringify(value))
+    save('pull.json', { number: 9, body: 'Closes #500' })
+    save('pull-comments.json', { number: 9, comments: [] })
+    save('issue.json', { number: 500, notFound: true })
+    const result = await runCheck({
+      PR_BODY: TASK_BRIEF_CLOSING_500,
+      GITHUB_ACTIONS: 'true',
+      VINAYA_FORGE_SNAPSHOT_DIR: dir
+    })
+    expect(result.requests).toBe('')
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+  })
+
   it('fails on a rejected read, naming what it could not fetch', async () => {
     const result = await runCheck({})
     expect(result.exitCode).toBe(1)
