@@ -533,6 +533,7 @@ describe('a plan from a draft to a started task', () => {
       const tracker = createMemoryTracker({
         reference: (_kind, sequence) => String(sequence),
         user: PRINCIPAL,
+        labels: [{ name: 'edited' }],
         groups: [
           {
             title: 'Memory milestone',
@@ -584,6 +585,18 @@ describe('a plan from a draft to a started task', () => {
       })
       const readers = { ...forge, questionVersion: PLAN_REVIEW_QUESTION_VERSION }
       expect(await readReviewRecord(1, readers)).toEqual({ state: 'current' })
+      // A label the tracker does not hold is refused, not created, on a create and on an edit.
+      const unknown = { ok: false, findings: [{ message: expect.stringContaining("'misspelled' not found") }] }
+      await expect(forge.createTask({ title: 'Another', labels: ['misspelled'] })).rejects.toThrow(
+        "'misspelled' not found"
+      )
+      expect(await editIssue({ issue: '1', addLabels: ['misspelled'] }, {}, forge)).toMatchObject(unknown)
+      expect(await tracker.listTasks({ state: 'all' })).toHaveLength(1)
+      expect((await tracker.listLabels()).map((l) => l.name)).not.toContain('misspelled')
+      // An explicit Milestone is matched regardless of case.
+      expect(await forge.createTask({ title: 'Cased', group: 'memory MILESTONE' })).toMatchObject({ number: 2 })
+      expect((await tracker.getTask('2'))?.group).toBe('Memory milestone')
+      await tracker.updateTask('2', { state: 'closed' })
       const newTitle = `${expected.title} (edited)`
       expect(await editIssue({ issue: '1', title: newTitle, addLabels: ['edited'] }, {}, forge)).toMatchObject({
         ok: true,

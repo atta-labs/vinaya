@@ -5,7 +5,7 @@ import {
   taskAddressOf,
   type TrackerSource
 } from '@harness/workflow/tools/task-contract/forge/task-tracker'
-import type { NewTask, Task, TaskUpdate } from '@harness/kernel/adapters/tracker/tracker'
+import type { NewTask, Task, TaskUpdate, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { findMilestoneAttachTargetForSlug } from '@harness/workflow/tools/task-contract/forge/fetch-milestone'
 /**
  * The Planner's Issue, surface, objectives and brief operations as a library.
@@ -231,6 +231,19 @@ export function makePlannerForge(source: TrackerSource = quietRepositoryTracker)
       createdAt: task.createdAt
     }))
   }
+  // A tracker may create a label it is sent, so a misspelled one would become a new label there. `gh` refused it.
+  const requireKnownLabels = async (tracker: Tracker, names: string[]) => {
+    if (names.length === 0) return
+    const known = new Set((await tracker.listLabels()).map((label) => label.name.toLowerCase()))
+    const unknown = names.find((name) => !known.has(name.toLowerCase()))
+    if (unknown !== undefined) throw new Error(`could not add label: '${unknown}' not found`)
+  }
+  // `gh` matched a Milestone's title regardless of case; the contract names a group by its exact title.
+  const groupTitle = async (tracker: Tracker, title: string) => {
+    const groups = await tracker.listGroups()
+    if (groups.some((group) => group.title === title)) return title
+    return groups.find((group) => group.title.toLowerCase() === title.toLowerCase())?.title ?? title
+  }
   return {
     readIssue: async (issue) => liveIssueOf((await readTrackerIssue(String(issue), source)).task),
     listOpenIssuesWithLabel: (label) => listIssues('open', label),
@@ -248,12 +261,17 @@ export function makePlannerForge(source: TrackerSource = quietRepositoryTracker)
     ensureTrancheLabel: (slug) => ensureTrancheLabelExistsOutcome(slug, source),
     findMilestone: async (slug) => (await findMilestoneAttachTargetForSlug(slug, source))?.title ?? null,
     createTask: async (input) => {
-      const task = await (await source()).createTask(input)
+      const tracker = await source()
+      await requireKnownLabels(tracker, input.labels ?? [])
+      const group = input.group == null ? input.group : await groupTitle(tracker, input.group)
+      const task = await tracker.createTask({ ...input, group })
       return { number: issueNumberOfTask(task), url: task.url }
     },
     updateTask: async (issue, update) => {
       const { ref, repository } = taskAddressOf(issue)
-      return (await source(repository)).updateTask(ref, update)
+      const tracker = await source(repository)
+      await requireKnownLabels(tracker, update.addLabels ?? [])
+      return tracker.updateTask(ref, update)
     }
   }
 }
