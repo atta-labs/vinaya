@@ -212,6 +212,11 @@
         "path": "harness/processes/vinaya-strict/tests/driver/sign-in-refusal.test.ts",
         "kind": "test",
         "reason": "The unit tests of sign-in-refusal.ts, landed in the same change."
+      },
+      {
+        "path": "harness/processes/vinaya-strict/tests/driver/issue-pause-comment.test.ts",
+        "kind": "test",
+        "reason": "Runs the assembled Issue pause comment over a stand-in gh: a post whose answer was lost is found and not posted again."
       }
     ]
   },
@@ -1716,7 +1721,8 @@
         "harness/processes/vinaya-strict/tests/driver/pause-resume.test.ts",
         "harness/processes/vinaya-strict/tests/handoff.test.ts",
         "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
-        "harness/processes/vinaya-strict/integration/effects/executor.test.ts"
+        "harness/processes/vinaya-strict/integration/effects/executor.test.ts",
+        "harness/processes/vinaya-strict/tests/driver/issue-pause-comment.test.ts"
       ],
       "loopSpec": ["Pause and `--resume`"],
       "reason": "Idempotent, reconciled effect. The detail is sanitized before it is posted (revision 17 section 16.13: sensitive content is redacted before emission).",

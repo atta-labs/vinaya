@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 
 // `postIssuePauseComment` as assembled: the real executor, tracker and trusted-Principal read, over a stand-in `gh`.
@@ -57,7 +57,7 @@ console.log(JSON.stringify([await post(), await post()]))
 `
     )
 
-    const out = execFileSync(process.execPath, [script], {
+    const run = spawnSyncBudgeted(process.execPath, [script], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
       env: {
@@ -70,7 +70,8 @@ console.log(JSON.stringify([await post(), await post()]))
       }
     })
 
-    const results = JSON.parse(out.trim().split('\n').at(-1) ?? '') as { posted: boolean }[]
+    expect(run.status, run.stderr).toBe(0)
+    const results = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? '') as { posted: boolean }[]
     expect(results.map((r) => r.posted)).toEqual([true, true])
     expect(existsSync(log)).toBe(true)
     expect(readFileSync(log, 'utf8').split('\n').filter(Boolean)).toHaveLength(1)
