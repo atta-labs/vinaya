@@ -83,8 +83,8 @@ export type TaskContinueDeps = CutOffDeps & {
   /** Whether the branch has a merged pull request. Throws when that cannot be read. */
   mergedPr: (branch: string) => boolean
   recorded: (issue: number) => Promise<RecordedRun>
-  disposition: (issue: number) => PauseDisposition
-  placement: (issue: number) => RulingPlacement | null
+  disposition: (issue: number) => PauseDisposition | Promise<PauseDisposition>
+  placement: (issue: number) => RulingPlacement | null | Promise<RulingPlacement | null>
   startBatch: (scope: BatchScope, argv: string[]) => Promise<BatchHandle>
   /** The handler of the start tool's dependencies; this command gives it the run's own agent and launch. */
   startDeps: TaskStartDeps
@@ -187,7 +187,7 @@ async function planRun(issue: number, deps: TaskContinueDeps): Promise<Plan> {
     const held = deps.taskHold(issue)
     if (held !== null) return leave(name, taskHoldRefusalText(issue, held), held.kind === 'unreadable')
 
-    const disposition = deps.disposition(issue)
+    const disposition = await deps.disposition(issue)
     if (disposition === 'awaiting_ruling' || disposition === 'resolved_cancel' || disposition === 'unreadable') {
       const paused = readPauseState(deps.runtimeDir, issue)
       const refusal = startRefusalForState(
@@ -196,7 +196,7 @@ async function planRun(issue: number, deps: TaskContinueDeps): Promise<Plan> {
           : { kind: 'no_driver' },
         ref,
         disposition,
-        disposition === 'awaiting_ruling' ? deps.placement(issue) : null
+        disposition === 'awaiting_ruling' ? await deps.placement(issue) : null
       )
       if (refusal !== null) return leave(name, refusal.message)
     }

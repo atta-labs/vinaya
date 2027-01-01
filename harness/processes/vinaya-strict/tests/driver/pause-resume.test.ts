@@ -816,7 +816,7 @@ function resolveInAnotherProcess(
 ): string {
   const module = join(import.meta.dir, '../../loops/dev-review/driver/pause-resume.ts')
   const script = `import { resolveEscalation } from ${JSON.stringify(module)}
-resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, ${JSON.stringify(from)})
+await resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, ${JSON.stringify(from)})
 process.exit(0)`
   const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
     env: {
@@ -939,7 +939,7 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
     })
 
     const seen = copyOf(world)
@@ -1005,7 +1005,7 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'cancel', 'daniboomerang', `${facts.pr}-1`)
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'cancel', 'daniboomerang', `${facts.pr}-1`)
     })
 
     const seen = copyOf(world)
@@ -1020,10 +1020,10 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
-      expect(() =>
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await expect(
         resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-2`)
-      ).toThrow()
+      ).rejects.toThrow()
     })
 
     expect(copyOf(world).spans()).toHaveLength(1)
@@ -1230,7 +1230,7 @@ describe('a repeated question', () => {
       const escalationId = await repeat(facts)
       if (where === 'another process')
         resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang')
-      else resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      else await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
       await runRecorder().drain()
     })
 
@@ -1251,7 +1251,7 @@ describe('a repeated question', () => {
       await new Promise((resolve) => setTimeout(resolve, 5))
       const escalationId = await repeat({ ...facts, runId: 'run-2' })
       secondRaisedAt = readEscalationRecord(facts.task, escalationId)?.recordedAt ?? ''
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
       await runRecorder().drain()
     })
 

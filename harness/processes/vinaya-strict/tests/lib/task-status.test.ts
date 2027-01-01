@@ -3045,7 +3045,7 @@ exit 1
         '-e',
         `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
 ${reader.before ?? ''}
-const view = gatherTaskStatusList(${selector}, 'skip')
+const view = await gatherTaskStatusList(${selector}, 'skip')
 console.log('ROWS:' + JSON.stringify(view.rows.map((r) => (${reader.row ?? '{ issue: r.issue, state: r.state }'}))))`
       ],
       { cwd: CLI_ROOT, env, encoding: 'utf8' }
@@ -3319,7 +3319,7 @@ esac
       [
         '-e',
         `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
-console.log('TABLE:' + JSON.stringify(gatherTaskStatusList(null, 'read').table))`
+console.log('TABLE:' + JSON.stringify((await gatherTaskStatusList(null, 'read')).table))`
       ],
       {
         cwd: cli,
@@ -3434,7 +3434,7 @@ esac
       [
         '-e',
         `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
-console.log('ROWS:' + JSON.stringify(gatherTaskStatusList(null, 'skip').rows))`
+console.log('ROWS:' + JSON.stringify((await gatherTaskStatusList(null, 'skip')).rows))`
       ],
       {
         cwd: cli,
@@ -3610,7 +3610,7 @@ esac
 import { writeDriverLock } from '../../harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 writeDriverLock(runtimeDirForThisRepo(), 515, { pid: ${deadPid()}, startedAt: new Date().toISOString() })
-const { rows, pauseLines } = gatherTaskStatusList()
+const { rows, pauseLines } = await gatherTaskStatusList()
 console.log('VIEW:' + JSON.stringify({ rows, pauseLines }))`
       ],
       {

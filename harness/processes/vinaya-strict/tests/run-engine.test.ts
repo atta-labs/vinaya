@@ -4220,8 +4220,8 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
           fetchRulingKind: () => 'continue' as const,
           fenceCancelledEffects: () => [],
           readResolution: (task, id) => readResolutionRecord(task, id, store),
-          resolveEscalation: (task, id, pr, decision, by, from) => {
-            const result = resolveEscalation(task, id, pr, decision, by, from, store)
+          resolveEscalation: async (task, id, pr, decision, by, from) => {
+            const result = await resolveEscalation(task, id, pr, decision, by, from, store)
             claims.push(`${decision}:${by}:${from}`)
             return result
           },
@@ -4302,8 +4302,8 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     const id = held?.escalationId
     if (!id) throw new Error('the pause has no escalation')
     expect(readEscalationRecord(7, id, store)?.pr).toBeNull()
-    expect(() => resolveEscalation(7, id, 81, 'cancel', 'principal', '81-1', store)).toThrow('not PR 81')
-    const cancelled = resolveEscalation(
+    await expect(resolveEscalation(7, id, 81, 'cancel', 'principal', '81-1', store)).rejects.toThrow('not PR 81')
+    const cancelled = await resolveEscalation(
       7,
       id,
       null,
@@ -4334,7 +4334,7 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     )
   })
 
-  test('same-round rate-limit pauses retain fresh resolution targets past the ordinary collision bound', () => {
+  test('same-round rate-limit pauses retain fresh resolution targets past the ordinary collision bound', async () => {
     const fixture = fixtureDir('rate-limit-escalations-')
     const store = defaultControlStoreDeps(() => fixture)
     const facts = {
@@ -4356,7 +4356,7 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     for (let occurrence = 0; occurrence < 40; occurrence++) {
       const { escalationId: id } = writeEscalationRecord(facts, store)
       ids.add(id)
-      resolveEscalation(7, id, null, 'resume', 'driver-self', 'issue-7-rate-limit-reset', store)
+      await resolveEscalation(7, id, null, 'resume', 'driver-self', 'issue-7-rate-limit-reset', store)
     }
     expect(ids.size).toBe(40)
     const { escalationId: id } = writeEscalationRecord(facts, store)
@@ -4380,12 +4380,27 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
           },
           () => ['principal']
         )
-    expect(() =>
+    await expect(
       resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readRuling([...ids][0]!))
-    ).toThrow('the ruling does not name this rate-limit escalation')
+    ).rejects.toThrow('the ruling does not name this rate-limit escalation')
     expect(readResolutionRecord(7, id, store)).toBeNull()
-    const cancel = resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readRuling(id))
-    expect(cancel.resolution.decision).toBe('cancel')
+    const pending = Promise.withResolvers<void>()
+    let reads = 0
+    const readBoundRuling: typeof rulingNamesEscalation = async (...args) => {
+      reads += 1
+      await pending.promise
+      return readRuling(id)(...args)
+    }
+    const resume = resolveEscalation(7, id, null, 'resume', 'principal', 'issue-7-1', store, readBoundRuling)
+    const cancel = resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readBoundRuling)
+    const outcomes = Promise.allSettled([resume, cancel])
+    expect(reads).toBe(2)
+    expect(readResolutionRecord(7, id, store)).toBeNull()
+    pending.resolve()
+    const [winner, loser] = await outcomes
+    expect(winner).toMatchObject({ status: 'fulfilled', value: { resolution: { decision: 'resume' } } })
+    expect(loser).toMatchObject({ status: 'rejected', reason: { name: 'ReplayedResolutionError' } })
+    expect(readResolutionRecord(7, id, store)?.decision).toBe('resume')
   })
 })
 
@@ -5314,34 +5329,34 @@ describe('the ruling kind a resume records in the Log', () => {
       readRulingKind: kind as never
     })
 
-  test('a resume by a send-back ruling reads send-back, scope kinds included', () => {
-    expect(read(resolution())).toBe('send-back')
-    expect(read(resolution(), () => 'widen-surface')).toBe('widen-surface')
+  test('a resume by a send-back ruling reads send-back, scope kinds included', async () => {
+    expect(await read(resolution())).toBe('send-back')
+    expect(await read(resolution(), () => 'widen-surface')).toBe('widen-surface')
   })
 
-  test('an untyped marker reads unknown', () => {
-    expect(read(resolution(), () => 'untyped')).toBe('unknown')
+  test('an untyped marker reads unknown', async () => {
+    expect(await read(resolution(), () => 'untyped')).toBe('unknown')
   })
 
-  test('a malformed marker reads other', () => {
-    expect(read(resolution(), () => 'malformed')).toBe('other')
+  test('a malformed marker reads other', async () => {
+    expect(await read(resolution(), () => 'malformed')).toBe('other')
   })
 
-  test('an unreadable or ambiguous comment reads unknown and does not throw', () => {
-    expect(read(resolution(), () => null)).toBe('unknown')
+  test('an unreadable or ambiguous comment reads unknown and does not throw', async () => {
+    expect(await read(resolution(), () => null)).toBe('unknown')
     expect(
-      read(resolution(), () => {
+      await read(resolution(), () => {
         throw new Error('forge refused')
       })
     ).toBe('unknown')
   })
 
-  test('a driver resume reads none', () => {
-    expect(read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
-    expect(read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
-    expect(read(resolution({ decision: 'cancel' }))).toBeNull()
-    expect(read(null)).toBeNull()
-    expect(read(resolution(), () => 'send-back', null)).toBeNull()
+  test('a driver resume reads none', async () => {
+    expect(await read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
+    expect(await read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
+    expect(await read(resolution({ decision: 'cancel' }))).toBeNull()
+    expect(await read(null)).toBeNull()
+    expect(await read(resolution(), () => 'send-back', null)).toBeNull()
   })
 })
 
@@ -6779,7 +6794,7 @@ describe('the end of a supervised run and its worktree', () => {
         rulingOrdinal: 0,
         policyDigest: 'policy'
       })
-      resolveEscalation(7, escalationId, 70, 'cancel', 'principal', '70-1')
+      await resolveEscalation(7, escalationId, 70, 'cancel', 'principal', '70-1')
       writePauseState(run.dir, {
         task: 7,
         round: 1,

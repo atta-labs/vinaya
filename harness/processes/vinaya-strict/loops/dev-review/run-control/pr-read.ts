@@ -83,7 +83,9 @@ function messageOf(err: unknown): string {
 /** Every forge read this tool makes, behind one injectable seam — so the handler's own refusals and its composition are testable with no `gh` on `PATH`. */
 export type PrReadForge = {
   /** The selected task's own identity: its Issue, and the pull request on its own branch (`null` when it has none open). */
-  resolveTask: (ref: TaskToolRef) => { issue: number; pr: number | null } | null
+  resolveTask: (
+    ref: TaskToolRef
+  ) => { issue: number; pr: number | null } | null | Promise<{ issue: number; pr: number | null } | null>
   fetchChecks: (pr: number) => { head: string | null; checks: TaskPrCheck[] }
   fetchComments: (pr: number) => PrComment[]
   principalAllowlist: () => string[]
@@ -209,8 +211,8 @@ function fetchCommentsFromForge(pr: number): PrComment[] {
 }
 
 export const defaultPrReadForge: PrReadForge = {
-  resolveTask: (ref) => {
-    const row = resolveRowForRef(ref)
+  resolveTask: async (ref) => {
+    const row = await resolveRowForRef(ref)
     return row === null ? null : { issue: row.issue, pr: row.pr ? row.pr.number : null }
   },
   fetchChecks: fetchChecksFromForge,
@@ -228,17 +230,17 @@ export const defaultPrReadForge: PrReadForge = {
  * and a forge read that failed (`infrastructure`). Nothing below this line
  * writes, posts, re-runs or merges anything.
  */
-export function taskPrReadHandler(
+export async function taskPrReadHandler(
   input: unknown,
   forge: PrReadForge = defaultPrReadForge
-): TaskToolCallResult<TaskPrReadResult> {
+): Promise<TaskToolCallResult<TaskPrReadResult>> {
   const parsed = TaskPrReadInputSchema.safeParse(input)
   if (!parsed.success) return fail(taskToolError('validation', parsed.error.issues[0]?.message ?? 'invalid input'))
   const { task, pr: claimedPr } = parsed.data
 
   let resolved: { issue: number; pr: number | null } | null
   try {
-    resolved = forge.resolveTask(task)
+    resolved = await forge.resolveTask(task)
   } catch (err) {
     return fail(taskToolError('infrastructure', `could not resolve ${refDescription(task)}: ${messageOf(err)}`))
   }

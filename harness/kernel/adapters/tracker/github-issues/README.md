@@ -41,7 +41,7 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:replacement !== null || removedLabels.has(key) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:await write('POST', `${base}/issues/${number}/labels` -->
 - Named label additions and removals use the Issue's label endpoints. When the update omits `labels`, other labels stay on the Issue.
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:readThroughEitherBudget(rest, () => readGraphqlComments(number)) -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:() => readGraphqlComments(number, options?.author === 'provider'), -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:if (fromSnapshot?.every((comment) => comment.createdAt && Number.isFinite(Date.parse(comment.createdAt)))) -->
 - `listComments` uses captured comments when they have posting times. Otherwise it reads bounded pages of live Issue comments.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!found.issue_url?.endsWith -->
@@ -72,13 +72,14 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:abort.abort() -->
 Each request runs asynchronously. The default deadline is thirty seconds per request, and `timeoutMs` on `createGitHubTracker` or `resolveTracker` overrides it. At the deadline the adapter stops the `gh` child, or aborts the signal it hands an injected runner, and reports a timeout.
 
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!isSpentBudgetRefusal(restError)) throw restError -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!allowsFallback(restError)) throw restError -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:options?.fallbackOnThrottle -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:both GitHub budgets refused the read -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:x-ratelimit-reset -->
-A spent-budget refusal on a task or comment read switches the read from REST to GraphQL; a secondary rate limit is throttling, so it fails the read without a second request. A comment read starts its GraphQL pages at the beginning. When both budgets refuse the read, the error includes both refusals and each reset GitHub supplied. A write is sent once, including when its outcome is unknown after a timeout.
+A spent-budget refusal on a task or comment read switches the read from REST to GraphQL. A secondary rate limit fails the read unless a comment reader requests `fallbackOnThrottle`. A comment read starts its GraphQL pages at the beginning. When both budgets refuse the read, the error includes both refusals and each reset GitHub supplied. A write is sent once, including when its outcome is unknown after a timeout.
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:author.__typename === 'Bot' -->
-A GitHub App's comment author is `<name>[bot]` through either budget.
+A GitHub App's comment author defaults to `<name>[bot]` through either budget. With `author: 'provider'`, GraphQL comments carry the login GitHub returned to the reader.
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:checkReadSize(headers ? forgeResponseBody(out) : out, subject, usedBytes) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:FORGE_READ_CEILING_BYTES - usedBytes -->

@@ -848,7 +848,7 @@ describe('a cancel while a GitHub budget is spent', () => {
     unboundPause()
     const refusal = cancelWith({
       findOpenPrForBranch: (branch) => ({ number: PR, branch }),
-      fetchIssueRulings: () => {
+      fetchIssueRulings: async () => {
         throw BOTH_SPENT
       }
     })
@@ -867,7 +867,7 @@ describe('a cancel while a GitHub budget is spent', () => {
       fetchIssueRulings: () => ['Go ahead.'],
       fetchNewestIssueRulingOrdinal: () => 1,
       fetchNewestIssueRulingAuthor: () => 'principal-1',
-      resolveEscalation: () => {
+      resolveEscalation: async () => {
         throw BOTH_SPENT
       }
     })

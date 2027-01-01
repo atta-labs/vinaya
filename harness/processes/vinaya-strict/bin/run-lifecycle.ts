@@ -110,6 +110,7 @@ import {
   readPauseState,
   readResolutionRecord,
   recoverLoopState,
+  type ResolveEscalation,
   resolveEscalation,
   StaleEscalationError,
   WrongTargetResolutionError,
@@ -662,7 +663,7 @@ export interface ResumeDeps {
   readPauseState: (root: string, task: number) => PauseState | null
   readEscalationRecord: (task: number, escalationId: string) => EscalationRecord | null
   readResolution: (task: number, escalationId: string) => ResolutionRecord | null
-  resolveEscalation: typeof resolveEscalation
+  resolveEscalation: ResolveEscalation
   /** Records the question of a pause that asked nobody, once nothing will retry it; absent, none is recorded. */
   askAboutUnretriedPause?: typeof askAboutUnretriedPause
   /** Records a waiting pause's question once more, from its stored record if there is one; absent, none is repeated. */
@@ -672,16 +673,16 @@ export interface ResumeDeps {
   taskFromPrBody: (body: string) => number | null
   findOpenPrForBranch: typeof findOpenPrForBranch
   fetchRulings: (pr: number) => string[]
-  fetchIssueRulings: (issue: number) => string[]
+  fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
   fetchNewestRulingOrdinal: (pr: number) => number
-  fetchNewestIssueRulingOrdinal: (issue: number) => number
+  fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   fetchNewestRulingAuthor: (pr: number) => string | null
-  fetchNewestIssueRulingAuthor: (issue: number) => string | null
+  fetchNewestIssueRulingAuthor: (issue: number) => string | null | Promise<string | null>
   /**
    * The kind of the one Principal ruling an identity (`<pr>-<k>` or `issue-<n>-<k>`) names; `null` or a throw is a
    * kind that cannot be read, on which nothing is claimed. Absent, the forge's own (`fetchRulingKind`).
    */
-  fetchRulingKind?: typeof fetchRulingKind
+  fetchRulingKind?: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
   /** Fences the effects of a task whose pause was recorded as cancelled; absent, `fenceCancelledEffects`. */
   fenceCancelledEffects?: (task: number, epoch: number | null) => string[]
   /** The pull request's own state: the halted watch ends once a pause's pull request is merged or closed. */
@@ -690,7 +691,10 @@ export interface ResumeDeps {
    * The newest ruling ordinal among the comments created at or before a time, and among all of them, read from the
    * pull request or the task Issue. Read only by a watch that writes a missing escalation record; absent, it never is.
    */
-  fetchRulingOrdinalsAround?: (target: { pr: number } | { issue: number }, pausedAt: string) => RulingOrdinalsAround
+  fetchRulingOrdinalsAround?: (
+    target: { pr: number } | { issue: number },
+    pausedAt: string
+  ) => RulingOrdinalsAround | Promise<RulingOrdinalsAround>
   /** The live driver holding the task's lock, or null. */
   liveDriver: (root: string, task: number) => LockHolder | null
   /** The infrastructure retries the control store holds for the task; `null` when it cannot be read. */
@@ -980,12 +984,12 @@ function codeHostWait(now: () => number, narrate: (line: string) => void) {
 }
 
 /** The pull request a held pause's ruling belongs to: null for a pause whose ruling is on the task Issue. */
-const rulingOrdinalOf = (deps: ResumeDeps, held: PauseState, task: number): number => {
+const rulingOrdinalOf = async (deps: ResumeDeps, held: PauseState, task: number): Promise<number> => {
   const pr = escalationPrOf(held)
   return pr === null ? deps.fetchNewestIssueRulingOrdinal(task) : deps.fetchNewestRulingOrdinal(pr)
 }
 
-const rulingAuthorOf = (deps: ResumeDeps, held: PauseState, task: number): string | null => {
+const rulingAuthorOf = async (deps: ResumeDeps, held: PauseState, task: number): Promise<string | null> => {
   const pr = escalationPrOf(held)
   return pr === null ? deps.fetchNewestIssueRulingAuthor(task) : deps.fetchNewestRulingAuthor(pr)
 }
@@ -1215,7 +1219,7 @@ export async function watchForRuling(
         if (ended !== null) return ended
         if (state === 'OPEN') {
           try {
-            deps.resolveEscalation(
+            await deps.resolveEscalation(
               task,
               escalationId,
               escalationPr,
@@ -1324,7 +1328,7 @@ export async function watchForRuling(
         } else {
           // No pull request to read: the task Issue is read, only to learn that the code host answers.
           try {
-            deps.fetchNewestIssueRulingOrdinal(task)
+            await deps.fetchNewestIssueRulingOrdinal(task)
           } catch (error) {
             // Only a connection failure begins this wait: any other failure of this read, a first read stopped at
             // its time limit included, leaves the resume to go on. A stopped read never ends a wait already running.
@@ -1337,7 +1341,7 @@ export async function watchForRuling(
           hostWait.answered()
         }
         try {
-          deps.resolveEscalation(
+          await deps.resolveEscalation(
             task,
             escalationId,
             escalationPr,
@@ -1382,7 +1386,7 @@ export async function watchForRuling(
     record.authenticatedFrom === claimed.authenticatedFrom
   // A sign-in pause resumes as the driver's own once the agent is signed in again, or the task moved to the other
   // agent; only on a pull request read as open and a resolution read as absent, so a failed read claims nothing.
-  const claimAfterSignIn = (agent: AgentName, pr: number | null): WatchResult | null => {
+  const claimAfterSignIn = async (agent: AgentName, pr: number | null): Promise<WatchResult | null> => {
     const runsOn = tolerate(() => deps.readPauseState(root, task)?.agent, held.agent)
     const switched = runsOn !== undefined && runsOn !== agent
     if (!switched && !(watch.signedInAgain ?? signedInAgain)(agent, held.pausedAt)) return null
@@ -1411,7 +1415,7 @@ export async function watchForRuling(
         : `${agent} is signed in again; resuming`
     )
     try {
-      deps.resolveEscalation(
+      await deps.resolveEscalation(
         task,
         escalationId,
         escalationPr,
@@ -1475,7 +1479,7 @@ export async function watchForRuling(
     // The pause's pull request, read again each tick so a pause bound to one since it was raised is watched too.
     const pr = tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
     if (signedOut !== null && !recordPending) {
-      const outcome = claimAfterSignIn(signedOut, pr)
+      const outcome = await claimAfterSignIn(signedOut, pr)
       if (outcome !== null) return outcome
     }
     // The forge is read only when its wait has run out; the local reads above keep the configured interval.
@@ -1487,9 +1491,9 @@ export async function watchForRuling(
     sinceForgeReadMs = 0
     // A failed read grows the wait like an idle one; one that says the rate limit is spent waits the full ceiling.
     let rateLimited = false
-    const forgeRead = <T>(read: () => T, fallback: T): T => {
+    const forgeRead = async <T>(read: () => T | Promise<T>, fallback: T): Promise<T> => {
       try {
-        const answer = read()
+        const answer = await read()
         lastForgeAnswerAt = now()
         return answer
       } catch (error) {
@@ -1501,7 +1505,7 @@ export async function watchForRuling(
     forgeWaitMs = Math.max(forgeWaitMs, Math.min(Math.max(RULING_FORGE_WAIT_CEILING_MS, watch.pollMs), forgeWaitMs * 2))
     let ended: WatchResult | null = null
     if (pr !== null) {
-      const state = forgeRead(() => deps.fetchPrState(pr), 'OPEN' as PrOpenState)
+      const state = await forgeRead(() => deps.fetchPrState(pr), 'OPEN' as PrOpenState)
       if (state === 'MERGED') ended = { kind: 'ended', state: 'merged', pr }
       if (state === 'CLOSED') ended = { kind: 'ended', state: 'closed', pr }
     }
@@ -1512,7 +1516,7 @@ export async function watchForRuling(
       // compared in the same poll, so one posted before the record existed still resumes the run.
       const pausedAt = held.pausedAt
       const pr = escalationPrOf(held)
-      const around = forgeRead(() => readAround(pr === null ? { issue: task } : { pr }, pausedAt), null)
+      const around = await forgeRead(() => readAround(pr === null ? { issue: task } : { pr }, pausedAt), null)
       let versions: LateEscalationVersions | null = null
       if (around !== null) {
         try {
@@ -1535,27 +1539,29 @@ export async function watchForRuling(
           )
         }
       }
-    } else newest = forgeRead(() => rulingOrdinalOf(deps, held, task), null)
+    } else newest = await forgeRead(() => rulingOrdinalOf(deps, held, task), null)
     if (newest !== null) baseline ??= newest
     // The kind is read by the identity the claim records, so the kind and the number belong to one comment.
-    let ruling: { from: string; kind: NonNullable<ReturnType<typeof fetchRulingKind>> } | null = null
+    let ruling: { from: string; kind: NonNullable<Awaited<ReturnType<typeof fetchRulingKind>>> } | null = null
     if (newest !== null && baseline !== null && newest > baseline) {
       const from = authenticatedFromOrdinal(held, task, newest)
-      const kind = forgeRead(() => (deps.fetchRulingKind ?? fetchRulingKind)(from), null)
+      const kind = await forgeRead(() => (deps.fetchRulingKind ?? fetchRulingKind)(from), null)
       if (kind === null) narrate(`the kind of ruling ${from} cannot be read; nothing is claimed until it can`)
       else ruling = { from, kind }
     }
+    const author = ruling === null ? undefined : await forgeRead(() => rulingAuthorOf(deps, held, task), undefined)
     if (rateLimited) forgeWaitMs = Math.max(RULING_FORGE_WAIT_CEILING_MS, watch.pollMs)
-    if (ruling !== null) {
+    if (ruling !== null && author !== undefined) {
       const authority = {
-        authenticatedBy: tolerate(() => rulingAuthorOf(deps, held, task), null) ?? 'unknown-principal',
+        authenticatedBy: author ?? 'unknown-principal',
         authenticatedFrom: ruling.from
       }
+      if (stop.aborted) return { kind: 'stopped' }
       const decision = ruling.kind === 'cancel' ? 'cancel' : 'resume'
       // Set before the call: a resolution the call records stays this watch's own even when the call then throws.
       claimed = decision === 'cancel' ? { ...authority, decision } : authority
       try {
-        const resolved = deps.resolveEscalation(
+        const resolved = await deps.resolveEscalation(
           task,
           escalationId,
           escalationPrOf(held),
@@ -1603,7 +1609,7 @@ export interface ResumeClaim {
  * held pause, the agent, and the authenticated resolution, claimed at most once. A refusal throws with the reason.
  * A resolution an earlier run already consumed as `resume` attaches instead of refusing.
  */
-export function claimResume(root: string, request: ResumeRequest, deps: ResumeDeps): ResumeClaim {
+export async function claimResume(root: string, request: ResumeRequest, deps: ResumeDeps): Promise<ResumeClaim> {
   const refuse = (detail: string): never => {
     throw new Error(`run-engine --resume: ${detail}`)
   }
@@ -1620,6 +1626,7 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   if (driver !== null) return refuse(refusal(task, driver))
   let held = deps.readPauseState(root, task)
   if (held === null) return refuse(`no held pause state found for task ${task} (PR #${pr}) — nothing to resume.`)
+  const bindsToPr = held.prNumber === null
   if (held.prNumber === null) {
     // A pause raised before any pull request existed belongs to the open pull request on its own branch, and to no other.
     const open = deps.findOpenPrForBranch(held.branch)
@@ -1627,9 +1634,9 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
       return refuse(
         `task ${task}'s held pause state records no pull request and PR #${pr} is not the open pull request on its branch \`${held.branch}\`.`
       )
-    held = deps.bindPauseToPullRequest(root, held, pr)
   }
-  if (held.prNumber !== pr) return refuse(`task ${task}'s held pause state names PR #${held.prNumber}, not PR #${pr}.`)
+  if (!bindsToPr && held.prNumber !== pr)
+    return refuse(`task ${task}'s held pause state names PR #${held.prNumber}, not PR #${pr}.`)
   if (held.agent !== undefined && held.agent !== 'claude' && held.agent !== 'codex')
     return refuse(`held pause state carries invalid agent '${held.agent}' — expected claude or codex.`)
   const recorded = held.agent as AgentName | undefined
@@ -1644,7 +1651,8 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   const escalationId = escalationIdOf(held)
   const resolved = deps.readResolution(task, escalationId)
   if (resolved?.decision === 'cancel') return refuse('the pause was cancelled.')
-  if (resolved?.decision === 'resume')
+  if (resolved?.decision === 'resume') {
+    if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
     return {
       task,
       agent,
@@ -1653,6 +1661,7 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
       attached: true,
       by: resolved.authenticatedBy === 'driver-self' ? 'driver' : 'principal'
     }
+  }
   const retriesSoFar = Math.max(
     deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
     held.infrastructureRetries ?? 0
@@ -1669,7 +1678,7 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   }
   const source = escalationPr === null ? `Issue #${task}` : `PR #${pr}`
   if (!bare) {
-    const rulings = escalationPr === null ? deps.fetchIssueRulings(task) : deps.fetchRulings(pr)
+    const rulings = escalationPr === null ? await deps.fetchIssueRulings(task) : deps.fetchRulings(pr)
     if (rulings.length === 0)
       return refuse(
         `${source} carries no Principal ruling comment yet — nothing to resume from. Continuing task ${task} needs a Principal ruling posted on ${source}; then run \`run-engine --resume ${pr}\`.`
@@ -1677,17 +1686,17 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   }
   const authenticatedBy = bare
     ? 'driver-self'
-    : ((escalationPr === null ? deps.fetchNewestIssueRulingAuthor(task) : deps.fetchNewestRulingAuthor(pr)) ??
+    : ((escalationPr === null ? await deps.fetchNewestIssueRulingAuthor(task) : deps.fetchNewestRulingAuthor(pr)) ??
       'unknown-principal')
   const authenticatedFrom = bare
     ? `${pr}-${hostRepair ? 'host-repaired' : 'infrastructure-retry'}`
-    : authenticatedFromOrdinal(held, task, rulingOrdinalOf(deps, held, task))
+    : authenticatedFromOrdinal(held, task, await rulingOrdinalOf(deps, held, task))
   if (!bare) {
     // A resume that needs a ruling goes on only past a ruling whose kind is read and is not `cancel`.
-    let kind: ReturnType<typeof fetchRulingKind>
+    let kind: Awaited<ReturnType<typeof fetchRulingKind>>
     let unread = ''
     try {
-      kind = (deps.fetchRulingKind ?? fetchRulingKind)(authenticatedFrom)
+      kind = await (deps.fetchRulingKind ?? fetchRulingKind)(authenticatedFrom)
     } catch (error) {
       kind = null
       unread = ` (${error instanceof Error ? error.message : String(error)})`
@@ -1700,20 +1709,25 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
       return refuse(
         `task ${task} was cancelled: the newest Principal ruling on ${source} (${authenticatedFrom}) is of the kind \`cancel\`. Nothing is resumed and no decision is recorded.`
       )
+    const consumedWhileReading = deps.readResolution(task, escalationId)
+    if (consumedWhileReading !== null)
+      return refuse(new ReplayedResolutionError(task, escalationId, consumedWhileReading).message)
   }
   try {
-    deps.resolveEscalation(task, escalationId, escalationPr, 'resume', authenticatedBy, authenticatedFrom)
+    await deps.resolveEscalation(task, escalationId, escalationPr, 'resume', authenticatedBy, authenticatedFrom)
+    if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
     return { task, agent, held, escalationId, attached: false, by: bare ? 'driver' : 'principal' }
   } catch (error) {
     if (error instanceof WrongTargetResolutionError) return refuse(error.message)
     if (error instanceof StaleEscalationError) {
       // A bare resume asks no Principal for anything, so a missing record leaves nothing to authenticate.
       if (!bare) return refuse(`${error.message}. ${missingEscalationNextStep(held, false)}`)
+      if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
       return { task, agent, held, escalationId, attached: true, by: 'driver' }
     }
     if (error instanceof ReplayedResolutionError) {
-      // The run that consumed the resolution may itself have ended before the pause was settled: this attaches to it.
-      if (error.existing?.decision !== 'resume') return refuse(error.message)
+      if (error.raced || error.existing?.decision !== 'resume') return refuse(error.message)
+      if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
       return {
         task,
         agent,

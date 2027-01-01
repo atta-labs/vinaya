@@ -73,12 +73,12 @@ function fail<T>(error: ReturnType<typeof taskToolError>): TaskToolCallResult<T>
 
 export type TaskCancelDeps = {
   runtimeDir: () => string
-  resolveIssueForRef: (ref: TaskToolRef) => number | null
+  resolveIssueForRef: (ref: TaskToolRef) => number | null | Promise<number | null>
   fetchRulings: (pr: number) => string[]
   fetchNewestRulingOrdinal: (pr: number) => number
   /** The Issue-target ruling readers, for a pause recorded before any pull request existed — whose ruling was posted on the task Issue, the only place it could be. Same parser, same principal allowlist as their pull-request siblings above (`developer-dispatch.ts`'s own `fetchIssueRulings`). */
-  fetchIssueRulings: (issue: number) => string[]
-  fetchNewestIssueRulingOrdinal: (issue: number) => number
+  fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
+  fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   cancelPausedTask: (input: CancelInput) => Promise<CancelResult>
   hostname: () => string
   /** Writes this handler's command record through the run's Log handle — injectable so a fixture can capture it without writing the machine's own local copy. */
@@ -178,7 +178,7 @@ export function createTaskCancelHandler(
       )
     }
 
-    const issue = deps.resolveIssueForRef(parsed.data.task)
+    const issue = await deps.resolveIssueForRef(parsed.data.task)
     if (issue === null) {
       return fail(taskToolError('precondition', 'no open task matches this reference'))
     }
@@ -224,9 +224,11 @@ export function createTaskCancelHandler(
     let rulings: string[]
     let newestRulingOrdinal: number
     try {
-      rulings = escalationPr === null ? deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
+      rulings = escalationPr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
       newestRulingOrdinal =
-        escalationPr === null ? deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(escalationPr)
+        escalationPr === null
+          ? await deps.fetchNewestIssueRulingOrdinal(issue)
+          : deps.fetchNewestRulingOrdinal(escalationPr)
     } catch (err) {
       // Both GitHub budgets refuse: the cancel says when to try again and writes nothing — it never waits for the reset.
       if (!(err instanceof CodeHostBudgetsSpentError)) throw err

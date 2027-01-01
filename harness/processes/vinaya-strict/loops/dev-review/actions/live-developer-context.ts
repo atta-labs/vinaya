@@ -403,7 +403,7 @@ export type LiveDeveloperContextParams = LivePublicationScope & {
    * Reads the ruling that continued the run, from trusted controller state: `null` when the run was not continued by
    * a ruling or the ruling moves scope, the ruling otherwise; throws when it cannot be read. Absent means no guard.
    */
-  readContinuation?: () => NonScopeContinuation | null
+  readContinuation?: () => NonScopeContinuation | null | Promise<NonScopeContinuation | null>
   /**
    * Reads the repository's `scopeBoundary` mode from the default branch's configuration. Called only when a path lies
    * outside the Surface after a non-scope ruling. Absent, or a throw, means `refuse`.
@@ -529,7 +529,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // changed path lies inside the frozen Surface; otherwise the refusal naming the first path outside it and the ruling.
   // A continuation or Surface that cannot be read refuses too — the guard never passes on a failed read.
   const scopeBoundaryRefusal = async (
-    readContinuation: () => NonScopeContinuation | null,
+    readContinuation: () => NonScopeContinuation | null | Promise<NonScopeContinuation | null>,
     rangeHead: string | null,
     judged: Extract<Judged, { ok: true }>
   ): Promise<{ ok: false; error: ReturnType<typeof devToolError> } | null> => {
@@ -539,7 +539,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     })
     let continuation: NonScopeContinuation | null
     try {
-      continuation = readContinuation()
+      continuation = await readContinuation()
     } catch (err) {
       return refuse(
         `the ruling that continued this run could not be read: ${err instanceof Error ? err.message : String(err)}`,
