@@ -11,8 +11,7 @@
  * as returning "the merged Pull Request that introduced the commit to the
  * repository" for a commit on the default branch).
  *
- * Detection only, never mutation: on a violation this opens (or updates,
- * idempotently, if already open for this SHA) an incident Issue and exits
+ * Detection only, never mutation: on a violation this opens an incident Issue once for each SHA and exits
  * non-zero — it never reverts, force-pushes, or otherwise touches the
  * offending commit (Principal decision, brief §11).
  *
@@ -22,23 +21,15 @@
 
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { checkDirectMainPush } from '@harness/kernel/gates/ring2-audits/direct-main-push'
-import { ensureLabelExists as ensureLabelExistsShared } from '@harness/kernel/gates/ring2-audits/ensure-label'
+import { checkDirectMainPush, reportDirectPushIncident } from '@harness/kernel/gates/ring2-audits/direct-main-push'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { label } from '../../tools/task-contract/forge/labels'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 
 const REPO_ROOT = join(import.meta.dirname, '../../../../..')
 process.chdir(REPO_ROOT)
 
-// The label name comes from the code-owned vocabulary — never a literal here.
-// This bin MINTS the label on first fire (`ensureLabelExists`), so a literal
-// would have silently created a retired old-style label the first time a
-// direct push ever happened. No forge object exists yet: it has never
-// fired, which is also why renaming the idempotency marker below is safe —
-// there is no already-posted comment carrying the old one to miss.
 const LABEL = label('direct-main-push')
-const LABEL_DESCRIPTION = 'A commit landed on main with no associated merged PR (ring-2 detection)'
-const MARKER = `<!-- ${LABEL} -->`
 
 function sh(args: string[]): string {
   return execFileSync(args[0] as string, args.slice(1), {
@@ -53,73 +44,6 @@ function fetchAssociatedMergedPrs(sha: string, owner: string, repo: string): num
   const out = sh(['gh', 'api', `repos/${owner}/${repo}/commits/${sha}/pulls`])
   const prs: AssociatedPr[] = JSON.parse(out)
   return prs.filter((pr) => pr.merged_at !== null).map((pr) => pr.number)
-}
-
-/** `sh` drops the error output, and the label read needs it to tell a missing label from a failure. */
-function readDirectPushLabel(args: string[]): string {
-  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-}
-
-function createLabel(repoFlag: string, name: string, description: string, color: string): void {
-  sh(['gh', 'label', 'create', name, '-R', repoFlag, '--color', color, '--description', description])
-}
-
-function ensureLabelExists(owner: string, repo: string): void {
-  ensureLabelExistsShared(`${owner}/${repo}`, LABEL, LABEL_DESCRIPTION, {
-    gh: readDirectPushLabel,
-    createLabel
-  })
-}
-
-function incidentAlreadyOpen(sha: string, owner: string, repo: string): boolean {
-  const out = sh([
-    'gh',
-    'issue',
-    'list',
-    '-R',
-    `${owner}/${repo}`,
-    '--label',
-    LABEL,
-    '--state',
-    'open',
-    '--search',
-    sha,
-    '--json',
-    'number'
-  ])
-  const issues: Array<{ number: number }> = JSON.parse(out || '[]')
-  return issues.length > 0
-}
-
-function openIncident(sha: string, owner: string, repo: string): void {
-  ensureLabelExists(owner, repo)
-  if (incidentAlreadyOpen(sha, owner, repo)) {
-    console.error(`[check-direct-main-push] incident already open for ${sha} — not duplicating.`)
-    return
-  }
-
-  const body = [
-    MARKER,
-    '**Direct push to `main` detected — no associated merged PR.**',
-    '',
-    `Commit \`${sha}\` landed on \`main\` but the commits→pulls association API reports no merged pull request that introduced it.`,
-    '',
-    'This is a detection-only finding — nothing was reverted or mutated. Vinaya routes every repo-file change through a worktree branch + PR + green merge; investigate how this commit reached `main` directly (a bypassed hook, a manual admin push, or an unusual merge shape the association API cannot explain).'
-  ].join('\n')
-
-  sh([
-    'gh',
-    'issue',
-    'create',
-    '-R',
-    `${owner}/${repo}`,
-    '--title',
-    `Direct push to main detected: ${sha.slice(0, 12)}`,
-    '--body',
-    body,
-    '--label',
-    LABEL
-  ])
 }
 
 async function main(): Promise<void> {
@@ -144,7 +68,18 @@ async function main(): Promise<void> {
   }
 
   console.error(`[check-direct-main-push] VIOLATION: ${sha} has no associated merged PR.`)
-  openIncident(sha, repo.owner, repo.repo)
+  try {
+    const opened = await reportDirectPushIncident(
+      resolveTracker(`${repo.owner}/${repo.repo}`),
+      sha,
+      LABEL,
+      (error) => console.error(`[check-direct-main-push] incident reporting warning: ${String(error)}`),
+      ' Vinaya routes every repo-file change through a worktree branch + PR + green merge; investigate how this commit reached `main` directly (a bypassed hook, a manual admin push, or an unusual merge shape the association API cannot explain).'
+    )
+    if (!opened) console.error(`[check-direct-main-push] incident already reported for ${sha} — not duplicating.`)
+  } catch (error) {
+    console.error(`[check-direct-main-push] incident reporting failed for ${sha}: ${String(error)}`)
+  }
   process.exit(1)
 }
 

@@ -91,8 +91,32 @@ export const ghRunner: ForgeRunner = (args, maxBuffer) =>
 /** `signal` aborts at the request's deadline, so an injected runner can stop the request it started. */
 export type AsyncForgeRunner = (args: string[], maxBuffer: number, signal?: AbortSignal) => string | Promise<string>
 
+/** Run gh for a selected checkout and host, with optional cancellation of the whole read. */
+export function ghRunnerIn(options: { cwd?: string; host?: string; signal?: AbortSignal } = {}): AsyncForgeRunner {
+  return (args, maxBuffer, requestSignal) =>
+    new Promise<string>((resolve, reject) => {
+      const { cwd, host, signal } = options
+      const child = execFile(
+        'gh',
+        host === undefined ? args : [...args, '--hostname', host],
+        {
+          cwd,
+          encoding: 'utf8',
+          killSignal: 'SIGKILL',
+          maxBuffer,
+          signal: signal && requestSignal ? AbortSignal.any([signal, requestSignal]) : (signal ?? requestSignal)
+        },
+        (err, stdout, stderr) => {
+          if (err) reject(Object.assign(err, { stdout, stderr }))
+          else resolve(stdout)
+        }
+      )
+      child.stdin?.end()
+    })
+}
+
 /** Give the real child and injected runners the same per-request deadline. */
-export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): AsyncForgeRunner {
+export function timedGhRunner(timeoutMs: number, runner: AsyncForgeRunner = ghRunnerIn()): AsyncForgeRunner {
   return async (args, maxBuffer) => {
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -103,21 +127,7 @@ export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): Asy
       }, timeoutMs)
     })
     try {
-      const output =
-        runner !== undefined
-          ? runner(args, maxBuffer, abort.signal)
-          : new Promise<string>((resolve, reject) => {
-              const child = execFile(
-                'gh',
-                args,
-                { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer, signal: abort.signal },
-                (err, stdout, stderr) => {
-                  if (err) reject(Object.assign(err, { stdout, stderr }))
-                  else resolve(stdout)
-                }
-              )
-              child.stdin?.end()
-            })
+      const output = runner(args, maxBuffer, abort.signal)
       return await Promise.race([output, deadline])
     } finally {
       clearTimeout(timer)
@@ -326,4 +336,84 @@ function resolveNumber(issue: number | string, subjectLabel: string, runner: For
   if (typeof issue === 'number') return issue
   if (/^\d+$/.test(issue)) return Number(issue)
   return readIssueFields<{ number: number }>(issue, 'number', subjectLabel, runner).number
+}
+
+export const issueTitleReadFailure = (error: unknown): string => {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr
+  if (typeof stderr === 'string' && stderr.trim() !== '') return stderr.trim()
+  return error instanceof Error ? error.message : String(error)
+}
+
+// --- numbers that are no Issue ------------------------------------------------------
+
+/**
+ * The numbers the code host answered are no Issue: a mistyped edge, or the number of a pull request. The one reader
+ * of that answer. Any other failure names none.
+ */
+export function numbersThatAreNoIssue(error: unknown): number[] {
+  const message = error instanceof Error ? error.message : String(error)
+  const named = [...message.matchAll(/Could not resolve to an Issue with the number of (\d+)/g)]
+  return [...new Set(named.map((m) => Number(m[1])))]
+}
+
+/** The largest number the code host's query takes; a larger one is no Issue of any repository. */
+const LARGEST_NUMBER = 2_147_483_647
+
+export type IssueReading = {
+  /** The title of each asked number that is an Issue. */
+  titles: Map<number, string>
+  /** The asked numbers the code host answered are no Issue. */
+  missing: number[]
+  /** Why the other asked numbers got no answer; `null` when every number has one. */
+  failure: string | null
+}
+
+/**
+ * Ask the code host, in one request, for the Issue of each number. It asks for the Issue itself: `gh issue view`
+ * answers for a pull request too and cannot tell the two apart.
+ */
+export async function readIssueTitles(
+  numbers: readonly number[],
+  gh: (args: string[]) => string | Promise<string>,
+  target: { owner: string; repo: string; host?: string }
+): Promise<IssueReading> {
+  const titles = new Map<number, string>()
+  const asked = numbers.filter((n) => n > 0 && n <= LARGEST_NUMBER)
+  const tooLarge = numbers.filter((n) => !asked.includes(n))
+  if (asked.length === 0) return { titles, missing: tooLarge, failure: null }
+  const fields = asked.map((n, i) => `i${i}: issue(number: ${n}) { title }`).join(' ')
+  let output = ''
+  let failed: unknown = null
+  try {
+    output = await gh([
+      'api',
+      'graphql',
+      ...(target.host ? ['--hostname', target.host] : []),
+      '-f',
+      `query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`,
+      '-f',
+      `owner=${target.owner}`,
+      '-f',
+      `repo=${target.repo}`
+    ])
+  } catch (error) {
+    // `gh` fails on any error in the answer and still prints it: the other numbers' Issues are in it.
+    failed = error
+    const stdout = (error as { stdout?: unknown }).stdout
+    output = typeof stdout === 'string' ? stdout : ''
+  }
+  try {
+    const parsed = JSON.parse(output) as { data?: { repository?: Record<string, { title?: string } | null> } }
+    asked.forEach((n, i) => {
+      const title = parsed.data?.repository?.[`i${i}`]?.title
+      if (title !== undefined) titles.set(n, title)
+    })
+  } catch {
+    // No readable answer: every number not named below stays unread.
+  }
+  const named = numbersThatAreNoIssue(failed ?? output).filter((n) => asked.includes(n))
+  const unread = asked.filter((n) => !titles.has(n) && !named.includes(n))
+  const failure =
+    unread.length === 0 ? null : failed === null ? 'the answer held no Issue' : issueTitleReadFailure(failed)
+  return { titles, missing: [...tooLarge, ...named], failure }
 }

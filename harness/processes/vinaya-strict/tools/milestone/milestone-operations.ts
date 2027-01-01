@@ -10,7 +10,6 @@
  * deletion safety check, whose attachment listing includes pull requests.
  */
 
-import { timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
 import {
   listMilestoneItems,
@@ -110,12 +109,10 @@ export interface MilestoneForge {
   deriveLifecycle(owner: string, repo: string, slug: string): Promise<TrancheLifecycle>
 }
 
-const gh = timedGhRunner(30_000)
-
 export const realMilestoneForge: MilestoneForge = {
   resolveRepo: () => detectGitRepo(),
   tracker: repositoryTracker,
-  labelExists: (repository, name) => labelExists(repository, name, async (args) => gh(args, 1024 * 1024)),
+  labelExists: async (repository, name) => labelExists(await repositoryTracker(repository), name),
   readItemCount: readMilestoneItemCount,
   listItems: listMilestoneItems,
   findMilestoneFacts: findMilestoneForSlugAsync,

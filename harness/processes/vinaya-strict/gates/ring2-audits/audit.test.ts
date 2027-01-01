@@ -329,29 +329,62 @@ else if (args[0] === 'remote') console.log('git@github.com:acme/widget.git')
     )
     stub(
       'gh',
-      `const { appendFileSync } = require('node:fs')
+      `const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')
 const args = process.argv.slice(2)
 const fail = (text) => { process.stderr.write(text + '\\n'); process.exit(1) }
 const filler = Array.from({ length: 250 }, (_, i) => 'label-' + i)
 const labels = process.env.STUB_LABELS === 'missing' ? filler : [...filler, ${JSON.stringify(DEAD)}, ${JSON.stringify(DIRECT)}]
-if (args[0] === 'label' && args[1] === 'list') {
+const path = args[1] ?? ''
+const issues = ${JSON.stringify(join(dir, 'issues'))}
+const comment = ${JSON.stringify(join(dir, 'comment'))}
+const field = (name) => args.find((arg) => arg.startsWith(name + '='))?.slice(name.length + 1)
+const rows = () => existsSync(issues) ? readFileSync(issues, 'utf8').trim().split('\\n').map((line) => JSON.parse(line)) : []
+if (args[0] === 'api' && path.startsWith('repos/acme/widget/labels?')) {
   if (process.env.STUB_LABELS === 'unreadable') fail('gh: Server Error (HTTP 500)')
-  const at = args.indexOf('--limit')
-  console.log(JSON.stringify(labels.slice(0, at === -1 ? 30 : Number(args[at + 1])).map((name) => ({ name }))))
-} else if (args[0] === 'label') {
-  appendFileSync(${JSON.stringify(join(dir, 'created'))}, args[2] + '\\n')
-} else if (args[0] === 'api' && args[1].includes('/labels/')) {
-  if (process.env.STUB_LABELS === 'unreadable') fail('gh: Server Error (HTTP 500)')
-  const name = decodeURIComponent(args[1].split('/labels/')[1])
-  if (!labels.includes(name)) fail('gh: Not Found (HTTP 404)')
-  console.log(JSON.stringify({ name }))
-} else if (args[0] === 'api' && args[1].endsWith('/pulls')) console.log('[]')
-else if (args[0] === 'api') console.log(JSON.stringify({ commit: { committer: { date: '2026-02-01T00:00:00Z' } } }))
+  const page = Number(new URLSearchParams(path.split('?')[1]).get('page'))
+  console.log(JSON.stringify(labels.slice((page - 1) * 100, page * 100).map((name) => ({ name }))))
+} else if (args[0] === 'api' && path.startsWith('repos/acme/widget/labels/')) {
+  fail('gh: Not Found (HTTP 404)')
+} else if (args[0] === 'api' && args[2] === 'POST' && args[3] === 'repos/acme/widget/labels') {
+  const label = { name: field('name'), color: field('color'), description: field('description') }
+  appendFileSync(${JSON.stringify(join(dir, 'created'))}, JSON.stringify(label) + '\\n')
+  console.log(JSON.stringify(label))
+} else if (args[0] === 'api' && path.startsWith('search/issues?')) {
+  const query = new URLSearchParams(path.split('?')[1]).get('q')
+  if (!query?.includes('"abc123"')) fail('missing phrase search')
+  const items = rows()
+  console.log(JSON.stringify({ items, total_count: items.length, incomplete_results: process.env.STUB_SEARCH === 'incomplete' }))
+} else if (args[0] === 'api' && args[2] === 'POST' && args[3] === 'repos/acme/widget/issues') {
+  const issue = {
+    number: rows().length + 1,
+    html_url: 'https://github.com/acme/widget/issues/' + (rows().length + 1),
+    created_at: '2026-02-01T00:00:00Z',
+    updated_at: '2026-02-01T00:00:00Z',
+    user: { login: 'github-actions[bot]' },
+    state: 'open',
+    title: field('title'),
+    body: field('body'),
+    labels: args.filter((arg) => arg.startsWith('labels[]=')).map((arg) => arg.slice('labels[]='.length))
+  }
+  appendFileSync(issues, JSON.stringify(issue) + '\\n')
+  console.log(JSON.stringify(issue))
+} else if (args[0] === 'api' && path === 'user') console.log('{"login":"maintainer"}')
+else if (args[0] === 'api' && path.endsWith('/pulls')) console.log('[]')
+else if (args[0] === 'api' && path === 'repos/acme/widget/issues/comments/42' && args.includes('PATCH')) {
+  if (process.env.STUB_COMMENT === 'fail') fail('comment write refused')
+  writeFileSync(comment, readFileSync(0, 'utf8'))
+  appendFileSync(comment + '-writes', 'update\\n')
+} else if (args[0] === 'api') console.log(JSON.stringify({ commit: { committer: { date: '2026-02-01T00:00:00Z' } } }))
 else if (args[0] === 'pr' && args[1] === 'list')
   console.log(JSON.stringify([{ number: 1, state: 'MERGED', mergedAt: '2026-01-01T00:00:00Z', closedAt: null }]))
-else if (args[0] === 'pr' && args[1] === 'view') console.log('{"comments":[]}')
-else if (args[0] === 'issue' && args[1] === 'list') console.log('[]')
-else if (args[0] === 'issue') appendFileSync(${JSON.stringify(join(dir, 'issues'))}, 'created\\n')
+else if (args[0] === 'pr' && args[1] === 'view') {
+  const comments = existsSync(comment) ? [{ body: readFileSync(comment, 'utf8'), url: 'https://github.com/acme/widget/pull/1#issuecomment-42' }] : []
+  console.log(JSON.stringify({ comments }))
+} else if (args[0] === 'pr' && args[1] === 'comment') {
+  if (process.env.STUB_COMMENT === 'fail') fail('comment write refused')
+  writeFileSync(comment, readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'))
+  appendFileSync(comment + '-writes', 'post\\n')
+} else if (args[0] !== 'pr' || args[1] !== 'edit') fail('unexpected gh invocation: ' + args.join(' '))
 `
     )
     writeFileSync(
@@ -371,7 +404,11 @@ process.exit(await runAudit(['--sha=abc123'], {
   const lines = (file: string): string[] =>
     existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8').trim().split('\n') : []
 
-  function run(program: string, labels: 'present' | 'missing' | 'unreadable') {
+  function run(
+    program: string,
+    labels: 'present' | 'missing' | 'unreadable',
+    options: { comment?: 'fail'; search?: 'incomplete' } = {}
+  ) {
     const result = spawnSyncBudgeted(process.execPath, [program], {
       cwd: dir,
       encoding: 'utf8',
@@ -379,6 +416,8 @@ process.exit(await runAudit(['--sha=abc123'], {
         ...stripVinayaEnv(),
         PATH: `${dir}:${process.env.PATH}`,
         STUB_LABELS: labels,
+        STUB_COMMENT: options.comment,
+        STUB_SEARCH: options.search,
         VINAYA_REPO: 'acme/widget',
         GITHUB_SHA: 'abc123'
       }
@@ -399,27 +438,85 @@ process.exit(await runAudit(['--sha=abc123'], {
     expect(lines('created')).toEqual([])
   })
 
-  it('create a missing label once, and print no failure for reading it as missing', () => {
-    for (const { program, expected } of programs()) {
+  it('creates each absent label with its existing metadata', () => {
+    const descriptions = {
+      [DEAD]: 'daily-drift: commits landed on this branch after its PR already resolved',
+      [DIRECT]: 'A commit landed on main with no associated merged PR (ring-2 detection)'
+    }
+    for (const { program, expected, status } of programs()) {
       rmSync(join(dir, 'created'), { force: true })
-      expect(run(program, 'missing').output).not.toContain('command failed')
-      expect(lines('created')).toEqual(expected)
+      rmSync(join(dir, 'issues'), { force: true })
+      const result = run(program, 'missing')
+      expect(result.status).toBe(status)
+      expect(result.output).not.toContain('command failed')
+      expect(lines('created').map((line) => JSON.parse(line))).toEqual(
+        expected.map((name) => ({ name, color: 'B60205', description: descriptions[name] }))
+      )
     }
   })
 
-  it('after a failed read the audit command and the dead-branch program still try to create', () => {
-    for (const { program, expected } of programs().slice(0, 2)) {
-      rmSync(join(dir, 'created'), { force: true })
-      expect(run(program, 'unreadable').output).toContain('HTTP 500')
-      expect(lines('created')).toEqual(expected)
+  it('both direct-push entry points report the same commit only once', () => {
+    const command = join(dir, 'audit-command.ts')
+    const standalone = join(STANDALONE, 'check-direct-main-push.ts')
+    expect(run(command, 'present').status).toBe(1)
+    expect(run(standalone, 'present').output).toContain('incident already reported')
+    expect(run(command, 'present').output).toContain('incident already reported')
+    expect(lines('issues').map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ title: 'Direct push to main detected: abc123', labels: [DIRECT] })
+    ])
+  })
+
+  it('opens an incident after a rejected label read and finds it again without the label', () => {
+    const command = join(dir, 'audit-command.ts')
+    const standalone = join(STANDALONE, 'check-direct-main-push.ts')
+    for (const program of [command, standalone]) {
+      rmSync(join(dir, 'issues'), { force: true })
+      const { status, output } = run(program, 'unreadable')
+      expect(status).toBe(1)
+      expect(output).toContain('HTTP 500')
+      expect(lines('created')).toEqual([])
+      expect(lines('issues').map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ labels: [] })])
+      expect(run(program, 'unreadable').output).toContain('incident already reported')
+      expect(lines('issues')).toHaveLength(1)
     }
   })
 
-  it('after a failed read the direct-push program stops and creates nothing', () => {
-    const { status, output } = run(join(STANDALONE, 'check-direct-main-push.ts'), 'unreadable')
-    expect(status).not.toBe(0)
-    expect(output).toContain('HTTP 500')
-    expect(lines('created')).toEqual([])
+  it('reports an incomplete incident search as an error and still reports the violation', () => {
+    const { status, output } = run(join(dir, 'audit-command.ts'), 'present', { search: 'incomplete' })
+    expect(status).toBe(1)
+    expect(output).toContain('incomplete Issue search')
+    expect(output).toContain('VIOLATION')
     expect(lines('issues')).toEqual([])
+  })
+
+  it('still reports when a public unlabeled Issue copies the incident body', () => {
+    const command = join(dir, 'audit-command.ts')
+    expect(run(command, 'unreadable').status).toBe(1)
+    const [incident] = lines('issues')
+    expect(incident).toBeDefined()
+    writeFileSync(
+      join(dir, 'issues'),
+      JSON.stringify({ ...JSON.parse(incident ?? ''), user: { login: 'stranger' } }) + '\n'
+    )
+    expect(run(command, 'unreadable').output).toContain('VIOLATION')
+    expect(lines('issues')).toHaveLength(2)
+  })
+
+  it('posts one marked comment and updates it on the next run through either entry point', () => {
+    const standalone = join(STANDALONE, 'dead-branch-audit.ts')
+    expect(run(standalone, 'present').status).toBe(0)
+    expect(lines('comment')[0]).toBe(`<!-- ${DEAD} -->`)
+    expect(run(join(dir, 'audit-command.ts'), 'present').status).toBe(1)
+    expect(lines('comment-writes')).toEqual(['post', 'update'])
+    expect(lines('comment')[1]).toContain('vinaya audit')
+  })
+
+  it('reports the finding even when label reads and comment writes fail', () => {
+    const { status, output } = run(join(STANDALONE, 'dead-branch-audit.ts'), 'unreadable', { comment: 'fail' })
+    expect(status).toBe(0)
+    expect(output).toContain('FLAGGED: task/x/1')
+    expect(output).toContain('HTTP 500')
+    expect(output).toContain('comment write refused')
+    expect(lines('comment-writes')).toEqual([])
   })
 })

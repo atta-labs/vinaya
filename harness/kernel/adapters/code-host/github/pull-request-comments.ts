@@ -5,13 +5,19 @@ import { join } from 'node:path'
 import { type EffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/effects'
 
 /** Posts the marked body and returns the URL printed by GitHub. */
-export function postPullRequestComment(ref: string, marker: string, body: string, timeoutMs?: number): string {
+export function postPullRequestComment(
+  ref: string,
+  marker: string,
+  body: string,
+  timeoutMs?: number,
+  repository?: string
+): string {
   const commentBody = markedCommentBody(marker, body)
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-marked-comment-'))
   const tmp = join(dir, 'comment.md')
   writeFileSync(tmp, commentBody, 'utf8')
   try {
-    const out = execFileSync('gh', ['pr', 'comment', ref, '--body-file', tmp], {
+    const out = execFileSync('gh', ['pr', 'comment', ref, ...repoArgs(repository), '--body-file', tmp], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       // A caller inside a tick bounds the wait: a `gh` that never answers throws instead of holding it. `env` is
@@ -31,8 +37,13 @@ export type PullRequestComment = {
   viewerDidAuthor?: boolean
 }
 
-export function readPullRequestComments(ref: string, timeoutMs?: number, maxBuffer?: number): PullRequestComment[] {
-  const raw = execFileSync('gh', ['pr', 'view', ref, '--json', 'comments'], {
+export function readPullRequestComments(
+  ref: string,
+  timeoutMs?: number,
+  maxBuffer?: number,
+  repository?: string
+): PullRequestComment[] {
+  const raw = execFileSync('gh', ['pr', 'view', ref, ...repoArgs(repository), '--json', 'comments'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.env,
@@ -44,6 +55,38 @@ export function readPullRequestComments(ref: string, timeoutMs?: number, maxBuff
     throw new Error('expected an array of pull request comments')
   }
   return comments
+}
+
+function repoArgs(repository: string | undefined): string[] {
+  return repository === undefined ? [] : ['-R', repository]
+}
+
+/** Update the existing marked report or post a fresh one. A failed read is reported before attempting the post. */
+export function upsertPullRequestComment(
+  repository: string,
+  ref: string,
+  marker: string,
+  body: string,
+  timeoutMs: number,
+  onReadFailure: (error: unknown) => void
+): void {
+  let comments: PullRequestComment[] = []
+  try {
+    comments = readPullRequestComments(ref, timeoutMs, undefined, repository)
+  } catch (error) {
+    onReadFailure(error)
+  }
+  const existing = comments.find((comment) => comment.body.includes(marker))
+  const id = existing?.url?.match(/issuecomment-(\d+)/)?.[1]
+  if (id === undefined) {
+    postPullRequestComment(ref, marker, body, timeoutMs, repository)
+    return
+  }
+  execFileSync('gh', ['api', `repos/${repository}/issues/comments/${id}`, '-X', 'PATCH', '-F', 'body=@-'], {
+    input: markedCommentBody(marker, body),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    timeout: timeoutMs
+  })
 }
 
 /** A failed read proves nothing about a post. Only trusted authors can confirm it. */

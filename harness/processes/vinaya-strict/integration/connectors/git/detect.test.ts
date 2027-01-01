@@ -302,17 +302,18 @@ describe('customHooksPath — .vinaya/hooks is not a custom path (#397 round 2)'
   })
 })
 
-// The wanted label comes after the first 30, the most a label list holds
-// unasked; the stand-in answers a list and a read by name as `gh` does.
 describe('ghLabelGateway — whether a label exists', () => {
-  const firstPage = JSON.stringify(Array.from({ length: 30 }, (_, i) => ({ name: `label-${i}` })))
-  const script = `if [ "$1 $2" = "label list" ]; then echo '${firstPage}'; exit 0; fi
+  const firstPage = JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ name: `label-${i}` })))
+  const script = `if [ "$1 $2" = "repo view" ]; then
+  echo '{"nameWithOwner":"acme/widgets","url":"https://github.example/acme/widgets"}'; exit 0
+fi
 case "$2" in
-  'repos/{owner}/{repo}/labels/vinaya%2Ftranche%3Aold') echo '{"name":"vinaya/tranche:old"}' ;;
+  'repos/acme/widgets/labels?per_page=100&page=1') echo '${firstPage}' ;;
+  'repos/acme/widgets/labels?per_page=100&page=2') echo '[{"name":"Vinaya/Tranche:Old"}]' ;;
   *) echo "gh: Not Found (HTTP 404)" 1>&2; exit 1 ;;
 esac`
 
-  it('finds a label past the 30th and says a missing one is absent', async () => {
+  it('finds a label on a later page and says a missing one is absent', async () => {
     await withFakeBin('gh', script, async () => {
       const labels = ghLabelGateway(tmpdir())
       expect(await labels.exists('vinaya/tranche:old')).toBe(true)
@@ -320,9 +321,17 @@ esac`
     })
   })
 
-  it('says absent after a failed read, so the create that follows fails loudly', async () => {
-    await withFakeBin('gh', 'echo "gh: Server Error (HTTP 500)" 1>&2\nexit 1', async () => {
-      expect(await ghLabelGateway(tmpdir()).exists('vinaya/tranche:old')).toBe(false)
-    })
+  it('rejects a failed repository label read', async () => {
+    await withFakeBin(
+      'gh',
+      `if [ "$1 $2" = "repo view" ]; then
+  echo '{"nameWithOwner":"acme/widgets","url":"https://github.example/acme/widgets"}'; exit 0
+fi
+echo "gh: Not Found (HTTP 404)" 1>&2
+exit 1`,
+      async () => {
+        await expect(ghLabelGateway(tmpdir()).exists('vinaya/tranche:old')).rejects.toThrow('HTTP 404')
+      }
+    )
   })
 })

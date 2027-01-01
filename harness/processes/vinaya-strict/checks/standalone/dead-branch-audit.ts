@@ -15,9 +15,11 @@
  * pattern this repo's other daily-drift notification channels use.
  */
 
-import { execFileSync, execSync } from 'node:child_process'
+import { execSync } from 'node:child_process'
 import { join } from 'node:path'
-import { ensureLabelExists as ensureLabelExistsShared } from '@harness/kernel/gates/ring2-audits/ensure-label'
+import { upsertPullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { ensureLabelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { findDeadBranchPushes } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
 import type { DeadBranchFact } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
 import type { DeadBranchPush } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
@@ -118,31 +120,10 @@ function gatherFacts(repo: { owner: string; repo: string }): DeadBranchFact[] {
   return facts
 }
 
-/** `sh` turns a failure into an empty text, so the label read runs `gh` itself and lets it throw. */
-function readDeadBranchLabel(args: string[]): string {
-  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: COMMAND_TIMEOUT_MS })
-}
-
-function reportUnreadLabel(error: unknown): void {
-  console.log(`[dead-branch-audit] non-fatal: command failed — ${(error as Error).message.trim()}`)
-}
-
-function createLabel(repoFlag: string, name: string, description: string, color: string): void {
-  sh(`gh label create "${name}" -R ${repoFlag} --color ${color} --description "${description}"`)
-}
-
-/** GitHub label descriptions cap at 100 chars. */
-function ensureLabelExists(repo: { owner: string; repo: string }): void {
-  ensureLabelExistsShared(`${repo.owner}/${repo.repo}`, LABEL, LABEL_DESCRIPTION, {
-    gh: readDeadBranchLabel,
-    createLabel,
-    onReadFailure: reportUnreadLabel
-  })
-}
-
-function commentIdFromUrl(url: string): string | null {
-  const match = url.match(/issuecomment-(\d+)/)
-  return match ? (match[1] as string) : null
+function reportAuditFailure(error: unknown): void {
+  const stderr = (error as { stderr?: Buffer | string }).stderr
+  const message = stderr ? stderr.toString().trim() : String(error)
+  console.log(`[dead-branch-audit] non-fatal: command failed — ${message}`)
 }
 
 function flagDeadBranchPush(finding: DeadBranchPush, repo: { owner: string; repo: string }): void {
@@ -150,7 +131,6 @@ function flagDeadBranchPush(finding: DeadBranchPush, repo: { owner: string; repo
   sh(`gh pr edit ${finding.prNumber} -R ${repoFlag} --add-label "${LABEL}"`)
 
   const body = [
-    MARKER,
     '**Dead-branch push detected by `daily-drift`.**',
     '',
     `Branch \`${finding.branch}\` has a ${finding.prState} PR (#${finding.prNumber}, resolved ${finding.resolvedAt}), ` +
@@ -159,16 +139,10 @@ function flagDeadBranchPush(finding: DeadBranchPush, repo: { owner: string; repo
       'landing on this branch after its work was already resolved (a bypassed pre-push hook, or a writer without it installed).'
   ].join('\n')
 
-  const prJson = shJson<{ comments: { body: string; url: string }[] }>(
-    `gh pr view ${finding.prNumber} -R ${repoFlag} --json comments`
-  )
-  const existing = prJson?.comments.find((c) => c.body.includes(MARKER))
-  const existingId = existing ? commentIdFromUrl(existing.url) : null
-
-  if (existingId) {
-    sh(`gh api repos/${repoFlag}/issues/comments/${existingId} -X PATCH -F body=@-`, body)
-  } else {
-    sh(`gh pr comment ${finding.prNumber} -R ${repoFlag} --body-file -`, body)
+  try {
+    upsertPullRequestComment(repoFlag, String(finding.prNumber), MARKER, body, COMMAND_TIMEOUT_MS, reportAuditFailure)
+  } catch (error) {
+    reportAuditFailure(error)
   }
 }
 
@@ -189,7 +163,12 @@ async function main(): Promise<void> {
     if (findings.length === 0) {
       console.log('[dead-branch-audit] no dead-branch pushes found.')
     } else {
-      ensureLabelExists(repo)
+      try {
+        const tracker = resolveTracker(`${repo.owner}/${repo.repo}`, { timeoutMs: COMMAND_TIMEOUT_MS })
+        await ensureLabelExists(tracker, LABEL, LABEL_DESCRIPTION)
+      } catch (error) {
+        reportAuditFailure(error)
+      }
       for (const finding of findings) {
         console.log(
           `[dead-branch-audit] FLAGGED: ${finding.branch} — PR #${finding.prNumber} (${finding.prState}) resolved ${finding.resolvedAt}, tip commit ${finding.latestCommitAt}`

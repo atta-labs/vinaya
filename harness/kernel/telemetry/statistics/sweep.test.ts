@@ -253,24 +253,63 @@ describe('sweeping a local copy', () => {
   })
 })
 
-describe('the forge through gh', () => {
-  test('reads pull request and Issue states, and nothing for a work reference that is not an Issue number', async () => {
+describe('the sweep forge and tracker', () => {
+  test('reads pull requests through gh and task states through the tracker', async () => {
     const calls: string[][] = []
+    const tasks: string[] = []
     const gh = (args: readonly string[]) => {
       calls.push([...args])
-      if (args[0] === 'pr') return '{"state":"MERGED"}'
-      if (args[0] === 'issue') return '{"state":"CLOSED"}'
-      return undefined
+      return '{"state":"MERGED"}'
     }
-    const f = ghSweepForge(gh, 'acme/widgets')
+    const f = ghSweepForge(gh, 'acme/widgets', async (number) => {
+      tasks.push(number)
+      return { state: number === '34' ? 'closed' : 'open' }
+    })
     expect(await f.pullRequest(12)).toBe('merged')
-    expect(await f.issue('34')).toBe('closed')
+    expect(await f.issue('#034')).toBe('closed')
+    expect(await f.issue('35')).toBe('open')
     expect(await f.issue('feature/x')).toBeNull()
-    expect(calls).toEqual([
-      ['pr', 'view', '12', '--repo', 'acme/widgets', '--json', 'state'],
-      ['issue', 'view', '34', '--repo', 'acme/widgets', '--json', 'state']
-    ])
+    expect(tasks).toEqual(['34', '35'])
+    expect(calls).toEqual([['pr', 'view', '12', '--repo', 'acme/widgets', '--json', 'state']])
     expect(await ghSweepForge(() => undefined, 'acme/widgets').pullRequest(1)).toBeNull()
+  })
+
+  test('leaves a run open on a rejected tracker read, then closes it when a later read reports closed', async () => {
+    let available = false
+    const forge = ghSweepForge(
+      () => undefined,
+      'acme/widgets',
+      async () => {
+        if (!available) throw new Error('tracker unavailable')
+        return { state: 'closed' }
+      }
+    )
+    const open = run({ lastAt: NOW - 8 * DAY })
+    const context = { newer: null, forge, now: NOW }
+    expect(await decideSweep(open, context)).toEqual({
+      close: false,
+      why: 'its Issue could not be read from the forge'
+    })
+    available = true
+    expect(await decideSweep(open, context)).toEqual({ close: true, outcome: 'stopped', rule: 'issue closed' })
+  })
+
+  test('cancels a hanging tracker read and leaves the run open', async () => {
+    let signal: AbortSignal | undefined
+    const forge = ghSweepForge(
+      () => undefined,
+      'acme/widgets',
+      async (_number, abort) => {
+        signal = abort
+        return new Promise(() => {})
+      },
+      20
+    )
+    expect(await decideSweep(run({ lastAt: NOW - 8 * DAY }), { newer: null, forge, now: NOW })).toEqual({
+      close: false,
+      why: 'its Issue could not be read from the forge'
+    })
+    expect(signal?.aborted).toBe(true)
   })
 })
 

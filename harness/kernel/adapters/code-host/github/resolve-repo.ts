@@ -40,6 +40,12 @@ const systemEnv = {
 
 export type RepoRef = { owner: string; repo: string }
 
+/** Interpret the repository and host selected by `gh repo view --json nameWithOwner,url`. */
+export function parseRepositoryTarget(output: string): { repo: string; host: string } {
+  const view = JSON.parse(output) as { nameWithOwner: string; url: string }
+  return { repo: view.nameWithOwner, host: new URL(view.url).hostname }
+}
+
 /** The `git remote get-url origin` invocation, injectable for tests. */
 export type ResolveRepoExec = () => Promise<{ stdout: string }>
 
