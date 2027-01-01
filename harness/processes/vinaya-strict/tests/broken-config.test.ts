@@ -12,7 +12,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -192,8 +191,9 @@ describe('no hook and no check passes', () => {
   })
 })
 
-describe('a run in progress', () => {
-  it('stops at its next turn when a file breaks, and reads the repaired file again', async () => {
+// The `task run` engine's own stop and continuation are covered in `run-engine.test.ts`.
+describe('a single dispatched agent', () => {
+  it('is refused while a file is broken, and the repaired file is read again', async () => {
     const w = world()
     writeFileSync(w.team, '{}')
     const script = join(dirname(w.repo), 'run.ts')
@@ -238,7 +238,7 @@ describe('log records', () => {
     expect(result.status).toBe(1)
     expect(errorLines(result.stderr)[0]).toContain(w.team)
     for (const file of files) expect(readFileSync(file, 'utf-8')).toBe('{"kept":true}\n')
-    expect(readdirSync(folder)).toEqual(['7.ndjson'])
+    expect(existsSync(join(folder, '7.draining.ndjson'))).toBe(false)
   })
 })
 

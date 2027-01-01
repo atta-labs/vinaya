@@ -377,7 +377,11 @@ import {
   type UsageLimit
 } from '../loops/dev-review/dispatch/dispatch'
 import {
+  allowBrokenSettings,
   assertSettingsValid,
+  type BrokenSettings,
+  brokenSettingsMessage,
+  findBrokenSettings,
   loadConfig,
   withPersonalSettings,
   loadTrustAnchorConfigOrThrow,
@@ -992,6 +996,23 @@ export function withDispatchCapabilities(
     child.on('close', end)
     child.on('error', end)
     return child
+  }
+}
+
+/**
+ * No agent starts while a settings file is broken: each launch reads the three files again, and a broken one is
+ * reported to `onBroken` and refuses the launch.
+ */
+export function withSettingsGate(
+  spawnFn: SpawnFn,
+  repoRoot: string,
+  onBroken: (broken: BrokenSettings) => void
+): SpawnFn {
+  return (command, args, options) => {
+    const broken = findBrokenSettings(repoRoot)[0]
+    if (broken === undefined) return spawnFn(command, args, options)
+    onBroken(broken)
+    throw new Error(brokenSettingsMessage(broken))
   }
 }
 
@@ -2923,11 +2944,33 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       halts
         .read()
         .flatMap((halt) => (halt.endedAt === undefined ? [] : [{ startedAt: halt.startedAt, endedAt: halt.endedAt }]))
+  /** Set when a broken settings file stopped the run: it ends at this pause, and an ordinary start continues it. */
+  let settingsRefused = false
+  /**
+   * The host-repair pause for a broken settings file: never retried or watched, and continued from the checkpoint by
+   * the ordinary start once the file is repaired. Only while the pause is written may the file be read as absent, so
+   * that the comment reaches the task.
+   */
+  const settingsPause = async (broken: BrokenSettings): Promise<LegOutcome> => {
+    settingsRefused = true
+    const detail = `${brokenSettingsMessage(broken)} Repair it, then run the task again: it continues where it stopped.`
+    narrate(detail)
+    allowBrokenSettings()
+    try {
+      await handoff.pause({ reason: 'sandbox_refused', detail })
+    } finally {
+      allowBrokenSettings(false)
+    }
+    return { reason: 'paused', haltReason: handoffHaltReason('sandbox_refused') }
+  }
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
   const handOffError = async (
     thrown: unknown,
     facts: { error?: unknown; agentCrashed?: boolean; notRetried?: boolean } = {}
   ): Promise<LegOutcome> => {
+    // Whatever failed, a settings file that is broken now is what has to be repaired first.
+    const broken = findBrokenSettings(options.repoRoot)[0]
+    if (broken !== undefined) return settingsPause(broken)
     const message = thrown instanceof Error ? thrown.message : String(thrown)
     // The cause is read from the error's own type, which the plain error below no longer has.
     const cause = pauseCauseOf({
@@ -3269,6 +3312,12 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
     // A conflict the Developer's sandbox may not write, found as the Developer step starts: that step starts no agent,
     // and the leg pauses for a ruling rather than failing into a pause that retries by itself.
     let unwritableFiles: string[] | null = null
+    // A settings file found broken as a launch started: that launch starts no agent.
+    let brokenAtLaunch: BrokenSettings | null = null
+    const onBrokenSettings = (broken: BrokenSettings): void => {
+      brokenAtLaunch = broken
+      control.halt(handoffHaltReason('sandbox_refused'))
+    }
     const unwritableConflictPause = async (files: readonly string[]): Promise<LegOutcome> => {
       const detail = unwritableConflictDetail(files, options.taskInput?.branch ?? '', args.agent)
       narrate(detail)
@@ -3471,6 +3520,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       usageLimit = null
       signInRefused = false
       unwritableFiles = null
+      brokenAtLaunch = null
       stepThrew = undefined
       failedStep = null
       crashedSteps.clear()
@@ -3807,54 +3857,58 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
             ),
             (thrown) => (stepThrew ??= thrown)
           ),
-          spawnFn: tolerateReviewerExit(
-            withReviewerWorkingDirectory(
-              // Innermost, so the tee sees the directory the launch runs in and the agent's own stdout.
-              withAgentNarration(
-                withGuardCounts(
-                  withDispatchUsage(
-                    withUsageLimitWatch(
-                      // Innermost of all, so each capability is bound to the very process a launch spawned.
-                      withDispatchCapabilities(
-                        withAgentTurnMemoBypass(reaper.spawnFn),
-                        join(runDir, 'generated'),
-                        roleDispatches
+          spawnFn: withSettingsGate(
+            tolerateReviewerExit(
+              withReviewerWorkingDirectory(
+                // Innermost, so the tee sees the directory the launch runs in and the agent's own stdout.
+                withAgentNarration(
+                  withGuardCounts(
+                    withDispatchUsage(
+                      withUsageLimitWatch(
+                        // Innermost of all, so each capability is bound to the very process a launch spawned.
+                        withDispatchCapabilities(
+                          withAgentTurnMemoBypass(reaper.spawnFn),
+                          join(runDir, 'generated'),
+                          roleDispatches
+                        ),
+                        args.agent,
+                        onUsageLimit,
+                        Date.now,
+                        onSignInRefused
                       ),
+                      join(runDir, 'generated'),
                       args.agent,
-                      onUsageLimit,
+                      onLaunchUsage,
                       Date.now,
-                      onSignInRefused
+                      (role) =>
+                        claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
+                      turnStarter
                     ),
                     join(runDir, 'generated'),
-                    args.agent,
-                    onLaunchUsage,
-                    Date.now,
-                    (role) =>
-                      claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
-                    turnStarter
+                    (counts, launch) =>
+                      recordGuardCounts(
+                        counts,
+                        launch ?? { round: options.taskInput?.reviewRound?.() ?? 1 },
+                        (options.turnRecorder ?? runRecorder()).handle()
+                      )
                   ),
                   join(runDir, 'generated'),
-                  (counts, launch) =>
-                    recordGuardCounts(
-                      counts,
-                      launch ?? { round: options.taskInput?.reviewRound?.() ?? 1 },
-                      (options.turnRecorder ?? runRecorder()).handle()
-                    )
+                  {
+                    agent: args.agent,
+                    logPath,
+                    rendererFor: options.narration?.rendererFor
+                  }
                 ),
                 join(runDir, 'generated'),
-                {
-                  agent: args.agent,
-                  logPath,
-                  rendererFor: options.narration?.rendererFor
-                }
+                (role) =>
+                  role === 'developer'
+                    ? (options.taskInput?.worktreePath ?? null)
+                    : (options.taskInput?.reviewerWorkingDirectory?.(role) ?? null)
               ),
-              join(runDir, 'generated'),
-              (role) =>
-                role === 'developer'
-                  ? (options.taskInput?.worktreePath ?? null)
-                  : (options.taskInput?.reviewerWorkingDirectory?.(role) ?? null)
+              isReviewerLaunch(join(runDir, 'generated'))
             ),
-            isReviewerLaunch(join(runDir, 'generated'))
+            options.repoRoot,
+            onBrokenSettings
           ),
           control,
           onEvent: (event) => {
@@ -3876,7 +3930,11 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         // The read is the closure's write, which the compiler's flow analysis does not follow.
         const limited = usageLimit as UsageLimit | null
         const unwritable = unwritableFiles as string[] | null
-        if (unwritable !== null) {
+        const refusedSettings = brokenAtLaunch as BrokenSettings | null
+        if (refusedSettings !== null) {
+          error = undefined
+          legOutcome = { ...legOutcome, ...(await settingsPause(refusedSettings)) }
+        } else if (unwritable !== null) {
           error = undefined
           legOutcome = { ...legOutcome, ...(await unwritableConflictPause(unwritable)) }
         } else if (limited !== null) {
@@ -3979,7 +4037,8 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         !lifecycle.watch ||
         (legOutcome?.reason !== 'paused' && !exhausted) ||
         signalled !== null ||
-        checkpointRefused
+        checkpointRefused ||
+        settingsRefused
       )
         break
       options.onRunHalted?.()

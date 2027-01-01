@@ -645,6 +645,40 @@ async function ghCallsDuring(run: () => Promise<void>): Promise<string> {
   }
 }
 
+describe('a settings file that breaks while a task runs', () => {
+  test('stops the run before the next agent, and the repaired run continues with no turn repeated', async () => {
+    const root = fixtureDir('engine-run-settings-')
+    mkdirSync(join(root, '.git'))
+    const settings = join(root, 'vinaya.config.json')
+    writeFileSync(settings, '{}')
+
+    const first = stubRun()
+    const spawn = first.options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    // The file breaks during the Developer's turn: after its launch, before the reviewers'.
+    first.options.spawnFn = (command, args, options) => {
+      const child = spawn(command, args, options)
+      writeFileSync(settings, '{ not json')
+      return child
+    }
+    const stopped = await runEngine({ ...first.options, repoRoot: root })
+    expect(stopped.exitCode).toBe(2)
+    expect(first.calls.filter((call) => call.startsWith('spawn:'))).toEqual(['spawn:develop'])
+    const trace = readTrace(stopped.tracePath)
+    expect(trace.outcome).toBe('paused')
+    expect(trace.pauseReason).toBe('sandbox_refused')
+    expect(readPauseState(first.runtimeDir, 7)?.detail).toContain(`${settings} is not a valid`)
+
+    writeFileSync(settings, '{}')
+    const second = stubRun({ runtimeDir: first.runtimeDir })
+    const resumed = await runEngine({ ...second.options, repoRoot: root })
+    expect(resumed.exitCode).toBe(0)
+    expect(second.calls.filter((call) => call.startsWith('spawn:')).sort()).toEqual([
+      'spawn:code-review',
+      'spawn:security-review'
+    ])
+  })
+})
+
 describe('a stub run on the Engine path', () => {
   test('writes the trace: steps in order with exit codes, streaming records as delivered, both verdicts parsed', async () => {
     const { options, observed } = stubRun()

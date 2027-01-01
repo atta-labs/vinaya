@@ -293,7 +293,7 @@ function resolveForRun(configResult: ConfigLoadResult): { result: ResolveResult;
     ...base.failures.map((failure) => {
       if (failure.kind === 'config-load') {
         return {
-          ...refusal(`${failure.reason} Refusing to run any check.`),
+          ...refusal(`${failure.reason} Vinaya is refusing to run any check.`),
           agent_recovery_prompt: `Stop and report this: ${failure.key} must be repaired by its owner. No check runs until it is.`
         }
       }
