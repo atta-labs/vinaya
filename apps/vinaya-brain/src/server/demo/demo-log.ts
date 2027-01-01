@@ -73,7 +73,7 @@ type RoundPlan = {
   extraTurn: boolean
   checks: { ran: number; skipped: number; failed: string[]; ms: number } | null
   /** A wait inside the round, after the developer's turn: on a person when `person`. */
-  pause: { why: string; ms: number; person: boolean } | null
+  pause: { why: string; ms: number; person: boolean; check?: 'holds' | 'not_proven' } | null
   reviewers: (Turn & { verdict: string })[]
   findings: Finding[]
   compared: {
@@ -501,21 +501,63 @@ function beatsOf(plan: RunPlan, live = false): Beat[] {
     const pause = round.pause
     if (pause !== null) {
       let asked: SpanParent | undefined
-      beat(pause.ms, (log, now) => {
+      let advisorStartedAt = 0
+      let checkStartedAt = 0
+      const key = `question:round:${n}`
+      const advice = { key, issue: Number(plan.ref), round: n, adviceId: `advice:round:${n}` }
+      beat(pause.check ? 45_000 : pause.ms, (log, now) => {
         stage(log, 'paused_principal', n)
         log.run.paused({ round: n, why: pause.why, startTime: now })
         if (pause.person)
           asked = log.person.asked({
             kind: 'authority',
-            key: `question:round:${n}`,
+            key,
             why: pause.why,
             decision: 'ruling',
             howToAnswer: `vinaya pr rule ${plan.ref} --kind <kind> --file <ruling.md>`,
             startTime: now
           })
+        if (pause.check) {
+          advisorStartedAt = now
+          log.advice.asked(advice)
+        }
       })
+      const outcome = pause.check
+      if (outcome) {
+        beat(40_000, (log, now) => {
+          checkStartedAt = now
+          log.advice.answered({
+            ...advice,
+            outcome: 'ruling',
+            agent: 'claude-code',
+            model: SONNET,
+            durationMs: now - advisorStartedAt,
+            inputTokens: 2800,
+            outputTokens: 320,
+            cacheReadInputTokens: 0
+          })
+        })
+        beat(pause.ms, (log, now) =>
+          log.advice.checked({
+            ...advice,
+            outcome,
+            agent: 'codex',
+            model: CODEX,
+            durationMs: now - checkStartedAt,
+            inputTokens: 1900,
+            outputTokens: 190,
+            cacheReadInputTokens: 0
+          })
+        )
+      }
       if (live)
         beat(10_000, (log, now) => {
+          if (outcome)
+            log.advice.decided({
+              ...advice,
+              decision: outcome === 'holds' ? 'accepted' : 'other_ruling',
+              by: 'principal'
+            })
           if (asked !== undefined)
             log.person.answered({
               kind: 'authority',
@@ -918,7 +960,7 @@ const PLAY_TASKS: readonly { task: number; title: string }[] = [
   { task: 1512, title: 'Payment retry loses the basket note' }
 ]
 
-/** Each lane's shape of run, turn by turn: two rounds green, a person asked, one round green, a run that stops itself. */
+/** Each lane's shape of run: two rounds green, two runs with a pause, and a run that stops itself. */
 const LANES: readonly { rounds: number; ending: Ending; developer: string; files: number }[] = [
   { rounds: 2, ending: 'green', developer: SONNET, files: 3 },
   { rounds: 2, ending: 'green', developer: OPUS, files: 2 },
@@ -941,10 +983,16 @@ function playPlan(laneIndex: number, cycle: number, started: number): RunPlan {
   const runId = `demo-play-${task.task}-${started.toString(36)}`
   const shape = strict(0, task.task, task.title, lane.rounds, lane.ending, lane.files, lane.developer)
   const plan = planVinaya(shape, runId, rng)
-  if (laneIndex % LANES.length === 1) {
-    // This lane's first round waits on a person before review: the board shows a task that needs you.
+  if (laneIndex === 1 || laneIndex === 2) {
+    // Two pauses wait for a person after the check, one with a usable answer and one with the answer held back.
     const first = plan.rounds[0]
-    if (first !== undefined) first.pause = { why: 'developer_turn_needs_ruling', ms: 30 * MINUTE, person: true }
+    if (first !== undefined)
+      first.pause = {
+        why: 'developer_turn_needs_ruling',
+        ms: 30 * MINUTE,
+        person: true,
+        check: laneIndex === 1 ? 'holds' : 'not_proven'
+      }
   }
   // A green play run is merged soon after; a run that stopped itself is closed by a person.
   plan.after = plan.ending === 'green' ? [{ kind: 'merged', ms: 25 * MINUTE }] : [{ kind: 'closed', ms: 25 * MINUTE }]
@@ -987,7 +1035,9 @@ export function startDemoPlay(options: { runtimeDir: string; clock: () => number
   // Each lane starts a different number of beats in, written now, so the board opens with tasks at different stages.
   lanes.forEach((lane, i) => {
     const now = clock()
-    for (let k = 0; k < i * 9 && lane.next < lane.beats.length; k += 1) {
+    // Leave the advice sessions to play at their own pace, even on the lane that opens closest to its pause.
+    const ahead = i === 2 ? 15 : i * 9
+    for (let k = 0; k < ahead && lane.next < lane.beats.length; k += 1) {
       const beat = lane.beats[lane.next] as Beat
       writingAt(now, () => beat.write(lane.log, now))
       lane.next += 1

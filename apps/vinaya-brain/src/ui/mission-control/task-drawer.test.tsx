@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:te
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { RoundView, TaskView } from '@/lib/mission-control/protocol'
+import type { AdviceSessionView, AdviceView, RoundView, TaskView } from '@/lib/mission-control/protocol'
 import { TaskDrawer } from './task-drawer'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -115,6 +115,113 @@ async function chooseTab(name: string) {
   if (!panel) throw new Error(`No ${name} panel`)
   return panel
 }
+
+const noSession: AdviceSessionView = {
+  state: 'not_started',
+  agent: null,
+  model: null,
+  startedAt: null,
+  endedAt: null,
+  durationMs: null,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadInputTokens: null,
+  outcome: null,
+  reason: null
+}
+const checked: AdviceView = {
+  asked: true,
+  open: true,
+  reason: null,
+  advisor: { ...noSession, state: 'done', outcome: 'ruling' },
+  checker: { ...noSession, state: 'done', outcome: 'holds' },
+  decision: null
+}
+
+test.each<[string, Partial<AdviceView>, string]>([
+  ['ready', {}, 'A checked answer is ready.'],
+  ['working', { advisor: { ...noSession, state: 'working' }, checker: noSession }, 'The Advisor is at work.'],
+  ['checking', { checker: { ...noSession, state: 'working' } }, 'The Advisor’s answer is being checked.'],
+  ['held back', { checker: { ...checked.checker, outcome: 'not_proven' } }, 'The Advisor’s answer was held back.'],
+  [
+    'held back after the check fell silent',
+    { checker: { ...noSession, state: 'no_word' } },
+    'The Advisor’s answer was held back.'
+  ],
+  [
+    'left to a person',
+    { advisor: { ...checked.advisor, outcome: 'person' }, checker: noSession },
+    'The Advisor says a person must decide.'
+  ],
+  [
+    'no answer',
+    { advisor: { ...checked.advisor, outcome: 'no_answer' }, checker: noSession },
+    'No answer came from the Advisor.'
+  ],
+  ['silent', { advisor: { ...noSession, state: 'no_word' }, checker: noSession }, 'No answer came from the Advisor.'],
+  ...(
+    [
+      ['switched_off', 'the Advisor is switched off'],
+      ['not_set', 'the Advisor was not enabled for this run'],
+      ['no_question', 'there was no question to ask'],
+      ['person_only', 'the question requires a person'],
+      ['host_paused', 'the host paused Advisor requests'],
+      ['daily_limit', 'the daily limit was reached'],
+      ['unreadable', 'information needed to ask could not be read']
+    ] as const
+  ).map(([reason, why]): [string, Partial<AdviceView>, string] => [
+    reason,
+    { asked: false, reason, advisor: noSession, checker: noSession },
+    `The Advisor was not asked because ${why}.`
+  ]),
+  [
+    'unknown reason',
+    { asked: false, reason: 'future_reason', advisor: noSession, checker: noSession },
+    'The Advisor was not asked, and the reason is unknown.'
+  ]
+])('states the open pause’s advice status when %s', async (_, overrides, sentence) => {
+  const command = 'vinaya pr rule 17 --file <ruling.md>'
+  const dialog = await show({
+    state: 'needs_you',
+    reason: 'A ruling is due',
+    command,
+    rounds: [
+      round({ n: 1, advice: [{ ...checked, open: false }] }),
+      round({
+        n: 2,
+        advice: [
+          { ...checked, ...overrides },
+          { ...checked, open: false }
+        ]
+      })
+    ]
+  })
+  const notice = dialog.querySelector('[aria-label="What to do"]')
+  const status = notice?.querySelectorAll('[data-advice-notice]')
+  expect(status?.length).toBe(1)
+  expect(status?.[0]?.textContent).toBe(sentence)
+  expect(status?.[0]?.previousElementSibling?.textContent).toBe('A ruling is due')
+  expect(notice?.querySelector('[data-slot="alert-action"]')?.textContent).toContain(command)
+})
+
+test('leaves advice history out of the notice and shows its verdicts only on the recorded rounds', async () => {
+  const dialog = await show({
+    state: 'needs_you',
+    reason: 'Another ruling is due',
+    command: 'vinaya task resume',
+    rounds: [
+      round({ advice: [{ ...checked, open: false, decision: { decision: 'dismissed', at: NOW } }] }),
+      round({ n: 2 })
+    ]
+  })
+  expect(dialog.querySelector('[data-advice-notice]')).toBeNull()
+  const panel = await chooseTab('Rounds')
+  const [withAdvice, withoutAdvice] = panel.querySelectorAll('tbody tr')
+  expect(withAdvice?.lastElementChild?.textContent).toBe(
+    "AdvisorProposed a rulingAdvice checkAnswer holdsPerson's decisionDismissed the advice"
+  )
+  expect(withoutAdvice?.lastElementChild?.textContent).toBe('')
+})
 
 test('shows the recorded tracker and task identity, needs-you command and note, and privacy foot', async () => {
   const dialog = await show({
