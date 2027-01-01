@@ -1,5 +1,56 @@
 # @attalabs/vinaya
 
+## 0.55.0
+
+### Minor Changes
+
+- 9d5b16c: The Log says what a person did with the Advisor's answer.
+- 9cf0873: Each use of the Advisor, and each time it was not asked, is now in the Log with its agent, time, tokens and verdict.
+- 10f5520: The Log can hold each use of the Advisor and the decision on its advice, without the words.
+- 5e34df7: Mission Control shows the Advisor and the agent that checks its advice.
+- 3b6f1ae: Mission Control reads each use of the Advisor: a round holds one entry for each question of a pause, with what the Advisor and the checking agent did and the person's newest decision, and sends it to its page. The records change no task's state.
+- d412242: `vinaya brain` has a new screen, Configuration. It shows every setting of the Harness, the Log and the Brain in plain words, with the value you use now. The values come from `vinaya.config.json` on the main branch on GitHub; when that cannot be read, from the project folder. On your own computer it also shows the limits you changed only there. The screen only reads: you still change a setting in the file.
+  
+  The bar of `vinaya brain` shows three small moving hexagons while it catches up with the Log. On a wide screen it shows a calm heartbeat line while no task runs.
+  
+  The top bar of `vinaya brain` goes away as you scroll down and comes back as soon as you scroll up, on every screen.
+  
+  The Findings list of `vinaya brain` is short again: under each finding it shows one sentence of the cause, and the opened finding shows the whole text. Proposals is one list like Findings, with the same statuses and filter, in place of three columns.
+- cbc496f: Findings shows when the Advisor's answers are held back, not followed, not given or not asked for.
+- 8179f2d: Show how often reviewers reported a mistake before and after its lesson was adopted, and draft the removal of a lesson in use with `vinaya lessons decide --remove`.
+- e5e9af5: `bun apps/cli/src/index.ts lessons find` reads the reviews of merged changes and proposes the mistakes that keep coming back, each with its changes. `lessons list` and `lessons show <id>` print the lessons kept on this computer.
+- c24b285: A person accepts or rejects a proposed lesson with `vinaya lessons decide`, and the lessons in a project's `LESSONS.md` are given to the Developer of every task.
+- 933ef18: Use `riskyChanges` to list the parts of a project that wait for a named person to merge, even with factory mode on.
+- 9f2c5f6: A developer's own file can make five protective settings stricter on their computer, never looser: `scopeBoundary`, `agentLocalPorts`, `agentPackageServers`, `council.automatic` and `council.advisor`.
+- 98684ef: A developer's own file can choose the default agent, the number of tasks at the same time, and the model and rounds of a plan's review.
+- bca8730: A developer's own file, `vinaya.config.local.json`, can make Vinaya stop at the plan (`planning.autoApprove: false`) and before a merge (`factoryMode: false`) on their computer.
+- d3b533c: A developer's own file can set the longest times of their runs (`dispatch.timeoutMs`, `dispatch.reviewerTimeoutMs`, `report.commandTimeoutMs`) and how many runs an investigation reads (`council.maxRuns`).
+- ab6e510: `vinaya council advise <issue>` prepares a checked answer to the question a paused task asks, for a person to post; it is off until `council.advisor` is set.
+- 8c7cb3c: With `council.advisor` set, a run that waits on the Developer's question asks the Advisor by itself, and the prepared answer stands beside the pause for a person to judge and post. `vinaya council show`, `decide` and `list` read and judge the kept answers.
+- 78c58dc: An Issue a plan names on the `**Repairs:**` line of a task Issue closes by itself after its last repair is merged.
+- 8e69de6: The comment that closes a review now lists, under a title of their own, the remarks of earlier rounds that were repaired before publication.
+- 506fa12: Statistics answers whether the Advisor helps: the questions asked and not asked, what came of each, and what the Advisor and the checking agent took.
+- 512a013: With `hardSettings` a team locks settings, so that no personal file changes them. A personal value that is not used is always named.
+
+### Patch Changes
+
+- a411135: Run GitHub tracker requests asynchronously with per-request deadlines, use the other GitHub budget when a task or comment read is rate-limited, and fetch a live task and its body together. Commands keep their existing answers.
+- b14f8c5: Vinaya Brain's Configuration screen shows which parts wait for a person to merge. Values of one use singular units, such as "1 task".
+- 41e82d7: The Issue write gate and the brief renderer now read and write tasks through the tracker: labels, title, body, milestone, comments, the open tasks, the signed-in person, the label of a new tranche and the Issue that tracks deferred findings. The open pull requests are still read from the code host. The unused second path for editing an Issue is removed. No command answers differently.
+- 0edc526: `build` and `batch run` say when another tool removed Vinaya's part from the git hooks.
+- d8ffe58: Use the repository tracker for milestone operations and share its lazy construction with dispatch. Milestone tool answers and command behavior stay the same.
+- 1965883: A check meant for a person after the merge keeps the task's wording in the pull request, so a finished change no longer waits for a tick.
+- cb206d9: Use the task tracker for Planner reads and writes, including publication recovery and review records. Planner commands return the same fields and links.
+- 7f959a2: The commit command that `vinaya init` and `vinaya upgrade` print follows the project's own commit format when `vinaya.config.json` declares `commits`.
+- e8959d4: Route task comments through the tracker and pull request comments through the GitHub code host adapter. The Engine awaits task pause posts and lets other work run during retry waits. Commands keep their existing output.
+- f01ba24: A `vibe ship` that stopped after its push goes on with the corrected commit, does not push the same commit twice, and names the check that stopped it.
+- e8939da: Extend the internal tracker contract with group management, task search, label counts and history, and task and comment metadata. No command answers differently.
+- f5b375c: Read tranche facts and open Issues through the repository tracker. No command answers differently for existing tranches. Tracker pagination reads past the former 200-Issue cutoff, which existing tranches have never reached. A readiness check that cannot read a tranche's open Issues now also warns with the reason; its verdict is unchanged.
+- 1643928: A task that waits for a person says why in plain words.
+- Updated dependencies [10f5520]
+- Updated dependencies [1643928]
+  - @attalabs/vinaya-log-sdk@0.55.0
+
 ## 0.54.0
 
 ### Minor Changes

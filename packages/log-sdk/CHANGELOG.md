@@ -1,5 +1,15 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.55.0
+
+### Minor Changes
+
+- 10f5520: The Log can hold each use of the Advisor and the decision on its advice, without the words.
+
+### Patch Changes
+
+- 1643928: A task that waits for a person says why in plain words.
+
 ## 0.54.0
 
 ### Patch Changes
