@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -144,9 +144,7 @@ describe('core-parity: brief-shape vs bin/verify-brief.ts', () => {
   // but any OTHER failure (network, auth, rate-limit) must hard-fail rather
   // than silently pass. Both entry points agree on both.
   it('agree (both pass) when the linked Issue genuinely does not resolve — skip, not a failure', async () => {
-    const path = fakeGhPath(
-      'GraphQL: Could not resolve to an issue or pull request with the number of 500. (repository.issue)'
-    )
+    const path = fakeGhPath('gh: Not Found (HTTP 404)')
     const env = { PR_BODY: TASK_BRIEF_CLOSING_500, BRANCH: 'task/iter/3', PATH: path }
     const [checkExit, binExit] = await Promise.all([
       runExit(['bun', CHECK_BIN], env),
@@ -165,5 +163,78 @@ describe('core-parity: brief-shape vs bin/verify-brief.ts', () => {
     ])
     expect(checkExit).toBe(1)
     expect(binExit).toBe(1)
+  })
+})
+
+describe('brief-shape reads the frozen brief through the tracker', () => {
+  const PRINCIPALS_B64 = Buffer.from(JSON.stringify({ principals: ['owner'] })).toString('base64')
+  const FROZEN = `<!-- vinaya:brief:v1 -->\nfrozen\n${TASK_BRIEF_CLOSING_500}`
+
+  /** Runs the check with a `gh` that logs every request, answers the Principal read and rejects the rest. */
+  async function runCheck(
+    env: Record<string, string>
+  ): Promise<{ exitCode: number; stderr: string; requests: string }> {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-shape-tracker-'))
+    const log = join(dir, 'requests.log')
+    writeFileSync(log, '')
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh
+case "$2" in repos/*/contents/vinaya.config.json) echo '${PRINCIPALS_B64}'; exit 0 ;; esac
+echo "$*" >> '${log}'
+echo 'gh: Bad credentials (HTTP 401)' >&2
+exit 1
+`,
+      { mode: 0o755 }
+    )
+    const proc = Bun.spawn(['bun', CHECK_BIN], {
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        PR_BODY: 'Closes #500',
+        BRANCH: 'task/iter/3',
+        GITHUB_REPOSITORY: 'atta-labs/vinaya',
+        VINAYA_REPO: 'atta-labs/vinaya',
+        VINAYA_CI_CONFIG_PROBE_REF: '',
+        GITHUB_ACTIONS: 'false',
+        VINAYA_FORGE_SNAPSHOT_DIR: '',
+        ...env
+      },
+      stdout: 'ignore',
+      stderr: 'pipe',
+      cwd: REPO_ROOT
+    })
+    const stderr = await new Response(proc.stderr).text()
+    return { exitCode: await proc.exited, stderr, requests: readFileSync(log, 'utf8') }
+  }
+
+  it('grades the brief in the saved copy, asking the forge for nothing about the task', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-shape-saved-'))
+    const save = (name: string, value: unknown) => writeFileSync(join(dir, name), JSON.stringify(value))
+    save('pull.json', { number: 9, body: 'Closes #500' })
+    save('pull-comments.json', { number: 9, comments: [] })
+    save('issue.json', { number: 500, state: 'OPEN', title: 't', body: 'no objectives', author: null, labels: [] })
+    save('issue-comments.json', {
+      number: 500,
+      comments: [
+        {
+          body: FROZEN,
+          url: 'https://github.com/atta-labs/vinaya/issues/500#issuecomment-1',
+          author: { login: 'owner' },
+          createdAt: '2026-01-01T00:00:00Z'
+        }
+      ]
+    })
+    const result = await runCheck({ GITHUB_ACTIONS: 'true', VINAYA_FORGE_SNAPSHOT_DIR: dir })
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+    expect(result.requests).toBe('')
+  })
+
+  it('fails on a rejected read, naming what it could not fetch', async () => {
+    const result = await runCheck({})
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("could not fetch Issue #500's comments to grade the dispatched brief: ")
+    expect(result.requests).toContain('issues/500/comments')
   })
 })

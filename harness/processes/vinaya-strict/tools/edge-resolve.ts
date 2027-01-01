@@ -21,6 +21,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { DispatchDependsOnFact } from './dispatch-gate'
 import { execErrorText } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
+import {
+  queryClosingPullRequestStates,
+  viewIssueWithClosingPullRequests
+} from '@harness/kernel/adapters/code-host/github/task-state-queries'
 import { deriveTrancheFromForge } from './task-contract/forge/derive-from-forge'
 import { fetchForgeFacts } from './task-contract/forge/fetch-forge-facts'
 import { splitSlugQualifiedEdge } from './task-contract/forge/parse-rationale-deps'
@@ -113,9 +117,6 @@ export function hasOpenClosingPullRequest(
 /** Whether one open outside Issue is in flight. A failed read throws. */
 export type OutsideInFlightReader = (num: number, repo: EdgeRepo, json: IssueStateJson) => Promise<boolean>
 
-const IN_FLIGHT_QUERY =
-  'query($owner: String!, $repo: String!, $n: Int!) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } issue(number: $n) { closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } } } }'
-
 /**
  * An open Issue is in flight when an open pull request on the default branch
  * closes it, or its task branch exists on the code host. A merely open Issue
@@ -124,22 +125,7 @@ const IN_FLIGHT_QUERY =
  * edge never does, so it makes no flight read.
  */
 export const readOutsideInFlight: OutsideInFlightReader = async (num, repo, json) => {
-  const { stdout } = await execFileAsync(
-    'gh',
-    [
-      'api',
-      'graphql',
-      '-f',
-      `query=${IN_FLIGHT_QUERY}`,
-      '-f',
-      `owner=${repo.owner}`,
-      '-f',
-      `repo=${repo.repo}`,
-      '-F',
-      `n=${num}`
-    ],
-    { encoding: 'utf8' }
-  )
+  const stdout = await queryClosingPullRequestStates(num, repo)
   const parsed = JSON.parse(stdout) as {
     data?: {
       repository?: {
@@ -209,19 +195,7 @@ function fetchIssueState(num: number, repo: EdgeRepo): Promise<IssueRead> {
 /** One `gh issue view`, with no retry and no cache. */
 async function readIssueOnce(num: number, repo: EdgeRepo): Promise<IssueRead> {
   try {
-    const { stdout } = await execFileAsync(
-      'gh',
-      [
-        'issue',
-        'view',
-        String(num),
-        '-R',
-        `${repo.owner}/${repo.repo}`,
-        '--json',
-        'state,stateReason,title,labels,closedByPullRequestsReferences'
-      ],
-      { encoding: 'utf8' }
-    )
+    const stdout = await viewIssueWithClosingPullRequests(num, repo)
     return { json: JSON.parse(stdout) as IssueStateJson, readFailed: false }
   } catch (err) {
     return { json: null, readFailed: !ISSUE_NOT_FOUND.test(execErrorText(err)) }

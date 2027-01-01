@@ -494,3 +494,89 @@ describe('registry-gates G7 — anything that can block or write to the forge re
     }
   })
 })
+
+describe('registry-gates G4 reads each cited number through the tracker', () => {
+  const row = JSON.stringify({
+    number: 501,
+    state: 'closed',
+    title: 't',
+    body: '',
+    labels: [],
+    pull_request: {},
+    html_url: 'https://github.com/acme/widget/pull/501',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z'
+  })
+
+  /** Runs the check over a rule page citing `cited`; `gh` answers number 501 as a pull request and rejects the rest. */
+  function runCheck(cited: string, env: Record<string, string>): { g4: string[]; requests: string[] } {
+    const root = initFixture('registry-gates-references')
+    try {
+      const doctrine = join(root, 'harness/processes/vinaya-strict/doctrine')
+      mkdirSync(doctrine, { recursive: true })
+      writeFileSync(join(doctrine, 'enforcement.md'), `# Rules\n\nCites ${cited}.\n`)
+      const bin = join(root, 'stand-ins')
+      mkdirSync(bin)
+      const log = join(root, 'requests.log')
+      writeFileSync(log, '')
+      writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh
+[ "$1" = auth ] && exit 0
+echo "$2" >> '${log}'
+case "$2" in repos/acme/widget/issues/501) printf '%s' '${row}'; exit 0 ;; esac
+echo 'gh: Bad credentials (HTTP 401)' >&2
+exit 1
+`,
+        { mode: 0o755 }
+      )
+      const result = Bun.spawnSync(['bun', BIN_PATH], {
+        cwd: root,
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          VINAYA_REPO: 'acme/widget',
+          GITHUB_REPOSITORY: 'acme/widget',
+          GITHUB_ACTIONS: 'false',
+          VINAYA_FORGE_SNAPSHOT_DIR: '',
+          ...env
+        }
+      })
+      const g4 = result.stderr
+        .toString()
+        .split('\n')
+        .filter((line) => line.includes('"check":"registry-gates.G4"'))
+        .map((line) => JSON.parse(line).message as string)
+      return { g4, requests: readFileSync(log, 'utf8').split('\n').filter(Boolean) }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  const unresolved = (n: number) =>
+    `G4: #${n} is cited in enforcement.md but does not resolve to a real Issue or PR in the forge`
+
+  it('resolves a pull request with one request, and reports a rejected read', () => {
+    const { g4, requests } = runCheck('#501 and #502', {})
+    expect(g4).toEqual([unresolved(502)])
+    expect(requests).toEqual(['repos/acme/widget/issues/501', 'repos/acme/widget/issues/502'])
+  }, 30_000)
+
+  it('answers from the saved copy for the numbers it holds, asking nothing for them', () => {
+    const saved = initFixture('registry-gates-saved')
+    try {
+      const save = (name: string, value: unknown) => writeFileSync(join(saved, name), JSON.stringify(value))
+      save('pull.json', { number: 503, body: '' })
+      save('pull-comments.json', { number: 503, comments: [] })
+      save('issue.json', { number: 504, notFound: true })
+      const { g4, requests } = runCheck('#503 and #504', {
+        GITHUB_ACTIONS: 'true',
+        VINAYA_FORGE_SNAPSHOT_DIR: saved
+      })
+      expect(g4).toEqual([unresolved(504)])
+      expect(requests).toEqual([])
+    } finally {
+      rmSync(saved, { recursive: true, force: true })
+    }
+  }, 30_000)
+})

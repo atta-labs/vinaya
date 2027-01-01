@@ -19,11 +19,20 @@
  * `resolveGithubToken`.
  *
  * Lives with the forge-state modules, apart from the process's pure grammar
- * modules: those are zero-I/O and this module performs `@octokit/graphql`
- * I/O.
+ * modules: those are zero-I/O and this module does I/O. The requests
+ * themselves are built and sent in the code host's folder.
  */
 
-import { graphql } from '@octokit/graphql'
+import {
+  type ForgeFactsResponse,
+  forgeFactsAlias,
+  type IssueNode,
+  type LabelIssuesResponse,
+  type PrsNode,
+  queryForgeFacts,
+  queryIssuesByLabel,
+  type RefNode
+} from '@harness/kernel/adapters/code-host/github/forge-facts-queries'
 import type {
   FetchForgeFactsInput,
   ForgeFacts,
@@ -62,11 +71,9 @@ export async function fetchForgeTasksByLabel(input: {
   const token = await resolveGithubToken(input.token)
   if (!token) return []
 
-  const client = graphql.defaults({ headers: { authorization: `bearer ${token}` } })
-
   let response: LabelIssuesResponse | null
   try {
-    response = await client<LabelIssuesResponse>(LABEL_ISSUES_QUERY, {
+    response = await queryIssuesByLabel(token, {
       owner: input.owner,
       repo: input.repo,
       label: trancheLabel(input.trancheSlug)
@@ -82,25 +89,6 @@ export async function fetchForgeTasksByLabel(input: {
     refs.push({ id: taskId, issue: node.number })
   }
   return refs
-}
-
-const LABEL_ISSUES_QUERY = `
-  query TrancheIssues($owner: String!, $repo: String!, $label: String!) {
-    repository(owner: $owner, name: $repo) {
-      issues(first: 50, labels: [$label], states: [OPEN, CLOSED]) {
-        nodes {
-          number
-          title
-        }
-      }
-    }
-  }
-`
-
-type LabelIssuesResponse = {
-  repository: {
-    issues: { nodes: Array<{ number: number; title: string }> }
-  } | null
 }
 
 /**
@@ -153,12 +141,13 @@ export async function fetchForgeFactsByIssue(input: FetchForgeFactsInput): Promi
     return { facts: new Map(), prRefs: new Map(), unavailable: false }
   }
 
-  const client = graphql.defaults({ headers: { authorization: `bearer ${token}` } })
-
-  const query = buildBatchQuery(input.tranche, queriedTasks)
-  let response: BatchResponse
+  let response: ForgeFactsResponse
   try {
-    response = await client<BatchResponse>(query, { owner: input.owner, repo: input.repo })
+    response = await queryForgeFacts(
+      token,
+      { owner: input.owner, repo: input.repo },
+      queriedTasks.map((t) => ({ issue: t.issue, branch: buildBranchName(input.tranche, t.id) }))
+    )
   } catch (err) {
     return {
       facts: new Map(),
@@ -181,7 +170,7 @@ export async function fetchForgeFactsByIssue(input: FetchForgeFactsInput): Promi
   }
 
   for (const task of queriedTasks) {
-    const raw = extractRawFromResponse(response.repository, aliasFor(task.issue))
+    const raw = extractRawFromResponse(response.repository, forgeFactsAlias(task.issue))
     const mapped = mapForgeFacts(raw)
     if (mapped) facts.set(task.issue, mapped)
     // A ClosedEvent closer can be a Commit, in which case the `... on
@@ -230,138 +219,10 @@ function outranks(facts: Map<number, ForgeFacts>, candidate: number, current: nu
 
 // ---------- internal: GraphQL query construction ----------------------------
 
-/**
- * Build one batched GraphQL query with three aliased sub-queries per Issue:
- *   <alias>_issue   — issue.state, assignees count, labels, closing PR via timelineItems
- *   <alias>_ref     — ref existence for refs/heads/task/<tranche>/<id>
- *   <alias>_prs     — latest PR with that head branch (fallback when no closing PR)
- *
- * The issue sub-query includes timelineItems(CLOSED_EVENT) to surface the PR
- * that actually closed the issue — this is the primary source for prState/merged.
- * It queries `last: 1`, not `first: 1`: an issue closed once (e.g. manually,
- * `closer: null`), reopened, then closed again by a real merged PR has two
- * ClosedEvents, and only the last one reflects reality (confirmed live as a
- * real regression). The branch-based _prs query is kept as a fallback for
- * in-flight tasks whose PR is on the conventionally-named branch but the
- * issue is still open.
- *
- * The same ClosedEvent node also carries `actor { login }` — the GitHub user
- * who performed the close, independent of `closer` (which is null on a
- * manual close). This is the sole anchor for recognizing a hand-closed
- * dependency as a resolved one; fetched in
- * the same batched query rather than a second round-trip per task, same
- * discipline as every other fact here.
- *
- * Costs ~3 nodes per task. For 8 tasks that's ~24 nodes / 1 HTTP call;
- * comfortably under GitHub's per-hour points budget (default 5000).
- */
-function buildBatchQuery(tranche: string, tasks: Array<TaskRef & { issue: number }>): string {
-  const perTask = tasks
-    .map((task) => {
-      const a = aliasFor(task.issue)
-      const branch = buildBranchName(tranche, task.id)
-      // String interpolation here is safe because aliases pass `aliasFor`
-      // (alphanum + underscore only) and the branch is escaped via JSON.stringify.
-      return `
-    ${a}_issue: issue(number: ${task.issue}) {
-      state
-      stateReason
-      closedAt
-      assignees(first: 1) { totalCount }
-      labels(first: 50) { nodes { name } }
-      timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
-        nodes {
-          ... on ClosedEvent {
-            actor { login }
-            closer {
-              ... on PullRequest {
-                number
-                url
-                state
-                reviewDecision
-                mergedAt
-              }
-            }
-          }
-        }
-      }
-    }
-    ${a}_ref: ref(qualifiedName: ${JSON.stringify(`refs/heads/${branch}`)}) {
-      name
-    }
-    ${a}_prs: pullRequests(
-      first: 1,
-      headRefName: ${JSON.stringify(branch)},
-      orderBy: { field: CREATED_AT, direction: DESC }
-    ) {
-      nodes { number url state reviewDecision mergedAt }
-    }`
-    })
-    .join('')
-
-  return `query ForgeFacts($owner: String!, $repo: String!) {
-  repository(owner: $owner, name: $repo) {${perTask}
-  }
-}`
-}
-
-/** Stable alias suffix by Issue number: `1065` → `i_1065`. An Issue number is
- * unique where a task number is not, so two tasks can never share an alias. */
-function aliasFor(issue: number): string {
-  return `i_${issue}`
-}
-
-type PrCloserNode = {
-  number: number
-  url: string
-  state: 'OPEN' | 'CLOSED' | 'MERGED'
-  reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null
-  mergedAt: string | null
-} | null
-
-type IssueNode = {
-  state: 'OPEN' | 'CLOSED'
-  /** GitHub's native close reason. `null` while the issue is open. */
-  stateReason: 'COMPLETED' | 'NOT_PLANNED' | 'REOPENED' | null
-  closedAt: string | null
-  assignees: { totalCount: number }
-  labels: { nodes: Array<{ name: string }> }
-  /**
-   * Last CLOSED_EVENT (chronologically) — the PR (or commit) that actually
-   * closed the issue, if any. Using `last: 1` (not `first: 1`) matters: an
-   * issue can be closed, reopened, then closed again by a real merged PR —
-   * `first: 1` would return the stale original ClosedEvent (e.g. `closer:
-   * null` from a manual close) instead of the real one. GitHub's GraphQL
-   * connections preserve chronological (ascending) order regardless of
-   * `first`/`last`, so `last: 1`'s single result still lands at `nodes[0]`.
-   */
-  timelineItems: {
-    nodes: Array<{ closer: PrCloserNode; actor: { login: string } | null }>
-  }
-} | null
-
-type RefNode = { name: string } | null
-
-type PrsNode = {
-  nodes: Array<{
-    number: number
-    url: string
-    state: 'OPEN' | 'CLOSED' | 'MERGED'
-    reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null
-    mergedAt: string | null
-  }>
-}
-
-type BatchResponse = {
-  repository:
-    | (Record<string, IssueNode | RefNode | PrsNode> & {
-        // The dynamic aliased fields land here; this index signature keeps the
-        // type loose without resorting to `any`.
-      })
-    | null
-}
-
-function extractRawFromResponse(repository: NonNullable<BatchResponse['repository']>, alias: string): RawTaskFacts {
+function extractRawFromResponse(
+  repository: NonNullable<ForgeFactsResponse['repository']>,
+  alias: string
+): RawTaskFacts {
   const issue = repository[`${alias}_issue`] as IssueNode | undefined
   const ref = repository[`${alias}_ref`] as RefNode | undefined
   const prs = repository[`${alias}_prs`] as PrsNode | undefined

@@ -37,10 +37,18 @@ import { readTierFromPrBody } from '../../tools/task-contract/pr-tier'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue'
 import { REGION_PREFIXES } from '../../tools/legacy-markers'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
-import { resolveTaskFrozenBrief } from '../frozen-brief'
-import { readIssueBody, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
-import { exitOnIncompleteForgeSnapshot } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
-import { loadConfig, resolveGateCutovers, resolveTrustedPrincipals } from '../../integration/config/compose'
+import { type IssueComment, resolveTaskFrozenBrief } from '../frozen-brief'
+import { exitOnIncompleteForgeSnapshot, snapshotBody } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
+import { ghNamedRepository, readTaskOnce } from '../../tools/task-issue-read'
+import {
+  loadConfig,
+  PrincipalsUnresolvedError,
+  resolveGateCutovers,
+  resolveTrustedPrincipals
+} from '../../integration/config/compose'
 
 const CHECK_NAME = 'brief-shape'
 
@@ -58,12 +66,26 @@ type GradedBodyResolution = { ok: true; body: string } | { ok: false; message: s
  * `test-plan` shares, so a supersession is picked up here too rather than
  * this check grading a stale, since-corrected version.
  */
-function resolveGradedBody(prBody: string, taskBranch: boolean): GradedBodyResolution {
+async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<GradedBodyResolution> {
   if (!taskBranch) return { ok: true, body: prBody }
 
+  // With no repository to name there is no task to read. The Principal list
+  // cannot resolve either then, and its refusal names the fix.
+  try {
+    await taskRepository()
+  } catch (err) {
+    try {
+      resolveTrustedPrincipals()
+    } catch (unresolved) {
+      if (unresolved instanceof PrincipalsUnresolvedError) return { ok: false, message: unresolved.message }
+      throw unresolved
+    }
+    return { ok: false, message: (err as Error).message }
+  }
+  const fetchComments = await readCommentsOfTask(extractIssue(prBody, REGION_PREFIXES).issue)
   const resolved = resolveTaskFrozenBrief(
     prBody,
-    (issue) => readIssueComments(issue, `Issue #${issue}`),
+    fetchComments,
     () => resolveTrustedPrincipals(),
     'grade the dispatched brief'
   )
@@ -116,8 +138,57 @@ function buildConsumersOf(): (pkg: string) => string[] {
   return buildConsumersOfShared(workspaces, listDirs, readManifest)
 }
 
-function fetchIssueBody(issueNumber: number): string {
-  return readIssueBody(issueNumber, `Issue #${issueNumber}`)
+/**
+ * The repository this check reads: the one `gh` was told to act on, else the
+ * configured or checked-out one, else the one the CI run names. No request.
+ */
+async function taskRepository(): Promise<string> {
+  const repo = ghNamedRepository() ?? (await resolveRepo(undefined, { quiet: true }))
+  if (repo) return `${repo.owner}/${repo.repo}`
+  const named = process.env.GITHUB_REPOSITORY
+  if (named) return named
+  throw new Error('could not resolve this repository (`owner/name`) to reach its tracker.')
+}
+
+/** The error a task that does not exist raises: worded as `isIssueNotFoundError` recognizes it. */
+function noSuchIssue(issueNumber: number): Error {
+  return new Error(`Issue #${issueNumber} did not resolve (HTTP 404): the tracker has no such task.`)
+}
+
+/**
+ * The task's comments, read through the tracker before they are asked for, as
+ * the reader `resolveTaskFrozenBrief` takes: it hands back what the read gave,
+ * or raises what it raised. In CI the tracker serves them from the run's saved
+ * copy.
+ */
+async function readCommentsOfTask(issueNumber: number | null): Promise<(issue: number) => IssueComment[]> {
+  if (issueNumber === null) return () => []
+  try {
+    const tracker = resolveTracker(await taskRepository())
+    const comments = (await tracker.listComments(String(issueNumber))).map((comment) => ({
+      body: comment.body,
+      author: comment.author === null ? null : { login: comment.author }
+    }))
+    return () => comments
+  } catch (err) {
+    const missing = err instanceof TrackerError && err.message === `listComments: no task ${issueNumber}`
+    const failure = missing ? noSuchIssue(issueNumber) : err
+    return () => {
+      throw failure
+    }
+  }
+}
+
+/**
+ * The task's description: from the run's saved copy when it holds this task,
+ * which costs no request, else through the tracker.
+ */
+async function fetchIssueBody(issueNumber: number): Promise<string> {
+  const saved = snapshotBody(issueNumber)
+  if (saved !== null) return saved
+  const task = await readTaskOnce(issueNumber, await taskRepository())
+  if (task === null) throw noSuchIssue(issueNumber)
+  return task.body
 }
 
 type ObjectivesResolution =
@@ -139,11 +210,11 @@ type ObjectivesResolution =
  * not be run, not that it passed, and CI must report that rather than
  * silently passing on exactly the failure mode most likely in practice.
  */
-function resolveObjectivesApplicability(
+async function resolveObjectivesApplicability(
   prBody: string,
   taskBranch: boolean,
   objectivesSinceIssue: number | null
-): ObjectivesResolution {
+): Promise<ObjectivesResolution> {
   if (!taskBranch) {
     if (!hasObjectivesHeading(prBody)) return { applies: false }
     const own = objectivesOf(prBody)
@@ -153,7 +224,7 @@ function resolveObjectivesApplicability(
   // A `null` cutover means no grandfathering — every Issue is graded (O1).
   if (issue === null || (objectivesSinceIssue !== null && issue < objectivesSinceIssue)) return { applies: false }
   try {
-    const parsed = objectivesOf(fetchIssueBody(issue))
+    const parsed = objectivesOf(await fetchIssueBody(issue))
     // A malformed section on an at/above-cutover Issue is `checkIssueObjectives`'s
     // own failure to diagnose, not this gate's — skip rather than comparing
     // the brief against an Issue the Issue gate should already have refused.
@@ -161,21 +232,21 @@ function resolveObjectivesApplicability(
   } catch (err) {
     if (isIssueNotFoundError(err)) {
       process.stdout.write(
-        `brief-shape: Issue #${issue} does not resolve (\`gh issue view\`) — skipping the objectives checks for this run.\n`
+        `brief-shape: Issue #${issue} does not resolve — skipping the objectives checks for this run.\n`
       )
       return { applies: false }
     }
     return {
       applies: true,
-      fetchError: `could not fetch Issue #${issue}'s body (\`gh issue view\`) to compare Objectives: ${(err as Error).message}`
+      fetchError: `could not fetch Issue #${issue}'s body to compare Objectives: ${(err as Error).message}`
     }
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   // In CI the task Issue's body and comments come from the run's forge
-  // snapshot (`readIssueBody`/`readIssueComments` route there); an
-  // incomplete one fails here, before any read.
+  // snapshot (`fetchIssueBody` reads it, and the tracker serves the comments
+  // from it); an incomplete one fails here, before any read.
   exitOnIncompleteForgeSnapshot(CHECK_NAME)
   const prBody = process.env.PR_BODY ?? ''
   if (!prBody) {
@@ -200,7 +271,7 @@ function main(): void {
     process.exit(0)
   }
 
-  const gradedBodyResolution = resolveGradedBody(prBody, taskBranch)
+  const gradedBodyResolution = await resolveGradedBody(prBody, taskBranch)
   if (!gradedBodyResolution.ok) {
     emitCheckError({
       schema: CHECK_SCHEMA_VERSION,
@@ -215,7 +286,11 @@ function main(): void {
   }
   const gradedBody = gradedBodyResolution.body
 
-  const objectivesResolution = resolveObjectivesApplicability(prBody, taskBranch, gateCutovers.objectivesSinceIssue)
+  const objectivesResolution = await resolveObjectivesApplicability(
+    prBody,
+    taskBranch,
+    gateCutovers.objectivesSinceIssue
+  )
   if (objectivesResolution.applies && 'fetchError' in objectivesResolution) {
     emitCheckError({
       schema: CHECK_SCHEMA_VERSION,
@@ -271,4 +346,4 @@ function main(): void {
   process.exit(0)
 }
 
-main()
+await main()

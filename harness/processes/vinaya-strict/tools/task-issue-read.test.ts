@@ -1,92 +1,127 @@
 import { describe, expect, it } from 'bun:test'
-import { type GhRunner, readTaskIssue, RETRY_WAITS_MS } from './task-issue-read'
+import { readTaskIssue, RETRY_WAITS_MS, type TaskIssue } from './task-issue-read'
 
-const ARGS = ['issue', 'view', '7', '-R', 'o/r', '--json', 'number,state,body,labels']
-const ISSUE = { number: 7, state: 'OPEN', body: 'b', labels: [] }
-const CONNECTION = 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: i/o timeout\n'
-const MISSING = 'GraphQL: Could not resolve to an issue or pull request with the number of 7. (repository.issue)\n'
-
-/** A fake `gh` that answers each call from the script in order; an `Error` entry throws its message. */
-function scripted(answers: Array<string | Error>): { run: GhRunner; calls: () => number } {
-  let n = 0
-  return {
-    run: () => {
-      const answer = answers[Math.min(n, answers.length - 1)] as string | Error
-      n += 1
-      if (answer instanceof Error) throw answer
-      return answer
-    },
-    calls: () => n
-  }
+const ROW = {
+  number: 7,
+  state: 'open',
+  title: 't',
+  body: 'b',
+  labels: [{ name: 'bug' }],
+  milestone: { number: 4, title: 'Group' },
+  html_url: 'https://github.com/o/r/issues/7',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z'
 }
+const ISSUE: TaskIssue = {
+  number: 7,
+  state: 'OPEN',
+  body: 'b',
+  labels: [{ name: 'bug' }],
+  milestone: { number: 4, title: 'Group' }
+}
+const CONNECTION = 'Get "https://api.github.com/repos/o/r/issues/7": dial tcp: lookup api.github.com: i/o timeout\n'
+const MISSING = 'gh: Not Found (HTTP 404)\n'
 
+/** A failed `gh` call as `execFile` raises it: a message, and what `gh` printed on its error stream. */
+const failed = (stderr: string) => Object.assign(new Error('Command failed: gh api'), { stderr })
+
+/** A fake `gh` under the real GitHub tracker, answering each call from the script in order. */
 function setup(answers: Array<string | Error>) {
-  const gh = scripted(answers)
+  const calls: string[][] = []
   const waits: number[] = []
-  const cache = new Map<string, unknown>()
-  return { gh, waits, deps: { run: gh.run, sleep: (ms: number) => waits.push(ms), cache } }
+  const cache = new Map<string, TaskIssue>()
+  const run = async (args: string[]) => {
+    const answer = answers[Math.min(calls.length, answers.length - 1)] as string | Error
+    calls.push(args)
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  return { calls, waits, deps: { run, sleep: async (ms: number) => void waits.push(ms), cache } }
 }
 
 describe('readTaskIssue', () => {
-  it('reads the Issue and goes on after a connection failure then a success', () => {
-    const t = setup([new Error(CONNECTION), JSON.stringify(ISSUE)])
-    expect(readTaskIssue(ARGS, t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
-    expect(t.waits).toEqual([10_000])
-    expect(t.gh.calls()).toBe(2)
+  it('reads state, description, labels and group with one request', async () => {
+    const t = setup([JSON.stringify(ROW)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
+    expect(t.calls).toEqual([['api', 'repos/o/r/issues/7', '--include']])
   })
 
-  it('fails after the three waits when the connection failure persists, keeping gh stderr verbatim', () => {
-    const t = setup([new Error(CONNECTION)])
-    expect(readTaskIssue(ARGS, t.deps)).toEqual({ outcome: 'failed', error: CONNECTION })
+  it('answers in upper case for a closed task, and with no group or description when it has neither', async () => {
+    const t = setup([JSON.stringify({ ...ROW, state: 'closed', body: null, milestone: null })])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({
+      outcome: 'read',
+      issue: { ...ISSUE, state: 'CLOSED', body: '', milestone: null }
+    })
+  })
+
+  it('answers for a pull request number from the same single request', async () => {
+    const t = setup([JSON.stringify({ ...ROW, state: 'closed', pull_request: {} })])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: { ...ISSUE, state: 'CLOSED' } })
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('reads after a dropped connection is answered', async () => {
+    const t = setup([failed(CONNECTION), JSON.stringify(ROW)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
+    expect(t.waits).toEqual([10_000])
+    expect(t.calls).toHaveLength(2)
+  })
+
+  it('fails after the three waits when the connection failure persists, keeping gh stderr verbatim', async () => {
+    const t = setup([failed(CONNECTION)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'failed', error: CONNECTION })
     expect(t.waits).toEqual([...RETRY_WAITS_MS])
     expect(t.waits).toEqual([10_000, 30_000, 60_000])
-    expect(t.gh.calls()).toBe(4)
+    expect(t.calls).toHaveLength(4)
   })
 
-  it('fails at once, with no wait, on any other failure', () => {
-    const text = 'failed to run git: fatal: not a git repository\n'
-    const t = setup([new Error(text)])
-    expect(readTaskIssue(ARGS, t.deps)).toEqual({ outcome: 'failed', error: text })
+  it('fails at once, with no wait, on any other failure', async () => {
+    const text = 'gh: Bad credentials (HTTP 401)\n'
+    const t = setup([failed(text)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'failed', error: text })
     expect(t.waits).toEqual([])
-    expect(t.gh.calls()).toBe(1)
+    expect(t.calls).toHaveLength(1)
   })
 
-  it('fails at once on a bare timeout line that names no GitHub host', () => {
-    const t = setup([new Error('dial tcp: i/o timeout')])
-    expect(readTaskIssue(ARGS, t.deps).outcome).toBe('failed')
+  it('fails at once on a bare timeout line that names no GitHub host', async () => {
+    const t = setup([failed('dial tcp: i/o timeout')])
+    expect((await readTaskIssue(7, 'o/r', t.deps)).outcome).toBe('failed')
     expect(t.waits).toEqual([])
   })
 
-  it('reports the missing-Issue text as missing, with no wait and no retry', () => {
-    const t = setup([new Error(MISSING)])
-    expect(readTaskIssue(ARGS, t.deps)).toEqual({ outcome: 'missing' })
+  it('reports a task the tracker does not have as missing, with no wait and no retry', async () => {
+    const t = setup([failed(MISSING)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'missing' })
     expect(t.waits).toEqual([])
-    expect(t.gh.calls()).toBe(1)
+    expect(t.calls).toHaveLength(1)
   })
 
-  it('fails when gh prints output that is not JSON', () => {
+  it('fails when gh prints output that is not JSON', async () => {
     const t = setup(['not json'])
-    expect(readTaskIssue(ARGS, t.deps).outcome).toBe('failed')
+    const read = await readTaskIssue(7, 'o/r', t.deps)
+    expect(read.outcome).toBe('failed')
+    expect(read.outcome === 'failed' && read.error).toStartWith('gh printed output that is not JSON: ')
   })
 
-  it('does not remember a failed read: the next read of the same Issue reaches the runner again', () => {
-    const t = setup([new Error('failed to run git: fatal: not a git repository'), JSON.stringify(ISSUE)])
-    expect(readTaskIssue(ARGS, t.deps).outcome).toBe('failed')
-    expect(readTaskIssue(ARGS, t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
-    expect(t.gh.calls()).toBe(2)
+  it('does not remember a failed or a missing read: the next one asks again', async () => {
+    const t = setup([failed('gh: Bad credentials (HTTP 401)'), failed(MISSING), JSON.stringify(ROW)])
+    expect((await readTaskIssue(7, 'o/r', t.deps)).outcome).toBe('failed')
+    expect((await readTaskIssue(7, 'o/r', t.deps)).outcome).toBe('missing')
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
+    expect(t.calls).toHaveLength(3)
   })
 
-  it('remembers a successful read', () => {
-    const t = setup([JSON.stringify(ISSUE)])
-    readTaskIssue(ARGS, t.deps)
-    expect(readTaskIssue(ARGS, t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
-    expect(t.gh.calls()).toBe(1)
+  it('remembers a successful read', async () => {
+    const t = setup([JSON.stringify(ROW)])
+    await readTaskIssue(7, 'o/r', t.deps)
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
+    expect(t.calls).toHaveLength(1)
   })
 
-  it('makes one attempt only when retry is off', () => {
-    const t = setup([new Error(CONNECTION)])
-    expect(readTaskIssue(ARGS, { ...t.deps, retry: false }).outcome).toBe('failed')
+  it('makes one attempt only when retry is off', async () => {
+    const t = setup([failed(CONNECTION)])
+    expect((await readTaskIssue(7, 'o/r', { ...t.deps, retry: false })).outcome).toBe('failed')
     expect(t.waits).toEqual([])
-    expect(t.gh.calls()).toBe(1)
+    expect(t.calls).toHaveLength(1)
   })
 })
