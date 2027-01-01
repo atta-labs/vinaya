@@ -7611,13 +7611,73 @@ describe('a waiting run asks the Advisor', () => {
       start(() => {
         throw new Error('no answer')
       })
-    ).toEqual({ kind: 'off' })
+    ).toEqual({ kind: 'off', unreadable: true })
   })
 
   test('in the live run, which is wired to the real start', () => {
     const source = readFileSync(join(import.meta.dir, '../bin/run-engine.ts'), 'utf8')
     expect(source).toContain('advisor: liveAdvisor({ repoRoot, runtimeDir, repository, task: args.task })')
   })
+
+  /** The real start over `fetchConfig`, and what the run records of the Advisor while it waits. */
+  async function recordsOfAWait(
+    fetchConfig: () => string,
+    over: { spawn?: () => unknown; arrange?: (runtimeDir: string) => void } = {}
+  ) {
+    const run = paused('claude')
+    const written: [string, object, object][] = []
+    const write = (what: string) => (record: object, scope: object) => void written.push([what, record, scope])
+    run.options.adviceLog = {
+      asked: write('asked'),
+      notAsked: write('not_asked'),
+      answered: write('answered'),
+      checked: write('checked'),
+      decided: write('decided'),
+      runOf: () => 'the-paused-run'
+    }
+    run.options.advisor = liveAdvisor({
+      repoRoot: repositoryWithEntry(''),
+      runtimeDir: fixtureDir('advisor-record-'),
+      repository: 'owner/repo',
+      task: 7,
+      fetchConfig,
+      spawn: (over.spawn ?? (() => ({ pid: 1, on: () => {}, unref: () => {} }))) as never
+    })
+    over.arrange?.(run.runtimeDir)
+    await runEngine(run.options)
+    return written
+  }
+  const notAsked = (reason: string): [string, object, object][] => [
+    ['not_asked', { round: 1, key: 'person:esc-asked', reason }, { task: 7, runId: 'the-paused-run' }]
+  ]
+  const unread = (): string => {
+    throw new Error('no answer')
+  }
+
+  test('a run that starts nothing records that the Advisor was not asked, once, with why', async () => {
+    expect(await recordsOfAWait(SETTING_ON)).toEqual(notAsked('not_set'))
+    expect(await recordsOfAWait(unread)).toEqual(notAsked('setting_unreadable'))
+    expect(
+      await recordsOfAWait(ADVISOR_ON, {
+        spawn: () => {
+          throw new Error('the system refuses')
+        }
+      })
+    ).toEqual(notAsked('not_started'))
+    expect(await recordsOfAWait(ADVISOR_ON, { spawn: () => ({ on: () => {}, unref: () => {} }) })).toEqual(
+      notAsked('not_started')
+    )
+  }, 30_000)
+
+  test('a run that starts the command records nothing, and neither does one whose question was asked', async () => {
+    expect(await recordsOfAWait(ADVISOR_ON)).toEqual([])
+    const keptAlready = (runtimeDir: string): void => {
+      mkdirSync(join(runtimeDir, 'advisor'), { recursive: true })
+      // A file that cannot be read holds the question too.
+      writeFileSync(join(runtimeDir, 'advisor', 'esc-asked.json'), 'not json')
+    }
+    expect(await recordsOfAWait(SETTING_ON, { arrange: keptAlready })).toEqual([])
+  }, 30_000)
 })
 
 describe('a silent branch head read', () => {

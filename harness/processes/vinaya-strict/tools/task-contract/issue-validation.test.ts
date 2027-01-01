@@ -1302,24 +1302,24 @@ describe('frozenSectionChangeOutcome — the forge-reading wrapper', () => {
   const outcome = (comments: { body: string; url: string; author: string | null }[], skip = false) =>
     frozenSectionChangeOutcome('7', newBody, 'retry', skip, () => ({ body: oldBody, comments }), allowlist)
 
-  it('refuses a changed `## Objectives` with a principal edit comment and no frozen brief', () => {
-    const errors = outcome([editComment])
+  it('refuses a changed `## Objectives` with a principal edit comment and no frozen brief', async () => {
+    const errors = await outcome([editComment])
     expect(errors).toHaveLength(1)
     expect(errors[0]?.message).toContain('task_objectives_edit')
     expect(errors[0]?.check).not.toBe('issue-frozen-brief')
   })
 
-  it('accepts the same edit with no edit comment', () => {
-    expect(outcome([])).toEqual([])
+  it('accepts the same edit with no edit comment', async () => {
+    expect(await outcome([])).toEqual([])
   })
 
-  it('accepts the edit when the check is skipped (the objectives edit itself)', () => {
-    expect(outcome([editComment], true)).toEqual([])
+  it('accepts the edit when the check is skipped (the objectives edit itself)', async () => {
+    expect(await outcome([editComment], true)).toEqual([])
   })
 
-  it("returns the frozen-brief refusal's existing text once a brief is frozen", () => {
+  it("returns the frozen-brief refusal's existing text once a brief is frozen", async () => {
     const frozen = { body: '<!-- vinaya:brief:v1 -->\nbrief', url: 'https://example.test/c/2', author: 'a-principal' }
-    const errors = outcome([editComment, frozen])
+    const errors = await outcome([editComment, frozen])
     expect(errors).toHaveLength(1)
     expect(errors[0]?.check).toBe('issue-frozen-brief')
     expect(errors[0]?.message).toBe(
@@ -1327,12 +1327,12 @@ describe('frozenSectionChangeOutcome — the forge-reading wrapper', () => {
     )
   })
 
-  it('refuses an ordinary edit of a frozen `## Documentation` and names the Documentation correction tool', () => {
+  it('refuses an ordinary edit of a frozen `## Documentation` and names the Documentation correction tool', async () => {
     const documentation = (line: string) => `## Documentation\n\n- \`a/one.md\` — ${line} (O1)\n`
     const before = `${oldBody}\n${documentation('what it governs')}`
     const after = `${oldBody}\n${documentation('what it governs now')}`
     const frozen = { body: '<!-- vinaya:brief:v1 -->\nbrief', url: 'https://example.test/c/2', author: 'a-principal' }
-    const errors = frozenSectionChangeOutcome(
+    const errors = await frozenSectionChangeOutcome(
       '7',
       after,
       'retry',

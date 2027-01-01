@@ -42,6 +42,10 @@ export function registerOperationRecord(argv: readonly string[]): void {
     }
   })
 }
+/** What the ruling commands leave in the Log when they answer a kept outcome of the Advisor (`council.md`). */
+export async function loadRulingRecord() {
+  return (await import('../tools/council/ruling-decision.js')).prepareRulingRecord
+}
 /** The reading of the review gate's trigger, and what marks a process the batch started itself. */
 export async function loadGateTrigger() {
   const policy = await import('./gate-trigger-policy.js')

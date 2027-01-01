@@ -322,6 +322,8 @@ import {
   writePauseState,
   type PauseState
 } from '../loops/dev-review/driver/pause-resume'
+import { type AdviceLog, liveAdviceLog, recordAdviceNotAsked } from '../tools/council/advice-log'
+import { readKeptAdvice } from '../tools/council/advise'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, REFUSAL_WORDS_PREFIX, type Stage, type StageChange } from '../tools/follow-view'
 import { plainText } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
@@ -2088,8 +2090,11 @@ function readTrialIssue(task: number, repository: string): TrialIssue {
   ) as TrialIssue
 }
 
-/** What one ask for the next investigation came to; `off` starts no process. */
-export type NextInvestigationStart = { kind: 'off' } | { kind: 'started' } | { kind: 'failed'; reason: string }
+/** What one ask for the next investigation came to; `off` starts no process, and says when no setting could be read. */
+export type NextInvestigationStart =
+  | { kind: 'off'; unreadable?: true }
+  | { kind: 'started' }
+  | { kind: 'failed'; reason: string }
 
 /** The file in the runtime folder that takes everything the started command prints. */
 export const NEXT_INVESTIGATION_OUTPUT = 'council-next.log'
@@ -2188,7 +2193,7 @@ function liveCouncilStart(
       const config = loadTrustAnchorConfigStrict(fetchConfig)
       if (!readCouncilStartSetting(command.setting, config, input.repoRoot)) return { kind: 'off' }
     } catch {
-      return { kind: 'off' }
+      return { kind: 'off', unreadable: true }
     }
     try {
       const env = input.env ?? process.env
@@ -2227,7 +2232,20 @@ function askForNextInvestigation(options: EngineRunOptions, logPath: string): vo
 /** Asks the Advisor, only for a pause that holds the Developer's accepted question. Never throws. */
 function askForAdvice(options: EngineRunOptions, logPath: string, held: PauseState | null): void {
   if (held === null || acceptedScopeResultOf(held) === null) return
-  askCouncil(options, logPath, options.advisor, 'the Advisor', ADVISOR_OUTPUT)
+  const start = askCouncil(options, logPath, options.advisor, 'the Advisor', ADVISOR_OUTPUT)
+  // A started command writes its own records.
+  if (start === undefined || start.kind === 'started') return
+  try {
+    // A question whose outcome is kept was asked already; a file that cannot be read holds one too.
+    if (readKeptAdvice(options.runtimeDir, held) !== null) return
+  } catch {
+    return
+  }
+  recordAdviceNotAsked(
+    options.adviceLog ?? liveAdviceLog,
+    held,
+    start.kind === 'failed' ? 'not_started' : start.unreadable ? 'setting_unreadable' : 'not_set'
+  )
 }
 
 /** One start of a council command: none for an evaluation trial, and one line of the run's log for what became of it. */
@@ -2237,15 +2255,15 @@ function askCouncil(
   ask: (() => NextInvestigationStart) | undefined,
   what: string,
   output: string
-): void {
-  if (options.trial !== undefined || ask === undefined) return
+): NextInvestigationStart | undefined {
+  if (options.trial !== undefined || ask === undefined) return undefined
+  let start: NextInvestigationStart
   try {
-    let start: NextInvestigationStart
-    try {
-      start = ask()
-    } catch (error) {
-      start = { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
-    }
+    start = ask()
+  } catch (error) {
+    start = { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+  }
+  try {
     if (start.kind === 'started') appendDriverLine(logPath, `Started ${what}; its output is in ${output}.`, 'done')
     else if (start.kind === 'failed')
       appendDriverLine(
@@ -2256,9 +2274,12 @@ function askCouncil(
   } catch {
     // A council command is never a reason to fail the run.
   }
+  return start
 }
 
 export interface EngineRunOptions {
+  /** Where the record of an Advisor this run did not start goes; the process's own Log when absent. */
+  adviceLog?: AdviceLog
   /** Present only for an evaluation trial. */
   trial?: EngineTrial
   args: EngineArgs

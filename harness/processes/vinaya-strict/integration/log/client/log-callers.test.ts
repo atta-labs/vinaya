@@ -1029,6 +1029,12 @@ const RUN_ENGINE_PATH = 'harness/processes/vinaya-strict/bin/run-engine.ts'
 const ACTIONS_PATH = 'harness/processes/vinaya-strict/executing/actions.ts'
 /** The one module whose functions write an outside action, a command or a forge write through the process's own run handle. */
 const OUTSIDE_LOG_PATH = 'harness/kernel/log/outside-log.ts'
+const ADVICE_LOG_PATH = 'harness/processes/vinaya-strict/tools/council/advice-log.ts'
+const ADVISE_PATH = 'harness/processes/vinaya-strict/tools/council/advise.ts'
+const RULING_DECISION_PATH = 'harness/processes/vinaya-strict/tools/council/ruling-decision.ts'
+const COUNCIL_COMMAND_PATH = 'harness/processes/vinaya-strict/integration/council-command.ts'
+/** The two ruling commands, which live outside the folders the subject scan reads. */
+const PR_RULE_PATH = 'apps/cli/src/commands/pr-rule.ts'
 const FORGE_WRITE_PATH = 'harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts'
 const CLI_SERVICES_PATH = 'harness/processes/vinaya-strict/integration/cli-services.ts'
 /** The archivist's post-merge program, the one writer of a task's merge besides the loop's own watch. */
@@ -1073,7 +1079,11 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // outside-log writer; the earlier `effect` `verified` line is never written for it.
   action: [OUTSIDE_LOG_PATH, EFFECTS_PATH],
   // Each use of the Advisor and the decision on its advice, written through the outside-log writer's five functions.
-  advice: [OUTSIDE_LOG_PATH],
+  advice: [OUTSIDE_LOG_PATH, ADVICE_LOG_PATH],
+  // One use of the Advisor as its callers state it: the command that asks, and the run that started none.
+  advice_use: [ADVICE_LOG_PATH, ADVISE_PATH, RUN_ENGINE_PATH],
+  // What a person did with an advice as its callers state it: a ruling that was posted, and a judgement.
+  advice_decision: [ADVICE_LOG_PATH, RULING_DECISION_PATH, COUNCIL_COMMAND_PATH, PR_RULE_PATH],
   // A command that finished: the dispatch sandbox probes (the handle, directly), the broker's authentication and
   // effects, the task tools' resume and cancel, a start of a task or batch (refused or gone on, written by one
   // function every start goes through), and the one record per CLI invocation (its exit handler and the
@@ -1107,7 +1117,7 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   ]
 }
 
-/** The writer functions of the outside-log module, by the subject each writes; naming one anywhere but its import is a write of that subject. */
+/** The writer functions of the outside-log module and of the Advisor's records module, by the subject each writes; naming one anywhere but its import is a write of that subject. */
 const OUTSIDE_WRITERS: ReadonlyMap<string, string> = new Map(
   Object.entries({
     writeAction: 'action',
@@ -1117,6 +1127,12 @@ const OUTSIDE_WRITERS: ReadonlyMap<string, string> = new Map(
     writeAdviceAnswered: 'advice',
     writeAdviceChecked: 'advice',
     writeAdviceDecided: 'advice',
+    recordAdviceAsked: 'advice_use',
+    recordAdviceNotAsked: 'advice_use',
+    recordAdviceAnswered: 'advice_use',
+    recordAdviceChecked: 'advice_use',
+    recordAdviceDecided: 'advice_decision',
+    recordRulingDecided: 'advice_decision',
     writeForgeValidated: 'forge',
     writeForgeRefused: 'forge',
     writeForgeWritten: 'forge',
@@ -1176,7 +1192,8 @@ type SubjectWrite = { file: string; subject: string }
 function subjectScanFiles(): [string, string][] {
   return [
     ...sourceFiles(join(REPO_ROOT, 'harness/processes/vinaya-strict'), 'harness/processes/vinaya-strict'),
-    ...sourceFiles(join(REPO_ROOT, 'harness/kernel'), 'harness/kernel')
+    ...sourceFiles(join(REPO_ROOT, 'harness/kernel'), 'harness/kernel'),
+    [PR_RULE_PATH, join(REPO_ROOT, PR_RULE_PATH)] as [string, string]
   ].filter(([rel]) => !rel.split('/').includes('tests') && rel !== 'harness/kernel/log/run-recorder.ts')
 }
 
@@ -1299,6 +1316,27 @@ describe('log-callers — agents and usage are written through the run handle, o
     const planted: SubjectWrite[] = [...writes, { file: RUNNER_PATH, subject: 'agents' }]
     expect(subjectViolations(SUBJECT_OWNERS, planted, existing)).toEqual([
       `${RUNNER_PATH} writes the agents subject but is not one of its owners`
+    ])
+  })
+
+  it('a file that calls a function of the Advisor’s records and has no row is reported', () => {
+    const planted = [
+      "import { recordAdviceNotAsked } from '../tools/council/advice-log'",
+      "export const a = (log: any, pause: any) => recordAdviceNotAsked(log, pause, 'limit')"
+    ].join('\n')
+    const added = subjectWritesOf(RUNNER_PATH, planted)
+    expect(subjectViolations(SUBJECT_OWNERS, [...writes, ...added], existing)).toEqual([
+      `${RUNNER_PATH} writes the advice_use subject but is not one of its owners`
+    ])
+  })
+
+  it('the ruling command of `apps/cli` without its row is reported', () => {
+    const owners = {
+      ...SUBJECT_OWNERS,
+      advice_decision: (SUBJECT_OWNERS.advice_decision as string[]).filter((file) => file !== PR_RULE_PATH)
+    }
+    expect(subjectViolations(owners, writes, existing)).toEqual([
+      `${PR_RULE_PATH} writes the advice_decision subject but is not one of its owners`
     ])
   })
 

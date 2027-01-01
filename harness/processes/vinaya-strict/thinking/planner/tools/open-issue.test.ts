@@ -28,6 +28,16 @@ import { makeCheckError } from '@harness/workflow/tools/task-contract/forge/forg
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { createIssue, editIssue } from './planner-operations'
 
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'test-owner/test-repo'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
+
 describe('appliesTaskIssueGate (task-run-v1 21, #541, round 2 review SECURITY HIGH)', () => {
   it('applies on a vinaya/tranche:* label alone, even with a body carrying no task-shaped content', () => {
     expect(appliesTaskIssueGate(['vinaya/tranche:fixture'], 'just an ordinary body')).toBe(true)
@@ -233,9 +243,9 @@ describe('resolveMilestoneToAttach (sample-tranche-v1 task 1 follow-up)', () => 
     slug === 'sample-tranche-v1' ? { number: 9, title: 'sample-tranche-v1' } : null
   )
 
-  it('attaches the legacy Milestone TITLE when the label is present, an open Milestone matches, and no explicit --milestone was given', () => {
+  it('attaches the legacy Milestone TITLE when the label is present, an open Milestone matches, and no explicit --milestone was given', async () => {
     const lookup = vi.fn().mockReturnValue({ number: 9, title: 'sample-tranche-v1' })
-    const result = resolveMilestoneToAttach(
+    const result = await resolveMilestoneToAttach(
       ['vinaya/tranche:sample-tranche-v1', 'vinaya/tier:1'],
       ['--title', 't'],
       false,
@@ -245,29 +255,34 @@ describe('resolveMilestoneToAttach (sample-tranche-v1 task 1 follow-up)', () => 
     expect(lookup).toHaveBeenCalledWith('sample-tranche-v1')
   })
 
-  it('attaches an intent-declared Milestone by its OWN title, not the slug — gh resolves --milestone by title only', () => {
+  it('attaches an intent-declared Milestone by its OWN title, not the slug — gh resolves --milestone by title only', async () => {
     const lookup = vi.fn().mockReturnValue({ number: 64, title: 'Engine' })
-    const result = resolveMilestoneToAttach(['vinaya/tranche:engine-agent-spawn-v1'], ['--title', 't'], false, lookup)
+    const result = await resolveMilestoneToAttach(
+      ['vinaya/tranche:engine-agent-spawn-v1'],
+      ['--title', 't'],
+      false,
+      lookup
+    )
     expect(result).toBe('Engine')
   })
 
-  it('returns null on edit — creation-time behavior only, never force-attaches retroactively', () => {
+  it('returns null on edit — creation-time behavior only, never force-attaches retroactively', async () => {
     const lookup = vi.fn().mockReturnValue({ number: 9, title: 'sample-tranche-v1' })
-    const result = resolveMilestoneToAttach(['vinaya/tranche:sample-tranche-v1'], ['--title', 't'], true, lookup)
+    const result = await resolveMilestoneToAttach(['vinaya/tranche:sample-tranche-v1'], ['--title', 't'], true, lookup)
     expect(result).toBeNull()
     expect(lookup).not.toHaveBeenCalled()
   })
 
-  it('returns null when no tranche label is present — not a task Issue', () => {
+  it('returns null when no tranche label is present — not a task Issue', async () => {
     const lookup = vi.fn()
-    const result = resolveMilestoneToAttach(['vinaya/tier:1'], ['--title', 't'], false, lookup)
+    const result = await resolveMilestoneToAttach(['vinaya/tier:1'], ['--title', 't'], false, lookup)
     expect(result).toBeNull()
     expect(lookup).not.toHaveBeenCalled()
   })
 
-  it('returns null when the caller already passed an explicit --milestone flag', () => {
+  it('returns null when the caller already passed an explicit --milestone flag', async () => {
     const lookup = vi.fn()
-    const result = resolveMilestoneToAttach(
+    const result = await resolveMilestoneToAttach(
       ['vinaya/tranche:sample-tranche-v1'],
       ['--milestone', 'something-else'],
       false,
@@ -277,27 +292,32 @@ describe('resolveMilestoneToAttach (sample-tranche-v1 task 1 follow-up)', () => 
     expect(lookup).not.toHaveBeenCalled()
   })
 
-  it('returns null when the caller passed --milestone=<value> inline-equals form', () => {
+  it('returns null when the caller passed --milestone=<value> inline-equals form', async () => {
     const lookup = vi.fn()
-    const result = resolveMilestoneToAttach(['vinaya/tranche:sample-tranche-v1'], ['--milestone=x'], false, lookup)
+    const result = await resolveMilestoneToAttach(
+      ['vinaya/tranche:sample-tranche-v1'],
+      ['--milestone=x'],
+      false,
+      lookup
+    )
     expect(result).toBeNull()
     expect(lookup).not.toHaveBeenCalled()
   })
 
-  it('returns null when no Milestone exists yet for the slug (not a hard failure)', () => {
+  it('returns null when no Milestone exists yet for the slug (not a hard failure)', async () => {
     const lookup = vi.fn().mockReturnValue(null)
-    const result = resolveMilestoneToAttach(['vinaya/tranche:brand-new-tranche'], ['--title', 't'], false, lookup)
+    const result = await resolveMilestoneToAttach(['vinaya/tranche:brand-new-tranche'], ['--title', 't'], false, lookup)
     expect(result).toBeNull()
   })
 
-  it('returns null when the lookup finds no attach target (e.g. the only match is a closed legacy Milestone)', () => {
+  it('returns null when the lookup finds no attach target (e.g. the only match is a closed legacy Milestone)', async () => {
     const lookup = vi.fn().mockReturnValue(null)
-    const result = resolveMilestoneToAttach(['vinaya/tranche:other-tranche-v1'], ['--title', 't'], false, lookup)
+    const result = await resolveMilestoneToAttach(['vinaya/tranche:other-tranche-v1'], ['--title', 't'], false, lookup)
     expect(result).toBeNull()
   })
 
-  it('uses the first vinaya/tranche:<slug> label when multiple are somehow present', () => {
-    const result = resolveMilestoneToAttach(
+  it('uses the first vinaya/tranche:<slug> label when multiple are somehow present', async () => {
+    const result = await resolveMilestoneToAttach(
       ['vinaya/tranche:sample-tranche-v1', 'vinaya/tranche:other-tranche'],
       ['--title', 't'],
       false,
@@ -375,9 +395,9 @@ describe('printLeftoverStatus', () => {
 })
 
 describe('resolveTitleForLeftoverCheck (the create-path coverage restored on review, #311 round 2)', () => {
-  it('uses the argv title on create — never touches the injected fetcher', () => {
+  it('uses the argv title on create — never touches the injected fetcher', async () => {
     const fetchTitle = vi.fn(() => 'should not be called')
-    const title = resolveTitleForLeftoverCheck(
+    const title = await resolveTitleForLeftoverCheck(
       ['--title', '[vinaya-ui-pages-v1] 3 — Build /compare'],
       false,
       null,
@@ -387,9 +407,9 @@ describe('resolveTitleForLeftoverCheck (the create-path coverage restored on rev
     expect(fetchTitle).not.toHaveBeenCalled()
   })
 
-  it('uses the argv title on edit when one is given — never touches the injected fetcher', () => {
+  it('uses the argv title on edit when one is given — never touches the injected fetcher', async () => {
     const fetchTitle = vi.fn(() => 'should not be called')
-    const title = resolveTitleForLeftoverCheck(
+    const title = await resolveTitleForLeftoverCheck(
       ['--title', '[vinaya-ui-pages-v1] 3 — Retitled'],
       true,
       '919',
@@ -399,16 +419,16 @@ describe('resolveTitleForLeftoverCheck (the create-path coverage restored on rev
     expect(fetchTitle).not.toHaveBeenCalled()
   })
 
-  it('falls back to the injected fetcher on edit with no argv title — the common body-only re-plan', () => {
+  it('falls back to the injected fetcher on edit with no argv title — the common body-only re-plan', async () => {
     const fetchTitle = vi.fn((issueRef: string) => (issueRef === '919' ? '[vinaya-ui-pages-v1] 3 — From forge' : null))
-    const title = resolveTitleForLeftoverCheck(['--body-file', '/tmp/body.md'], true, '919', fetchTitle)
+    const title = await resolveTitleForLeftoverCheck(['--body-file', '/tmp/body.md'], true, '919', fetchTitle)
     expect(title).toBe('[vinaya-ui-pages-v1] 3 — From forge')
     expect(fetchTitle).toHaveBeenCalledWith('919')
   })
 
-  it('returns null on create with no argv title, without ever calling the fetcher — create always requires --title to open the Issue at all, but this function must not assume that and reach for the forge', () => {
+  it('returns null on create with no argv title, without ever calling the fetcher — create always requires --title to open the Issue at all, but this function must not assume that and reach for the forge', async () => {
     const fetchTitle = vi.fn(() => 'should not be called')
-    const title = resolveTitleForLeftoverCheck(['--body-file', '/tmp/body.md'], false, null, fetchTitle)
+    const title = await resolveTitleForLeftoverCheck(['--body-file', '/tmp/body.md'], false, null, fetchTitle)
     expect(title).toBeNull()
     expect(fetchTitle).not.toHaveBeenCalled()
   })
@@ -780,6 +800,9 @@ describe('the script decides through the validation the Planner tools call', () 
         '#!/bin/sh',
         `if [ "$1" = "issue" ] && [ "$2" = "view" ]; then echo '{"number":2218,"title":"${TITLE}","body":"","labels":[{"name":"${LABEL}"}]}'; exit 0; fi`,
         `if [ "$2" = "list" ]; then echo '[]'; exit 0; fi`,
+        // The same Issue, and the open Issues of no particular label, as the tracker reads them. A list by label stays unread.
+        `if [ "$2" = "repos/test-owner/test-repo/issues/2218" ]; then echo '{"number":2218,"title":"${TITLE}","body":"","state":"open","labels":[{"name":"${LABEL}"}],"html_url":"https://github.com/test-owner/test-repo/issues/2218","created_at":"2026-10-18T09:00:00Z","updated_at":"2026-10-18T09:00:00Z"}'; exit 0; fi`,
+        `case "$2" in repos/*/issues\\?state=open\\&per_page=*) echo '[]'; exit 0 ;; esac`,
         // The Principal read of the default branch's configuration, and an Issue with no comments.
         `if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${Buffer.from(JSON.stringify({ principals: ['fixture-principal'] })).toString('base64')}'; exit 0; fi`,
         `if [ "$1" = "api" ] && [ "\${2#*/comments}" != "$2" ]; then echo '[]'; exit 0; fi`,
@@ -825,7 +848,9 @@ describe('the script decides through the validation the Planner tools call', () 
 
   it('refuses an undecided importer on validate-only, naming the check, with the findings the Planner tools return', async () => {
     const tools = await createIssue({
-      ghArgs: ['--title', TITLE, '--body-file', bodyFile, '--label', LABEL],
+      title: TITLE,
+      body: readFileSync(bodyFile, 'utf8'),
+      labels: [LABEL],
       validateOnly: true
     })
     expect(tools.ok).toBe(false)
@@ -842,7 +867,9 @@ describe('the script decides through the validation the Planner tools call', () 
 
   it('refuses the same body on create with the same findings, and sends nothing to the forge', async () => {
     const tools = await createIssue({
-      ghArgs: ['--title', TITLE, '--body-file', bodyFile, '--label', LABEL],
+      title: TITLE,
+      body: readFileSync(bodyFile, 'utf8'),
+      labels: [LABEL],
       validateOnly: true
     })
     const script = runScript(['--title', TITLE, '--body-file', bodyFile, '--label', LABEL])
@@ -852,7 +879,7 @@ describe('the script decides through the validation the Planner tools call', () 
   }, 300_000)
 
   it('refuses the same body on edit with the findings the Planner edit returns', async () => {
-    const tools = await editIssue({ args: ['2218', '--body-file', bodyFile], validateOnly: true })
+    const tools = await editIssue({ issue: '2218', body: readFileSync(bodyFile, 'utf8'), validateOnly: true })
     expect(tools.ok).toBe(false)
     const script = runScript(['edit', '2218', '--body-file', bodyFile])
     expect(script.status).toBe(1)

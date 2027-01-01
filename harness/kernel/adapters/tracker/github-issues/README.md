@@ -38,6 +38,9 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:const current = number === null ? null : await readRow(number, false) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (latest === null || changedLists) latest = await readFullRow(number) -->
 - `updateTask` reads the current Issue, pages milestones if it needs to resolve a group, patches the requested scalar fields, and sends the label and assignee additions and removals. It reads back the full Issue if there was no scalar patch or the lists changed.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:replacement !== null || removedLabels.has(key) -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:await write('POST', `${base}/issues/${number}/labels` -->
+- Named label additions and removals use the Issue's label endpoints. When the update omits `labels`, other labels stay on the Issue.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:readThroughEitherBudget(rest, () => readGraphqlComments(number)) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:if (fromSnapshot?.every((comment) => comment.createdAt && Number.isFinite(Date.parse(comment.createdAt)))) -->
 - `listComments` uses captured comments when they have posting times. Otherwise it reads bounded pages of live Issue comments.

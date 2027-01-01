@@ -11,7 +11,7 @@ import {
   postTaskComment,
   nextRulingMarker,
   refuse,
-  refuseUnlessPrincipal
+  refuseUnlessPrincipalNamed
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   isRulingKind,
@@ -29,6 +29,17 @@ const RETRY: Record<RulingTarget, string> = {
   issue: `vinaya task rule <issue> --kind <${KIND_LIST}> --file <ruling.md>`
 }
 const LABEL: Record<RulingTarget, string> = { pr: 'PR', issue: 'Issue' }
+
+/**
+ * What the program's entry hands in: called before the post with what is posted where, it returns the function that
+ * records the ruling once it is posted.
+ */
+export type PrepareRulingRecord = (post: {
+  target: RulingTarget
+  number: number
+  file: string
+  text: string
+}) => Promise<(posted: { rulingKind: RulingKind; by: string }) => void>
 
 /**
  * VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
@@ -233,7 +244,7 @@ function readKind(rest: string[], target: RulingTarget): RulingKind {
 }
 
 /** One post-a-ruling path for both targets: the same validation, the same grammar checks, the same marker generation. */
-async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
+async function postRuling(target: RulingTarget, args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
   const retry = RETRY[target]
   const json = args.includes('--json')
   const rest = args.filter((a) => a !== '--json')
@@ -277,7 +288,7 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
     ])
   }
 
-  refuseUnlessPrincipal(retry)
+  const login = await refuseUnlessPrincipalNamed(retry)
 
   let body: string
   try {
@@ -301,6 +312,8 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
   // keeps `k` strictly increasing across the rename.
   const read = fetchCommentBodies(target, ref)
   const marker = nextRulingMarker(ref, read.bodies, kind)
+  // Read before the post: a waiting run takes the ruling within seconds and clears its pause.
+  const recordRulingDecided = await prepareRecord({ target, number: Number(ref), file: filePath, text: body })
   const url =
     target === 'pr'
       ? postMarkedPullRequestComment(ref, marker, body)
@@ -316,15 +329,16 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
 
   if (json) printJson({ posted: true, url, kind })
   else process.stdout.write(`${url}\n`)
+  recordRulingDecided({ rulingKind: kind, by: login })
 }
 
-export function prRuleCommand(args: string[]): Promise<void> {
-  return postRuling('pr', args)
+export function prRuleCommand(args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
+  return postRuling('pr', args, prepareRecord)
 }
 
 /** The same ruling for the task Issue, for the pause that has no pull request yet. */
-export function issueRuleCommand(args: string[]): Promise<void> {
-  return postRuling('issue', args)
+export function issueRuleCommand(args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
+  return postRuling('issue', args, prepareRecord)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'

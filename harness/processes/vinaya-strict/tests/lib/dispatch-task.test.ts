@@ -1647,16 +1647,16 @@ describe('review records across a dispatch repair', () => {
         ...(comments.get(issue) ?? []),
         { author: 'principal', body: `${PLAN_REVIEW_RECORD_MARKER}\n${body}\n` }
       ])
-    const readers: ReviewRecordReaders = {
-      readIssue: (n) => {
+    const readers = {
+      readIssue: (n: number): IssueText => {
         const text = issues.get(n)
         if (text === undefined) throw new Error(`Issue #${n} unreadable`)
         return text
       },
-      readComments: (n) => comments.get(n) ?? [],
+      readComments: (n: number): RecordComment[] => comments.get(n) ?? [],
       principals: () => ['principal'],
       questionVersion: PLAN_REVIEW_QUESTION_VERSION
-    }
+    } satisfies ReviewRecordReaders
     for (const [n, related] of Object.entries(names)) {
       const record = refreshPlanReviewRecord(
         {
@@ -1722,7 +1722,7 @@ describe('review records across a dispatch repair', () => {
     expect(result.version).toBe(1)
     expect(frozen).toHaveLength(1)
     expect(forge.readers.readIssue(REPAIRED).body).toContain('consumer/use.ts')
-    expect(readReviewRecord(REPAIRED, forge.readers)).toEqual({ state: 'current' })
+    expect(await readReviewRecord(REPAIRED, forge.readers)).toEqual({ state: 'current' })
     expect(comment[0]?.some((line) => line.includes(`Issue #${REPAIRED}`) && line.includes('refreshed'))).toBe(true)
   })
 
@@ -1733,16 +1733,16 @@ describe('review records across a dispatch repair', () => {
     )
     const { records: _off, ...plain } = withoutRefresh.repairDeps([])
     await expect(dispatch(withoutRefresh, plain)).rejects.toThrow(/review record is stale/)
-    expect(readReviewRecord(RELATED, withoutRefresh.readers).state).toBe('stale')
+    expect((await readReviewRecord(RELATED, withoutRefresh.readers)).state).toBe('stale')
 
     const forge = forgeWithRecords(
       { [REPAIRED]: repairedBody, [RELATED]: relatedBody },
       { [REPAIRED]: [RELATED], [RELATED]: [REPAIRED] }
     )
-    expect(readReviewRecord(RELATED, forge.readers)).toEqual({ state: 'current' })
+    expect(await readReviewRecord(RELATED, forge.readers)).toEqual({ state: 'current' })
     const comment: string[][] = []
     await dispatch(forge, forge.repairDeps(comment))
-    expect(readReviewRecord(RELATED, forge.readers)).toEqual({ state: 'current' })
+    expect(await readReviewRecord(RELATED, forge.readers)).toEqual({ state: 'current' })
     expect(forge.posted.map((p) => p.issue).sort()).toEqual([REPAIRED, RELATED])
     expect(comment[0]?.some((line) => line.includes(`Issue #${RELATED}`) && line.includes('refreshed'))).toBe(true)
     expect(forge.posted.every((p) => p.body.includes('Fingerprint: approved-plan'))).toBe(true)

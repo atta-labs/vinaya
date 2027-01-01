@@ -159,6 +159,60 @@ describe('a read-only session', () => {
     expect(existsSync(join(input.scratch, 'generated'))).toBe(true)
   })
 
+  test('reads how long a Claude Code session ran and its tokens from its output', async () => {
+    const result = {
+      type: 'result',
+      subtype: 'success',
+      session_id: 's',
+      structured_output: { ok: true },
+      usage: { input_tokens: 11, output_tokens: 7, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 }
+    }
+    const { spawnFn } = fakeSpawn([JSON.stringify(result)])
+    const facts = await startReadOnlySession(request('claude-code'), spawnFn)
+    // Input counts the cache read and the cache creation; the cache read stays apart too.
+    expect(facts.usage).toEqual({ inputTokens: 19, outputTokens: 7, cacheReadInputTokens: 5 })
+    expect(facts.durationMs).toBeGreaterThanOrEqual(0)
+  })
+
+  test('leaves out the cache figure a Claude Code session did not report', async () => {
+    const { spawnFn } = fakeSpawn([
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        session_id: 's',
+        structured_output: { ok: true },
+        usage: { input_tokens: 11, output_tokens: 7 }
+      })
+    ])
+    const facts = await startReadOnlySession(request('claude-code'), spawnFn)
+    expect(facts.usage).toEqual({ inputTokens: 11, outputTokens: 7 })
+  })
+
+  test('reads how long a Codex session ran and its tokens, leaving out what it did not report', async () => {
+    const login = mkdtempSync(join(tmpdir(), 'read-only-session-login-'))
+    folders.push(login)
+    writeFileSync(join(login, 'auth.json'), '{}')
+    const previous = process.env.CODEX_HOME
+    process.env.CODEX_HOME = login
+    const run = async (usage: object | undefined) => {
+      const { spawnFn } = fakeSpawn([
+        JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '{"ok":true}' } }),
+        JSON.stringify({ type: 'turn.completed', ...(usage === undefined ? {} : { usage }) })
+      ])
+      return startReadOnlySession(request('codex'), spawnFn)
+    }
+    try {
+      const full = await run({ input_tokens: 20, output_tokens: 4, cached_input_tokens: 8 })
+      expect(full.usage).toEqual({ inputTokens: 20, outputTokens: 4, cacheReadInputTokens: 8 })
+      expect(full.durationMs).toBeGreaterThanOrEqual(0)
+      expect((await run({ input_tokens: 20, output_tokens: 4 })).usage).toEqual({ inputTokens: 20, outputTokens: 4 })
+      expect(await run(undefined)).not.toHaveProperty('usage')
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = previous
+    }
+  })
+
   test('a Claude session that ends at the usage limit reports the agent and the reset', async () => {
     const { spawnFn } = fakeSpawn(
       [
