@@ -3324,6 +3324,41 @@ describe('the record reading — each use of the Advisor', () => {
     })
   })
 
+  it("O2: another run's end, a session's own included, leaves a session at work", async () => {
+    const { task, runId, advisor, ask } = paused()
+    advisor.advice.asked(ask)
+    const other = openLog(`other-${task}`, task)
+    other.run.started({ process: 'claude-code', seats: [] })
+    other.run.exited({ kind: 'error', errorType: 'crash' })
+    other.run.ended({ outcome: 'stopped' })
+    const asked = await recordsOf(runId, T0)
+    const others = (await recordsOf(`other-${task}`, T0 + MIN)).filter((e) => e.record.name !== E.runStarted)
+    expect(others.length).toBeGreaterThan(1)
+    const end = others.map((e, i) => ({ ...e, position: asked.length + i + 1 }))
+    const picture = reduceAllRecords(emptyPicture(), [...asked, ...end])
+    expect(only(picture).rounds[0]?.advice?.[0]?.advisor.state).toBe('working')
+  })
+
+  it('O2: a question asked after its pause ended has no word back', async () => {
+    const { runId, log, advisor, ask } = paused()
+    log.run.resumed({ by: 'person' })
+    advisor.advice.asked(ask)
+    expect(await statesOf(runId)).toEqual([['no_word', 'not_started', false]])
+  })
+
+  it('O1: a negative figure reads as not recorded', async () => {
+    const { runId, advisor, ask } = paused()
+    advisor.advice.asked(ask)
+    advisor.advice.answered({ ...ask, ...turnFigures, outcome: 'person' })
+    const events = (await recordsOf(runId)).map((e) =>
+      e.record.name === E.adviceAnswered
+        ? { ...e, record: { ...e.record, attributes: { ...e.record.attributes, [A.adviceInputTokens]: -1 } } }
+        : e
+    )
+    const [entry] = only(reduceAllRecords(emptyPicture(), events)).rounds[0]?.advice ?? []
+    expect(entry?.advisor).toMatchObject({ inputTokens: null, outputTokens: 20 })
+  })
+
   it('O3: a waiting, a silent and a merged task are the same with and without the records', async () => {
     const waiting = paused()
     tasks += 1

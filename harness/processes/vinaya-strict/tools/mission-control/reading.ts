@@ -1337,13 +1337,28 @@ function withAdviceStates(task: TaskPicture): TaskPicture {
 /** The pause that was open has ended: nothing read of it before this record is of a pause still open. */
 function endPause(task: TaskPicture, event: RecordEvent): TaskPicture {
   const { signals } = task
+  const key = signals.pauseQuestion
+  if (key !== undefined) signals.endedQuestions = [...endedQuestionsBut(signals, key), key].slice(-ADVICE_PER_ROUND_MAX)
   delete signals.pauseQuestion
   delete signals.pauseSpan
+  delete signals.pauseRunOver
   if (!signals.pauseEndedAt || !beforeLoopResume(event, signals.pauseEndedAt)) signals.pauseEndedAt = recordTime(event)
   return mapAdvice(task, (entry) => (entry.pauseEnded ? entry : { ...entry, pauseEnded: true }))
 }
 
-const withRunOver = (entry: AdviceEntry): AdviceEntry => (entry.runOver ? entry : { ...entry, runOver: true })
+const endedQuestionsBut = (signals: TaskPicture['signals'], key: string): string[] =>
+  (signals.endedQuestions ?? []).filter((ended) => ended !== key)
+
+/**
+ * The task after an end record of the run that paused: no session still at work on its pause will hear back. Another
+ * run's end, such as a session's own, says nothing of it.
+ */
+function endPausedRun(task: TaskPicture, record: OtelRecord): TaskPicture {
+  const { signals } = task
+  if (isSessionRecord(record) || (signals.pauseRun ?? record.traceId) !== record.traceId) return task
+  signals.pauseRunOver = true
+  return mapAdvice(task, (entry) => (entry.runOver ? entry : { ...entry, runOver: true }))
+}
 
 function noSession(): AdviceSession {
   return {
@@ -1367,6 +1382,12 @@ function listed(words: readonly string[], value: unknown): string | null {
   return typeof value === 'string' && words.includes(value) ? value : 'unknown'
 }
 
+/** A recorded duration or token count; a negative one is no figure, and the page would refuse it. */
+function figure(value: unknown): number | null {
+  const n = whole(value)
+  return n !== null && n >= 0 ? n : null
+}
+
 /** The session with what the record of its end says it ran on, cost and came to. */
 function endedSession(
   session: AdviceSession,
@@ -1379,10 +1400,10 @@ function endedSession(
     agent: text(a[A.codingAgent]),
     model: text(a[A.requestModel]),
     endedAt: at,
-    durationMs: whole(a[A.adviceDurationMs]),
-    inputTokens: whole(a[A.adviceInputTokens]),
-    outputTokens: whole(a[A.adviceOutputTokens]),
-    cacheReadInputTokens: whole(a[A.adviceCacheReadInputTokens]),
+    durationMs: figure(a[A.adviceDurationMs]),
+    inputTokens: figure(a[A.adviceInputTokens]),
+    outputTokens: figure(a[A.adviceOutputTokens]),
+    cacheReadInputTokens: figure(a[A.adviceCacheReadInputTokens]),
     outcome: listed(outcomes, a[A.adviceOutcome]),
     reason: listed(ADVICE_REASON_WORDS, a[A.reason])
   }
@@ -1440,12 +1461,14 @@ function readAdvice(task: TaskPicture, event: RecordEvent): TaskPicture {
   const known = entries.find((entry) => entry.key === key)
   // A decision alone tells of no question the picture can show.
   if (known === undefined && record.name === E.adviceDecided) return task
-  const { pauseEndedAt, exit } = task.signals
+  const { pauseEndedAt, pauseRunOver, endedQuestions } = task.signals
   // A new advice is of the pause as it stands at its record, not as an earlier advice on the question found it.
   const restarts = record.name === E.adviceAsked && known?.adviceId !== text(record.attributes[A.adviceId])
   const standing = {
-    pauseEnded: pauseEndedAt !== undefined && beforeLoopResume(event, pauseEndedAt),
-    runOver: driverLeft(exit)
+    // By the question's key for a record made after its pause ended, by time for a question never read.
+    pauseEnded:
+      (endedQuestions?.includes(key) ?? false) || (pauseEndedAt !== undefined && beforeLoopResume(event, pauseEndedAt)),
+    runOver: pauseRunOver ?? false
   }
   const before: AdviceEntry = known
     ? { ...known, ...(restarts ? standing : {}) }
@@ -1706,6 +1729,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       // A new pause over one whose end was never read ends that one.
       if (signals.pauseSpan !== undefined && signals.pauseSpan !== record.spanId) next = endPause(next, event)
       signals.pauseSpan = record.spanId
+      if (signals.pauseRun !== record.traceId) delete signals.pauseRunOver
+      signals.pauseRun = record.traceId
       signals.pause = { code: why, reason: why, ...(cause === undefined ? {} : { cause }) }
       // A decided pause records a stop for a person just before it, and the run goes on by itself.
       if (retriesByItself(why, cause) && signals.stop?.condition === 'principal_stop') signals.stop = null
@@ -1736,7 +1761,10 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       const key = text(a[A.questionKey])
       // A question repeated after its pause ended carries its first time.
       const ofEndedPause = signals.pauseEndedAt !== undefined && beforeLoopResume(event, signals.pauseEndedAt)
-      if (key !== null && !ofEndedPause) signals.pauseQuestion = key
+      if (key !== null && !ofEndedPause) {
+        signals.pauseQuestion = key
+        signals.endedQuestions = endedQuestionsBut(signals, key)
+      }
     }
   } else if (isSpanOf(record, S.person)) {
     if (signals.infrastructureHandoff?.spanId === record.spanId) delete signals.infrastructureHandoff
@@ -1779,7 +1807,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       noteReviewEnd()
     }
     markEnd()
-    if (!late && driverLeft(signals.exit)) next = mapAdvice(next, withRunOver)
+    if (!late && driverLeft(signals.exit)) next = endPausedRun(next, record)
   } else if (isSpanOf(record, S.run) && vibe) {
     // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
     // what an earlier review's end set, and an end delivered behind a newer end of the task changes nothing.
@@ -1793,7 +1821,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       markEnd()
     }
   } else if (isSpanOf(record, S.run)) {
-    if (!late) next = mapAdvice(next, withRunOver)
+    if (!late) next = endPausedRun(next, record)
     if (outcome === 'ready') {
       signals.endedReady = true
       signals.over = true

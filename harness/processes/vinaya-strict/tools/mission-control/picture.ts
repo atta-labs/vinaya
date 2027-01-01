@@ -312,6 +312,11 @@ export type TaskSignals = {
   pauseQuestion?: string
   /** The span of the open pause. */
   pauseSpan?: string
+  /** The trace of the run that paused last, and whether that run is over. */
+  pauseRun?: string
+  pauseRunOver?: boolean
+  /** The keys of the questions whose pause has ended, the newest `ADVICE_PER_ROUND_MAX`. */
+  endedQuestions?: string[]
   /** The newest record that ended a pause: a record of the Advisor made before it belongs to a pause that has ended. */
   pauseEndedAt?: RecordTime
   /** An open pause: its code and three-value reason, as recorded, and its cause when it is one of the known causes. */
