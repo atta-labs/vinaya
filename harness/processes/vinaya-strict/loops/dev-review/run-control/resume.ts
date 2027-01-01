@@ -92,6 +92,7 @@ import {
   reraiseSpentEscalation,
   ReplayedResolutionError,
   resolutionPredatesPause,
+  type ResolveEscalation,
   resolveEscalation,
   rulingAuthenticatesResume,
   StaleEscalationError,
@@ -279,20 +280,20 @@ export type TaskResumeDeps = {
   /** The pause of this computer, read before a ruling is used up. */
   hostPause?: () => HostPause | null
   /** The blocked label of the task's Issue, read before a ruling is used up. */
-  taskHold?: (issue: number) => TaskHold | null
+  taskHold?: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   /** The task's start that waits for room, which refuses a resume before a ruling is used up. */
   waitingStart?: (root: string, issue: number) => RoomRunWait | null
   runtimeDir: () => string
-  resolveIssueForRef: (ref: TaskToolRef) => number | null
+  resolveIssueForRef: (ref: TaskToolRef) => number | null | Promise<number | null>
   fetchRulings: (pr: number) => string[]
   fetchNewestRulingAuthor: (pr: number) => string | null
   fetchNewestRulingOrdinal: (pr: number) => number
   /** The Issue-target ruling readers, for a pause recorded before any pull request existed — whose ruling is on the task Issue, where that pause's own comment was posted. Same parser, same principal allowlist as their pull-request siblings above (`developer-dispatch.ts`'s own `fetchIssueRulings`). */
-  fetchIssueRulings: (issue: number) => string[]
-  fetchNewestIssueRulingAuthor: (issue: number) => string | null
-  fetchNewestIssueRulingOrdinal: (issue: number) => number
+  fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
+  fetchNewestIssueRulingAuthor: (issue: number) => string | null | Promise<string | null>
+  fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   /** The kind of the one Principal ruling an identity (`<pr>-<k>` or `issue-<n>-<k>`) names; `null` or a throw refuses the resume, as a `cancel` does. Absent, the forge's own (`fetchRulingKind`). */
-  fetchRulingKind?: typeof fetchRulingKind
+  fetchRulingKind?: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
   /**
    * O4: the single-consumption resolution write — used ONLY on the
    * no-pull-request path, where no pull-request continuation
@@ -300,7 +301,7 @@ export type TaskResumeDeps = {
    * leaves the consumption entirely to that continuation, so there is still no
    * double-consumption anywhere.
    */
-  resolveEscalation: typeof resolveEscalation
+  resolveEscalation: ResolveEscalation
   store: ResumeClaimStore
   /** Is this pid still running? Asked of the pid a claim's own launch recorded — the one liveness signal that exists before a driver lock does. */
   isPidAlive: (pid: number) => boolean
@@ -395,11 +396,11 @@ export function createTaskResumeHandler(
       return fail(taskToolError('precondition', `task_resume: ${hostPauseRefusalText(pause)}`))
     }
 
-    const issue = deps.resolveIssueForRef(parsed.data.task)
+    const issue = await deps.resolveIssueForRef(parsed.data.task)
     if (issue === null) {
       return fail(taskToolError('precondition', 'no open task matches this reference'))
     }
-    const blocked = deps.taskHold?.(issue) ?? null
+    const blocked = (await deps.taskHold?.(issue)) ?? null
     if (blocked !== null) {
       const kind = blocked.kind === 'held' ? 'precondition' : 'infrastructure'
       return fail(taskToolError(kind, `task_resume: ${taskHoldRefusalText(issue, blocked)}`))
@@ -598,9 +599,11 @@ export function createTaskResumeHandler(
     // a ruling that authorizes resuming THIS pause must postdate that — its
     // ordinal must have moved, exactly the inequality `compareManifest`'s own
     // `binding.rulingOrdinal` already checks for "a new ruling landed."
-    const rulings = escalationPr === null ? deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
+    const rulings = escalationPr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
     const newestRulingOrdinal =
-      escalationPr === null ? deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(escalationPr)
+      escalationPr === null
+        ? await deps.fetchNewestIssueRulingOrdinal(issue)
+        : deps.fetchNewestRulingOrdinal(escalationPr)
     if (!rulingAuthenticatesResume(rulings.length, newestRulingOrdinal, escalation.rulingOrdinal)) {
       emitOperationEvent(deps.record, issue, target, 'refused', 'authority')
       return fail(
@@ -620,10 +623,10 @@ export function createTaskResumeHandler(
 
     // A `cancel` ruling never authorizes a resume, and neither does a ruling whose kind cannot be read. Refused
     // before anything is written.
-    let kind: ReturnType<typeof fetchRulingKind>
+    let kind: Awaited<ReturnType<typeof fetchRulingKind>>
     let unread = ''
     try {
-      kind = (deps.fetchRulingKind ?? fetchRulingKind)(authenticatedFrom)
+      kind = await (deps.fetchRulingKind ?? fetchRulingKind)(authenticatedFrom)
     } catch (error) {
       kind = null
       unread = ` (${error instanceof Error ? error.message : String(error)})`
@@ -646,6 +649,11 @@ export function createTaskResumeHandler(
         )
       )
     }
+    const authenticatedBy =
+      (escalationPr === null
+        ? await deps.fetchNewestIssueRulingAuthor(issue)
+        : deps.fetchNewestRulingAuthor(escalationPr)) ?? 'unknown-principal'
+
     if (spentBeforePause) {
       try {
         escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps) ?? escalationId
@@ -659,10 +667,6 @@ export function createTaskResumeHandler(
         )
       }
     }
-    const authenticatedBy =
-      (escalationPr === null ? deps.fetchNewestIssueRulingAuthor(issue) : deps.fetchNewestRulingAuthor(escalationPr)) ??
-      'unknown-principal'
-
     // Agent and model are one pair, read from one record. A switch rewrites the
     // held pause record's agent and model together and leaves the escalation
     // record alone, so the pause record is authoritative when it names a known
@@ -712,7 +716,7 @@ export function createTaskResumeHandler(
     // fixture-testable control store every other read in this handler uses.
     if (escalationPr === null) {
       try {
-        deps.resolveEscalation(
+        await deps.resolveEscalation(
           issue,
           escalationId,
           null,

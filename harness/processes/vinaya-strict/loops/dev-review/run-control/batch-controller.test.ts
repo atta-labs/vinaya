@@ -1854,6 +1854,24 @@ describe('a refused batch start', () => {
     })
   }
 
+  test('the tracker receives the marked Issue refusal once across a restart', async () => {
+    const tracker = createMemoryTracker({ reference: () => '101' })
+    const { ref } = await tracker.createTask({ title: 'A task' })
+    const { extra, told } = telling()
+    const observePost = extra.postIssueComment!
+    extra.postIssueComment = async (issue, marker, body) => {
+      await observePost(issue, marker, body)
+      return postTaskComment(String(issue), marker, body, async () => tracker)
+    }
+    const { controller, make } = heldBatch('claude', () => exited('write gate refused'), extra)
+    await controller.tick()
+    await make().tick()
+    expect(told.comments).toHaveLength(1)
+    const { marker, body } = told.comments[0]!
+    expect(marker).toBe(pauseMarker('escalation'))
+    expect((await tracker.listComments(ref)).map((comment) => comment.body)).toEqual([`${marker}\n${body}\n`])
+  })
+
   test('a comment that fails to post is logged, does not end the batch, and is posted on the next tick', async () => {
     const { told, extra } = telling()
     told.postFailures = 1
@@ -2384,7 +2402,7 @@ function engineRestarts(value: unknown): void {
   writeJson(join(dirname(pauseStatePath(runtimeDir, 101)), 'engine-restarts.json'), value)
 }
 
-function readLive(): BatchRunReading {
+function readLive(): Promise<BatchRunReading> {
   return readRunOnThisHost({ id: '1', issue: 101, dependsOn: [], conflictsWith: [] }, { tranche }, runtimeDir)
 }
 
@@ -2394,7 +2412,7 @@ function usageLimit(agent: 'claude' | 'codex', resetAtMs: number | null): string
 }
 
 describe('a live paused run', () => {
-  test('a live paused run reads paused for who must answer, and running once its resolution is written', () => {
+  test('a live paused run reads paused for who must answer, and running once its resolution is written', async () => {
     // A code host call would go through `gh`: this one leaves a mark.
     const called = join(runtimeDir, 'gh-was-called')
     const bin = join(runtimeDir, 'bin')
@@ -2405,7 +2423,7 @@ describe('a live paused run', () => {
     try {
       liveDriver()
       pauseRecord({ detail: 'choose a name' })
-      const run = readLive()
+      const run = await readLive()
       expect(run).toMatchObject({
         driverLive: true,
         pausedAt: PAUSED_AT,
@@ -2418,7 +2436,7 @@ describe('a live paused run', () => {
       expect(decision?.disposition).toMatchObject({ kind: 'paused', addressee: 'principal', driverLive: true })
 
       resolution()
-      expect(readLive()).toMatchObject({ driverLive: true, pause: null })
+      expect(await readLive()).toMatchObject({ driverLive: true, pause: null })
       expect(existsSync(called)).toBe(false)
     } finally {
       process.env.PATH = path
@@ -2473,24 +2491,24 @@ describe('a live paused run', () => {
     ]
   ]
   for (const [name, arrange] of endsByItself) {
-    test(`a live paused run with ${name} reads running`, () => {
+    test(`a live paused run with ${name} reads running`, async () => {
       liveDriver()
       arrange()
-      expect(readLive()).toMatchObject({ driverLive: true, pause: null })
+      expect(await readLive()).toMatchObject({ driverLive: true, pause: null })
     })
   }
 
-  test('a live paused run on a usage limit with no reset time is paused inside the retry budget', () => {
+  test('a live paused run on a usage limit with no reset time is paused inside the retry budget', async () => {
     liveDriver()
     pauseRecord({ reason: 'infrastructure', detail: usageLimit('claude', null), agent: 'claude' })
-    expect(readLive().pause).toMatchObject({ reason: 'infrastructure', disposition: 'awaiting_ruling' })
+    expect((await readLive()).pause).toMatchObject({ reason: 'infrastructure', disposition: 'awaiting_ruling' })
   })
 
-  test('a live paused run of any other kind is paused', () => {
+  test('a live paused run of any other kind is paused', async () => {
     liveDriver()
     for (const reason of ['escalation', 'max_rounds'] as const) {
       pauseRecord({ reason })
-      expect(readLive().pause).toMatchObject({ reason })
+      expect((await readLive()).pause).toMatchObject({ reason })
     }
   })
 
@@ -2534,18 +2552,18 @@ describe('a live paused run', () => {
     ]
   ]
   for (const reason of budgeted) {
-    test(`a live paused run on ${reason} reads running inside the retry budget`, () => {
+    test(`a live paused run on ${reason} reads running inside the retry budget`, async () => {
       liveDriver()
       pauseRecord({ reason, infrastructureRetries: 4 })
       loopRetries(4)
       engineRestarts({ restarts: 4 })
-      expect(readLive().pause).toBeNull()
+      expect((await readLive()).pause).toBeNull()
     })
     for (const [count, spend] of spentBy) {
-      test(`a live paused run on ${reason} is paused once the budget is spent by ${count}`, () => {
+      test(`a live paused run on ${reason} is paused once the budget is spent by ${count}`, async () => {
         liveDriver()
         spend(reason)
-        expect(readLive().pause).toMatchObject({ reason, disposition: 'awaiting_ruling' })
+        expect((await readLive()).pause).toMatchObject({ reason, disposition: 'awaiting_ruling' })
       })
     }
   }
@@ -2576,9 +2594,9 @@ describe('a batch that waits for the answer', () => {
                 : { pullRequest: 'open' as const, remoteBranch: true, openPullRequest: 11 }
           ])
         ),
-      readRun: (task) => {
+      readRun: async (task) => {
         if (task.id !== '1') return NO_RUN
-        const run = readLive()
+        const run = await readLive()
         return published ? { ...run, publishedRound: 2 } : run
       },
       merge: async () => {
@@ -3576,3 +3594,5 @@ test('a running batch whose read fails for another reason reads again and then g
     rmSync(folder, { recursive: true, force: true })
   }
 })
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'

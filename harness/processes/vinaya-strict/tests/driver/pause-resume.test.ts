@@ -23,8 +23,11 @@ import {
   acquireOwnership,
   type ControlStoreDeps,
   defaultControlStoreDeps,
+  consumeResolutionOnce,
   readEffect,
-  writeEffect
+  readEscalation,
+  writeEffect,
+  writeEscalation
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   newestPrincipalRulingOrdinal,
@@ -59,7 +62,9 @@ import {
   PAUSE_REASON_PROFILE,
   pauseGrantsBareResume,
   postWithRetry,
+  postTaskPauseWithRetry,
   readPauseState,
+  reraiseSpentEscalation,
   renderNoPushStopComment,
   renderPauseComment,
   resolveEscalation,
@@ -547,6 +552,33 @@ describe('noPushResumeCommandFor / noPushResumeArgv — the address form comes f
   })
 })
 
+describe('task pause post retries', () => {
+  it('serves a timer while backing off and finds a lost post after an inconclusive read', async () => {
+    let posts = 0
+    let reads = 0
+    const pending = postTaskPauseWithRetry(
+      async () => {
+        posts++
+        throw new Error('post accepted but response lost')
+      },
+      async () => {
+        reads++
+        return reads === 1
+          ? { outcome: 'ambiguous', reason: 'network timeout' }
+          : { outcome: 'confirmed', url: 'posted' }
+      },
+      3,
+      20,
+      () => {}
+    )
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(reads).toBe(0)
+    expect(await pending).toBe('posted')
+    expect(posts).toBe(1)
+    expect(reads).toBe(2)
+  })
+})
+
 describe('postWithRetry (round 2/round 4 review, MINOR — carried over unaddressed until this round) — a poster() call that landed remotely but threw locally is never duplicated on retry', () => {
   const identity = { operation: 'pr-comment', target: 'pr:1', inputVersion: 1, payloadDigest: 'deadbeef' }
 
@@ -583,7 +615,7 @@ describe('postWithRetry (round 2/round 4 review, MINOR — carried over unaddres
     expect(reportedAttempts).toBe(1)
   })
 
-  it('an inconclusive (ambiguous/absent) reconcile between attempts still lets an ordinary retry proceed and post again', () => {
+  it('a successful read confirming absence lets a retry post again', () => {
     process.env.VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_BACKOFF_MS = '0'
     let posts = 0
     let reconciles = 0
@@ -603,6 +635,29 @@ describe('postWithRetry (round 2/round 4 review, MINOR — carried over unaddres
     expect(url).toBe('https://example.com/comment/posted-on-retry')
     expect(posts).toBe(2)
     expect(reconciles).toBe(1)
+  })
+
+  it('spends its retries on reads when every reconciliation is inconclusive', () => {
+    process.env.VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_BACKOFF_MS = '0'
+    process.env.VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_ATTEMPTS = '3'
+    let posts = 0
+    let reads = 0
+    expect(() =>
+      postWithRetry(
+        () => {
+          posts++
+          throw new Error('response lost')
+        },
+        () => {
+          reads++
+          return { outcome: 'ambiguous', reason: 'network timeout' }
+        },
+        identity,
+        () => {}
+      )
+    ).toThrow('response lost')
+    expect(posts).toBe(1)
+    expect(reads).toBe(2)
   })
 })
 
@@ -634,7 +689,7 @@ describe('round 5 review, MAJOR — createEffectExecutor is called from INSIDE t
   }
 
   it('postIssuePauseComment never calls createEffectExecutor before its own try block', () => {
-    const body = bodyOf('export function postIssuePauseComment(')
+    const body = bodyOf('export async function postIssuePauseComment(')
     const tryIndex = body.indexOf('try {')
     const executorIndex = body.indexOf('createEffectExecutor(')
     expect(tryIndex).toBeGreaterThan(-1)
@@ -765,7 +820,7 @@ function resolveInAnotherProcess(
 ): string {
   const module = join(import.meta.dir, '../../loops/dev-review/driver/pause-resume.ts')
   const script = `import { resolveEscalation } from ${JSON.stringify(module)}
-resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, ${JSON.stringify(from)})
+await resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, ${JSON.stringify(from)})
 process.exit(0)`
   const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
     env: {
@@ -888,7 +943,7 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
     })
 
     const seen = copyOf(world)
@@ -954,7 +1009,7 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'cancel', 'daniboomerang', `${facts.pr}-1`)
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'cancel', 'daniboomerang', `${facts.pr}-1`)
     })
 
     const seen = copyOf(world)
@@ -969,10 +1024,10 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
-      expect(() =>
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await expect(
         resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-2`)
-      ).toThrow()
+      ).rejects.toThrow()
     })
 
     expect(copyOf(world).spans()).toHaveLength(1)
@@ -1179,7 +1234,7 @@ describe('a repeated question', () => {
       const escalationId = await repeat(facts)
       if (where === 'another process')
         resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang')
-      else resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      else await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
       await runRecorder().drain()
     })
 
@@ -1200,7 +1255,7 @@ describe('a repeated question', () => {
       await new Promise((resolve) => setTimeout(resolve, 5))
       const escalationId = await repeat({ ...facts, runId: 'run-2' })
       secondRaisedAt = readEscalationRecord(facts.task, escalationId)?.recordedAt ?? ''
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
       await runRecorder().drain()
     })
 
@@ -1214,5 +1269,63 @@ describe('a repeated question', () => {
     expect(spansOf(world)[0]?.startTime).toBe(repeated?.time)
     // The first run's question stays open, as it does with no repeat.
     expect(openIn(world, first?.traceId ?? '')?.time).toBe(first?.time)
+  })
+})
+
+describe('reraiseSpentEscalation reads the held pause under the claim that replaces its escalation', () => {
+  it('takes the escalation another caller moved the pause to while this one was claiming it', () => {
+    const task = 561
+    const id = `${task}-1-headsha1`
+    const acquired = acquireOwnership(deps, task, 'fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    writeEscalation(deps, task, acquired.epoch, {
+      escalationId: id,
+      round: 1,
+      head: 'headsha1',
+      branch: 'task/x/1',
+      pr: null,
+      runId: 'run-1',
+      pid: 12345,
+      host: 'test-host',
+      agent: 'claude',
+      reason: 'escalation',
+      attemptedRecovery: 'none',
+      requestedDecision: 'resume or cancel',
+      recipient: 'principal',
+      briefHash: null,
+      objectivesVersion: null,
+      rulingOrdinal: 0,
+      policyDigest: 'digest',
+      recordedAt: '2026-01-02T00:00:00.000Z'
+    })
+    consumeResolutionOnce(deps, task, acquired.epoch, {
+      escalationId: id,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `issue-${task}-1`,
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const held = {
+      task,
+      prNumber: null,
+      round: 1,
+      head: 'headsha1',
+      branch: 'task/x/1',
+      reason: 'escalation' as const,
+      pausedAt: '2026-01-02T00:00:00.000Z',
+      escalationId: id
+    }
+    writePauseState(dir, held)
+    // The other caller moves the pause as this one writes its ownership claim.
+    const claiming: ControlStoreDeps = {
+      ...deps,
+      pid: () => {
+        writePauseState(dir, { ...held, escalationId: `${id}-2` })
+        return process.pid
+      }
+    }
+
+    expect(reraiseSpentEscalation(dir, held, id, claiming)).toBe(`${id}-2`)
+    expect(readEscalation(deps, task, `${id}-2`).status).toBe('absent')
   })
 })

@@ -59,9 +59,9 @@ const approvedThenConflicting = (
   const merged: string[] = []
   const scenario: Scenario = {
     attachAtRound: 1,
-    setUp: (world) => {
+    setUp: async (world) => {
       branchWithOwnCall(world)
-      posted = world.approvalsOfHead(approvals)
+      posted = await world.approvalsOfHead(approvals)
       // A ruling posted after the approvals were cast: the newest ordinal moves; the scope ordinal only for a scope ruling.
       if (approvals.rulingPostedAfter) {
         world.rulingOrdinal = approvals.rulingPostedAfter.newest

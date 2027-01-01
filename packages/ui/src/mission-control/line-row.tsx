@@ -98,7 +98,7 @@ export const LineRow = memo(function LineRow({
             size='sm'
             leading='snug'
             className={cn(
-              'col-span-2 col-start-2 row-start-2 line-clamp-2 @min-[600px]/board:col-span-1 @min-[600px]/board:col-start-auto @min-[600px]/board:row-start-auto',
+              'col-span-2 col-start-2 row-start-2 line-clamp-2 wrap-anywhere @min-[600px]/board:col-span-1 @min-[600px]/board:col-start-auto @min-[600px]/board:row-start-auto',
               nowClass(task)
             )}
             data-cell='now'
@@ -175,7 +175,7 @@ export const LineRow = memo(function LineRow({
             as='p'
             size='md'
             leading='snug'
-            className={cn('col-span-3 col-start-1 row-start-2', nowClass(task))}
+            className={cn('col-span-3 col-start-1 row-start-2 wrap-anywhere', nowClass(task))}
             data-cell='now'
           >
             {task.nowLine || 'unknown'}

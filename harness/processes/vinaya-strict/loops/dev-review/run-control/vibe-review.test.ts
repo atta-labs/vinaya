@@ -308,8 +308,8 @@ function world(
         sourceStore: '/workspace/sources',
         changedPaths: () => ['.agents/example.md'],
         stager: {
-          stage: () => staged('/workspace/candidate'),
-          stageAttempt: (_round, role, attempt) => staged(`/workspace/${role}-${attempt}`)
+          stage: async () => staged('/workspace/candidate'),
+          stageAttempt: async (_round, role, attempt) => staged(`/workspace/${role}-${attempt}`)
         },
         close: () => {}
       }

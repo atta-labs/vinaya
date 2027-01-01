@@ -34,11 +34,12 @@
  *    plan and Evidence name it as pending on the pushed commit. Its last line
  *    says whether the required checks on that commit are green, red or still
  *    running; where the code host requires none, it says so of every reported
- *    check. Until a commit of this ship reached the code host (a push that
- *    returned success, or the task branch there), running it again ships the
- *    branch's last commit: one the Issue does not describe yet first passes
- *    the fast checks, the protected-path stop and the Issue update program.
- *    Once a commit arrived, every later run finishes with that commit.
+ *    check. Until the pull request is open, running it again ships the
+ *    branch's last commit, as long as it descends from the commit of this
+ *    ship already on the task branch; otherwise it finishes with that commit
+ *    and says why. A commit the Issue does not describe yet first passes the
+ *    fast checks, the protected-path stop and the Issue update program. A
+ *    commit whose push returned success is not pushed again.
  * 3. `--agent <claude|codex>` again, once the branch's Issue is published and
  *    its pull request is open, updates that pull request instead of drafting:
  *    the fast checks, a stop with a fingerprint when the branch newly changes a
@@ -48,6 +49,10 @@
  *    pull request text and its Evidence, then the review. Each step is decided
  *    from what the code host shows, so running the same command again
  *    finishes an update that stopped halfway.
+ *
+ * With `vibeAutoMerge` on in the default branch's configuration, a ship whose reviews are posted then waits for the
+ * pushed commit's checks and merges the pull request through the batch's merge step (`vibe-merge.ts`); without the
+ * key a person merges.
  *
  * No checkout of the person's is switched, fast-forwarded, stashed or required
  * to be clean for the brief: every step that needs another revision runs in a
@@ -62,7 +67,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
-import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
+import {
+  loadTrustAnchorConfigStrict,
+  readVibeAutoMergeSetting,
+  resolveTrustedPrincipals
+} from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
   COMMIT_TYPE_STYLE,
@@ -86,7 +95,7 @@ import { newestVerdictBodies } from '@harness/workflow/tools/review-gate.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
-import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
+import { gitPath, writeJsonUnderGit } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
 import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
 import {
   type RequiredCiPolicy,
@@ -95,12 +104,14 @@ import {
   type DeferredTestsRecord,
   deferralMarkerText,
   READY_DEFERRAL_MARKER,
+  READY_TESTS_DEFERRED_RECORD,
   readDeferredTestsRecord,
   readyCiPlanCommand
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
 import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import {
+  defaultMergeStepDeps,
   fetchMergeChecks,
   fetchWorkflowRuns,
   type MergeChecks,
@@ -135,6 +146,7 @@ import {
   type VibeReviewResult,
   vinayaCommand
 } from './vibe-review.js'
+import { autoMergeShipped, type VibeMergeDeps, type VibeMergeResult, vibeAutoMergeDeclared } from './vibe-merge.js'
 import { branchSinceMs, recordVibeWork, repositoryFolders } from './vibe-record.js'
 import { type DispatchSpan, readSessionWork } from './vibe-session.js'
 
@@ -179,7 +191,11 @@ type ShipRecord = {
   issue?: number
   /** The commit last sent to the push: it is what the pull request ships only once it arrived. */
   shippedHead?: string
-  /** Set once a push of `shippedHead` returned success, or the code host showed it on the task branch. */
+  /** The newest commit of this ship a push or the code host showed on the task branch. */
+  arrivedHead?: string
+  /** What a push that returned success recorded about its tests; `deferred` is null when it left none to CI. */
+  finishedPush?: { head: string; deferred: DeferredTestsRecord | null }
+  /** Only read, from a record written without `arrivedHead`: `shippedHead` arrived. */
   pushed?: boolean
   /** The commit the published Issue was last brought level with, when not `head`; empty while an update is unfinished. */
   levelHead?: string
@@ -246,7 +262,7 @@ export type VibeShipDeps = {
   /** Whether both review verdicts posted on pull request `pr` after Issue `issue`'s newest frozen brief judged `head`. */
   reviewCovers: (pr: number, issue: number, head: string) => Promise<boolean>
   out: (line: string) => void
-}
+} & Pick<VibeMergeDeps, 'autoMergeSetting' | 'mergeStepDeps'>
 
 /**
  * Where the checks of the pushed commit stand: never an error while they still run. `noneRequired` marks a commit on
@@ -544,6 +560,12 @@ const LIVE: VibeShipDeps = {
   },
   pullRequestOf: async (branch) => livePullRequestOf(branch),
   reviewCovers: async (pr, issue, head) => liveReviewCovers(pr, issue, head),
+  autoMergeSetting: () => readVibeAutoMergeSetting(loadTrustAnchorConfigStrict(), LIVE.cwd),
+  mergeStepDeps: () => {
+    const [owner, repo] = LIVE.readRepository()?.split('/') ?? []
+    if (!owner || !repo) throw new Error('the repository could not be read')
+    return defaultMergeStepDeps({ owner, repo }, undefined, LIVE.cwd, readVibeAutoMergeSetting)
+  },
   out: (line) => process.stdout.write(`${line}\n`)
 }
 
@@ -1315,7 +1337,8 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const resume = `run \`vinaya vibe ship --approve ${fingerprint}\` again to resume from this step.`
   const after = (step: string) => `Issue #${record.issue} is published; ${step} When it is fixed, ${resume}`
   const settle = () => settleShippedHead(deps, { record, path, fit, after })
-  const shippedHead = settle()
+  const { head: shippedHead, onHost, kept } = settle()
+  if (kept !== undefined) deps.out(kept)
   const shipFit: Fit = { ...fit, head: shippedHead }
   refuseUnlessPrincipal(deps, 'a vibe Issue')
   const changed = changedBy(deps.cwd, fit.remoteSha, shippedHead)
@@ -1356,7 +1379,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   }
   const n = record.issue as number
   const later =
-    record.pullRequest === undefined && record.pushed !== true && shippedHead !== (record.levelHead ?? record.head)
+    record.pullRequest === undefined && shippedHead !== (record.levelHead ?? record.head)
       ? await prepareLaterCommit(deps, { record, path, n, fit: shipFit, changed, fingerprint })
       : null
   if (later?.kind === 'stopped') return later
@@ -1395,10 +1418,14 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       record.shippedHead = shippedHead
       writeRecord(path, record)
     }
-    const pushed = () => {
-      record.pushed = true
+    const pushed = (deferred: DeferredTestsRecord | null) => {
+      record.arrivedHead = shippedHead
+      record.finishedPush = { head: shippedHead, deferred }
       writeRecord(path, record)
     }
+    // Skipped only while the host holds the very commit whose finished push left its answer here: a second push of
+    // it would hand the hook an empty list of commits, and an arrival with no saved answer is pushed again.
+    const finished = onHost === shippedHead && record.finishedPush?.head === shippedHead ? record.finishedPush : null
     const brief = record.brief as string
     const { agent } = record
     const opened = openPullRequest(deps, {
@@ -1410,6 +1437,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       draftHead: record.head,
       task,
       after,
+      finished,
       pushed
     })
     record.pullRequest = /https?:\/\/\S+/.exec(opened)?.[0] ?? opened.trim()
@@ -1449,46 +1477,49 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     sources: record.sources ?? []
   })
   const reviewing = await reviewPullRequest(deps, { record, link, branch: `task/issue-${n}`, head: shippedHead, path })
-  // After the reviews, one read of the required checks on the pushed commit: the code host may let a person merge
-  // with red tests, so these closing lines are what tell them. A check still running is printed, never waited for.
-  const pr = Number(/\/pull\/(\d+)/.exec(link)?.[1])
-  let checks: RequiredChecksState
-  if (!(Number.isInteger(pr) && pr > 0)) checks = { state: 'unreadable', reason: `no pull request number in ${link}` }
-  else {
-    try {
-      checks = await deps.requiredChecks(pr, shippedHead)
-    } catch (error) {
-      checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
-    }
-  }
+  const merge =
+    prNumber > 0
+      ? await mergeIfAutomatic(deps, {
+          pr: prNumber,
+          url: link,
+          issue: n,
+          head: shippedHead,
+          branch: `task/issue-${n}`,
+          reviewed: reviewing.posted,
+          agent: record.agent
+        })
+      : null
+  const closing = await closingLines(deps, { pr: prNumber, link, head: shippedHead, merge })
   return {
     kind: 'opened',
     message: [
       `Published Issue #${n} and opened ${link}`,
+      ...(kept === undefined ? [] : [kept]),
       marking,
       recorded,
-      reviewing,
-      requiredChecksMessage(shippedHead, checks),
-      ...conflictLines(deps, pr, shippedHead)
+      reviewing.text,
+      ...closing
     ].join('\n')
   }
 }
 
 /**
- * The commit this run of the first ship sends: the recorded one once it arrived on the code host, else the branch's
- * last commit, which it also is while no Issue is published. Refused, with the record kept, when the task branch
- * cannot be read or holds a commit not recorded.
+ * The commit this run of the first ship sends, and the commit the task branch holds. That is the branch's last
+ * commit, unless a commit of this ship already arrived and the last one does not descend from it: then the arrived
+ * one, with the line that says so (`kept`), because the ship never pushes with force. The code host's answer is the
+ * truth about what arrived. Refused, with the record kept, when the task branch cannot be read or holds a commit
+ * this ship never sent.
  */
 function settleShippedHead(
   deps: VibeShipDeps,
   input: { record: ShipRecord; path: string; fit: Fit; after: (step: string) => string }
-): string {
+): { head: string; onHost: string | null; kept?: string } {
   const { record, path, fit, after } = input
   if (record.issue === undefined) {
     refuseUnlessAhead(deps.cwd, fit)
-    return fit.head
+    return { head: fit.head, onHost: null }
   }
-  if (record.pullRequest !== undefined) return record.shippedHead ?? fit.head
+  if (record.pullRequest !== undefined) return { head: record.shippedHead ?? fit.head, onHost: null }
   const branch = `task/issue-${record.issue}`
   let onHost: string | null
   try {
@@ -1497,21 +1528,30 @@ function settleShippedHead(
     const why = error instanceof Error ? error.message : String(error)
     return refuse(after(`\`${branch}\` could not be read from the code host (${why}), so nothing was pushed.`))
   }
-  if (onHost !== null && onHost !== record.shippedHead) {
+  const recorded = record.arrivedHead ?? (record.pushed === true ? record.shippedHead : undefined)
+  if (onHost !== null && onHost !== record.shippedHead && onHost !== recorded) {
     refuse(after(`\`${branch}\` on the code host holds ${onHost}, which this ship did not record; nothing was pushed.`))
   }
-  if (onHost !== null && record.pushed !== true) {
-    record.pushed = true
+  const arrived = onHost ?? recorded
+  // Kept on its own before a later commit replaces the sent one, which the single flag could not survive.
+  if (arrived !== undefined && (record.arrivedHead !== arrived || record.pushed !== undefined)) {
+    record.arrivedHead = arrived
+    delete record.pushed
     writeRecord(path, record)
   }
-  if (record.pushed === true && record.shippedHead !== undefined) return record.shippedHead
-  if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', record.head, fit.head]) === null) {
+  if (arrived !== undefined) {
+    if (fit.head === arrived) return { head: arrived, onHost }
+    if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', arrived, fit.head]) === null) {
+      const kept = `Shipping ${arrived}, which this ship already sent to \`${branch}\`, not the last commit ${fit.head}: the last commit does not descend from it, and the ship never pushes with force.`
+      return { head: arrived, onHost, kept }
+    }
+  } else if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', record.head, fit.head]) === null) {
     refuse(
       `The branch no longer descends from the head its Issue was drafted at (${record.head}; now ${fit.head}): ship that head again from its branch.`
     )
   }
   refuseUnlessAhead(deps.cwd, fit)
-  return fit.head
+  return { head: fit.head, onHost }
 }
 
 /**
@@ -1537,7 +1577,14 @@ async function prepareLaterCommit(
 /** Runs the fast checks on the last commit, `head`, and refuses with every finding when one fails. */
 async function requireFastChecks(deps: VibeShipDeps, head: string): Promise<CheckTimes> {
   const startMs = Date.now()
-  const fastChecks = await deps.vibeCheck(deps.cwd)
+  // A ship that keeps an arrived commit judges that commit, not whatever the branch holds now.
+  const elsewhere = git(deps.cwd, ['rev-parse', 'HEAD']) === head ? null : addShipWorktree(deps.cwd, ['--detach', head])
+  let fastChecks: VibeCheckReport
+  try {
+    fastChecks = await deps.vibeCheck(elsewhere?.path ?? deps.cwd)
+  } finally {
+    elsewhere?.remove()
+  }
   const times = { startMs, endMs: Date.now() }
   if (!fastChecks.ok) {
     refuse(
@@ -1616,16 +1663,18 @@ function protectedPathStop(paths: readonly string[], fingerprint: string, goal: 
 async function reviewPullRequest(
   deps: VibeShipDeps,
   input: { record: ShipRecord; link: string; branch: string; head: string; path: string }
-): Promise<string> {
+): Promise<{ posted: boolean; text: string }> {
   const { record, link, branch, head, path } = input
   const pr = Number(/\/pull\/(\d+)/.exec(link)?.[1])
   const number = Number.isInteger(pr) && pr > 0 ? String(pr) : '<pr>'
   const command = (agent: string) => `vinaya vibe review ${number} --agent ${agent}`
   if (record.agent === undefined || number === '<pr>') {
     rmSync(path, { force: true })
-    return record.agent === undefined
-      ? `No agent is recorded for this draft, so no review ran. To review, run: ${command('<claude|codex>')}`
-      : `The pull request number could not be read from ${link}, so no review ran. To review, run: ${command(record.agent)}`
+    const text =
+      record.agent === undefined
+        ? `No agent is recorded for this draft, so no review ran. To review, run: ${command('<claude|codex>')}`
+        : `The pull request number could not be read from ${link}, so no review ran. To review, run: ${command(record.agent)}`
+    return { posted: false, text }
   }
   const reviewed = await scanThenReview(deps, {
     pr,
@@ -1635,7 +1684,57 @@ async function reviewPullRequest(
     resume: `To resume the review, run: ${command(record.agent)}`
   })
   if (reviewed.posted) rmSync(path, { force: true })
-  return reviewed.text
+  return reviewed
+}
+
+/** The `vibeAutoMerge` step of a ship; `null` while the key is off, and the ship then ends as without it. */
+function mergeIfAutomatic(
+  deps: VibeShipDeps,
+  input: {
+    pr: number
+    url: string
+    issue: number
+    head: string
+    branch: string
+    reviewed: boolean
+    agent: 'claude' | 'codex' | undefined
+  }
+): Promise<VibeMergeResult | null> {
+  const { agent, ...shipped } = input
+  return autoMergeShipped(
+    {
+      autoMergeSetting: deps.autoMergeSetting,
+      mergeStepDeps: deps.mergeStepDeps,
+      pullRequestOf: deps.pullRequestOf,
+      conflictsWith: (pr, head) => conflictedBranch(() => deps.mergeReading(pr), head),
+      sleep: deps.sleep,
+      out: deps.out
+    },
+    { ...shipped, resume: `vinaya vibe ship --agent ${agent ?? '<claude|codex>'}` }
+  )
+}
+
+/**
+ * The closing lines of a ship: after the reviews, one read of the required checks on the pushed commit, since the code
+ * host may let a person merge with red tests; a check still running is printed, never waited for here. A merged pull
+ * request says only that it is merged.
+ */
+async function closingLines(
+  deps: VibeShipDeps,
+  input: { pr: number; link: string; head: string; merge: VibeMergeResult | null }
+): Promise<string[]> {
+  const { pr, link, head, merge } = input
+  if (merge?.merged) return [merge.line]
+  let checks: RequiredChecksState
+  if (!(Number.isInteger(pr) && pr > 0)) checks = { state: 'unreadable', reason: `no pull request number in ${link}` }
+  else {
+    try {
+      checks = await deps.requiredChecks(pr, head)
+    } catch (error) {
+      checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  return [requiredChecksMessage(head, checks), ...conflictLines(deps, pr, head), ...(merge ? [merge.line] : [])]
 }
 
 /** Waits, within the review's own bound, for the secret scan of `head` to have a workflow run, then runs the review. */
@@ -1701,6 +1800,7 @@ function openPullRequest(
     draftHead,
     task,
     after,
+    finished,
     pushed
   }: {
     n: number
@@ -1711,8 +1811,10 @@ function openPullRequest(
     draftHead: string
     task: DraftTask
     after: (step: string) => string
-    /** Records that the push returned success, before any later step can fail. */
-    pushed: () => void
+    /** The finished push of `fit.head` the task branch still holds, or null when this run has to push. */
+    finished: NonNullable<ShipRecord['finishedPush']> | null
+    /** Records that the push returned success and what it said about its tests, before any later step can fail. */
+    pushed: (deferred: DeferredTestsRecord | null) => void
   }
 ): string {
   const branch = `task/issue-${n}`
@@ -1727,20 +1829,28 @@ function openPullRequest(
       if (install.status !== 0)
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       currentDefault(deps, fit)
-      // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
-      // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
       const runId = shipRunId(n)
-      beginShipDeferral(checkout, deps.processIdentity(), { branch, head: fit.head, runId })
-      try {
-        git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
-      } catch (error) {
-        refuse(after(`pushing \`${branch}\` failed: ${error instanceof Error ? error.message : String(error)}.`))
-      } finally {
-        endShipDeferral(checkout)
+      let deferred: DeferredTestsRecord | null
+      if (finished !== null) {
+        // The report program reads the answer from its own checkout's git directory: put the saved one back there.
+        const saved = finished.deferred
+        deferred = saved?.head === fit.head && saved.branch === branch && saved.runId === runId ? saved : null
+        if (deferred !== null) writeJsonUnderGit(checkout, READY_TESTS_DEFERRED_RECORD, deferred)
+      } else {
+        // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
+        // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
+        beginShipDeferral(checkout, deps.processIdentity(), { branch, head: fit.head, runId })
+        try {
+          git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
+        } catch (error) {
+          refuse(after(`pushing \`${branch}\` failed: ${error instanceof Error ? error.message : String(error)}.`))
+        } finally {
+          endShipDeferral(checkout)
+        }
+        const left = readDeferredTestsRecord(checkout, { head: fit.head, runId })
+        deferred = left?.kind === 'ship' && left.branch === branch ? left : null
+        pushed(deferred)
       }
-      pushed()
-      const recorded = readDeferredTestsRecord(checkout, { head: fit.head, runId })
-      const deferred = recorded?.kind === 'ship' && recorded.branch === branch ? recorded : null
       const bodyFile = join(dirname(checkout), 'pull-request-body.md')
       const models =
         agent === 'claude'
@@ -2010,6 +2120,13 @@ async function updateShippedBranch(
       `Issue #${n} has no pull request of \`${taskBranch}\` on the code host, so there is nothing to update: finish the first ship with the \`vinaya vibe ship --approve <fingerprint>\` it printed.`
     )
   }
+  // A pull request `vibeAutoMerge` merged, shipped again with nothing new: done, not a refusal.
+  if (pull.state === 'merged' && pull.head === fit.head && input.adds.length === 0 && vibeAutoMergeDeclared(deps)) {
+    return {
+      kind: 'updated',
+      message: `Merged already: ${pull.url} of Issue #${n} carries ${fit.head}. Nothing to do.`
+    }
+  }
   if (pull.state !== 'open') {
     refuse(
       `The pull request ${pull.url} of Issue #${n} is ${pull.state}: an update changes only an open pull request. Ship further work from a new branch cut from the default branch.`
@@ -2135,6 +2252,16 @@ async function updateShippedBranch(
   )
 
   let covered = false
+  const merged = (reviewed: boolean) =>
+    mergeIfAutomatic(deps, {
+      pr: pull.number,
+      url: pull.url,
+      issue: n,
+      head: fit.head,
+      branch: taskBranch,
+      reviewed,
+      agent: input.agent
+    })
   try {
     covered = await deps.reviewCovers(pull.number, n, fit.head)
   } catch {
@@ -2151,26 +2278,23 @@ async function updateShippedBranch(
     })
     lines.push(reviewed.text)
     if (!reviewed.posted) {
-      const message = [`Updating ${pull.url}:`, ...lines, ...conflictLines(deps, pull.number, fit.head)].join('\n')
+      const merge = await merged(false)
+      const message = [
+        `Updating ${pull.url}:`,
+        ...lines,
+        ...conflictLines(deps, pull.number, fit.head),
+        ...(merge ? [merge.line] : [])
+      ].join('\n')
       return { kind: 'updated', message }
     }
   }
   rmSync(updatePath, { force: true })
   rmSync(shipPath, { force: true })
-  let checks: RequiredChecksState
-  try {
-    checks = await deps.requiredChecks(pull.number, fit.head)
-  } catch (error) {
-    checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
-  }
+  const merge = await merged(true)
+  const closing = await closingLines(deps, { pr: pull.number, link: pull.url, head: fit.head, merge })
   return {
     kind: 'updated',
-    message: [
-      `Updated ${pull.url} to ${fit.head}:`,
-      ...lines,
-      requiredChecksMessage(fit.head, checks),
-      ...conflictLines(deps, pull.number, fit.head)
-    ].join('\n')
+    message: [`Updated ${pull.url} to ${fit.head}:`, ...lines, ...closing].join('\n')
   }
 }
 

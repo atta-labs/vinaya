@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { reconcilePullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { afterEach, beforeEach, describe, expect, it, beforeAll, afterAll } from 'bun:test'
 import { programCommandLine } from '../../tools/programs.js'
 import { DEFERRED_FINDINGS_MARKER } from '../../tools/legacy-markers'
 import { execFileSync } from 'node:child_process'
@@ -24,7 +25,6 @@ import {
   DEFERRED_FINDINGS_LABEL,
   ensureTrancheLabelExistsOutcome,
   deferredFindingsMarker,
-  type GhRunner,
   isPendingOnlyFailure,
   readCommandReference,
   recordForgeWritten,
@@ -32,7 +32,6 @@ import {
   readPinnedFileImporters,
   renderDeferredFindingsIssueBody,
   tokenExistsInTree,
-  reconcileGhComment,
   runIssueChecks,
   type TaskIssueValidationDeps,
   upsertDeferredFindingsIssue,
@@ -41,9 +40,19 @@ import {
   validateRenderedBriefForIssue,
   fetchForgeTitleBestEffort,
   readIssueMilestoneFromForge,
-  readLiveIssueBody
+  readLiveIssueBody,
+  captureRefusal,
+  currentGhLogin,
+  fetchForgeLabelsOutcome,
+  readGateTask,
+  refuseUnlessPrincipal,
+  resolveMilestoneAttachOutcome
 } from '../../tools/task-contract/forge/forge-write'
+import { createGhRepository } from '../../tools/task-contract/forge/task-tracker'
 import { readFileSync } from 'node:fs'
+import { createGitHubTracker } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
+import { createMemoryTracker, type MemoryTrackerOptions } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { type Task, type Tracker, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { resolveMilestoneAttachTarget } from '../../tools/task-contract/forge/fetch-milestone'
 import { COMMANDS } from '../../integration/commands.js'
 import { currentRunId } from '@harness/kernel/log/log-sink'
@@ -106,6 +115,16 @@ function servePrincipalsConfig(): () => void {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'test-owner/test-repo'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
 
 describe('collectTaskIssueErrors — one gate sequence, every group, one refusal (O1)', () => {
   let cwd: string
@@ -366,17 +385,17 @@ describe('a gh fetch failure inside the content group folds into the union inste
     execFileSync('git', ['add', 'src/a.ts'], { cwd })
     execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
 
-    // A fake `gh` that fails `issue list` (the collision-peer query) but
-    // answers nothing else — the point is this ONE lookup failing, not a
-    // general forge outage.
+    // A fake `gh` that fails the tracker's list of open Issues (the
+    // collision-peer query) and records that it was asked.
     const gh = join(cwd, 'gh')
     writeFileSync(
       gh,
       `#!/bin/sh
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  echo "gh: network unreachable" >&2
-  exit 1
-fi
+case "$2" in repos/test-owner/test-repo/issues\\?state=open*)
+  echo "$2" >> '${join(cwd, 'listed')}'
+  echo "gh: Server Error (HTTP 500)" >&2
+  exit 1 ;;
+esac
 exit 1
 `
     )
@@ -416,6 +435,7 @@ exit 1
     expect(checks.filter((c) => c === 'forge-fetch')).toHaveLength(1)
     expect(checks).toContain('forge-title')
     expect(errors.find((e) => e.check === 'forge-fetch')?.message).toContain('pinned-file collisions')
+    expect(readFileSync(join(cwd, 'listed'), 'utf8')).toContain('issues?state=open')
   })
 })
 
@@ -844,6 +864,8 @@ if [ "$2" = "list" ]; then
   echo '[]'
   exit 0
 fi
+# The open Issues, as the tracker lists them.
+case "$2" in repos/*/issues\\?*) echo '[]'; exit 0 ;; esac
 exit 1
 `
     )
@@ -1382,14 +1404,14 @@ describe('the Developer-runnable rule reads the command reference, never a typed
 })
 
 // ---------------------------------------------------------------------------
-// `reconcileGhComment` — the `gh`-backed
+// `reconcilePullRequestComment` — the `gh`-backed
 // `EffectReconciler` `harness/kernel/effects/effects.ts`'s `EffectExecutor` calls
 // on recovery. A fake `gh` answers `{issue,pr} view --json comments` with a
 // fixed comment list, and the default branch's `vinaya.config.json` with
 // `principals: ['daniboomerang']` — the Principal list the reconciler reads.
 // ---------------------------------------------------------------------------
 
-describe('reconcileGhComment (security review, round 2, HIGH: principal-authored match only)', () => {
+describe('reconcilePullRequestComment (security review, round 2, HIGH: principal-authored match only)', () => {
   let cwd: string
   let originalPath: string | undefined
   let commentsFile: string
@@ -1431,29 +1453,30 @@ exit 1
     rmSync(cwd, { recursive: true, force: true })
   })
 
+  const trustedAuthor = () => (login: string | null) => login === 'daniboomerang'
   const identity = { operation: 'pr-comment', target: 'pr:1', inputVersion: 1, payloadDigest: sha256Hex('the body') }
 
   it('confirms a digest match authored by an allowlisted principal', () => {
     writeComments([{ body: 'the body', url: 'https://example.com/c/1', author: { login: 'daniboomerang' } }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'confirmed', url: 'https://example.com/c/1' })
   })
 
   it('does NOT confirm a byte-identical body authored by a non-principal — a spoofed comment is not evidence the real post landed', () => {
     writeComments([{ body: 'the body', url: 'https://example.com/c/1', author: { login: 'some-other-commenter' } }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'absent' })
   })
 
   it('does NOT confirm a digest match with no author at all', () => {
     writeComments([{ body: 'the body', url: 'https://example.com/c/1' }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'absent' })
   })
 
   it('reports absent when a successful read carries no matching principal-authored body', () => {
     writeComments([{ body: 'a different body', author: { login: 'daniboomerang' } }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'absent' })
   })
 
@@ -1461,13 +1484,13 @@ exit 1
     const gh = join(cwd, 'gh')
     writeFileSync(gh, `#!/bin/sh\necho "gh: network unreachable" >&2\nexit 1\n`)
     execFileSync('chmod', ['+x', gh])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result.outcome).toBe('ambiguous')
   })
 
   it('reports ambiguous, never absent, when the JSON does not parse', () => {
     writeFileSync(commentsFile, 'not json', 'utf8')
-    const result = reconcileGhComment('issue', '552')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result.outcome).toBe('ambiguous')
   })
 })
@@ -1923,60 +1946,30 @@ describe('readPinnedFileImporters — path-exact, not basename-exact', () => {
 // request (never by title), idempotent on a republish (O2).
 // ---------------------------------------------------------------------------
 
-/** More labels than one list page of 200, none of them the deferred findings label. */
-const OTHER_LABELS = Array.from({ length: 250 }, (_, i) => `label-${i}`)
-
-/** A fake forge over one in-memory issue store; records every `gh` invocation so a test can assert what was and was not written. */
-function fakeForge(labelPresent = true): {
-  gh: GhRunner
-  calls: string[][]
-  issues: Array<{ number: number; body: string; state: string }>
-} {
-  const calls: string[][] = []
-  const issues: Array<{ number: number; body: string; state: string }> = []
-  let labelExists = labelPresent
-  let nextNumber = 4242
-  const bodyFileArg = (args: string[]): string => readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
-  const gh: GhRunner = (args) => {
-    calls.push(args)
-    // As `gh` answers: a label list holds at most its limit (30 unless asked), and the fixed label comes last.
-    if (args[0] === 'label' && args[1] === 'list') {
-      const at = args.indexOf('--limit')
-      const limit = at === -1 ? 30 : Number(args[at + 1])
-      const names = [...OTHER_LABELS, ...(labelExists ? [DEFERRED_FINDINGS_LABEL] : [])]
-      return JSON.stringify(names.slice(0, limit).map((name) => ({ name })))
+/** An in-memory tracker that records each write made to it. */
+function recordingTracker(options: MemoryTrackerOptions = {}) {
+  // GitHub's references are numbers, which the published summary links by.
+  const memory = createMemoryTracker({ reference: (_kind, sequence) => String(4241 + sequence), ...options })
+  const writes: string[] = []
+  const tracker: Tracker = {
+    ...memory,
+    ensureLabel: async (label) => {
+      const known = (await memory.listLabels()).some((l) => l.name === label.name)
+      if (!known) writes.push(`label ${label.name} ${label.color} ${label.description}`)
+      return memory.ensureLabel(label)
+    },
+    createTask: (task) => {
+      writes.push(`create ${(task.labels ?? []).join(',')}`)
+      return memory.createTask(task)
+    },
+    updateTask: (ref, update) => {
+      writes.push(`update ${ref} ${Object.keys(update).join(',')}`)
+      return memory.updateTask(ref, update)
     }
-    if (args[0] === 'api' && args[1] === 'repos/{owner}/{repo}/labels/vinaya%2Fdeferred') {
-      if (!labelExists) throw new Error('gh: Not Found (HTTP 404)')
-      return JSON.stringify({ name: DEFERRED_FINDINGS_LABEL })
-    }
-    if (args[0] === 'label' && args[1] === 'create') {
-      labelExists = true
-      return ''
-    }
-    // findDeferredFindingsIssue lists via `gh api --paginate … --jq '.[] | {number, body, state}'`,
-    // which streams one NDJSON object per issue; REST reports state lower-case.
-    if (args[0] === 'api')
-      return issues
-        .map((i) => JSON.stringify({ number: i.number, body: i.body, state: i.state.toLowerCase() }))
-        .join('\n')
-    if (args[0] === 'issue' && args[1] === 'create') {
-      const number = nextNumber++
-      issues.push({ number, body: bodyFileArg(args), state: 'OPEN' })
-      return `https://github.com/o/r/issues/${number}`
-    }
-    if (args[0] === 'issue' && args[1] === 'edit') {
-      const target = issues.find((i) => i.number === Number(args[2]))!
-      target.body = bodyFileArg(args)
-      return `https://github.com/o/r/issues/${target.number}`
-    }
-    if (args[0] === 'issue' && args[1] === 'reopen') {
-      issues.find((i) => i.number === Number(args[2]))!.state = 'OPEN'
-      return ''
-    }
-    throw new Error(`fakeForge: unexpected gh call: ${args.join(' ')}`)
   }
-  return { gh, calls, issues }
+  const source = async () => tracker
+  const issues = () => memory.listTasks({ state: 'all' })
+  return { memory, source, writes, issues }
 }
 
 const OUTSIDE = {
@@ -1996,102 +1989,124 @@ const UNCHANGED = {
   description: 'unchanged description'
 }
 
-describe('upsertDeferredFindingsIssue — one tracking Issue per pull request (#854)', () => {
-  it('creates the Issue listing each finding, labelled and marked, when none exists (O1)', () => {
-    const forge = fakeForge()
-    const ref = upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE, UNCHANGED] }, forge.gh)
-    expect(ref.issue).toBe(4242)
-    expect(forge.issues).toHaveLength(1)
-    const body = forge.issues[0]!.body
-    // O1: the marker names the pull request, and every finding is listed with
-    // its severity, `file:line` and reason (the shared reason wording).
+describe('upsertDeferredFindingsIssue — one deferred findings tracking Issue per pull request', () => {
+  const creations = (writes: string[]) => writes.filter((w) => w.startsWith('create '))
+
+  it('creates the deferred findings Issue listing each finding, labelled and marked, when none exists (O1)', async () => {
+    const forge = recordingTracker()
+    const ref = await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE, UNCHANGED] }, forge.source)
+    const issues = await forge.issues()
+    expect(issues.map((i) => Number(i.ref))).toEqual([ref.issue])
+    const body = issues[0]!.body ?? ''
+    // The marker names the pull request, and every finding is listed with its
+    // reviewer, severity, `file:line` and reason (the shared reason wording).
     expect(body).toContain(deferredFindingsMarker(55))
-    // O1: each line names the reviewer that reported it, its severity, file:line and reason.
     expect(body).toContain('- round 1 — reviewer — MAJOR x.ts:1 — outside the Surface — outside description')
     expect(body).toContain('- round 2 — security — MEDIUM y.ts:2 — unchanged line — unchanged description')
     // Fixed backlog label, no tranche label, so no plan gate applies.
-    const createCall = forge.calls.find((a) => a[0] === 'issue' && a[1] === 'create')!
-    expect(createCall).toContain('--label')
-    expect(createCall[createCall.indexOf('--label') + 1]).toBe(DEFERRED_FINDINGS_LABEL)
-    expect(createCall.some((a) => a.startsWith('vinaya/tranche:'))).toBe(false)
+    expect(issues[0]!.labels).toEqual([DEFERRED_FINDINGS_LABEL])
   })
 
-  it('updates the SAME Issue on a republish of the same pull request, never a second (O2)', () => {
-    const forge = fakeForge()
-    const first = upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    // A second publication with a grown deferred set, same pull request.
-    const second = upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE, UNCHANGED] }, forge.gh)
+  it('updates the SAME deferred findings Issue on a republish, never a second (O2)', async () => {
+    const forge = recordingTracker()
+    const first = await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    const second = await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE, UNCHANGED] }, forge.source)
     expect(second.issue).toBe(first.issue)
-    expect(forge.issues).toHaveLength(1)
-    expect(forge.calls.filter((a) => a[0] === 'issue' && a[1] === 'create')).toHaveLength(1)
-    // The republish edited the one Issue to the new deferred set.
-    expect(forge.calls.some((a) => a[0] === 'issue' && a[1] === 'edit')).toBe(true)
-    expect(forge.issues[0]!.body).toContain('y.ts:2')
+    expect(creations(forge.writes)).toHaveLength(1)
+    const issues = await forge.issues()
+    expect(issues).toHaveLength(1)
+    expect(issues[0]!.body).toContain('y.ts:2')
   })
 
-  it('a tracker opened under the retired marker spelling stays the one tracker — rewritten, never a second', () => {
-    const forge = fakeForge()
-    forge.issues.push({
-      number: 7001,
+  it('a deferred findings Issue under the retired marker spelling stays the one tracker', async () => {
+    const forge = recordingTracker()
+    const old = await forge.memory.createTask({
+      title: 'old',
       body: `<!-- ${DEFERRED_FINDINGS_MARKER.old}:pr-55 -->\n\n- round 1 — reviewer — MAJOR x.ts:1 — old`,
-      state: 'OPEN'
+      labels: [DEFERRED_FINDINGS_LABEL]
     })
-    const ref = upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    expect(ref.issue).toBe(7001)
-    expect(forge.issues).toHaveLength(1)
-    expect(forge.calls.filter((a) => a[0] === 'issue' && a[1] === 'create')).toHaveLength(0)
-    expect(forge.issues[0]!.body.split('\n')[0]).toBe(deferredFindingsMarker(55))
+    const ref = await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    expect(ref.issue).toBe(Number(old.ref))
+    expect(creations(forge.writes)).toEqual([])
+    const issues = await forge.issues()
+    expect(issues[0]!.body!.split('\n')[0]).toBe(deferredFindingsMarker(55))
     expect(deferredFindingsMarker(55)).toBe(`<!-- ${DEFERRED_FINDINGS_MARKER.current}:pr-55 -->`)
   })
 
-  it('finds its Issue by marker, not title — a different PR opens its own (O2)', () => {
-    const forge = fakeForge()
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    upsertDeferredFindingsIssue({ prNumber: 66, entries: [OUTSIDE] }, forge.gh)
-    expect(forge.issues).toHaveLength(2)
-    expect(forge.issues[0]!.body).toContain(deferredFindingsMarker(55))
-    expect(forge.issues[1]!.body).toContain(deferredFindingsMarker(66))
+  it('finds its deferred findings Issue by marker, not title — a different PR opens its own (O2)', async () => {
+    const forge = recordingTracker()
+    await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    await upsertDeferredFindingsIssue({ prNumber: 66, entries: [OUTSIDE] }, forge.source)
+    const issues = await forge.issues()
+    expect(issues).toHaveLength(2)
+    expect(issues[0]!.body).toContain(deferredFindingsMarker(55))
+    expect(issues[1]!.body).toContain(deferredFindingsMarker(66))
   })
 
-  it('a republish with the identical deferred set edits nothing (idempotent no-op)', () => {
-    const forge = fakeForge()
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    expect(forge.calls.filter((a) => a[0] === 'issue' && a[1] === 'edit')).toHaveLength(0)
+  it('an identical deferred set writes nothing on a republish', async () => {
+    const forge = recordingTracker()
+    await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    const before = forge.writes.length
+    await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    expect(forge.writes.slice(before)).toEqual([])
   })
 
-  it('reopens a closed tracking Issue before updating it, so the backlog record is live again', () => {
-    const forge = fakeForge()
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    forge.issues[0]!.state = 'CLOSED'
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE, UNCHANGED] }, forge.gh)
-    expect(forge.calls.some((a) => a[0] === 'issue' && a[1] === 'reopen')).toBe(true)
-    expect(forge.issues[0]!.state).toBe('OPEN')
+  it('reopens a closed deferred findings Issue before updating it', async () => {
+    const forge = recordingTracker()
+    const first = await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    await forge.memory.updateTask(String(first.issue), { state: 'closed' })
+    const before = forge.writes.length
+    await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE, UNCHANGED] }, forge.source)
+    expect(forge.writes.slice(before)).toEqual([`update ${first.issue} state`, `update ${first.issue} body`])
+    expect((await forge.issues())[0]!.state).toBe('open')
   })
 
-  it('creates the fixed label when the forge lacks it, then creates the Issue', () => {
-    const forge = fakeForge(false)
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    expect(forge.calls.some((a) => a[0] === 'label' && a[1] === 'create' && a[2] === DEFERRED_FINDINGS_LABEL)).toBe(
-      true
+  it('finds a deferred findings Issue beyond the first page of its label and writes nothing', async () => {
+    const row = (number: number, body: string) => ({
+      number,
+      title: `t${number}`,
+      body,
+      state: 'open',
+      labels: [{ name: DEFERRED_FINDINGS_LABEL }],
+      html_url: `https://github.com/o/r/issues/${number}`,
+      created_at: '2026-10-18T09:00:00Z',
+      updated_at: '2026-10-18T09:00:00Z'
+    })
+    const marked = renderDeferredFindingsIssueBody(55, [OUTSIDE])
+    const requests: string[] = []
+    const tracker = createGitHubTracker({
+      repository: 'o/r',
+      runner: async (args) => {
+        requests.push(args.join(' '))
+        const path = args[1] ?? ''
+        if (path === 'repos/o/r/labels/vinaya%2Fdeferred') return JSON.stringify({ name: DEFERRED_FINDINGS_LABEL })
+        if (!path.startsWith('repos/o/r/issues?state=all&labels=')) throw new Error(`unexpected request: ${path}`)
+        const page = Number(/[?&]page=(\d+)/.exec(path)?.[1])
+        const rows = page === 1 ? Array.from({ length: 100 }, (_, i) => row(1000 + i, 'unrelated')) : [row(7, marked)]
+        return JSON.stringify(rows)
+      }
+    })
+    const ref = await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, async () => tracker)
+    expect(ref.issue).toBe(7)
+    expect(requests).toHaveLength(3)
+    expect(requests.some((r) => r.includes('POST') || r.includes('PATCH'))).toBe(false)
+  })
+
+  it('creates the fixed deferred findings label when it is missing, then the Issue', async () => {
+    const forge = recordingTracker()
+    await upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)
+    expect(forge.writes).toEqual([
+      `label ${DEFERRED_FINDINGS_LABEL} BFD4F2 Findings a review round set aside rather than let block`,
+      `create ${DEFERRED_FINDINGS_LABEL}`
+    ])
+  })
+
+  it('reports a failed deferred findings read and creates nothing', async () => {
+    const forge = recordingTracker({ faults: { listTasks: 'gh: Server Error (HTTP 500)' } })
+    await expect(upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.source)).rejects.toThrow(
+      'HTTP 500'
     )
-    expect(forge.issues).toHaveLength(1)
-  })
-
-  it('finds the label past the 200th and creates nothing', () => {
-    const forge = fakeForge()
-    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
-    expect(forge.calls.some((a) => a[0] === 'label')).toBe(false)
-  })
-
-  it('reports a failed label read and creates nothing', () => {
-    const calls: string[][] = []
-    const gh: GhRunner = (args) => {
-      calls.push(args)
-      throw new Error('gh: Server Error (HTTP 500)')
-    }
-    expect(() => upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, gh)).toThrow('HTTP 500')
-    expect(calls).toHaveLength(1)
+    expect(creations(forge.writes)).toEqual([])
   })
 
   it('renders `(no location)` for a finding that carried none', () => {
@@ -2791,80 +2806,34 @@ describe('the forge write path records its check runs with where write', () => {
   })
 })
 
-describe('the tranche label in a repository with more than 200 labels', () => {
-  let dir: string
-  let originalPath: string | undefined
-
-  /**
-   * A `gh` that answers as the real command does: a label list holds at most
-   * its limit (30 unless asked), a label read by name is found wherever it
-   * sits, and creating a label that exists is refused. `vinaya/tranche:old`
-   * comes after the first 250 labels.
-   */
-  function serveGh(readFailure = ''): void {
-    writeFileSync(
-      join(dir, 'gh'),
-      `#!/usr/bin/env bun
-const { appendFileSync } = require('node:fs')
-const args = process.argv.slice(2)
-appendFileSync(${JSON.stringify(join(dir, 'calls'))}, JSON.stringify(args) + '\\n')
-const labels = [...Array.from({ length: 250 }, (_, i) => 'label-' + i), 'vinaya/tranche:old']
-const fail = (text) => { process.stderr.write(text + '\\n'); process.exit(1) }
-if (args[0] === 'label' && args[1] === 'list') {
-  const at = args.indexOf('--limit')
-  const limit = at === -1 ? 30 : Number(args[at + 1])
-  console.log(JSON.stringify(labels.slice(0, limit).map((name) => ({ name }))))
-} else if (args[0] === 'api') {
-  if (${JSON.stringify(readFailure)}) fail(${JSON.stringify(readFailure)})
-  const name = decodeURIComponent(args[1].split('/labels/')[1])
-  if (!labels.includes(name)) fail('gh: Not Found (HTTP 404)')
-  console.log(JSON.stringify({ name }))
-} else if (args[0] === 'label' && args[1] === 'create') {
-  if (labels.includes(args[2])) fail('label already exists')
-} else fail('unexpected call')
-`
-    )
-    execFileSync('chmod', ['+x', join(dir, 'gh')])
-  }
-
-  const creations = (): string[][] =>
-    readFileSync(join(dir, 'calls'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as string[])
-      .filter((args) => args[0] === 'label' && args[1] === 'create')
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'vinaya-tranche-label-'))
-    originalPath = process.env.PATH
-    process.env.PATH = `${dir}:${process.env.PATH ?? ''}`
+describe('ensureTrancheLabelExistsOutcome — the label of a new tranche, through the tracker', () => {
+  it('creates a missing label once under its exact name, with its colour and description', async () => {
+    const forge = recordingTracker()
+    expect(await ensureTrancheLabelExistsOutcome('new', forge.source)).toEqual([])
+    expect(await ensureTrancheLabelExistsOutcome('new', forge.source)).toEqual([])
+    expect(forge.writes).toEqual(['label vinaya/tranche:new 1D76DB Tranche: new'])
   })
 
-  afterEach(() => {
-    process.env.PATH = originalPath
-    rmSync(dir, { recursive: true, force: true })
+  it('creates nothing when the label is already there', async () => {
+    const forge = recordingTracker({ labels: [{ name: 'vinaya/tranche:old' }] })
+    expect(await ensureTrancheLabelExistsOutcome('old', forge.source)).toEqual([])
+    expect(forge.writes).toEqual([])
   })
 
-  it('finds a label past the 200th and creates nothing', () => {
-    serveGh()
-    expect(ensureTrancheLabelExistsOutcome('old')).toEqual([])
-    expect(creations()).toEqual([])
-  })
-
-  it('creates a missing label once, with its colour and description', () => {
-    serveGh()
-    expect(ensureTrancheLabelExistsOutcome('new')).toEqual([])
-    expect(creations()).toEqual([
-      ['label', 'create', 'vinaya/tranche:new', '--color', '1D76DB', '--description', 'Tranche: new']
-    ])
-  })
-
-  it('reports a read that fails for another reason and creates nothing', () => {
-    serveGh('gh: Server Error (HTTP 500)')
-    const errors = ensureTrancheLabelExistsOutcome('new')
+  it('reports a read that fails and creates nothing', async () => {
+    const forge = recordingTracker({ faults: { listLabels: 'gh: Server Error (HTTP 500)' } })
+    const errors = await ensureTrancheLabelExistsOutcome('new', forge.source)
     expect(errors.map((e) => e.check)).toEqual(['forge-fetch'])
+    expect(errors[0]?.message).toStartWith("Could not read label 'vinaya/tranche:new' (`gh api`): ")
     expect(errors[0]?.message).toContain('HTTP 500')
-    expect(creations()).toEqual([])
+    expect(forge.writes).toEqual([])
+  })
+
+  it('reports a create that fails with its own finding', async () => {
+    const forge = recordingTracker({ faults: { ensureLabel: 'gh: Forbidden (HTTP 403)' } })
+    const errors = await ensureTrancheLabelExistsOutcome('new', async () => forge.memory)
+    expect(errors[0]?.message).toStartWith("Could not create tranche label 'vinaya/tranche:new' (`gh label create`): ")
+    expect(errors[0]?.message).toContain('HTTP 403')
   })
 })
 
@@ -2931,44 +2900,146 @@ describe('a task list that cannot be read, at the check before a change of a pub
 })
 
 describe("the write gate's reads of its own Issue over a dropped connection", () => {
-  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
+  function tracker(failures: number, stderr = 'error connecting to api.github.com\n') {
     let calls = 0
     const waits: number[] = []
-    const runner = (): string => {
-      calls += 1
-      if (calls <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
-      return reply
-    }
-    return { runner, waits, wait: (ms: number) => void waits.push(ms), calls: () => calls }
+    const source = async () =>
+      ({
+        getTask: async (): Promise<Task> => {
+          calls += 1
+          if (calls <= failures) {
+            const cause = Object.assign(new Error('Command failed: gh'), { stderr })
+            throw new TrackerError('getTask', 'Command failed: gh', { cause })
+          }
+          return { title: ' a title ', body: 'b', group: 'm' } as Task
+        }
+      }) as unknown as Tracker
+    return { source, waits, wait: async (ms: number) => void waits.push(ms), calls: () => calls }
   }
   const READS = [
-    { read: fetchForgeTitleBestEffort, reply: 'a title\n', answer: 'a title', lost: '' },
-    { read: readLiveIssueBody, reply: JSON.stringify({ body: 'b' }), answer: 'b', lost: null },
-    {
-      read: readIssueMilestoneFromForge,
-      reply: JSON.stringify({ milestone: { title: 'm' } }),
-      answer: { ok: true, title: 'm' },
-      lost: { ok: false }
-    }
+    { read: fetchForgeTitleBestEffort, answer: 'a title', lost: '' },
+    { read: readLiveIssueBody, answer: 'b', lost: null },
+    { read: readIssueMilestoneFromForge, answer: { ok: true, title: 'm' }, lost: { ok: false } }
   ]
 
-  it("the title, the body and the milestone are each read again; after the fourth the outcome is today's", () => {
-    for (const { read, reply, answer, lost } of READS) {
-      const answered = gh(3, reply)
-      expect(read('7', answered.runner, answered.wait)).toEqual(answer as never)
+  it("the title, the body and the milestone are each read again; after the fourth the outcome is today's", async () => {
+    for (const { read, answer, lost } of READS) {
+      const answered = tracker(3)
+      expect(await read('7', answered.source, answered.wait)).toEqual(answer as never)
       expect(answered.waits).toEqual([2000, 5000, 15000])
-      const gone = gh(4, reply)
-      expect(read('7', gone.runner, gone.wait)).toEqual(lost as never)
+      const gone = tracker(4)
+      expect(await read('7', gone.source, gone.wait)).toEqual(lost as never)
       expect(gone.calls()).toBe(4)
     }
   })
 
-  it('a refusal, unlike a dropped connection, is asked once', () => {
-    for (const { read, reply, lost } of READS) {
-      const refused = gh(9, reply, 'gh: Forbidden (HTTP 403)')
-      expect(read('7', refused.runner, refused.wait)).toEqual(lost as never)
+  it('a refusal, unlike a dropped connection, is asked once', async () => {
+    for (const { read, lost } of READS) {
+      const refused = tracker(9, 'gh: Forbidden (HTTP 403)')
+      expect(await read('7', refused.source, refused.wait)).toEqual(lost as never)
       expect(refused.calls()).toBe(1)
       expect(refused.waits).toEqual([])
     }
+  })
+})
+
+describe('a rejected tracker read is never taken for an absence', () => {
+  const RETRY = 'vinaya issue edit 7'
+
+  it('a failed lookup of the milestone to attach leaves the arguments as they are and says so', async () => {
+    const forge = recordingTracker({ faults: { listGroups: 'gh: Server Error (HTTP 500)' } })
+    const out = await resolveMilestoneAttachOutcome(['--title', 't'], ['vinaya/tranche:demo-v1'], forge.source)
+    expect(out.args).toEqual(['--title', 't'])
+    expect(out.notice).toContain('demo-v1')
+    expect(out.notice).toContain('creating without --milestone')
+  })
+
+  it('a failed label read refuses the write', async () => {
+    const forge = recordingTracker({ faults: { getTask: 'gh: Server Error (HTTP 500)' } })
+    const out = await fetchForgeLabelsOutcome('7', RETRY, forge.source)
+    expect('errors' in out && out.errors.map((e) => e.check)).toEqual(['forge-fetch'])
+    expect('errors' in out && out.errors[0]?.message).toContain("Could not fetch Issue 7's labels")
+  })
+
+  it('a login that cannot be read is nobody, and a principal-only write is refused', async () => {
+    const forge = recordingTracker({ faults: { authenticatedUser: 'gh: Server Error (HTTP 500)' } })
+    expect(await currentGhLogin(forge.source)).toBeNull()
+    const out = await captureRefusal(() => refuseUnlessPrincipal(RETRY, forge.source))
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.errors[0]?.agent_recovery_prompt).toContain(RETRY)
+  })
+})
+
+describe('an Issue command that names a pull request', () => {
+  const noTask = async () => ({ getTask: async () => null }) as unknown as Tracker
+
+  it('is judged on the pull request the code host holds under that number', async () => {
+    const asked: string[] = []
+    const task = await readGateTask('12', noTask, (number) => {
+      asked.push(number)
+      return { title: 't', body: 'b', labels: ['bug'], milestone: 'm' }
+    })
+    expect(task).toEqual({ title: 't', body: 'b', labels: ['bug'], group: 'm' })
+    expect(asked).toEqual(['12'])
+  })
+
+  it('is refused when neither holds it, or the second read fails', async () => {
+    await expect(readGateTask('12', noTask, () => null)).rejects.toThrow('there is no Issue 12')
+    await expect(
+      readGateTask('12', noTask, () => {
+        throw new Error('gh: Server Error (HTTP 500)')
+      })
+    ).rejects.toThrow('HTTP 500')
+  })
+})
+
+describe('the repository the gate reads', () => {
+  const restore = (name: 'GH_REPO' | 'VINAYA_REPO', value: string | undefined) => {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  let ghRepo: string | undefined
+  let vinayaRepo: string | undefined
+
+  beforeEach(() => {
+    ghRepo = process.env.GH_REPO
+    vinayaRepo = process.env.VINAYA_REPO
+    process.env.VINAYA_REPO = 'other/elsewhere'
+    delete process.env.GH_REPO
+  })
+
+  afterEach(() => {
+    restore('GH_REPO', ghRepo)
+    restore('VINAYA_REPO', vinayaRepo)
+  })
+
+  it('is the one `gh` writes to, whatever `VINAYA_REPO` names, and is asked for once', async () => {
+    const calls: string[][] = []
+    const repository = createGhRepository(async (args) => {
+      calls.push(args)
+      return 'upstream/project\n'
+    })
+    expect(await repository()).toEqual({ owner: 'upstream', repo: 'project' })
+    expect(await repository()).toEqual({ owner: 'upstream', repo: 'project' })
+    expect(calls).toEqual([['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']])
+  })
+
+  it('is `GH_REPO` when it is set, with or without a host, and `gh` is not asked', async () => {
+    const repository = createGhRepository(async () => {
+      throw new Error('not asked')
+    })
+    process.env.GH_REPO = 'github.com/named/repo'
+    expect(await repository()).toEqual({ owner: 'named', repo: 'repo' })
+  })
+
+  it('a failed question is thrown and asked again', async () => {
+    let calls = 0
+    const repository = createGhRepository(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('error connecting to api.github.com')
+      return 'o/r'
+    })
+    await expect(repository()).rejects.toThrow('error connecting')
+    expect(await repository()).toEqual({ owner: 'o', repo: 'r' })
   })
 })

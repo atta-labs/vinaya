@@ -1,7 +1,9 @@
 import {
+  type AdviceUse,
   type CompletionAnswer,
   type Coverage,
   isGreen,
+  NO_ADVICE_REASON,
   type RoundCount,
   type Samples,
   type UnknownFigure
@@ -35,7 +37,7 @@ import { bar, durationWords, median, percent, plural, share, tokenWords } from '
 export { median } from './words'
 
 /**
- * The one translation from the harness's eleven Statistics answers to the picture the Statistics screens draw. A pure
+ * The one translation from the harness's twelve Statistics answers to the picture the Statistics screens draw. A pure
  * function of run summaries, the filters and the time of reading: no I/O and no clock. The browser receives only what
  * this returns; it never counts, rounds or decides what is unknown.
  */
@@ -66,6 +68,8 @@ export type StatisticsReadSources = {
   readonly sources: readonly { readonly name: string; readonly reached: boolean; readonly detail: string }[]
   /** The merges the Log records, by the work they name; none when this reading does not look for them. */
   readonly merges?: readonly VibeMerge[]
+  /** Answers left out of the picture and of its counts, for a fixed copy taken without them. */
+  readonly leaveOut?: readonly StatisticsAnswerId[]
 }
 
 // ---------------------------------------------------------------------------
@@ -374,7 +378,7 @@ function card(
   const question = STATISTICS_QUESTIONS[id]
   return {
     id,
-    number: id === 'confidence' ? 'Q11' : `Q${question.number}`,
+    number: id === 'confidence' ? 'Q11' : id === 'advisor' ? 'Q12' : `Q${question.number}`,
     question: question.title,
     figure,
     figureLabel,
@@ -387,7 +391,7 @@ function card(
 }
 
 // ---------------------------------------------------------------------------
-// The eleven answers
+// The twelve answers
 
 function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
   const green = used.filter(isGreen).length
@@ -1089,8 +1093,148 @@ function q11(a: Answers['confidence']): Presented {
   }
 }
 
+const ANSWER_WORDS: Record<string, string> = {
+  ruling: 'a ruling',
+  person: 'left to a person',
+  refused: 'refused',
+  no_answer: 'no answer'
+}
+const CHECK_WORDS: Record<string, string> = {
+  holds: 'holds',
+  wrong: 'wrong',
+  not_proven: 'not proven',
+  unchecked: 'not checked'
+}
+const DECISION_WORDS: Record<string, string> = {
+  posted: 'posted as written',
+  posted_changed: 'posted with changes',
+  other_ruling: 'another ruling posted',
+  accepted: 'accepted',
+  dismissed: 'dismissed'
+}
+const SESSION_WORDS = { advisor: 'Advisor', checker: 'checking agent' } as const
+
+/** A recorded code in words: the word it has here, else the code with its joins as spaces. */
+const codeWords = (code: string, words: Record<string, string> = {}): string =>
+  Object.hasOwn(words, code) ? (words[code] as string) : code.replace(/_/g, ' ')
+
+function useBar(use: AdviceUse, sessions: number): StatisticsBar {
+  const without = (missing: number): string =>
+    missing > 0 ? `, ${plural(missing, 'session')} without that figure` : ''
+  const time = use.durationMs.known
+    ? `${durationWords(use.durationMs.value)}${without(use.sessionsWithoutDuration)}`
+    : 'time unknown'
+  // Input includes the cache reads, so they are never added a second time.
+  const tokens =
+    use.inputTokens.known && use.outputTokens.known
+      ? `${tokenWords(use.inputTokens.value + use.outputTokens.value)} tokens${without(use.sessionsWithoutTokens)}`
+      : 'tokens unknown'
+  return bar(
+    `${SESSION_WORDS[use.session]}: ${use.agent} ${use.model}`,
+    `${use.sessions} of ${plural(sessions, `${SESSION_WORDS[use.session]} session`)} · ${time} · ${tokens}`,
+    share(use.sessions, sessions),
+    'muted'
+  )
+}
+
+function q12(a: Answers['advisor']): Presented {
+  const q = a.questions.known ? a.questions.value : null
+  const items: Item[] = []
+  const part = (
+    label: string,
+    counted: { count: number; runIds: readonly string[] },
+    whole: number,
+    of: string,
+    tone: StatisticsTone = 'primary'
+  ): void => {
+    // A share of nothing is no share: nothing is drawn for it.
+    if (whole === 0) return
+    items.push({
+      bar: bar(label, `${counted.count} of ${whole} ${of}`, share(counted.count, whole), tone),
+      runIds: counted.runIds
+    })
+  }
+  if (q !== null) {
+    const asked = q.asked.count
+    const notAsked = q.notAsked.count
+    const checked = q.checked.count
+    const ready = q.ready.count
+    const questions = (n: number): string => (n === 1 ? 'question' : 'questions')
+    part('asked', q.asked, q.total.count, questions(q.total.count))
+    for (const r of q.notAskedByReason)
+      part(`not asked: ${codeWords(r.reason)}`, r, notAsked, `${questions(notAsked)} not asked`, 'muted')
+    for (const o of q.answersOfAsked)
+      part(`answer: ${codeWords(o.outcome, ANSWER_WORDS)}`, o, asked, `${questions(asked)} asked`)
+    for (const o of q.checksByOutcome)
+      part(`check: ${codeWords(o.outcome, CHECK_WORDS)}`, o, checked, checked === 1 ? 'check' : 'checks')
+    const readyAnswers = ready === 1 ? 'ready answer' : 'ready answers'
+    for (const d of q.readyByDecision)
+      part(`ready, ${codeWords(d.decision, DECISION_WORDS)}`, d, ready, readyAnswers, 'success')
+    if (q.readyWithoutDecision.count > 0)
+      part('ready, no decision recorded', q.readyWithoutDecision, ready, readyAnswers, 'muted')
+    for (const use of q.use) {
+      const sessions = q.use.filter((u) => u.session === use.session).reduce((s, u) => s + u.sessions, 0)
+      items.push({ bar: useBar(use, sessions), runIds: use.runIds })
+    }
+  }
+  const figure = q === null || q.asked.count === 0 ? null : `${q.ready.count}/${q.asked.count}`
+  const figureLabel =
+    q === null
+      ? NO_ADVICE_REASON
+      : q.asked.count === 0
+        ? `the Advisor was asked about none of ${plural(q.total.count, 'question')}`
+        : 'questions asked got a ready answer'
+  const decided =
+    q === null || q.ready.count === 0
+      ? []
+      : [
+          ...q.readyByDecision.map((d) => `${countText(d.count)} ${codeWords(d.decision, DECISION_WORDS)}`),
+          ...(q.readyWithoutDecision.count > 0
+            ? [`${countText(q.readyWithoutDecision.count)} with no decision recorded`]
+            : [])
+        ]
+  const line =
+    decided.length > 0
+      ? `Of ${plural(q?.ready.count ?? 0, 'ready answer')}: ${decided.join(', ')}`
+      : q === null
+        ? sentence(NO_ADVICE_REASON)
+        : 'No ready answer is recorded'
+  const answer = card(
+    'advisor',
+    figure,
+    figureLabel,
+    items,
+    unknownsOf(a.coverage.unknowns),
+    coverageWords(a.coverage, q === null ? '' : plural(q.total.count, 'question'))
+  )
+  return {
+    // Every part is a figure of the answer, so the card holds them all.
+    answer: face(
+      { ...answer, bars: items.map((i) => i.bar) },
+      {
+        segments:
+          q === null || q.asked.count === 0
+            ? []
+            : [
+                segment(q.ready.count, q.asked.count, 'success'),
+                segment(q.asked.count - q.ready.count, q.asked.count, 'muted')
+              ],
+        line
+      }
+    ),
+    items,
+    summary:
+      'Each question of a pause: whether the Advisor was asked, what it answered, what the check of the answer found and what a person did with a ready one, which is a ruling whose check says it holds. Time and tokens are the Advisor’s and the checking agent’s own, and are in no other answer. The answer describes; it does not judge the Advisor.',
+    keyLabel: 'Part',
+    unknownCount: reasonsIn(a.coverage.unknowns)
+  }
+}
+
 /** Every answer, presented, in screen order. */
-function presentAll(summaries: readonly RunSummary[]): { answers: Answers; presented: Presented[] } {
+function presentAll(
+  summaries: readonly RunSummary[],
+  leaveOut: readonly StatisticsAnswerId[] = []
+): { answers: Answers; presented: Presented[] } {
   const answers = Object.fromEntries(
     Object.entries(STATISTICS_QUESTIONS).map(([id, q]) => [id, q.run(summaries)])
   ) as Answers
@@ -1108,8 +1252,9 @@ function presentAll(summaries: readonly RunSummary[]): { answers: Answers; prese
       q8(answers.q8, used.length),
       q9(answers.q9),
       q10(answers.q10, used),
-      q11(answers.confidence)
-    ]
+      q11(answers.confidence),
+      q12(answers.advisor)
+    ].filter((p) => !leaveOut.includes(p.answer.id))
   }
 }
 
@@ -1164,7 +1309,7 @@ export function presentStatisticsPicture(
   const processRuns = processRunsOf(summaries, filters.period, nowMs)
   const projects = projectsInPeriod(summaries, filters.period, nowMs, registry)
   const gap = gapOf(read)
-  const { answers, presented } = presentAll(kept)
+  const { answers, presented } = presentAll(kept, read.leaveOut)
   const coverage = answers.q1.coverage
   if (coverage.runsUsed === 0) return { kind: 'empty', filters, processRuns, projects, gap }
   const processes = new Set(kept.map((r) => processOfRun(r) ?? 'unnamed')).size
@@ -1173,7 +1318,7 @@ export function presentStatisticsPicture(
     ? answers.q5.escapes.value.reverts + answers.q5.escapes.value.incidents
     : null
   const counts: StatisticsCount[] = [
-    { value: '11', label: 'ANSWERS', tone: 'foreground' },
+    { value: String(presented.length), label: 'ANSWERS', tone: 'foreground' },
     { value: String(coverage.runsUsed), label: 'RUNS USED', tone: 'foreground' },
     { value: String(processes), label: processes === 1 ? 'PROCESS' : 'PROCESSES', tone: 'foreground' },
     { value: String(unknownReasons), label: 'REASONS UNKNOWN', tone: 'muted', hint: UNKNOWN_HINT },
@@ -1269,7 +1414,7 @@ export function presentStatisticsDetail(
   read: StatisticsReadSources
 ): StatisticsAnswerDetail | null {
   const kept = filterRuns(summaries, filters, nowMs, read.registry ?? [])
-  const { answers, presented } = presentAll(kept)
+  const { answers, presented } = presentAll(kept, read.leaveOut)
   const coverage = answers.q1.coverage
   if (coverage.runsUsed === 0) return null
   const found = presented.find((p) => p.answer.id === id)

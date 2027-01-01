@@ -19,7 +19,7 @@ afterEach(() => {
 describe('the live Configuration', () => {
   it('reads the one public file of Vinaya’s own repository, with no credential', async () => {
     const { asked, fetch } = answering(JSON.stringify({ factoryMode: true }))
-    const answer = await createLiveConfiguration({ fetch, env: {} })()
+    const answer = await createLiveConfiguration({ fetch })()
     expect(asked.map(([url]) => url)).toEqual([
       'https://raw.githubusercontent.com/atta-labs/vinaya/HEAD/vinaya.config.json'
     ])
@@ -31,18 +31,17 @@ describe('the live Configuration', () => {
     expect(answer.readings['where-this-website-runs']).toEqual({ value: 'On the Vinaya website' })
   })
 
-  it('never lets the read token out, and marks nothing as changed on a computer', async () => {
+  it('speaks of no computer: nothing is changed on one, and no key is said to be there', async () => {
     const { fetch } = answering('{}')
-    const answer = await createLiveConfiguration({ fetch, env: { VINAYA_LOG_READ_TOKEN: 'MARKER' } })()
-    expect(JSON.stringify(answer)).not.toContain('MARKER')
+    const answer = await createLiveConfiguration({ fetch })()
     if (answer.state !== 'read') throw new Error(answer.reason)
     expect(answer.changedHere).toBe(0)
-    expect(answer.readings['keys-for-the-log-server']).toEqual({ value: 'Present' })
+    expect(answer.readings['keys-for-the-log-server']).toEqual({ value: 'On each computer' })
   })
 
   it('says so when GitHub gives no usable file', async () => {
     for (const { fetch } of [answering('', 404), answering('{ no')])
-      expect((await createLiveConfiguration({ fetch, env: {} })()).state).toBe('not-read')
+      expect((await createLiveConfiguration({ fetch })()).state).toBe('not-read')
   })
 
   it('asks no second address when GitHub gives nothing, and lets nobody keep that answer', async () => {

@@ -26,11 +26,6 @@ function run(args: string[]): string {
   return execFileSync('gh', args, { encoding: 'utf8', env: systemEnv })
 }
 
-/** `run()` for one page of a list. */
-function runPage(args: string[]): string {
-  return execFileSync('gh', args, { encoding: 'utf8', env: systemEnv, maxBuffer: LARGE_READ_MAX_BYTES })
-}
-
 /**
  * Async sibling of `run()` — matches the `promisify(execFile)` pattern already
  * used in `resolve-repo.ts` / `github-token.ts`. Because `execFileSync` blocks
@@ -116,25 +111,6 @@ export async function ghApiGetAllPagesAsync<T>(pathWithoutPage: string, opts?: {
     if (batch.length < MAX_PER_PAGE) return all
   }
   throw neverEnded('ghApiGetAllPagesAsync', pathWithoutPage)
-}
-
-/**
- * Sync twin of `ghApiGetAllPagesAsync`, for readers whose callers are
- * synchronous: the same page size, short-page stop, ceiling and error. A page
- * that cannot be read throws, so a partial list is never returned.
- *
- * `runGh` takes the argv after `gh` and returns its standard output, for a
- * caller that reaches `gh` through its own command.
- */
-export function ghApiGetAllPages<T>(pathWithoutPage: string, runGh: (args: string[]) => string = runPage): T[] {
-  const pathOfPage = pagePaths(pathWithoutPage)
-  const all: T[] = []
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const batch = JSON.parse(runGh(['api', pathOfPage(page)])) as T[]
-    all.push(...batch)
-    if (batch.length < MAX_PER_PAGE) return all
-  }
-  throw neverEnded('ghApiGetAllPages', pathWithoutPage)
 }
 
 /** The request path of each page: the caller's query, with `per_page` and `page` set. */

@@ -25,7 +25,6 @@ function Specimen() {
     ran: null,
     lastUpdate: 'unknown',
     paused,
-    onPause: setPaused,
     website: '#brain-bar'
   }
   return (
@@ -33,10 +32,16 @@ function Specimen() {
       <Row name='closed'>
         {/* The bar takes its wide form from the window, so it is drawn at a window's width and scaled into the row. */}
         <div className='w-full lg:w-260 lg:[zoom:0.6]'>
-          <BrainHeader {...about} homeHref='#brain-bar' screens={SCREENS} pulse={{ tone: 'live', text: 'live' }} />
+          <BrainHeader
+            {...about}
+            onPause={setPaused}
+            homeHref='#brain-bar'
+            screens={SCREENS}
+            pulse={{ tone: 'live', text: 'live' }}
+          />
         </div>
       </Row>
-      <Row name='Settings, open'>
+      <Row name='About, open'>
         <FrameSurface className='w-212 max-w-full overflow-x-auto'>
           <BrainAbout {...about} />
         </FrameSurface>
@@ -45,7 +50,7 @@ function Specimen() {
   )
 }
 
-/** Vinaya Brain's top bar, and what its Settings holds. */
+/** Vinaya Brain's top bar, and what its About holds. */
 export function BrainBar() {
   return (
     <OnScreen>

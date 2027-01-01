@@ -7,7 +7,7 @@ import { recordedHandoff } from './handoff-fakes'
 import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { testForge } from './round-fakes'
+import { testSides } from './round-fakes'
 import {
   existsSync,
   mkdirSync,
@@ -938,11 +938,11 @@ function holdCleanPair(
 }
 
 /** Holds a pair for round 1 and has the Engine's own assess step judge it; returns the step's decision. */
-function judgeHeldRound(
+async function judgeHeldRound(
   runtimeDir: string,
   manifest: ReviewInputManifest,
   { unmet = false, redTest = false }: { unmet?: boolean; redTest?: boolean } = {}
-): string {
+): Promise<string> {
   const accepted = holdCleanPair(runtimeDir, 1, manifest, { decision: null, unmet })
   const head = manifest.headSha
   const config = { loopId: 'l', task: TASK, reviewers: [], models: {}, maxRounds: 5 } as never
@@ -976,7 +976,7 @@ function judgeHeldRound(
       : {})
   }
   const assess = createActions(task)['vinaya.assess-round'] as NonNullable<ActionRegistry[string]>
-  const { stdout } = assess({ nodeId: 'assess-round', action: 'vinaya.assess-round', results } as never) as {
+  const { stdout } = (await assess({ nodeId: 'assess-round', action: 'vinaya.assess-round', results } as never)) as {
     stdout: string
   }
   return (JSON.parse(stdout) as { decision: { type: string } }).decision.type
@@ -1068,14 +1068,14 @@ describe('recovering a re-run', () => {
     expect(run.driverLog()).toContain('launch_ended_unbound: attempt=1 outcome=cancelled reason=signal')
   })
 
-  test('a corrupt launch record is reconciled as a pause, never a silent fresh start', () => {
-    const recovery = recoverRun(recoveryDeps({ readLaunch: () => ({ status: 'corrupt', reason: 'torn write' }) }))
+  test('a corrupt launch record is reconciled as a pause, never a silent fresh start', async () => {
+    const recovery = await recoverRun(recoveryDeps({ readLaunch: () => ({ status: 'corrupt', reason: 'torn write' }) }))
     expect(recovery.launch.kind).toBe('pause')
     expect(recovery.refusal).toContain('corrupt')
   })
 
-  test('a finished launch with a bound session is resumed rather than refused', () => {
-    const recovery = recoverRun(
+  test('a finished launch with a bound session is resumed rather than refused', async () => {
+    const recovery = await recoverRun(
       recoveryDeps({
         readLaunch: () => ({ status: 'ok', record: launchRecord({ status: 'completed', resumeId: 's-1' }) })
       })
@@ -1084,10 +1084,10 @@ describe('recovering a re-run', () => {
     expect(recovery.refusal).toBeNull()
   })
 
-  test('an abandoned child is ended before the launch is reconciled', () => {
+  test('an abandoned child is ended before the launch is reconciled', async () => {
     const record = launchRecord()
     const ended: number[] = []
-    recoverRun(
+    await recoverRun(
       recoveryDeps({
         readLaunch: () => ({ status: 'ok', record }),
         launchDeps: {
@@ -1156,37 +1156,39 @@ describe('recovering a re-run', () => {
     expect(await probe()).toBe(false)
   })
 
-  test('a held clean pair on the very head is recovered only while the whole manifest still binds', () => {
+  test('a held clean pair on the very head is recovered only while the whole manifest still binds', async () => {
     const run = stubRun()
     const head = '1'.repeat(40)
     holdCleanPair(run.runtimeDir, 1, manifestAt(head))
-    const recoverAgainst = (current: ReviewInputManifest) =>
-      recoverRun(
-        recoveryDeps({
-          heldVerdict: () => latestHeldCleanVerdict(run.runtimeDir, TASK),
-          currentManifest: () => current,
-          patchIdOf: (sha) => sha
-        })
+    const recoverAgainst = async (current: ReviewInputManifest) =>
+      (
+        await recoverRun(
+          recoveryDeps({
+            heldVerdict: () => latestHeldCleanVerdict(run.runtimeDir, TASK),
+            currentManifest: () => current,
+            patchIdOf: (sha) => sha
+          })
+        )
       ).held
-    const exact = recoverAgainst(manifestAt(head))
+    const exact = await recoverAgainst(manifestAt(head))
     expect(exact).toMatchObject({ round: 1, head })
     // Both seats come back whole, for the flow to decide against the candidate.
     expect(exact?.bodies.reviewer).toContain('VERDICT: APPROVE')
     expect(exact?.bodies.security).toContain('VERDICT: PASS')
     // A matching sha with a moved review input is no approval.
-    expect(recoverAgainst({ ...manifestAt(head), rulingOrdinal: 3 })).toBeNull()
-    expect(recoverAgainst({ ...manifestAt(head), briefHash: 'f'.repeat(64) })).toBeNull()
-    expect(recoverAgainst({ ...manifestAt(head), policyDigest: 'other' })).toBeNull()
+    expect(await recoverAgainst({ ...manifestAt(head), rulingOrdinal: 3 })).toBeNull()
+    expect(await recoverAgainst({ ...manifestAt(head), briefHash: 'f'.repeat(64) })).toBeNull()
+    expect(await recoverAgainst({ ...manifestAt(head), policyDigest: 'other' })).toBeNull()
     // A moved base alone is tolerated on the head the pair judged, exactly as the merge gate tolerates it.
-    expect(recoverAgainst({ ...manifestAt(head), baseSha: 'c'.repeat(40) })).not.toBeNull()
+    expect(await recoverAgainst({ ...manifestAt(head), baseSha: 'c'.repeat(40) })).not.toBeNull()
     const pause = { rulingId: 'pr#1', pauseId: 'p1', contentDigest: 'd'.repeat(64) }
-    expect(recoverAgainst({ ...manifestAt(head), pauseBoundRuling: pause })).toBeNull()
+    expect(await recoverAgainst({ ...manifestAt(head), pauseBoundRuling: pause })).toBeNull()
   })
 
-  test('a held verdict that no longer covers the head is not reused', () => {
+  test('a held verdict that no longer covers the head is not reused', async () => {
     const run = stubRun()
     holdCleanPair(run.runtimeDir, 1, manifestAt('1'.repeat(40)))
-    const recovery = recoverRun(
+    const recovery = await recoverRun(
       recoveryDeps({
         heldVerdict: () => latestHeldCleanVerdict(run.runtimeDir, TASK),
         currentManifest: () => manifestAt('2'.repeat(40)),
@@ -1199,23 +1201,23 @@ describe('recovering a re-run', () => {
   describe('a held pair is an approval only when its round was judged approved', () => {
     const manifest = manifestAt('1'.repeat(40))
 
-    test('a held pair whose round was sent back for an unmet objective is no approval', () => {
+    test('a held pair whose round was sent back for an unmet objective is no approval', async () => {
       const { runtimeDir } = stubRun()
-      expect(judgeHeldRound(runtimeDir, manifest, { unmet: true })).toBe('dispatch_developer')
+      expect(await judgeHeldRound(runtimeDir, manifest, { unmet: true })).toBe('dispatch_developer')
       expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'reviewer'), 'utf8')).toContain('VERDICT: APPROVE')
       expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'security'), 'utf8')).toContain('VERDICT: PASS')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('a held pair whose round was sent back for a red round test is no approval', () => {
+    test('a held pair whose round was sent back for a red round test is no approval', async () => {
       const { runtimeDir } = stubRun()
-      expect(judgeHeldRound(runtimeDir, manifest, { redTest: true })).toBe('dispatch_developer')
+      expect(await judgeHeldRound(runtimeDir, manifest, { redTest: true })).toBe('dispatch_developer')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('a held pair judged approved is recovered', () => {
+    test('a held pair judged approved is recovered', async () => {
       const { runtimeDir } = stubRun()
-      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(await judgeHeldRound(runtimeDir, manifest)).toBe('publish')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 1, head: manifest.headSha })
     })
 
@@ -1239,17 +1241,17 @@ describe('recovering a re-run', () => {
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('a record that cannot be written leaves the held round judged as before', () => {
+    test('a record that cannot be written leaves the held round judged as before', async () => {
       const { runtimeDir } = stubRun()
       holdCleanPair(runtimeDir, 1, manifest, { decision: null })
       mkdirSync(heldDecisionPath(runtimeDir, TASK, 1))
-      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(await judgeHeldRound(runtimeDir, manifest)).toBe('publish')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('after an approved round’s held files are removed, an older rejected round is not read', () => {
+    test('after an approved round’s held files are removed, an older rejected round is not read', async () => {
       const { runtimeDir } = stubRun()
-      judgeHeldRound(runtimeDir, manifest, { unmet: true })
+      await judgeHeldRound(runtimeDir, manifest, { unmet: true })
       holdCleanPair(runtimeDir, 2, manifest)
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 2 })
       discardHeldVerdicts(runtimeDir, TASK, 2)
@@ -1257,7 +1259,7 @@ describe('recovering a re-run', () => {
     })
   })
 
-  test('only the highest held round counts, and a round holding changes requested is not clean', () => {
+  test('only the highest held round counts, and a round holding changes requested is not clean', async () => {
     const run = stubRun()
     holdCleanPair(run.runtimeDir, 1, manifestAt('1'.repeat(40)))
     writeHeldVerdict(run.runtimeDir, TASK, 2, 'reviewer', 'not a verdict')
@@ -1274,9 +1276,12 @@ describe('rebuilding the round journal from the forge', () => {
     url: 'https://forge.example/pr/31#c1'
   }
 
-  const recoverWith = (comments: Parameters<typeof loopHistoryFromComments>[0], gate: 'pass' | 'fail' | 'unknown') => {
+  const recoverWith = async (
+    comments: Parameters<typeof loopHistoryFromComments>[0],
+    gate: 'pass' | 'fail' | 'unknown'
+  ) => {
     const asked: Array<number | null> = []
-    const recovery = recoverRun(
+    const recovery = await recoverRun(
       recoveryDeps({
         fetchLoopHistory: (pr): ReconstructedJournal => {
           asked.push(pr)
@@ -1287,8 +1292,8 @@ describe('rebuilding the round journal from the forge', () => {
     return { recovery, asked }
   }
 
-  test('rounds come from Principal-authored markers, and the next round is numbered after them', () => {
-    const { recovery, asked } = recoverWith(
+  test('rounds come from Principal-authored markers, and the next round is numbered after them', async () => {
+    const { recovery, asked } = await recoverWith(
       [round(1), round(2), { body: round(3).body, author: 'someone-else' }],
       'unknown'
     )
@@ -1298,20 +1303,22 @@ describe('rebuilding the round journal from the forge', () => {
     expect(recovery.nextRound).toBe(3)
   })
 
-  test('concluded means a summary and a non-failing gate', () => {
-    expect(recoverWith([round(1), summary], 'pass').recovery.historyApplies).toBe(false)
-    expect(recoverWith([round(1), summary], 'unknown').recovery.historyApplies).toBe(false)
+  test('concluded means a summary and a non-failing gate', async () => {
+    expect((await recoverWith([round(1), summary], 'pass')).recovery.historyApplies).toBe(false)
+    expect((await recoverWith([round(1), summary], 'unknown')).recovery.historyApplies).toBe(false)
     // The gate has since failed on the posted summary: the review is open again and its rounds seed.
-    const reopened = recoverWith([round(1), summary], 'fail').recovery
+    const reopened = (await recoverWith([round(1), summary], 'fail')).recovery
     expect(reopened.historyApplies).toBe(true)
     expect(reopened.nextRound).toBe(2)
     // A summary alone is not concluded without ... a summary posted by someone other than the Principal.
-    expect(recoverWith([round(1), { ...summary, author: 'intruder' }], 'pass').recovery.historyApplies).toBe(true)
+    expect((await recoverWith([round(1), { ...summary, author: 'intruder' }], 'pass')).recovery.historyApplies).toBe(
+      true
+    )
   })
 
-  test('with no open pull request the journal is asked for nothing and starts the rounds at one', () => {
+  test('with no open pull request the journal is asked for nothing and starts the rounds at one', async () => {
     const asked: Array<number | null> = []
-    const recovery = recoverRun(
+    const recovery = await recoverRun(
       recoveryDeps({
         prNumber: () => null,
         fetchLoopHistory: (pr) => {
@@ -2238,8 +2245,8 @@ describe("an Engine runner launch's turn records the review input versions of it
     const run = stubRun({
       actions: {
         // As the round's dispatch action: one snapshot of the inputs, recorded as the step's output.
-        'vinaya.dispatch-reviewers': () => {
-          const inputs = run.options.taskInput.reviewInputs?.(1)
+        'vinaya.dispatch-reviewers': async () => {
+          const inputs = await run.options.taskInput.reviewInputs?.(1)
           return { exitCode: 0, stdout: JSON.stringify({ round: 1, attempt: 1, inputs }) }
         }
       }
@@ -2248,7 +2255,7 @@ describe("an Engine runner launch's turn records the review input versions of it
     run.options.taskInput = {
       ...run.options.taskInput,
       reviewRound: () => 1,
-      reviewInputs: () => {
+      reviewInputs: async () => {
         taken += 1
         return { manifest, objectives }
       },
@@ -2290,7 +2297,7 @@ describe("an Engine runner launch's turn records the review input versions of it
     second.options.taskInput = {
       ...second.options.taskInput,
       reviewRound: () => 1,
-      reviewInputs: () => {
+      reviewInputs: async () => {
         taken += 1
         return { manifest: manifestAt('e'.repeat(40)), objectives }
       },
@@ -3187,7 +3194,7 @@ describe("the run start's seat models", () => {
         fetchLabels: () => [],
         fetchTitle: () => 'A test task',
         policy: () => DEFAULT_REVIEW_POLICY,
-        forge: testForge({
+        ...testSides({
           findOpenPrForBranch: () => ({ number: 70, branch: 'task/issue-7' }),
           fetchFrozenBrief: () => '# Frozen brief\n',
           resolveIssueObjectives: () => ({
@@ -5220,7 +5227,7 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       escalationId: 'esc-kind'
     }
     if (options.cancelledElsewhere)
-      resolveEscalation(KIND_TASK, 'esc-kind', options.pr, 'cancel', 'principal-1', `${options.pr}-1`, store)
+      await resolveEscalation(KIND_TASK, 'esc-kind', options.pr, 'cancel', 'principal-1', `${options.pr}-1`, store)
     const claims: string[] = []
     const read: string[] = []
     const deps: ResumeDeps = {
@@ -5228,14 +5235,14 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       readPauseState: () => held,
       readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
       readResolution: (task, id) => readResolutionRecord(task, id, store),
-      resolveEscalation: (task, id, pr, decision, by, from) => {
+      resolveEscalation: async (task, id, pr, decision, by, from) => {
         claims.push(decision)
-        const resolved = resolveEscalation(task, id, pr, decision, by, from, store)
+        const resolved = await resolveEscalation(task, id, pr, decision, by, from, store)
         if (options.recordingThrows) throw new Error('the answer was lost')
         return resolved
       },
       fenceCancelledEffects: (task, epoch) => fenceCancelledEffects(task, epoch, store),
-      fetchRulingKind: (from) => {
+      fetchRulingKind: async (from) => {
         read.push(from)
         const kind = options.kindOn(read.length)
         if (kind instanceof Error) throw kind
@@ -5243,7 +5250,7 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       },
       fetchPrState: () => 'OPEN',
       fetchNewestRulingOrdinal: () => 1,
-      fetchNewestIssueRulingOrdinal: () => 1,
+      fetchNewestIssueRulingOrdinal: async () => 1,
       fetchNewestRulingAuthor: () => 'principal-1',
       fetchNewestIssueRulingAuthor: () => 'principal-1'
     }

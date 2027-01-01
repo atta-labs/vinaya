@@ -448,6 +448,18 @@ describe('GitHub Issues tracker requests', () => {
     expect(post).toContain('-f title=T -f body=B -f labels[]=a -f labels[]=b -f assignees[]=me -F milestone=3')
   })
 
+  it('leaves the body it was sending out of a failed write', async () => {
+    const failing = createGitHubTracker({
+      repository: REPO,
+      runner: async (args) => {
+        throw new Error(`Command failed: gh ${args.join(' ')}`)
+      }
+    })
+    const posting = failing.postComment('5', 'a long private pause body')
+    await expect(posting).rejects.toThrow('body=(omitted)')
+    await expect(posting).rejects.not.toThrow('a long private pause body')
+  })
+
   it('updates title and body in one request, and clears a body with an empty one', async () => {
     const script = scriptedGitHub({ issues: [issue({ number: 5, body: 'old' })] })
     const changed = await tracker(script).updateTask('5', { title: 'New', body: null })
@@ -471,6 +483,34 @@ describe('GitHub Issues tracker requests', () => {
     expect(script.requests().filter((r) => r.includes('/labels'))).toEqual([
       `POST repos/${REPO}/issues/5/labels`,
       `DELETE repos/${REPO}/issues/5/labels/drop`
+    ])
+  })
+
+  it('keeps a label and an assignee added between the Issue read and the patch', async () => {
+    const row = issue({ number: 5, labels: ['Keep', 'Drop'] })
+    const script = scriptedGitHub({
+      issues: [row],
+      fail: (args) => {
+        if (args.includes('PATCH')) {
+          row.labels.push('concurrent')
+          row.assignees.push('new-person')
+        }
+        return undefined
+      }
+    })
+    const changed = await tracker(script).updateTask('5', {
+      body: 'New body',
+      addLabels: ['keep', 'added'],
+      removeLabels: ['drop']
+    })
+    expect(changed).toMatchObject({
+      body: 'New body',
+      labels: ['Keep', 'concurrent', 'added'],
+      assignees: ['new-person']
+    })
+    expect(script.requests().filter((request) => request.includes('/labels'))).toEqual([
+      `POST repos/${REPO}/issues/5/labels`,
+      `DELETE repos/${REPO}/issues/5/labels/Drop`
     ])
   })
 
@@ -717,6 +757,13 @@ describe('GitHub Issues tracker reads', () => {
       expect((error as TrackerError).operation).toBe('getTask')
       expect((error as TrackerError).message).toContain(`HTTP ${status}`)
     }
+  })
+
+  it('answers absent for a deleted Issue, never for a repository with Issues turned off', async () => {
+    const deleted = tracker(scriptedGitHub({ fail: () => httpError(410, 'This issue was deleted') }))
+    expect(await deleted.getTask('1')).toBeNull()
+    const off = tracker(scriptedGitHub({ fail: () => httpError(410, 'Issues are disabled for this repo') }))
+    await expect(off.getTask('1')).rejects.toThrow('HTTP 410')
   })
 
   it('throws, never lists nothing, when a list cannot be read or parsed', async () => {
@@ -986,15 +1033,20 @@ describe('GitHub Issues tracker budget fallback', () => {
         { body: 'b', html_url: url, created_at: CREATED, user: { login: 'github-actions[bot]', type: 'Bot' } }
       ])
     )
-    const viaGraphql = await read((args) => {
+    const graphqlReader: ForgeRunner = (args) => {
       if (args[1] !== 'graphql') throw limited
       expect(args.join(' ')).toContain('author { login __typename }')
       return graphql({
         comments: page([{ body: 'b', url, createdAt: CREATED, author: { login: 'github-actions', __typename: 'Bot' } }])
       })
-    })
+    }
+    const viaGraphql = await read(graphqlReader)
     expect(viaGraphql).toEqual(viaRest)
     expect(viaGraphql[0]?.author).toBe('github-actions[bot]')
+    const provider = await createGitHubTracker({ repository: REPO, env: {}, runner: graphqlReader }).listComments('1', {
+      author: 'provider'
+    })
+    expect(provider[0]?.author).toBe('github-actions')
   })
 
   it('keeps a secondary throttle off the other budget and never calls it a spent one', async () => {

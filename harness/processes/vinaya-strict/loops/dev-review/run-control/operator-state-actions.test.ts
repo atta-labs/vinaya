@@ -531,7 +531,7 @@ async function toolAccepts(
       // It reads the task's own pull request and nothing about the run, so
       // it answers in every state; driving it is what would catch the day
       // that stops being true.
-      const result = taskPrReadHandler(
+      const result = await taskPrReadHandler(
         { task: { issue: TASK } },
         {
           resolveTask: () => ({ issue: TASK, pr: 900 }),
@@ -861,7 +861,7 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
       expect(defaultPauseDisposition(TASK, tempDir())).toBe('none')
     })
 
-    it('upgrades awaiting_ruling to ruled when a ruling that postdates the pause is already posted (O1)', () => {
+    it('upgrades awaiting_ruling to ruled when a ruling that postdates the pause is already posted (O1)', async () => {
       // `writePause` writes the escalation record with `rulingOrdinal: 0`, so a
       // posted ruling at ordinal 1 postdates the pause and authenticates it —
       // the exact check `task_resume` makes, reused by the ruling-aware reader.
@@ -874,7 +874,7 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
         fetchIssueRulings: () => [],
         fetchNewestIssueRulingOrdinal: () => 0
       }
-      expect(resolvePauseDisposition(TASK, root, none)).toBe('awaiting_ruling')
+      expect(await resolvePauseDisposition(TASK, root, none)).toBe('awaiting_ruling')
       // A ruling newer than the pause's own → ruled.
       const fresh: PauseRulingDeps = {
         fetchRulingKind: () => 'continue' as const,
@@ -883,17 +883,17 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
         fetchIssueRulings: () => [],
         fetchNewestIssueRulingOrdinal: () => 0
       }
-      expect(resolvePauseDisposition(TASK, root, fresh)).toBe('ruled')
+      expect(await resolvePauseDisposition(TASK, root, fresh)).toBe('ruled')
       // A newer `cancel` is told apart, so no row says a start continues it; an unread kind is not taken for one.
-      expect(pauseRuledCancel(TASK, root, fresh)).toBe(false)
-      expect(pauseRuledCancel(TASK, root, { ...fresh, fetchRulingKind: () => 'cancel' })).toBe(true)
-      expect(pauseRuledCancel(TASK, root, { ...fresh, fetchRulingKind: () => null })).toBe(false)
+      expect(await pauseRuledCancel(TASK, root, fresh)).toBe(false)
+      expect(await pauseRuledCancel(TASK, root, { ...fresh, fetchRulingKind: () => 'cancel' })).toBe(true)
+      expect(await pauseRuledCancel(TASK, root, { ...fresh, fetchRulingKind: () => null })).toBe(false)
       expect(nextActionFor({ state: { kind: 'paused' }, pauseDisposition: 'ruled', ruledCancel: true } as never)).toBe(
         'cancel'
       )
     })
 
-    it('never upgrades a stale ruling no newer than the one the pause was raised under', () => {
+    it('never upgrades a stale ruling no newer than the one the pause was raised under', async () => {
       // The escalation here was raised under ruling ordinal 5; a ruling still at
       // 5 (or below) is an older approval that never spoke to this pause.
       const root = tempDir()
@@ -904,10 +904,10 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
         fetchIssueRulings: () => [],
         fetchNewestIssueRulingOrdinal: () => 0
       }
-      expect(resolvePauseDisposition(TASK, root, stale)).toBe('awaiting_ruling')
+      expect(await resolvePauseDisposition(TASK, root, stale)).toBe('awaiting_ruling')
     })
 
-    it('leaves every non-awaiting disposition untouched, making no forge read for it', () => {
+    it('leaves every non-awaiting disposition untouched, making no forge read for it', async () => {
       // Only a genuinely undecided pause pays for the ruling read; a resolved or
       // self-resuming one is returned as-is, so a thrown fetcher is never called.
       const selfResuming = tempDir()
@@ -926,10 +926,10 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
           throw new Error('must not be called')
         }
       }
-      expect(resolvePauseDisposition(TASK, selfResuming, throwing)).toBe('self_resuming')
+      expect(await resolvePauseDisposition(TASK, selfResuming, throwing)).toBe('self_resuming')
     })
 
-    it('names where a still-unruled pause wants its ruling, and the next ordinal (O2)', () => {
+    it('names where a still-unruled pause wants its ruling, and the next ordinal (O2)', async () => {
       const root = tempDir()
       writePauseRaisedUnderRuling(root, TASK, 2, 3)
       const deps: PauseRulingDeps = {
@@ -940,7 +940,7 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
       }
       // `writePause*` records prNumber 900, so the ruling goes on PR 900, and the
       // next ordinal is one past the newest already posted there.
-      expect(defaultRulingPlacement(TASK, root, deps)).toEqual({ pr: 900, issue: TASK, nextOrdinal: 4 })
+      expect(await defaultRulingPlacement(TASK, root, deps)).toEqual({ pr: 900, issue: TASK, nextOrdinal: 4 })
     })
   })
 

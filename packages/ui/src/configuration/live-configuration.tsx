@@ -7,7 +7,9 @@ import {
   CONFIGURATION_PARTS,
   CONFIGURATION_ROUTE,
   type ConfigurationAnswer,
-  type ConfigurationPart
+  type ConfigurationPart,
+  type Setting,
+  type SettingReading
 } from '@vinaya/configuration'
 import { ConfigurationView } from './configuration-view'
 
@@ -16,12 +18,16 @@ export const PART_PARAM = 'part'
 
 const TITLE = 'Configuration could not be read'
 
+/** A value a developer's own file cannot make stricter: the switch is off, the file refused, or the list empty. */
+const isStrictest = (reading: SettingReading | undefined): boolean =>
+  reading !== undefined && reading.team === undefined && (reading.value === false || reading.value === '')
+
 /** The part where only the settings `mayOwn` keeps can be a developer's own, so no sign or text speaks of another. */
-const ownOnlyWhere = (part: ConfigurationPart, mayOwn: (setting: string) => boolean): ConfigurationPart => ({
+const ownOnlyWhere = (part: ConfigurationPart, mayOwn: (setting: Setting) => boolean): ConfigurationPart => ({
   ...part,
   sections: part.sections.map((section) => ({
     ...section,
-    settings: section.settings.map(({ own, ...setting }) => (own && mayOwn(setting.id) ? { ...setting, own } : setting))
+    settings: section.settings.map((setting) => (mayOwn(setting) ? setting : { ...setting, own: undefined }))
   }))
 })
 
@@ -64,7 +70,10 @@ export function LiveConfiguration({
   return (
     <ConfigurationView
       answer={read.value}
-      part={ownOnlyWhere(part, (id) => !visitor && !readings[id]?.locked)}
+      part={ownOnlyWhere(part, ({ id, own }) => {
+        const reading = readings[id]
+        return !visitor && !reading?.locked && !(own === 'careful' && isStrictest(reading))
+      })}
       visitor={visitor}
       onPart={(id) => {
         router.replace(addressWith(pathname, params, { [PART_PARAM]: id }), { scroll: false })

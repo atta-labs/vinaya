@@ -1,4 +1,5 @@
 import { type KernelConfig, resolveLogsHeaderValues } from '../config/schema/config-schema.js'
+import { DEFAULT_BRANCH_SETTINGS_UNAVAILABLE } from './local-copy-writer.js'
 import { logsCredentialMissing } from './log-sink.js'
 
 type AddressDecision =
@@ -17,7 +18,7 @@ export function resolveOtlpAddress(input: {
   if (input.localConfig?.logs === false || config?.logs === false) {
     return { kind: 'none', reason: 'logging is disabled' }
   }
-  if (anchored && !config) return { kind: 'none', reason: 'default branch settings unavailable' }
+  if (anchored && !config) return { kind: 'none', reason: DEFAULT_BRANCH_SETTINGS_UNAVAILABLE }
   const address = config?.logs?.otlp
   if (!address) {
     return { kind: 'none', reason: anchored ? 'default branch has no logs.otlp address' : 'no logs.otlp address' }

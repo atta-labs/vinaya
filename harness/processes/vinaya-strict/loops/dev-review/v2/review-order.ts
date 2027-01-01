@@ -42,7 +42,7 @@ function gitPaths(cwd: string, args: readonly string[]): string[] | null {
  * run is the task's trial) and neither the task's Surface nor its branch touches `.github`. Anything that cannot be
  * read keeps the tests beside the reviewers.
  */
-export function reviewOrderOf(task: TaskInput, head: string): ReviewOrder {
+export async function reviewOrderOf(task: TaskInput, head: string): Promise<ReviewOrder> {
   const trial = task.v2?.roundTestsTrial === true
   const answer = (order: ReviewOrder['order'], reason: string): ReviewOrder => ({
     order,
@@ -56,7 +56,7 @@ export function reviewOrderOf(task: TaskInput, head: string): ReviewOrder {
   }
   if (setting !== 'change') return answer('beside', 'the default branch does not set prePush.roundTests to "change"')
   // Empty for a brief that cannot be read, is not wired, or holds no `**Surface in:**` line.
-  const surfaceIn = surfaceInOf(task)
+  const surfaceIn = await surfaceInOf(task)
   if (surfaceIn.length === 0) return answer('beside', "the task's Surface could not be read")
   // Without rename detection, so a file moved out of the folder counts too.
   const changed = gitPaths(task.worktreePath, ['diff', '--no-renames', '--name-only', '-z', `origin/main...${head}`])

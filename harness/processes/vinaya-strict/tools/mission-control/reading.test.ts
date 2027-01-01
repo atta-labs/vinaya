@@ -54,6 +54,71 @@ const RECORD_FOLDER = join(logRoot, 'logs', 'acme-widgets')
 const writeErrors: unknown[] = []
 let runCounter = 0
 
+describe('the record reading — why a task that asks a person waits', () => {
+  const KINDS = [
+    ['authority', 'a person was asked to decide as the authority'],
+    ['product', 'a person was asked for a product decision'],
+    ['strategy', 'a person was asked for a strategy decision']
+  ] as const
+  const ask = (log: LogHandle, kind: (typeof KINDS)[number][0]) =>
+    log.person.asked({ kind, key: 'q', why: 'escalation', startTime: T0 })
+  const read = async (runId: string) => only(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)))
+
+  it("gives the open pause's sentence, and no code name in the line about now or in the story", async () => {
+    const { runId, log } = startRun(900)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
+    ask(log, 'authority')
+    const task = await read(runId)
+    expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: the developer needs a ruling' })
+    for (const text of [task.nowLine, ...task.feed.map((entry) => entry.text)]) {
+      expect(text).not.toContain('developer_turn_')
+      expect(text).not.toContain('authority')
+    }
+    expect(task.nowLine).toBe('The loop paused for a person: the Developer needs a ruling.')
+  })
+
+  it("gives the recorded cause's sentence before the pause code's", async () => {
+    const { runId, log } = startRun(901)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_needs_ruling', cause: 'usage-limit' })
+    ask(log, 'authority')
+    expect((await read(runId)).reason).toBe("paused: the agent's usage limit is used up")
+  })
+
+  it('keeps the state, wait and command of a rejected turn with an unknown cause, and words its story', async () => {
+    const { runId, log } = startRun(902)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_rejected', cause: 'unknown' })
+    const task = await read(runId)
+    expect(task).toMatchObject({ state: 'running', attentionSince: null, whoActs: 'the loop', command: null })
+    expect(task.feed.at(-1)?.text).toBe("The loop paused itself: the Developer's turn result was rejected.")
+  })
+
+  it('gives each kind of question its own sentence when no pause says why', async () => {
+    for (const [index, [kind, sentence]] of KINDS.entries()) {
+      const number = 911 + index * 3
+      const alone = startRun(number)
+      alone.log.round.started({ number: 1 })
+      ask(alone.log, kind)
+      expect((await read(alone.runId)).reason).toBe(sentence)
+
+      const ended = startRun(number + 1)
+      ended.log.round.started({ number: 1 })
+      ended.log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+      ask(ended.log, kind)
+      ended.log.run.resumed({ by: 'person' })
+      expect((await read(ended.runId)).reason).toBe(sentence)
+
+      const unheard = startRun(number + 2)
+      unheard.log.round.started({ number: 1 })
+      unheard.log.run.paused({ round: 1, why: 'a_reason_no_table_knows' })
+      ask(unheard.log, kind)
+      expect((await read(unheard.runId)).reason).toBe(sentence)
+    }
+  })
+})
+
 const RUN_SEATS = [
   { seat: 'developer', model: 'opus' },
   { seat: 'code-reviewer', model: 'sonnet' },
@@ -504,6 +569,8 @@ describe('the record reading — O2, eight states', () => {
       'error',
       'signal',
       'unknown',
+      'authority',
+      'product',
       'strategy',
       'handoff'
     ]) {
@@ -3145,5 +3212,292 @@ describe('the running test count — apart from the bounded terminal lines', () 
     expect(terminalTestCount(await counted(stopped.runId))).toEqual({ done: 0, total: 3, failed: 0 })
     stopped.log.run.exited({ kind: 'error', code: 1 })
     expect((await counted(stopped.runId)).terminalTestRuns).toEqual([])
+  })
+})
+
+describe('the record reading — each use of the Advisor', () => {
+  let tasks = 900
+
+  /** Asks the pause's question at the present time, apart from the records on each side so their order is fixed. */
+  function askPerson(log: LogHandle, key: string) {
+    Bun.sleepSync(2)
+    log.person.asked({ kind: 'strategy', key, why: 'escalation', startTime: Date.now() })
+    Bun.sleepSync(2)
+  }
+
+  /**
+   * The Advisor's own writer on a run. Records are stamped to the millisecond and two writers' records of the same one
+   * have no fixed order, so each of its records is written apart from those around it.
+   */
+  function advisorOf(runId: string, task: number): Pick<LogHandle, 'advice'> {
+    const { advice } = openLog(runId, task)
+    const apart =
+      <T>(write: (record: T) => void) =>
+      (record: T) => {
+        Bun.sleepSync(2)
+        write(record)
+        Bun.sleepSync(2)
+      }
+    return {
+      advice: {
+        asked: apart(advice.asked),
+        notAsked: apart(advice.notAsked),
+        answered: apart(advice.answered),
+        checked: apart(advice.checked),
+        decided: apart(advice.decided)
+      }
+    }
+  }
+
+  /** A task paused on a question it asked a person, in round one, with the Advisor's own writer on the same run. */
+  function paused(key = 'question-a') {
+    tasks += 1
+    const task = tasks
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
+    askPerson(log, key)
+    const advisor = advisorOf(runId, task)
+    const of = { issue: task, round: 1, key }
+    return { task, runId, log, advisor, of, ask: { ...of, adviceId: `advice-${key}` } }
+  }
+
+  const adviceOf = async (runId: string) => only(await readRun(runId)).rounds[0]?.advice ?? []
+  const statesOf = async (runId: string) =>
+    (await adviceOf(runId)).map((e) => [e.advisor.state, e.checker.state, e.open])
+
+  const turnFigures = {
+    agent: 'claude',
+    model: 'opus',
+    durationMs: 4000,
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadInputTokens: 5
+  }
+
+  it('O1: a question asked, answered, checked and decided gives its whole entry', async () => {
+    const { runId, advisor, ask } = paused()
+    advisor.advice.asked(ask)
+    advisor.advice.answered({ ...ask, ...turnFigures, outcome: 'ruling' })
+    advisor.advice.checked({ ...ask, ...turnFigures, agent: 'codex', outcome: 'holds' })
+    advisor.advice.decided({ ...ask, decision: 'dismissed', by: 'someone' })
+    advisor.advice.decided({ ...ask, decision: 'posted', by: 'someone' })
+    const [entry, ...others] = await adviceOf(runId)
+    expect(others).toEqual([])
+    expect(entry).toMatchObject({
+      asked: true,
+      reason: null,
+      open: true,
+      advisor: {
+        state: 'done',
+        agent: 'claude',
+        model: 'opus',
+        durationMs: 4000,
+        inputTokens: 100,
+        outputTokens: 20,
+        cacheReadInputTokens: 5,
+        outcome: 'ruling'
+      },
+      checker: { state: 'done', agent: 'codex', outcome: 'holds' },
+      decision: { decision: 'posted' }
+    })
+    expect(entry?.advisor.startedAt).toBeNumber()
+    expect(entry?.advisor.endedAt).toBeNumber()
+    expect(entry?.checker.startedAt).toBe(entry?.advisor.endedAt as number)
+    expect(entry?.checker.endedAt).toBeNumber()
+  })
+
+  it('O1: a question not asked gives its entry with the reason, an unlisted one as unknown', async () => {
+    const off = paused()
+    off.advisor.advice.notAsked({ ...off.of, reason: 'switched_off' })
+    expect(await adviceOf(off.runId)).toMatchObject([
+      { asked: false, reason: 'switched_off', open: true, advisor: { state: 'not_started', startedAt: null } }
+    ])
+    const odd = paused()
+    odd.advisor.advice.notAsked({ ...odd.of, reason: 'a_code_no_list_has' })
+    expect((await adviceOf(odd.runId))[0]?.reason).toBe('unknown')
+  })
+
+  it('O1: an answer a person must decide and a refused answer start no check', async () => {
+    for (const [outcome, reason] of [
+      ['person', undefined],
+      ['refused', 'uncited']
+    ] as const) {
+      const { runId, advisor, ask } = paused()
+      advisor.advice.asked(ask)
+      advisor.advice.answered({ ...ask, outcome, ...(reason === undefined ? {} : { reason }) })
+      expect(await adviceOf(runId)).toMatchObject([
+        {
+          advisor: { state: 'done', outcome, reason: reason ?? null, model: null, inputTokens: null },
+          checker: { state: 'not_started', startedAt: null }
+        }
+      ])
+    }
+  })
+
+  it('O1: two pauses in one round each give an entry, and only the open one is marked', async () => {
+    const { runId, log, advisor, ask, of } = paused()
+    advisor.advice.asked(ask)
+    expect((await adviceOf(runId)).map((e) => e.open)).toEqual([true])
+    log.run.resumed({ by: 'person' })
+    expect((await adviceOf(runId)).map((e) => e.open)).toEqual([false])
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    askPerson(log, 'question-b')
+    advisor.advice.notAsked({ ...of, key: 'question-b', reason: 'daily_limit' })
+    expect((await adviceOf(runId)).map((e) => [e.key, e.open])).toEqual([
+      ['question-a', false],
+      ['question-b', true]
+    ])
+    log.run.resumed({ by: 'person' })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    expect((await adviceOf(runId)).map((e) => e.open)).toEqual([false, false])
+  })
+
+  it('O2: each session is at work between its records', async () => {
+    const { runId, advisor, ask, of } = paused()
+    advisor.advice.notAsked({ ...of, reason: 'host_paused' })
+    expect(await statesOf(runId)).toEqual([['not_started', 'not_started', true]])
+    advisor.advice.asked(ask)
+    expect(await statesOf(runId)).toEqual([['working', 'not_started', true]])
+    advisor.advice.answered({ ...ask, outcome: 'ruling' })
+    expect(await statesOf(runId)).toEqual([['done', 'working', true]])
+    advisor.advice.checked({ ...ask, outcome: 'wrong' })
+    expect(await statesOf(runId)).toEqual([['done', 'done', true]])
+  })
+
+  it('O2: a session without its record has no word back once the pause ended or the run is over', async () => {
+    const ended = paused()
+    ended.advisor.advice.asked(ended.ask)
+    ended.log.run.resumed({ by: 'person' })
+    expect(await statesOf(ended.runId)).toEqual([['no_word', 'not_started', false]])
+    ended.advisor.advice.answered({ ...ended.ask, outcome: 'ruling' })
+    expect(await statesOf(ended.runId)).toEqual([['done', 'no_word', false]])
+
+    const gone = paused()
+    gone.advisor.advice.asked(gone.ask)
+    gone.advisor.advice.answered({ ...gone.ask, outcome: 'ruling' })
+    gone.log.run.exited({ kind: 'paused' })
+    expect(await statesOf(gone.runId)).toEqual([['done', 'working', true]])
+    gone.log.run.exited({ kind: 'error', errorType: 'crash' })
+    expect(await statesOf(gone.runId)).toEqual([['done', 'no_word', true]])
+
+    const merged = paused()
+    merged.advisor.advice.asked(merged.ask)
+    merged.log.change.merged({ when: Date.now() + MIN, by: 'someone' })
+    expect((await readRun(merged.runId)).tasks[0]?.rounds[0]?.advice?.[0]).toMatchObject({
+      open: false,
+      advisor: { state: 'no_word' }
+    })
+  })
+
+  it("O2: another run's end, a session's own included, leaves a session at work", async () => {
+    const { task, runId, advisor, ask } = paused()
+    advisor.advice.asked(ask)
+    const other = openLog(`other-${task}`, task)
+    other.run.started({ process: 'claude-code', seats: [] })
+    other.run.exited({ kind: 'error', errorType: 'crash' })
+    other.run.ended({ outcome: 'stopped' })
+    const asked = await recordsOf(runId, T0)
+    const others = (await recordsOf(`other-${task}`, T0 + MIN)).filter((e) => e.record.name !== E.runStarted)
+    expect(others.length).toBeGreaterThan(1)
+    const end = others.map((e, i) => ({ ...e, position: asked.length + i + 1 }))
+    const picture = reduceAllRecords(emptyPicture(), [...asked, ...end])
+    expect(only(picture).rounds[0]?.advice?.[0]?.advisor.state).toBe('working')
+  })
+
+  it('O2: a question asked after its pause ended has no word back', async () => {
+    const { runId, log, advisor, ask } = paused()
+    log.run.resumed({ by: 'person' })
+    advisor.advice.asked(ask)
+    expect(await statesOf(runId)).toEqual([['no_word', 'not_started', false]])
+  })
+
+  it('O1: a negative figure reads as not recorded', async () => {
+    const { runId, advisor, ask } = paused()
+    advisor.advice.asked(ask)
+    advisor.advice.answered({ ...ask, ...turnFigures, outcome: 'person' })
+    const events = (await recordsOf(runId)).map((e) =>
+      e.record.name === E.adviceAnswered
+        ? { ...e, record: { ...e.record, attributes: { ...e.record.attributes, [A.adviceInputTokens]: -1 } } }
+        : e
+    )
+    const [entry] = only(reduceAllRecords(emptyPicture(), events)).rounds[0]?.advice ?? []
+    expect(entry?.advisor).toMatchObject({ inputTokens: null, outputTokens: 20 })
+  })
+
+  it('O3: a waiting, a silent and a merged task are the same with and without the records', async () => {
+    const waiting = paused()
+    tasks += 1
+    const quiet = tasks
+    const silent = startRun(quiet)
+    silent.log.round.started({ number: 1 })
+    turn(silent.log, 'developer', 1, 'open')
+    const merged = paused()
+    merged.log.change.merged({ when: T0 + MIN, by: 'someone' })
+    for (const run of [
+      waiting,
+      { runId: silent.runId, advisor: silent.log, of: { issue: quiet, round: 1, key: 'question-a' } },
+      merged
+    ]) {
+      const ask = { ...run.of, adviceId: 'advice-1' }
+      run.advisor.advice.notAsked({ ...run.of, reason: 'switched_off' })
+      run.advisor.advice.asked(ask)
+      run.advisor.advice.answered({ ...ask, ...turnFigures, outcome: 'ruling' })
+      run.advisor.advice.checked({ ...ask, ...turnFigures, outcome: 'holds' })
+      run.advisor.advice.decided({ ...ask, decision: 'accepted', by: 'someone' })
+      const events = await recordsOf(run.runId)
+      const facts = (picture: Picture) => {
+        const task = only(tick(picture, T0 + 20 * MIN).picture)
+        const { state, reason, attentionSince, waitedMs, lastSign, tokens, nowLine, command } = task
+        const rounds = task.rounds.map(({ advice: _, ...round }) => round)
+        const wait = task.signals.wait
+        return { state, reason, attentionSince, waitedMs, lastSign, tokens, nowLine, command, wait, rounds }
+      }
+      const without = events.filter((e) => !e.record.name.startsWith('vinaya.advice.'))
+      expect(without.length).toBe(events.length - 5)
+      expect(facts(reduceAllRecords(emptyPicture(), events))).toEqual(facts(reduceAllRecords(emptyPicture(), without)))
+    }
+  })
+
+  it('O3: a record of the Advisor starts no task and no round', async () => {
+    const { runId, advisor, ask } = paused()
+    advisor.advice.asked({ ...ask, round: 4 })
+    expect(only(await readRun(runId)).rounds.map((r) => [r.n, r.advice])).toEqual([[1, undefined]])
+    const events = (await recordsOf(runId)).filter((e) => e.record.name.startsWith('vinaya.advice.'))
+    expect(reduceAllRecords(emptyPicture(), events).tasks).toEqual([])
+  })
+
+  it('O4: the story has one line for each record, and free text is in none', async () => {
+    const { runId, advisor, ask, of } = paused()
+    const before = only(await readRun(runId)).feed.length
+    advisor.advice.notAsked({ ...of, reason: 'switched_off' })
+    advisor.advice.asked(ask)
+    advisor.advice.answered({ ...ask, outcome: 'refused', reason: 'uncited' })
+    advisor.advice.checked({ ...ask, outcome: 'unchecked', reason: 'interrupted' })
+    advisor.advice.decided({ ...ask, decision: 'dismissed', by: 'SENTINEL-NAME' })
+    expect(
+      only(await readRun(runId))
+        .feed.slice(before)
+        .map((line) => line.text)
+    ).toEqual([
+      'The Advisor was not asked about a pause (switched_off).',
+      'The Advisor was asked about a pause.',
+      'The Advisor refused to answer (uncited).',
+      "The Advisor's answer was left unchecked (interrupted).",
+      "The Advisor's advice was dismissed."
+    ])
+
+    const secret = 'secret_words_of_a_session'
+    const events = (await recordsOf(runId)).map((e) =>
+      e.record.attributes[A.reason] === undefined || !e.record.name.startsWith('vinaya.advice.')
+        ? e
+        : { ...e, record: { ...e.record, attributes: { ...e.record.attributes, [A.reason]: secret } } }
+    )
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    const shown = [...task.feed.map((l) => l.text), ...task.terminal.map((l) => l.words)].join('\n')
+    expect(shown).toContain('The Advisor refused to answer.')
+    expect(shown).not.toContain(secret)
+    expect(task.rounds[0]?.advice?.[0]?.advisor.reason).toBe('unknown')
   })
 })

@@ -31,7 +31,8 @@ import {
  * The demo's Statistics, worked out by the real Statistics code from a made-up Log. The Log holds the runs the Mission
  * Control mock plays (`@vinaya/mission-control`'s `MOCK_RUNS`), as today's, and weeks of finished runs before them told
  * by the same kind of script. Every record is written by the Log SDK's own writer; the harness's collector reads the
- * folder, and the Brain's translation answers the eleven questions. Nothing here counts, rounds or names a figure.
+ * folder, and the Brain's translation answers the questions, all but whether the Advisor helps: this made-up Log was taken
+ * before that question and holds no record for it. Nothing here counts, rounds or names a figure.
  *
  * It writes `packages/statistics/src/demo-answers.json`, which `@vinaya/statistics` serves to a landing page. Run it
  * again, from this app's folder, whenever the mock's runs change: `bun scripts/demo-statistics.ts [out]`.
@@ -223,7 +224,8 @@ async function summariesOf(runtimeDir: string): Promise<RunSummary[]> {
 
 const READ: StatisticsReadSources = {
   repositoryOf: () => MOCK_REPOSITORY,
-  sources: [{ name: 'Demo Log', reached: true, detail: 'the demo folder' }]
+  sources: [{ name: 'Demo Log', reached: true, detail: 'the demo folder' }],
+  leaveOut: ['advisor']
 }
 
 /** The picture without the filters it was asked under, which the reader adds back. */
@@ -256,7 +258,7 @@ async function main(): Promise<void> {
       )
     )
     const details = Object.fromEntries(
-      STATISTICS_ANSWER_IDS.map((id) => {
+      STATISTICS_ANSWER_IDS.filter((id) => !READ.leaveOut?.includes(id)).map((id) => {
         const filters = { repository, period: '30d', process: 'vinaya-strict' } as const
         const detail = presentStatisticsDetail(id, summaries, filters, NOW, READ)
         if (detail === null) throw new Error(`no answer to ${id}`)

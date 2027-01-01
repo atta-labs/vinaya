@@ -56,8 +56,11 @@ export type Setting = {
   doc: string
   /** The docs do not explain it yet; `doc` is the nearest page. */
   undocumented?: boolean
-  /** One of the review's limits, which a developer's own file may change for their computer and the screen shows as theirs. */
-  own?: true
+  /**
+   * A developer's own file may change it, for their computer only: to `any` value, or only to a more `careful` one.
+   * The team can lock it (`hardSettings`).
+   */
+  own?: 'any' | 'careful'
 }
 
 export type SettingSection = { id: string; title: string; line: string; settings: readonly Setting[] }
@@ -87,7 +90,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'Work starts sooner. You do not wait to press a button for every plan.',
             standard: 'Off. A new project starts with On',
             key: 'planning.autoApprove',
-            doc: 'process/guides/from-a-document'
+            doc: 'process/guides/from-a-document',
+            own: 'careful'
           },
           {
             id: 'factoryMode',
@@ -97,7 +101,19 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'Finished work reaches your product day and night, without you.',
             standard: 'Off',
             key: 'factoryMode',
-            doc: 'features/configuration/the-file-and-its-keys#factorymode'
+            doc: 'features/configuration/the-file-and-its-keys#factorymode',
+            own: 'careful'
+          },
+          {
+            id: 'vibeAutoMerge',
+            name: 'Add work you shipped without asking me',
+            line: 'Work you built with an agent and shipped goes into your product once it passes every check and both reviews.',
+            control: { kind: 'switch' },
+            gives: 'You ship your work and do not come back to press the merge button.',
+            standard: 'Off',
+            key: 'vibeAutoMerge',
+            doc: 'features/configuration/the-file-and-its-keys#vibeautomerge',
+            own: 'careful'
           },
           {
             id: 'riskyChanges',
@@ -127,7 +143,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'With Allow, a small extra change does not stop the work. You still see it in the record.',
             standard: 'Refused',
             key: 'scopeBoundary',
-            doc: 'features/configuration/the-file-and-its-keys#scopeboundary'
+            doc: 'features/configuration/the-file-and-its-keys#scopeboundary',
+            own: 'careful'
           },
           {
             id: 'principals',
@@ -164,7 +181,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'You do not have to name an agent every time.',
             standard: 'None',
             key: 'dispatch.agent',
-            doc: 'features/configuration/the-file-and-its-keys#dispatch'
+            doc: 'features/configuration/the-file-and-its-keys#dispatch',
+            own: 'any'
           },
           {
             id: 'planning.reviewAgent',
@@ -184,7 +202,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'You can pay for a stronger model only where plans are checked.',
             standard: 'The AI’s own choice',
             key: 'planning.reviewModel',
-            doc: 'features/configuration/the-file-and-its-keys#planning'
+            doc: 'features/configuration/the-file-and-its-keys#planning',
+            own: 'any'
           },
           {
             id: 'roles',
@@ -231,7 +250,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'The work cannot go round and round for ever.',
             standard: '8 rounds',
             key: 'reviewPolicy.maxRounds',
-            own: true,
+            own: 'any',
             doc: 'features/configuration/the-file-and-its-keys#reviewpolicy'
           },
           {
@@ -242,7 +261,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'A weak plan comes to you early.',
             standard: '2 rounds',
             key: 'planning.reviewRoundLimit',
-            doc: 'features/configuration/the-file-and-its-keys#planning'
+            doc: 'features/configuration/the-file-and-its-keys#planning',
+            own: 'any'
           },
           {
             id: 'planning.collisionThreshold',
@@ -299,7 +319,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'More tasks finish sooner. They also use more of your AI plan at once.',
             standard: '1 task',
             key: 'batch.maxCapacity',
-            doc: 'features/configuration/the-file-and-its-keys#batch'
+            doc: 'features/configuration/the-file-and-its-keys#batch',
+            own: 'any'
           },
           {
             id: 'reviewPolicy.maxTaskMinutes',
@@ -309,7 +330,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'A task that is stuck comes to you. It does not run all week.',
             standard: '3 hours',
             key: 'reviewPolicy.maxTaskMinutes',
-            own: true,
+            own: 'any',
             doc: 'features/configuration/the-file-and-its-keys#reviewpolicy'
           },
           {
@@ -320,7 +341,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'An agent that hangs is stopped.',
             standard: '4 hours',
             key: 'dispatch.timeoutMs',
-            doc: 'features/configuration/the-file-and-its-keys#dispatch'
+            doc: 'features/configuration/the-file-and-its-keys#dispatch',
+            own: 'any'
           },
           {
             id: 'dispatch.reviewerTimeoutMs',
@@ -330,7 +352,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'A review that hangs is stopped.',
             standard: '20 minutes',
             key: 'dispatch.reviewerTimeoutMs',
-            doc: 'features/configuration/the-file-and-its-keys#dispatch'
+            doc: 'features/configuration/the-file-and-its-keys#dispatch',
+            own: 'any'
           },
           {
             id: 'report.commandTimeoutMs',
@@ -340,7 +363,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'A slow command cannot block the work.',
             standard: '15 minutes',
             key: 'report.commandTimeoutMs',
-            doc: 'features/configuration/the-file-and-its-keys#report'
+            doc: 'features/configuration/the-file-and-its-keys#report',
+            own: 'any'
           },
           {
             id: 'reviewPolicy.readyPushTimeoutMinutes',
@@ -350,7 +374,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'The last step cannot hang.',
             standard: '20 minutes',
             key: 'reviewPolicy.readyPushTimeoutMinutes',
-            own: true,
+            own: 'any',
             doc: 'features/configuration/the-file-and-its-keys#reviewpolicy'
           }
         ]
@@ -368,7 +392,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'Agents can open your app on this computer and try it.',
             standard: 'Off',
             key: 'agentLocalPorts',
-            doc: 'process/sandboxed-agents'
+            doc: 'process/sandboxed-agents',
+            own: 'careful'
           },
           {
             id: 'agentPackageServers',
@@ -378,7 +403,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'Agents can use your private packages.',
             standard: 'None, only npm',
             key: 'agentPackageServers',
-            doc: 'process/sandboxed-agents'
+            doc: 'process/sandboxed-agents',
+            own: 'careful'
           },
           {
             id: 'ci.setup',
@@ -616,10 +642,10 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
           },
           {
             id: 'vinaya.config.local.json',
-            name: 'Limits for one computer',
-            line: 'A small file on one computer. It can change three limits there.',
+            name: 'Your own settings',
+            line: 'A small file on one computer. It changes some settings, only there.',
             control: { kind: 'plain' },
-            gives: 'A small laptop can do less, and the team keeps its own limits.',
+            gives: 'You work your way on your computer, and the team keeps its own settings.',
             standard: 'None changed',
             key: 'vinaya.config.local.json',
             doc: 'features/configuration/the-file-and-its-keys#general-rules'
@@ -787,6 +813,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             standard: 'Off',
             key: 'council.automatic',
             doc: 'features/proposals',
+            own: 'careful',
             undocumented: true
           },
           {
@@ -797,7 +824,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'More runs give a better answer. They also cost more.',
             standard: '20 runs',
             key: 'council.maxRuns',
-            doc: 'features/configuration/the-file-and-its-keys#council'
+            doc: 'features/configuration/the-file-and-its-keys#council',
+            own: 'any'
           },
           {
             id: 'findings',
@@ -841,6 +869,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             standard: 'Off',
             key: 'council.advisor',
             doc: 'process/executing/pauses-and-rulings',
+            own: 'careful',
             undocumented: true
           },
           {
@@ -886,7 +915,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
   }
 ]
 
-/** The file in the project folder where a developer sets their own limits; it is never committed. */
+/** The file in the project folder where a developer sets their own values; it is never committed. */
 export const OWN_FILE = 'vinaya.config.local.json'
 
 export const OWN_SETTINGS: readonly Setting[] = CONFIGURATION_PARTS.flatMap((part) =>

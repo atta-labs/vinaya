@@ -406,8 +406,8 @@ async function runAndReport(input: Parameters<typeof runTask>[0], deps: TaskRunC
     ...deps.runDeps,
     ...(findTaskIssue
       ? {
-          findTaskIssue: (of) => {
-            const found = findTaskIssue(of)
+          findTaskIssue: async (of) => {
+            const found = await findTaskIssue(of)
             if (found !== null) issue = found
             return found
           }

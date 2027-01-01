@@ -24,7 +24,6 @@
  * `pr-read.ts`'s `task_pr_read` resolves its pull request from.
  */
 
-import { execFileSync } from 'node:child_process'
 import {
   DEFAULT_PAGE_LIMIT,
   TaskEscalationReadInputSchema,
@@ -35,9 +34,10 @@ import {
   type TaskToolError,
   type TaskToolRef
 } from '@harness/kernel/tools/catalog/task-tools'
-import { repeatUnansweredSync } from '@harness/workflow/tools/task-contract/brief-assembly'
-import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
+import { repeatUnanswered } from '@harness/workflow/tools/task-contract/brief-assembly'
+import { findTrancheSlug, trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import { startTrackerSource, type TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import {
   gatherTaskStatusList,
@@ -86,14 +86,14 @@ export function statusToolState(row: Pick<TaskStatusRow, 'state' | 'engine'>): s
  * filtered after the fact could spend every slot on rows the caller never asked
  * about and then report the named row's own columns as unread.
  */
-function currentTaskStatusRows(selector: TaskStatusSelector = null): TaskStatusRow[] {
+async function currentTaskStatusRows(selector: TaskStatusSelector = null): Promise<TaskStatusRow[]> {
   // `'skip'`: every caller of this function reads a row's Issue and its
   // pull-request NUMBER and nothing else, so the pull-request columns' own forge
   // read would be one `gh pr view` per invocation whose payload is discarded.
-  return gatherTaskStatusList(selector, 'skip').rows
+  return (await gatherTaskStatusList(selector, 'skip')).rows
 }
 
-export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatusResult> {
+export async function taskStatusHandler(input: unknown): Promise<TaskToolCallResult<TaskStatusResult>> {
   const parsed = TaskStatusInputSchema.safeParse(input)
   if (!parsed.success) return fail(taskToolError('validation', parsed.error.issues[0]?.message ?? 'invalid input'))
   const { task, cursor, limit } = parsed.data
@@ -101,7 +101,7 @@ export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatus
   // The one read this handler makes — its rows AND the table rendered from them.
   // `task_status` is the one caller that wants the pull-request columns, so it is
   // the one that asks for them.
-  const view = gatherTaskStatusList(task ?? null, 'read')
+  const view = await gatherTaskStatusList(task ?? null, 'read')
   // `view.rows` already carries only what `task` selected (the reader filtered
   // before building), and this keeps the same rule as the one predicate either
   // side of that boundary applies.
@@ -166,11 +166,11 @@ export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatus
  * it (see `TaskStatusListView.briefFrozenIssues` on why it rides on the view
  * rather than on each row).
  */
-export function resolveIssueForRef(ref: TaskToolRef): number | null {
+export async function resolveIssueForRef(ref: TaskToolRef): Promise<number | null> {
   if ('issue' in ref) return ref.issue
   // `'skip'` for the same reason `currentTaskStatusRows` skips: this resolution
   // reads an Issue number and the frozen-brief set, never a column.
-  const { rows, briefFrozenIssues } = gatherTaskStatusList(ref, 'skip')
+  const { rows, briefFrozenIssues } = await gatherTaskStatusList(ref, 'skip')
   const row = rows.find((r) => r.tranche === ref.tranche && r.id === ref.id && briefFrozenIssues.has(r.issue))
   return row ? row.issue : null
 }
@@ -191,21 +191,11 @@ export function resolveIssueForRef(ref: TaskToolRef): number | null {
  * out of the outbox. A pull request cannot be read out of the outbox, so this
  * one always reads the rows.
  */
-export function resolveRowForRef(ref: TaskToolRef): TaskStatusRow | null {
-  return currentTaskStatusRows(ref).find((row) => refMatchesRow(ref, row)) ?? null
+export async function resolveRowForRef(ref: TaskToolRef): Promise<TaskStatusRow | null> {
+  return (await currentTaskStatusRows(ref)).find((row) => refMatchesRow(ref, row)) ?? null
 }
 
 // --- start-side resolution: open tranche-labeled Issues, frozen or not -------
-
-/** Generous, not a bound — the same ceiling `task-status.ts`'s own open-Issue read uses; every repo this shipped against carries far fewer than this many simultaneously open task Issues. */
-const OPEN_ISSUE_LIST_LIMIT = 200
-
-type RawTaskIssue = { number: number; title: string; labels: Array<{ name: string }> }
-
-/** Runs one `gh` read and returns its stdout; a failure carries `gh`'s stderr. */
-export type GhRead = (args: string[]) => string
-
-const runGh: GhRead = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 
 /**
  * `{ tranche, id }` → Issue over EVERY open tranche-labeled Issue, whether or
@@ -213,7 +203,8 @@ const runGh: GhRead = (args) => execFileSync('gh', args, { encoding: 'utf8', std
  * <tranche> <n>` preparation performs to find the Issue for an ordinal (an
  * open Issue labeled `vinaya/tranche:<slug>` whose title's ordinal matches
  * `<n>`), reusing the identical title/label parser (`resolveTaskIssueRef`,
- * the forge-state modules) rather than a second regex.
+ * the forge-state modules) rather than a second regex. The tracker is asked for
+ * that label's open Issues alone and pages to the end of them.
  *
  * This lives BESIDE `resolveIssueForRef` deliberately, and reads differently:
  * `resolveIssueForRef` resolves through the task-status list but skips its
@@ -229,23 +220,22 @@ const runGh: GhRead = (args) => execFileSync('gh', args, { encoding: 'utf8', std
  * what every other tool lists — so the two stay separate.
  *
  * `null` when no open tranche-labeled Issue resolves to this `{ tranche, id }`.
- * A raw `{ issue }` ref needs no forge read at all — it names its own Issue.
+ * A read that fails throws. A raw `{ issue }` ref needs no read at all — it names
+ * its own Issue.
  */
-export function resolveOpenTaskIssueForRef(
+export async function resolveOpenTaskIssueForRef(
   ref: TaskToolRef,
-  run: GhRead = runGh,
-  wait?: (ms: number) => void
-): number | null {
+  source: TrackerSource = startTrackerSource,
+  wait?: (ms: number) => Promise<void>
+): Promise<number | null> {
   if ('issue' in ref) return ref.issue
-  const args = ['issue', 'list', '--state', 'open', '--json', 'number,title,labels']
-  const raw = repeatUnansweredSync(() => run([...args, '--limit', String(OPEN_ISSUE_LIST_LIMIT)]), wait).trim()
-  const issues = JSON.parse(raw) as RawTaskIssue[]
+  const issues = await repeatUnanswered(
+    async () => (await source()).listTasks({ labels: [trancheLabel(ref.tranche)], state: 'open', omitBody: true }),
+    wait
+  )
   for (const issue of issues) {
-    const resolved = resolveTaskIssueRef(
-      issue.title,
-      issue.labels.map((l) => l.name)
-    )
-    if (resolved && resolved.trancheSlug === ref.tranche && resolved.taskId === ref.id) return issue.number
+    const resolved = resolveTaskIssueRef(issue.title, issue.labels)
+    if (resolved && resolved.trancheSlug === ref.tranche && resolved.taskId === ref.id) return Number(issue.ref)
   }
   return null
 }
@@ -265,52 +255,34 @@ export type TaskIssueFacts =
   | { kind: 'not_found' }
   | { kind: 'unreadable'; detail: string }
 
-/** GitHub's own words when the number names nothing — matched (case-insensitively) rather than trusting the exit code, which is the same for a missing Issue and a failed network call. */
-const ISSUE_NOT_FOUND_PATTERNS = ['could not resolve to an issue', 'not found', 'no issue found']
-
 /**
- * One `gh issue view` read — state and labels only. The tranche is read from
+ * One read of the Issue — its state and labels. The tranche is read from
  * the LABEL alone (`findTrancheSlug`), never from the title: the label is what
  * decides a task's identity everywhere else in this codebase
  * (`task-status.ts`'s own `TaskRef`, `developerBranchFor`'s branch shape), and a
  * title that happens to look like `[slug] 3` on an unlabeled Issue must not
  * turn it into a tranche task.
  */
-export function readTaskIssueFacts(issue: number, run: GhRead = runGh, wait?: (ms: number) => void): TaskIssueFacts {
-  let raw: string
+export async function readTaskIssueFacts(
+  issue: number,
+  source: TrackerSource = startTrackerSource,
+  wait?: (ms: number) => Promise<void>
+): Promise<TaskIssueFacts> {
   try {
-    raw = repeatUnansweredSync(() => run(['issue', 'view', String(issue), '--json', 'state,labels']), wait)
+    const task = await repeatUnanswered(async () => (await source()).getTask(String(issue)), wait)
+    if (task === null) return { kind: 'not_found' }
+    return { kind: 'issue', open: task.state === 'open', tranche: findTrancheSlug(task.labels) }
   } catch (err) {
-    const detail = errorOutputOf(err)
-    const haystack = detail.toLowerCase()
-    if (ISSUE_NOT_FOUND_PATTERNS.some((pattern) => haystack.includes(pattern))) return { kind: 'not_found' }
-    return { kind: 'unreadable', detail }
-  }
-  try {
-    const parsed = JSON.parse(raw) as { state: string; labels: Array<{ name: string }> }
-    return {
-      kind: 'issue',
-      open: parsed.state.toUpperCase() === 'OPEN',
-      tranche: findTrancheSlug(parsed.labels.map((l) => l.name))
-    }
-  } catch (err) {
-    return { kind: 'unreadable', detail: `could not parse gh issue view output: ${(err as Error).message}` }
+    return { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) }
   }
 }
 
-/** `execFileSync`'s own thrown error carries the child's stderr on `.stderr`; a plain `message` is the fallback for a spawn that never ran. */
-function errorOutputOf(err: unknown): string {
-  const stderr = (err as { stderr?: Buffer | string } | null)?.stderr
-  const text = typeof stderr === 'string' ? stderr : stderr instanceof Buffer ? stderr.toString('utf8') : ''
-  return (text.trim() || (err instanceof Error ? err.message : String(err))).trim()
-}
-
-export function taskEscalationReadHandler(input: unknown): TaskToolCallResult<TaskEscalationReadResult> {
+export async function taskEscalationReadHandler(input: unknown): Promise<TaskToolCallResult<TaskEscalationReadResult>> {
   const parsed = TaskEscalationReadInputSchema.safeParse(input)
   if (!parsed.success) return fail(taskToolError('validation', parsed.error.issues[0]?.message ?? 'invalid input'))
   const { task, cursor, limit } = parsed.data
 
-  const issue = resolveIssueForRef(task)
+  const issue = await resolveIssueForRef(task)
   if (issue === null) return fail(taskToolError('precondition', `no open task matches ${describeTaskRef(task)}`))
 
   // A task with no pause record ever written is not an error (the catalog's

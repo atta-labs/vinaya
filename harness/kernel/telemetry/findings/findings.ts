@@ -7,6 +7,7 @@
 
 import { SEND_BACK_CAUSES, type SendBackCause } from '@attalabs/vinaya-log-sdk/contract'
 import {
+  type AdviceQuestion,
   type CheckJudged,
   clockOf,
   type Counts,
@@ -42,6 +43,10 @@ export type FindingKind =
   | 'slow-publication'
   | 'refused-start'
   | 'stopped-build'
+  | 'advice-held-back'
+  | 'advice-not-followed'
+  | 'advice-not-asked'
+  | 'advice-no-answer'
 
 /** The runs the findings are computed over. A field left out keeps every run. A set filter drops a run whose figure is unknown. */
 export type FindingsFilter = {
@@ -73,6 +78,9 @@ export type FindingsThresholds = {
   readonly writeRefusals: number
   /** A finding category needs this many rounds listing it, in runs where two or more rounds list it. */
   readonly categoryFindings: number
+  /** A finding about the Advisor needs this many cases of one kind and key, over at least `adviceTasks` tasks. */
+  readonly advice: number
+  readonly adviceTasks: number
   /** A task is over when one of its runs reached more rounds than this, or its runs together ran longer than `taskMinutes`. */
   readonly taskRounds: number
   readonly taskMinutes: number
@@ -89,6 +97,8 @@ export const DEFAULT_THRESHOLDS: FindingsThresholds = {
   notPassed: 3,
   writeRefusals: 3,
   categoryFindings: 3,
+  advice: 3,
+  adviceTasks: 2,
   taskRounds: 5,
   taskMinutes: 120,
   expectedRuns: 5
@@ -489,6 +499,102 @@ function build(
 
 const judgedOf = (run: RunSummary, check: string) => figureValue(run.checkJudged)?.[check]
 
+/** The check outcomes that hold an answer back: every one but `holds`. */
+const HELD_BACK: Readonly<Record<string, string>> = { wrong: 'wrong', not_proven: 'not proven', unchecked: 'unchecked' }
+/** The decisions that did not follow a ready answer, in words; `posted` and `accepted` followed it. */
+const NOT_FOLLOWED: Readonly<Record<string, string>> = {
+  posted_changed: 'changed before posting',
+  other_ruling: 'replaced by another ruling',
+  dismissed: 'dismissed'
+}
+/** Reasons not to ask that give no finding: the project's own settings, and a question only a person may decide. */
+const CHOSEN_NOT_TO_ASK: ReadonlySet<string> = new Set(['switched_off', 'not_set', 'daily_limit', 'person_only'])
+const NO_ANSWER_SESSIONS: Readonly<Record<string, string>> = { advisor: 'the Advisor', checker: 'the checking agent' }
+
+/** A ready answer: a ruling whose check says it holds. */
+const isReady = (q: AdviceQuestion): boolean => figureValue(q.answer) === 'ruling' && figureValue(q.check) === 'holds'
+
+/** What one kind of finding about the Advisor counts, over the questions of one run. */
+type AdviceKind = {
+  readonly kind: FindingKind
+  readonly per: string
+  readonly noDenominator: string
+  /** The keys a question counts toward: none when it is no case. */
+  readonly casesOf: (question: AdviceQuestion) => readonly string[]
+  /** Whether a question is in the population of a key. */
+  readonly exposed: (question: AdviceQuestion, key: string) => boolean
+  readonly detail: (key: string, count: number, runs: number) => string
+}
+
+const ADVICE_KINDS: readonly AdviceKind[] = [
+  {
+    kind: 'advice-held-back',
+    per: 'checked answer',
+    noDenominator: 'no run behind the finding recorded a checked answer',
+    casesOf: (q) => {
+      const outcome = figureValue(q.check)
+      return q.checker.recorded && outcome !== null && Object.hasOwn(HELD_BACK, outcome) ? [outcome] : []
+    },
+    exposed: (q) => q.checker.recorded,
+    detail: (key, count, runs) =>
+      `${count} answer(s) of the Advisor were held back with check outcome ${HELD_BACK[key]} in ${runs} run(s)`
+  },
+  {
+    kind: 'advice-not-followed',
+    per: 'ready answer with a recorded decision',
+    noDenominator: 'no run behind the finding recorded a decision on a ready answer',
+    casesOf: (q) => {
+      const decision = figureValue(q.decision)
+      return isReady(q) && decision !== null && Object.hasOwn(NOT_FOLLOWED, decision) ? [decision] : []
+    },
+    exposed: (q) => isReady(q) && q.decision.known,
+    detail: (key, count, runs) => `${count} ready answer(s) of the Advisor were ${NOT_FOLLOWED[key]} in ${runs} run(s)`
+  },
+  {
+    kind: 'advice-not-asked',
+    per: 'question',
+    noDenominator: 'no run behind the finding recorded a question',
+    casesOf: (q) => {
+      const reason = figureValue(q.notAskedReason)
+      return !q.asked && reason !== null && !CHOSEN_NOT_TO_ASK.has(reason) ? [reason] : []
+    },
+    exposed: () => true,
+    detail: (key, count, runs) =>
+      `The Advisor was not asked about ${count} question(s) for reason ${key} in ${runs} run(s)`
+  },
+  {
+    kind: 'advice-no-answer',
+    per: 'session of that kind',
+    noDenominator: 'no run behind the finding recorded a session of that kind',
+    casesOf: (q) => [
+      ...(q.asked && figureValue(q.answer) === 'no_answer' ? ['advisor'] : []),
+      ...(q.checker.recorded && figureValue(q.check) === 'unchecked' ? ['checker'] : [])
+    ],
+    // Every question asked started the Advisor's session; only its record says a check was started.
+    exposed: (q, key) => (key === 'advisor' ? q.asked : q.checker.recorded),
+    detail: (key, count, runs) => `${count} session(s) of ${NO_ANSWER_SESSIONS[key]} gave no answer in ${runs} run(s)`
+  }
+]
+
+/** A summary with no record of the Advisor holds neither a count nor a population: it is never read as no questions. */
+const adviceSpec = (t: FindingsThresholds, of: AdviceKind): Spec => ({
+  kind: of.kind,
+  per: of.per,
+  noDenominator: of.noDenominator,
+  threshold: { name: 'advice', value: t.advice },
+  keysOf: (run) => (run.advice ?? []).flatMap(of.casesOf),
+  contribution: (run, key) => {
+    const questions = run.advice
+    if (questions === undefined) return { count: null, denominator: null }
+    return {
+      count: questions.filter((q) => of.casesOf(q).includes(key)).length,
+      denominator: questions.filter((q) => of.exposed(q, key)).length
+    }
+  },
+  reaches: (count, tasks) => count >= t.advice && tasks.size >= t.adviceTasks,
+  detail: of.detail
+})
+
 function specs(t: FindingsThresholds): readonly Spec[] {
   const pauseKey = (e: PauseEntry): string => `${e.why}${SEP}${e.cause}`
   const entriesOf = (run: RunSummary): readonly PauseEntry[] => figureValue(run.pauseEntries) ?? []
@@ -620,7 +726,8 @@ function specs(t: FindingsThresholds): readonly Spec[] {
       },
       reaches: (count) => count >= t.categoryFindings,
       detail: (key, count, runs) => `category ${key} was listed in ${count} round(s) across ${runs} run(s)`
-    }
+    },
+    ...ADVICE_KINDS.map((of) => adviceSpec(t, of))
   ]
 }
 
@@ -1457,6 +1564,10 @@ const KIND_ORDER: readonly FindingKind[] = [
   'check-not-passing',
   'write-refusal',
   'finding-category',
+  'advice-held-back',
+  'advice-not-followed',
+  'advice-not-asked',
+  'advice-no-answer',
   'task-over-threshold'
 ]
 

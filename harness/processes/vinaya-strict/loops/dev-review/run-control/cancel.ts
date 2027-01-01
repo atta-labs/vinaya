@@ -54,6 +54,7 @@ import {
   readPauseState,
   reraiseSpentEscalation,
   ReplayedResolutionError,
+  resolutionPredatesPause,
   StaleEscalationError,
   WrongTargetResolutionError
 } from '../driver/pause-resume.js'
@@ -73,12 +74,12 @@ function fail<T>(error: ReturnType<typeof taskToolError>): TaskToolCallResult<T>
 
 export type TaskCancelDeps = {
   runtimeDir: () => string
-  resolveIssueForRef: (ref: TaskToolRef) => number | null
+  resolveIssueForRef: (ref: TaskToolRef) => number | null | Promise<number | null>
   fetchRulings: (pr: number) => string[]
   fetchNewestRulingOrdinal: (pr: number) => number
   /** The Issue-target ruling readers, for a pause recorded before any pull request existed — whose ruling was posted on the task Issue, the only place it could be. Same parser, same principal allowlist as their pull-request siblings above (`developer-dispatch.ts`'s own `fetchIssueRulings`). */
-  fetchIssueRulings: (issue: number) => string[]
-  fetchNewestIssueRulingOrdinal: (issue: number) => number
+  fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
+  fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   cancelPausedTask: (input: CancelInput) => Promise<CancelResult>
   hostname: () => string
   /** Writes this handler's command record through the run's Log handle — injectable so a fixture can capture it without writing the machine's own local copy. */
@@ -178,7 +179,7 @@ export function createTaskCancelHandler(
       )
     }
 
-    const issue = deps.resolveIssueForRef(parsed.data.task)
+    const issue = await deps.resolveIssueForRef(parsed.data.task)
     if (issue === null) {
       return fail(taskToolError('precondition', 'no open task matches this reference'))
     }
@@ -209,6 +210,12 @@ export function createTaskCancelHandler(
     const rulingSource = escalationPr === null ? `Issue ${issue}` : `PR ${escalationPr}`
     let escalationId = held?.escalationId ?? escalationIdFor(issue, packet.inputs.round, packet.inputs.head)
     const peekedEscalation = readEscalationRecord(issue, escalationId, controlStoreDeps)
+    // Read before any wait: a cancel recorded already makes this call a repeat of it, one that reaches the record
+    // during this call's own reads makes this the refused one of two attempts at once.
+    const earlier = readResolution(controlStoreDeps, issue, escalationId)
+    const resolvedBeforeThisCall =
+      earlier.status === 'ok' &&
+      !(peekedEscalation !== null && resolutionPredatesPause(peekedEscalation, earlier.value))
 
     // The same gate as `resume.ts`'s, for the same reason:
     // `rulings.length > 0` alone only proves SOME principal
@@ -224,9 +231,11 @@ export function createTaskCancelHandler(
     let rulings: string[]
     let newestRulingOrdinal: number
     try {
-      rulings = escalationPr === null ? deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
+      rulings = escalationPr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
       newestRulingOrdinal =
-        escalationPr === null ? deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(escalationPr)
+        escalationPr === null
+          ? await deps.fetchNewestIssueRulingOrdinal(issue)
+          : deps.fetchNewestRulingOrdinal(escalationPr)
     } catch (err) {
       // Both GitHub budgets refuse: the cancel says when to try again and writes nothing — it never waits for the reset.
       if (!(err instanceof CodeHostBudgetsSpentError)) throw err
@@ -248,22 +257,6 @@ export function createTaskCancelHandler(
     const agent: AgentVendor =
       peekedEscalation?.agent && isAgentVendor(peekedEscalation.agent) ? peekedEscalation.agent : 'claude'
 
-    // A held pause whose escalation was resolved before the pause was raised again carries a spent decision that says
-    // nothing about this pause; the newer ruling above authenticates it, so it moves onto a fresh escalation first.
-    if (held !== null) {
-      try {
-        escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps) ?? escalationId
-      } catch (err) {
-        emitOperationEvent(deps.record, issue, target, 'error', 'infrastructure')
-        return fail(
-          taskToolError(
-            'infrastructure',
-            `task_cancel could not re-raise task ${issue}'s spent escalation: ${(err as Error).message}`
-          )
-        )
-      }
-    }
-
     appendRoleLine(loopLogPathFor(null, issue, root), 'operator', `task_cancel requested: ${parsed.data.reason}`)
 
     try {
@@ -272,8 +265,29 @@ export function createTaskCancelHandler(
         (deps.runner ?? (() => 'vinaya-engine'))(issue, root) === 'vinaya-engine' ? readDriverLock(root, issue) : null
       const liveEngine =
         engineLock !== null && (deps.isPidAlive ?? isDriverPidAlive)(engineLock.pid) ? engineLock : null
+      // A held pause whose escalation was resolved before the pause was raised again carries a spent decision that says
+      // nothing about this pause; the newer ruling above authenticates it. The cancel moves it onto a fresh escalation
+      // only once its own ruling reads have answered, so a refused read leaves the pause as it was.
+      const spent = earlier.status === 'ok' && !resolvedBeforeThisCall
+      const move: Pick<CancelInput, 'moveSpentEscalation'> =
+        spent && held !== null
+          ? {
+              moveSpentEscalation: (paused, id) => {
+                try {
+                  const moved = reraiseSpentEscalation(root, paused, id, controlStoreDeps)
+                  escalationId = moved ?? escalationId
+                  return moved
+                } catch (err) {
+                  throw new Error(
+                    `task_cancel could not re-raise task ${issue}'s spent escalation: ${(err as Error).message}`,
+                    { cause: err }
+                  )
+                }
+              }
+            }
+          : {}
       const result = await deps.cancelPausedTask(
-        escalationPr === null ? { cancelTask: issue, agent } : { cancelPr: escalationPr, agent }
+        escalationPr === null ? { cancelTask: issue, agent, ...move } : { cancelPr: escalationPr, agent, ...move }
       )
       const engineStopped = liveEngine === null ? true : await awaitEngineStop(deps, issue, root, liveEngine)
       const resolutionRead = readResolution(controlStoreDeps, issue, result.escalationId)
@@ -298,6 +312,17 @@ export function createTaskCancelHandler(
       })
     } catch (err) {
       if (err instanceof ReplayedResolutionError) {
+        const recordedMeanwhile =
+          !resolvedBeforeThisCall && readResolution(controlStoreDeps, issue, escalationId).status === 'ok'
+        if (err.existing?.decision === 'cancel' && recordedMeanwhile) {
+          emitOperationEvent(deps.record, issue, target, 'refused', 'precondition')
+          return fail(
+            taskToolError(
+              'precondition',
+              `task ${issue}'s escalation '${escalationId}' was cancelled by another call while this one was under way — this attempt is refused, and the pause is cancelled.`
+            )
+          )
+        }
         if (err.existing?.decision === 'cancel') {
           emitOperationEvent(deps.record, issue, target, 'ok', null)
           return ok({

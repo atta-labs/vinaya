@@ -337,6 +337,8 @@ A writer goes on while its files are read one after another, so each read of the
 
 A started pause reads by its recorded cause (`vinaya.pause.cause`, in a record of either format), and by its reason code when it records none; the line says whether a person has to act. Each cause of `PAUSE_CAUSES` has words for what happened, whatever the reason code. `other`, `unknown` and an `infrastructure` pause with no cause say that a step could not be carried out and that the cause is not known, except that a reason code with a sentence of its own keeps it beside `other` or `unknown`. `reasonWaitsOn`, given a cause, answers that a person acts for `sign-in-refused` and `usage-limit` and that the loop acts for every other; with no cause, or a value outside the list, it answers from the reason code. `pauseWords` gives the same words without the sentence around them, or `null` when neither the cause nor the code has any.
 
+The five reason codes of a pause on a Developer's turn result, `developer_turn_blocked`, `needs_ruling`, `rejected`, `stale` and `no_adapter` (each with the same prefix), have sentences of their own, and with no cause each waits on a person. A code the table does not hold reads as `Paused: <code>.`.
+
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/wording.ts contains:const CAUSES: Record<string, { words: string | null; person: boolean }> = { -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:cause: textOf(record.attributes[A.pauseCause]) -->
 

@@ -285,7 +285,7 @@ describe('task_resume handler', () => {
       [() => 'cancel' as const, 'was cancelled'],
       [() => null, 'cannot be read'],
       [
-        () => {
+        async () => {
           throw new Error('gh: Service Unavailable')
         },
         'cannot be read'

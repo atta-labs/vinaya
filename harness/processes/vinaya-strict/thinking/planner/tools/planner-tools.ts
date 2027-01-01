@@ -44,6 +44,8 @@ import {
   type DraftPreviewOutcome,
   type DraftReadOutcome,
   type DraftSubmitOutcome,
+  type CreateIssueInput,
+  type EditIssueInput,
   approveStoredPlanReview,
   decideStoredPlanReview,
   publishApprovedTasks,
@@ -922,19 +924,19 @@ export const PLANNER_TOOL_ENTRIES: readonly McpToolListEntry[] = PLANNER_TOOL_NA
 
 /** The library operations each tool calls, replaceable so a test stubs the forge. */
 export type PlannerOperations = {
-  createIssue: (input: { ghArgs: string[]; validateOnly?: boolean }) => Promise<IssueWriteOutcome>
-  editIssue: (input: { args: string[]; validateOnly?: boolean }) => Promise<IssueWriteOutcome>
+  createIssue: (input: CreateIssueInput) => Promise<IssueWriteOutcome>
+  editIssue: (input: EditIssueInput) => Promise<IssueWriteOutcome>
   editObjectives: (args: string[]) => Promise<ObjectivesOutcome>
   editDocumentation: (input: DocumentationEditInput) => Promise<DocumentationOutcome>
   printIssueSurface: (args: string[]) => SurfaceOutcome
   renderBrief: (input: BriefAddress) => Promise<BriefOutcome>
   submitPlanDraft: (input: unknown, expectedFingerprint?: string) => DraftSubmitOutcome
-  draftPlanFromIssues: (input: { tranche?: string; issue?: number }) => DraftSubmitOutcome
+  draftPlanFromIssues: (input: { tranche?: string; issue?: number }) => Promise<DraftSubmitOutcome>
   readPlanDraft: (tranche: string) => DraftReadOutcome
   checkPlanDraft: (tranche: string) => Promise<DraftCheckOutcome>
   previewPlanDraft: (tranche: string, task?: number) => Promise<DraftPreviewOutcome>
   startPlanReview: (tranche: string) => Promise<StartOutcome>
-  planReviewStatus: (tranche: string) => StatusOutcome
+  planReviewStatus: (tranche: string) => Promise<StatusOutcome>
   decidePlanReview: (input: { tranche: string; fingerprint: string; choice: DecisionChoice }) => DecideOutcome
   approvePlanReview: (input: { tranche: string; fingerprint: string; by?: 'configuration' }) => ApproveOutcome
   publishPlan: (input: { tranche: string; tasks?: readonly number[]; fingerprint?: string }) => Promise<PublishOutcome>
@@ -971,8 +973,6 @@ async function withBodyFile<T>(body: string | undefined, run: (bodyFile: string 
     rmSync(dir, { recursive: true, force: true })
   }
 }
-
-const labelArgs = (flag: string, labels: readonly string[] | undefined) => (labels ?? []).flatMap((l) => [flag, l])
 
 function issueOutcomeResult(outcome: IssueWriteOutcome): SeatCallResult {
   if (!outcome.ok) return refused(outcome.findings.map(fromCheckError))
@@ -1027,51 +1027,18 @@ export function plannerToolHandlers(
   correction?: { tranche: string; fingerprint: string }
 ): Record<PlannerToolName, SeatHandler<unknown>> {
   return {
-    task_issue_create: guarded(CreateInput, (v) =>
-      withBodyFile(v.body, async (file) =>
-        issueOutcomeResult(
-          await ops.createIssue({
-            ghArgs: [
-              '--title',
-              v.title,
-              '--body-file',
-              file as string,
-              ...labelArgs('--label', v.labels),
-              ...(v.milestone ? ['--milestone', v.milestone] : [])
-            ]
-          })
-        )
-      )
+    task_issue_create: guarded(CreateInput, async (v) => issueOutcomeResult(await ops.createIssue(v))),
+    task_issue_edit: guarded(EditInput, async (v) =>
+      issueOutcomeResult(await ops.editIssue({ ...v, issue: String(v.issue) }))
     ),
-    task_issue_edit: guarded(EditInput, (v) =>
-      withBodyFile(v.body, async (file) =>
-        issueOutcomeResult(
-          await ops.editIssue({
-            args: [
-              String(v.issue),
-              ...(v.title !== undefined ? ['--title', v.title] : []),
-              ...(file !== null ? ['--body-file', file] : []),
-              ...labelArgs('--add-label', v.addLabels)
-            ]
-          })
-        )
-      )
-    ),
-    task_issue_validate: guarded(ValidateInput, (v) =>
-      withBodyFile(v.body, async (file) => {
-        const common = [
-          ...(v.title !== undefined ? ['--title', v.title] : []),
-          '--body-file',
-          file as string,
-          ...labelArgs(v.mode === 'create' ? '--label' : '--add-label', v.labels)
-        ]
-        const outcome =
-          v.mode === 'create'
-            ? await ops.createIssue({ ghArgs: common, validateOnly: true })
-            : await ops.editIssue({ args: [String(v.issue), ...common], validateOnly: true })
-        return issueOutcomeResult(outcome)
-      })
-    ),
+    task_issue_validate: guarded(ValidateInput, async (v) => {
+      const { body, title, labels } = v
+      const outcome =
+        v.mode === 'create'
+          ? await ops.createIssue({ body, title, labels, validateOnly: true })
+          : await ops.editIssue({ issue: String(v.issue), body, title, addLabels: labels, validateOnly: true })
+      return issueOutcomeResult(outcome)
+    }),
     task_issue_surface: guarded(SurfaceInput, (v) =>
       withBodyFile(v.body, (file) => {
         const outcome = ops.printIssueSurface(['--body-file', file as string])
@@ -1146,12 +1113,12 @@ export function plannerToolHandlers(
       if (correction) correction.fingerprint = outcome.fingerprint
       return succeeded({ tranche: outcome.tranche, fingerprint: outcome.fingerprint, tasks: outcome.tasks })
     }),
-    plan_draft_from_issues: guarded(DraftFromIssuesInput, (v) => {
+    plan_draft_from_issues: guarded(DraftFromIssuesInput, async (v) => {
       if (correction)
         return refused([
           finding('plan-draft', 'This seat is correcting a stored draft.', 'Submit the corrected draft instead.')
         ])
-      const outcome = ops.draftPlanFromIssues(v)
+      const outcome = await ops.draftPlanFromIssues(v)
       if (!outcome.ok) {
         return refused(
           outcome.errors.map((e) =>
@@ -1214,8 +1181,8 @@ export function plannerToolHandlers(
         roundsAllowed: outcome.roundsAllowed
       })
     }),
-    plan_review_status: guarded(ReviewStatusInput, (v) => {
-      const outcome = ops.planReviewStatus(v.tranche)
+    plan_review_status: guarded(ReviewStatusInput, async (v) => {
+      const outcome = await ops.planReviewStatus(v.tranche)
       if (!outcome.ok) return refused(outcome.findings)
       return succeeded({ status: outcome.status })
     }),

@@ -17,7 +17,8 @@ import {
   assembleDeveloperDoctrine,
   checkTaskDispatchReadiness,
   CodeHostBudgetsSpentError,
-  fetchIssueComments,
+  fetchTaskComments,
+  fetchIssueRulings,
   fetchPrBody,
   findOpenDefaultBranchPrForBranch,
   findOpenPrForBranch,
@@ -60,10 +61,22 @@ import { type LeftBehind, leftBehindPrograms } from '../left-behind-programs-fix
 // a backlog Issue (no `[<tranche>] <n> — …` title, no `vinaya/tranche:*`
 // label) instead of throwing — the same function, extended to a second
 // branch shape, never a synthetic tranche.
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import {
+  fetchDeveloperStop,
+  fetchDismissedRegions,
+  fetchFrozenBrief,
+  fetchIssueRulingsAfterBrief,
+  fetchSourceRevision,
+  fetchTaskRulingOrdinal,
+  readTask,
+  resolveIssueObjectives
+} from '../../loops/dev-review/driver/developer-dispatch'
+import { readTaskSurface } from '../../loops/dev-review/driver/git-defaults'
 
 describe('developerBranchFor', () => {
-  it('derives task/<tranche>/<n> from a tranche-shaped title', () => {
-    const branch = developerBranchFor(
+  it('derives task/<tranche>/<n> from a tranche-shaped title', async () => {
+    const branch = await developerBranchFor(
       521,
       () => '[task-run-v1] 15 — A backlog Issue runs like a task',
       () => ['vinaya/tranche:task-run-v1']
@@ -71,8 +84,8 @@ describe('developerBranchFor', () => {
     expect(branch).toBe('task/task-run-v1/15')
   })
 
-  it('derives task/issue-<n> for a backlog Issue with no tranche-shaped title or label', () => {
-    const branch = developerBranchFor(
+  it('derives task/issue-<n> for a backlog Issue with no tranche-shaped title or label', async () => {
+    const branch = await developerBranchFor(
       600,
       () => 'Fix the flaky retry loop',
       () => []
@@ -80,22 +93,22 @@ describe('developerBranchFor', () => {
     expect(branch).toBe('task/issue-600')
   })
 
-  it('throws when the title fails to parse but the Issue still carries a tranche label — a real defect, not a backlog Issue', () => {
-    expect(() =>
+  it('throws when the title fails to parse but the Issue still carries a tranche label — a real defect, not a backlog Issue', async () => {
+    await expect(
       developerBranchFor(
         601,
         () => 'not a tranche-shaped title',
         () => ['vinaya/tranche:some-tranche']
       )
-    ).toThrow(/does not match the `\[<tranche>\] <n> — …` shape, but it carries a vinaya\/tranche:\* label/)
+    ).rejects.toThrow(/does not match the `\[<tranche>\] <n> — …` shape, but it carries a vinaya\/tranche:\* label/)
   })
 
   // `#548` v3, O3: the label decides, never the title. An unlabeled backlog
   // Issue whose title happens to look tranche-shaped (copy-paste, or a
   // coincidence) must still poll `task/issue-<n>` — the OLD code checked the
   // title first and would have derived `task/some-slug/1` here instead.
-  it('derives task/issue-<n> for an unlabeled Issue even when its title is tranche-shaped', () => {
-    const branch = developerBranchFor(
+  it('derives task/issue-<n> for an unlabeled Issue even when its title is tranche-shaped', async () => {
+    const branch = await developerBranchFor(
       602,
       () => '[some-slug] 1 — looks like a tranche task but carries no tranche label',
       () => []
@@ -1206,6 +1219,7 @@ describe('reads through whichever GitHub budget is not spent', () => {
     'FAKE_GH_LIST',
     'FAKE_GH_GQL_COMMENTS',
     'FAKE_GH_REST_COMMENTS',
+    'GH_REPO',
     'VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS'
   ]
   let binDir: string
@@ -1215,6 +1229,12 @@ describe('reads through whichever GitHub budget is not spent', () => {
     binDir = mkdtempSync(join(tmpdir(), 'vinaya-fake-gh-'))
     const script = `#!/bin/sh
 case "$*" in
+  "repo view "*)
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo 'acme/widgets' ;;
+  "api repos/{owner}/{repo} --jq .full_name")
+    if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
+    echo 'acme/widgets' ;;
   "pr view "*"--json body")
     if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
     echo '{"body":"Closes #7 via graphql"}' ;;
@@ -1225,10 +1245,16 @@ case "$*" in
   "api repos/{owner}/{repo}/pulls/"*)
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
     echo '{"body":"Closes #7 via rest"}' ;;
-  "api repos/{owner}/{repo}/issues/"*)
+  "api repos/{owner}/{repo}/issues/"*|"api repos/acme/widgets/issues/"*)
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
     if [ -n "$FAKE_GH_REST_COMMENTS" ]; then echo "$FAKE_GH_REST_COMMENTS"; exit 0; fi
-    echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
+    case "$*" in
+      *--include*) echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"https://github.com/acme/widgets/issues/7#issuecomment-3","created_at":"2026-12-22T11:00:00Z"}]' ;;
+      *) echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
+    esac ;;
+  "api graphql --include "*)
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo '{"data":{"repository":{"issueOrPullRequest":{"__typename":"Issue","comments":{"nodes":[{"body":"graphql comment","author":{"login":"principal-1"},"url":"https://github.com/acme/widgets/issues/7#issuecomment-3","createdAt":"2026-12-22T10:00:00Z"}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}' ;;
   "api -i graphql "*)
     printf 'HTTP/2.0 200 OK\\nX-Ratelimit-Remaining: 0\\nX-Ratelimit-Reset: 1800000000\\n\\n{}\\n'; exit 1 ;;
   "api rate_limit")
@@ -1250,6 +1276,7 @@ esac
       if (key !== 'PATH') delete process.env[key]
     }
     process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS = '1'
+    process.env.GH_REPO = 'acme/widgets'
     installGh()
     process.env.PATH = `${binDir}:${saved.PATH ?? ''}`
   })
@@ -1286,10 +1313,12 @@ esac
     expect(() => fetchPrBody(7)).toThrow(/Could not resolve/)
   })
 
-  it('reads the ruling comments through GraphQL, as the same rows, when REST refuses on the rate limit', () => {
+  it('reads the ruling comments through GraphQL, as the same rows, when REST refuses on the rate limit', async () => {
     process.env.FAKE_GH_REST = REFUSE_REST
-    expect(readRulingCommentRows(7, 'pr')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
-    expect(readRulingCommentRows(7, 'issue')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+    expect(await readRulingCommentRows(7, 'pr')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+    expect(await readRulingCommentRows(7, 'issue')).toEqual([
+      { body: 'graphql comment', user: { login: 'principal-1' } }
+    ])
   })
 
   it('reads pull request comments through REST, as the same rows, when GraphQL refuses on the rate limit', () => {
@@ -1300,40 +1329,90 @@ esac
     expect(() => readPrComments(7)).toThrow(CodeHostBudgetsSpentError)
   })
 
-  it('reads Issue comments through REST when GraphQL refuses, and refuses when both do', () => {
+  it('keeps reading task comments on the remaining budget, and refuses when both are spent', async () => {
     process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
-    expect(fetchIssueComments(7, 'test')[0]?.body).toBe('rest comment')
+    expect((await fetchTaskComments(7, 'test'))[0]?.body).toBe('rest comment')
     process.env.FAKE_GH_REST = REFUSE_REST
-    expect(() => fetchIssueComments(7, 'test')).toThrow(CodeHostBudgetsSpentError)
+    await expect(fetchIssueRulings(7)).rejects.toThrow(CodeHostBudgetsSpentError)
   })
 
-  it('reads the creation time of each comment from REST and from GraphQL, and of none when the read carries none', () => {
+  /** With `GH_REPO` unset the repository is looked up; a directory of its own, so no earlier answer is kept. */
+  async function lookingUpTheRepository(read: () => Promise<void>): Promise<void> {
+    const cwd = process.cwd()
+    delete process.env.GH_REPO
+    process.chdir(binDir)
+    try {
+      await read()
+    } finally {
+      process.chdir(cwd)
+    }
+  }
+
+  it('names the repository through REST when the lookup is refused on the GraphQL budget', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    await lookingUpTheRepository(async () => {
+      expect((await fetchTaskComments(7, 'test'))[0]?.body).toBe('rest comment')
+    })
+  })
+
+  it('refuses naming both resets when both budgets refuse the repository lookup', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    await lookingUpTheRepository(async () => {
+      await expect(fetchIssueRulings(7)).rejects.toThrow(CodeHostBudgetsSpentError)
+      await expect(fetchIssueRulings(7)).rejects.toThrow(
+        /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+      )
+    })
+  })
+
+  it('asks the budget for its reset when the refused task comment reads carry none', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    await expect(fetchIssueRulings(7)).rejects.toThrow(
+      /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+    )
+  })
+
+  it('reads the creation time of each comment from REST and from GraphQL, and of none when the read carries none', async () => {
     process.env.FAKE_GH_REST_COMMENTS = JSON.stringify([
-      { body: 'r', user: { login: 'p' }, html_url: 'u', created_at: '2026-12-22T11:00:00Z' }
+      {
+        body: 'r',
+        user: { login: 'p' },
+        html_url: 'https://github.com/acme/widgets/issues/7#issuecomment-3',
+        created_at: '2026-12-22T11:00:00Z'
+      }
     ])
-    expect(readTimedComments({ issue: 7 })).toEqual([
-      { body: 'r', author: 'p', url: 'u', createdAt: '2026-12-22T11:00:00Z' }
+    expect(await readTimedComments({ issue: 7 })).toEqual([
+      {
+        body: 'r',
+        author: 'p',
+        url: 'https://github.com/acme/widgets/issues/7#issuecomment-3',
+        createdAt: '2026-12-22T11:00:00Z'
+      }
     ])
     delete process.env.FAKE_GH_REST_COMMENTS
     process.env.FAKE_GH_REST = REFUSE_REST
     process.env.FAKE_GH_GQL_COMMENTS = JSON.stringify({
       comments: [{ body: 'g', author: { login: 'p' }, url: 'u', createdAt: '2026-12-22T10:00:00Z' }]
     })
-    expect(readTimedComments({ pr: 7 })).toEqual([
+    expect(await readTimedComments({ pr: 7 })).toEqual([
       { body: 'g', author: 'p', url: 'u', createdAt: '2026-12-22T10:00:00Z' }
     ])
     delete process.env.FAKE_GH_GQL_COMMENTS
-    expect(readTimedComments({ pr: 7 })).toEqual([{ body: 'graphql comment', author: 'principal-1', url: 'u' }])
+    expect(await readTimedComments({ pr: 7 })).toEqual([{ body: 'graphql comment', author: 'principal-1', url: 'u' }])
   })
 
-  it('reads the ruling comments through REST while that budget has calls left', () => {
-    expect(readRulingCommentRows(7, 'pr')).toMatchObject([{ body: 'rest comment', user: { login: 'principal-1' } }])
+  it('reads the ruling comments through REST while that budget has calls left', async () => {
+    expect(await readRulingCommentRows(7, 'pr')).toMatchObject([
+      { body: 'rest comment', user: { login: 'principal-1' } }
+    ])
   })
 
-  it('refuses when both budgets refuse the ruling read', () => {
+  it('refuses when both budgets refuse the ruling read', async () => {
     process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
     process.env.FAKE_GH_REST = REFUSE_REST
-    expect(() => readRulingCommentRows(7, 'pr')).toThrow(CodeHostBudgetsSpentError)
+    await expect(readRulingCommentRows(7, 'pr')).rejects.toThrow(CodeHostBudgetsSpentError)
   })
 
   it('falls back only on a rate-limit refusal, whichever budget answers first', () => {
@@ -1458,7 +1537,7 @@ describe('withDeveloperModelsLine — the pull request body names each Developer
 })
 
 describe('the one start read gives the branch on its own', () => {
-  it('derives the task branch from the one start read alone, with no second labels read', () => {
+  it('derives the task branch from the one start read alone, with no second labels read', async () => {
     const task = 9001
     const startRead = {
       title: `[dev-review-loop-v1] ${task} \u2014 test task`,
@@ -1475,7 +1554,7 @@ describe('the one start read gives the branch on its own', () => {
         throw new Error('the labels read must not run after a successful start read')
       }
     )
-    expect(developerBranchAndTitleFor(task, lookups.fetchTitle, lookups.fetchLabels).branch).toBe(
+    expect((await developerBranchAndTitleFor(task, lookups.fetchTitle, lookups.fetchLabels)).branch).toBe(
       `task/dev-review-loop-v1/${task}`
     )
   })
@@ -1660,4 +1739,95 @@ describe('createTaskWorktree — a fresh host resumes the remote task branch (re
     await expect(inHost(hostB, (create) => create(TASK_BRANCH))).rejects.toThrow()
     expect(existsSync(join(hostB, '.worktrees', TASK_BRANCH))).toBe(false)
   })
+})
+
+describe('the tracker a run reads its task from', () => {
+  it('is that of the repository the pull request commands resolve', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'vinaya-engine-repository-'))
+    const calls = join(bin, 'calls')
+    const task = JSON.stringify({
+      number: 7,
+      title: 'A task',
+      body: '',
+      state: 'open',
+      labels: [],
+      html_url: 'https://github.com/set/default/issues/7',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z'
+    })
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$1 $2" in\n"repo view") echo set/default ;;\n*) printf 'HTTP/2.0 200 OK\\nX-Ratelimit-Remaining: 1\\n\\n%s' '${task}' ;;\nesac\n`,
+      { mode: 0o755 }
+    )
+    const before = { path: process.env.PATH, repo: process.env.GH_REPO, cwd: process.cwd() }
+    process.env.PATH = `${bin}:${before.path}`
+    delete process.env.GH_REPO
+    process.chdir(bin)
+    try {
+      expect((await readTask(7)).title).toBe('A task')
+    } finally {
+      process.chdir(before.cwd)
+      process.env.PATH = before.path
+      if (before.repo === undefined) delete process.env.GH_REPO
+      else process.env.GH_REPO = before.repo
+    }
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
+      'repo view --json nameWithOwner --jq .nameWithOwner',
+      'api repos/set/default/issues/7 --include'
+    ])
+    rmSync(bin, { recursive: true, force: true })
+  })
+})
+
+describe('a failed tracker read is never taken for an absent brief, objective, stop or ruling', () => {
+  const unreadable = async () =>
+    createMemoryTracker({
+      faults: { listComments: 'the tracker did not answer', getTask: 'the tracker did not answer' }
+    })
+
+  // The principals come from the default branch through `gh`: a stand-in answers that one read, so only the tracker fails.
+  let bin = ''
+  let path: string | undefined
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), 'vinaya-unreadable-tracker-'))
+    const config = Buffer.from(JSON.stringify({ principals: ['principal'] })).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${config}'\n`, { mode: 0o755 })
+    path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+  })
+  afterEach(() => {
+    process.env.PATH = path
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  it("a comment read makes one request: the retries are its caller's", async () => {
+    let requests = 0
+    const source = async () => ({
+      ...createMemoryTracker(),
+      listComments: async (): Promise<never> => {
+        requests += 1
+        throw new Error('the tracker did not answer')
+      }
+    })
+    await expect(fetchFrozenBrief(7, source)).rejects.toThrow('the tracker did not answer')
+    expect(requests).toBe(1)
+  })
+
+  it.each([
+    ['the frozen brief', () => fetchFrozenBrief(7, unreadable)],
+    ['the source revision', () => fetchSourceRevision(7, unreadable)],
+    ['the objectives', () => resolveIssueObjectives(7, unreadable)],
+    ['the Developer stop', () => fetchDeveloperStop(7, unreadable)],
+    ['the Issue rulings', () => fetchIssueRulingsAfterBrief(7, unreadable)],
+    ['the dismissed findings', () => fetchDismissedRegions(7, null, unreadable)],
+    ['the newest ruling ordinal', () => fetchTaskRulingOrdinal(7, unreadable)],
+    ['the task Surface', () => readTaskSurface(7, unreadable)]
+  ] as Array<[string, () => Promise<unknown>]>)(
+    'a read of %s that fails rejects',
+    async (_what, read) => {
+      await expect(read()).rejects.toThrow('the tracker did not answer')
+    },
+    20_000
+  )
 })

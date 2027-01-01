@@ -6,6 +6,7 @@ import {
   ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
   Button,
+  Flex,
   FrameSurface,
   Heading,
   StatusMark,
@@ -22,7 +23,8 @@ import {
 } from '../lib/format'
 import { cn } from '../lib/utils'
 import { useMotion } from './motion'
-import { seatMark } from './task-words'
+import { Details } from './task-panel'
+import { ADVICE_AGENTS, adviceDecision, adviceGlyphState, adviceVerdict, seatMark } from './task-words'
 import type { TerminalTurn } from './task-terminal'
 
 export function confidenceText(round: RoundView): string {
@@ -193,6 +195,45 @@ export function RoundCard({
           )
         })}
       </div>
+      {round.advice?.map((entry, index) => (
+        <Flex
+          key={index}
+          direction='column'
+          gap={2}
+          className='border-t border-border px-3.5 py-3'
+          data-round-advice=''
+        >
+          {ADVICE_AGENTS.map(({ role, title, mark }) => {
+            const session = entry[role]
+            return (
+              <Flex key={role} direction='column' gap={1} data-advice-agent={role}>
+                <Flex align='center' gap={2}>
+                  <ActivityGlyph mark={mark} state={adviceGlyphState(session)} seat={title} animated={!paused} />
+                  <Text as='span' size='sm' weight='medium'>
+                    {title}
+                  </Text>
+                  <Text as='span' size='sm' tone='muted'>
+                    {adviceVerdict(session)}
+                  </Text>
+                </Flex>
+                <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
+                  Agent {session.agent ?? UNKNOWN} · model {session.model ?? UNKNOWN}
+                </Text>
+                <Text as='span' size='xs' family='mono' tone='muted'>
+                  {clockText(session.startedAt, timeZone)} → {clockText(session.endedAt, timeZone)} ·{' '}
+                  {durationText(session.durationMs)}
+                </Text>
+              </Flex>
+            )
+          })}
+          <Details
+            rows={[
+              ["Person's decision", adviceDecision(entry)],
+              ['Decided at', clockText(entry.decision?.at, timeZone)]
+            ]}
+          />
+        </Flex>
+      ))}
     </FrameSurface>
   )
 }

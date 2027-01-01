@@ -70,7 +70,7 @@ describe('the demo history', () => {
       if (picture.kind !== 'answers') continue
       expect(picture.coverage.used).toBeGreaterThan(0)
       expect(picture.processRuns?.[process]).toBe(picture.coverage.used)
-      expect(picture.answers.length).toBe(11)
+      expect(picture.answers.length).toBe(12)
       known[process] = picture.answers.filter((a) => a.figure !== null).map((a) => a.number)
       unknown[process] = picture.answers.filter((a) => a.figure === null).map((a) => a.number)
       for (const answer of picture.answers) {
@@ -78,7 +78,7 @@ describe('the demo history', () => {
         expect(detail).not.toBeNull()
       }
     }
-    // Every answer is known for vinaya-strict. The hooks that record Superpowers and GSD runs see no local checks,
+    // Every answer but the Advisor's is known for vinaya-strict. The hooks that record Superpowers and GSD runs see no local checks,
     // no CI result, no change size and no stated confidence, so those answers stay unknown; a run that stopped on no
     // repeated finding is a known 0.
     const HOOK_KNOWN = ['Q1', 'Q2', 'Q3', 'Q4', 'Q8', 'Q9']
@@ -96,8 +96,11 @@ describe('the demo history', () => {
     )
     if (strict.kind !== 'answers') throw new Error('vinaya-strict has no answers')
     expect(strict.processRuns).toEqual({ 'vinaya-strict': 12, superpowers: 4, gsd: 4 })
-    // The demo records a CI result with its commit, so every answer is known.
-    expect(unknown['vinaya-strict']).toEqual([])
+    // The demo records a CI result with its commit, so every other answer is known.
+    // The demo Log holds no record of the Advisor: its question says none was recorded.
+    expect(unknown['vinaya-strict']).toEqual(['Q12'])
+    const advisor = strict.answers.find((a) => a.id === 'advisor')
+    expect([advisor?.figureLabel, advisor?.bars]).toEqual(['no question to the Advisor was recorded', []])
 
     const all = presentStatisticsPicture(
       summaries,
@@ -119,6 +122,75 @@ describe('the demo history', () => {
 })
 
 describe('the demo play', () => {
+  test('shows a waiting task with a checked answer beside one whose answer was held back', async () => {
+    const dir = runtimeDir()
+    let now = NOW
+    const play = startDemoPlay({ runtimeDir: dir, clock: () => now, tickMs: 5 })
+    try {
+      for (let i = 0; i < 90; i += 1) {
+        now += 1_000
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    } finally {
+      play.stop()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    const records = (await recordsOf(folderOf(dir))).sort((a, b) =>
+      BigInt(a.time) === BigInt(b.time) ? 0 : BigInt(a.time) < BigInt(b.time) ? -1 : 1
+    )
+    let picture = tick(emptyPicture(), NOW).picture
+    let showedBoth = false
+    for (const [i, record] of records.entries()) {
+      picture = reduceRecord(picture, { position: i + 1, receivedAt: Number(BigInt(record.time) / 1_000_000n), record })
+      const waiting = picture.tasks.filter((task) => task.state === 'needs_you')
+      const answerOf = (outcome: string) =>
+        waiting.find((task) =>
+          task.rounds.some((round) =>
+            round.advice?.some(
+              (entry) =>
+                entry.open && entry.asked && entry.advisor.outcome === 'ruling' && entry.checker.outcome === outcome
+            )
+          )
+        )
+      const ready = answerOf('holds')
+      const held = answerOf('not_proven')
+      if (ready && held && ready.task !== held.task) showedBoth = true
+    }
+    expect(showedBoth).toBe(true)
+  })
+
+  test('says why a task waits in plain words, with no code name in what a task shows', async () => {
+    const dir = runtimeDir()
+    let now = NOW
+    const play = startDemoPlay({ runtimeDir: dir, clock: () => now, tickMs: 5 })
+    try {
+      for (let i = 0; i < 90; i += 1) {
+        now += 1_000
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    } finally {
+      play.stop()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    const records = (await recordsOf(folderOf(dir))).sort((a, b) => (BigInt(a.time) < BigInt(b.time) ? -1 : 1))
+    const codeName = /developer_turn_|\b(authority|product|strategy|handoff)\.$/
+    let picture = tick(emptyPicture(), NOW).picture
+    let waited = 0
+    records.forEach((record, i) => {
+      picture = reduceRecord(picture, { position: i + 1, receivedAt: Number(BigInt(record.time) / 1_000_000n), record })
+      for (const task of picture.tasks) {
+        if (task.state === 'needs_you') waited += 1
+        expect(['authority', 'product', 'strategy', 'handoff']).not.toContain(task.reason as string)
+        for (const text of [task.reason ?? '', task.nowLine, ...task.feed.map((line) => line.text)]) {
+          expect(text).not.toMatch(codeName)
+        }
+      }
+    })
+    expect(waited).toBeGreaterThan(0)
+  })
+
   test('writes runs Mission Control reads as moving tasks', async () => {
     const dir = runtimeDir()
     let now = NOW

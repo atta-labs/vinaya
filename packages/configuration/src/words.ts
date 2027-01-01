@@ -1,4 +1,5 @@
-import { isNumberText, numberUnit, type SettingControl, type SettingValue } from '@vinaya/configuration'
+import type { SettingValue } from './answer'
+import { isNumberText, numberUnit, type SettingControl } from './settings'
 
 export const NOT_KNOWN = 'Not known'
 

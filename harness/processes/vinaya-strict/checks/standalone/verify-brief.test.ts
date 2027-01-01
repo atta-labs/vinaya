@@ -114,7 +114,7 @@ function briefFile(name: string, contents: string): string {
   return path
 }
 
-/** A fake `gh` on PATH whose `issue view` subcommand exits 1 printing `stderrText` — for exercising the fetch-failure branch of the Objectives comparison without a real network call. */
+/** A fake `gh` on PATH that exits 1 on every call, printing `stderrText` — for exercising the fetch-failure branch of the Objectives comparison without a real network call. */
 function fakeGhPath(stderrText: string): string {
   const dir = mkdtempSync(join(tmp, 'fake-gh-'))
   const gh = join(dir, 'gh')
@@ -130,7 +130,7 @@ const TASK_BRIEF_CLOSING_500 = FIX_BRIEF.replace(
 ).replace('## Summary', 'Closes #500\n\n## Summary')
 
 /**
- * A fake `gh` on PATH whose `issue view --json comments` returns exactly one
+ * A fake `gh` on PATH that names the repository and answers the tracker's comment read with exactly one
  * comment with `commentBody`, authored by `CONFIGURED_PRINCIPAL` —
  * `resolveNewestFrozenBrief` (task 4, Issue #483, O3) requires a
  * principal-authored comment, unlike the old raw marker-match this replaced.
@@ -141,9 +141,16 @@ function fakeGhWithComments(commentBody: string): string {
   const responseFile = join(dir, 'response.json')
   writeFileSync(
     responseFile,
-    JSON.stringify({ comments: [{ body: commentBody, author: { login: CONFIGURED_PRINCIPAL } }] })
+    JSON.stringify([
+      {
+        body: commentBody,
+        html_url: 'https://github.com/o/r/issues/12#issuecomment-1',
+        created_at: '2026-01-01T00:00:00Z',
+        user: { login: CONFIGURED_PRINCIPAL }
+      }
+    ])
   )
-  writeFileSync(gh, `#!/bin/sh\ncat "${responseFile}"\n`)
+  writeFileSync(gh, `#!/bin/sh\ncase "$1 $2" in\n"repo view") echo o/r ;;\n*) cat "${responseFile}" ;;\nesac\n`)
   chmodSync(gh, 0o755)
   return `${dir}:${process.env.PATH}`
 }

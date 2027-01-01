@@ -520,9 +520,9 @@ const approvedThenConflicting = (
   const merged: string[] = []
   const scenario: Scenario = {
     attachAtRound: 1,
-    setUp: (world) => {
+    setUp: async (world) => {
       branchWithOwnCall(world)
-      posted = world.approvalsOfHead(approvals)
+      posted = await world.approvalsOfHead(approvals)
       // A ruling posted after the approvals were cast: the newest ordinal moves; the scope ordinal only for a scope ruling.
       if (approvals.rulingPostedAfter) {
         world.rulingOrdinal = approvals.rulingPostedAfter.newest
@@ -759,11 +759,16 @@ describe('carried approvals the pull request does not hold', () => {
   })
 
   test('a carried pair held on one seat posts only the other seat', async () => {
+    let cast: { reviewer: string; security: string } | null = null
     const observed = await runV2(
       'claude',
       refusedThenCarried({
-        postedVerdicts: (world) =>
-          world.prOpen ? { reviewer: world.approvalsOfHead().reviewer, security: null } : null
+        // The approvals already posted are those of the candidate the second turn leaves as it was.
+        developer: (attempt, world) =>
+          attempt === 2
+            ? { output: confident(90), act: () => void world.approvalsOfHead().then((pair) => (cast = pair)) }
+            : undefined,
+        postedVerdicts: (world) => (world.prOpen && cast ? { reviewer: cast.reviewer, security: null } : null)
       })
     )
     expect(observed.outcome).toBe('completed')
@@ -969,8 +974,8 @@ const publishedRepair = (extra: Scenario = {}) => {
     ...extra
   })
   const setUp = scenario.setUp
-  scenario.setUp = (world) => {
-    setUp?.(world)
+  scenario.setUp = async (world) => {
+    await setUp?.(world)
     world.body = LIVE_BODY
   }
   return { scenario, merged }

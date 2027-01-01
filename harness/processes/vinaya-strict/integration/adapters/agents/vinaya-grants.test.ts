@@ -1240,13 +1240,13 @@ function hookedRepository() {
 type HookedRepository = ReturnType<typeof hookedRepository>
 
 /** The Developer's launch as the Engine generates it for a task whose frozen brief names `surface`. */
-function developerLaunch(at: HookedRepository, frozenBrief: () => string) {
+async function developerLaunch(at: HookedRepository, frozenBrief: () => string) {
   const generatedRoot = join(at.runDir, 'generated')
   createRoleLaunchers({
     vendor: 'claude-code',
     generatedRoot,
     variables: at.variables,
-    surfaceIn: surfaceInOf({ frozenBrief } as Parameters<typeof surfaceInOf>[0])
+    surfaceIn: await surfaceInOf({ frozenBrief } as unknown as Parameters<typeof surfaceInOf>[0])
   })
   const dir = join(generatedRoot, 'developer')
   const settings = JSON.parse(readFileSync(join(dir, 'role-settings.json'), 'utf8'))
@@ -1280,14 +1280,14 @@ function expectedPlaces(at: HookedRepository): string[] {
 }
 
 describe('places that make git start a program', () => {
-  test('the generated Claude settings name every place', () => {
+  test('the generated Claude settings name every place', async () => {
     const at = hookedRepository()
-    expect(developerLaunch(at, briefNaming('packages/**')).refused.sort()).toEqual(expectedPlaces(at).sort())
+    expect((await developerLaunch(at, briefNaming('packages/**'))).refused.sort()).toEqual(expectedPlaces(at).sort())
   })
 
-  test('the tool guard denies a file tool on each, and on the hook folder in another letter case', () => {
+  test('the tool guard denies a file tool on each, and on the hook folder in another letter case', async () => {
     const at = hookedRepository()
-    const { writes } = developerLaunch(at, briefNaming('packages/**'))
+    const { writes } = await developerLaunch(at, briefNaming('packages/**'))
     for (const place of expectedPlaces(at))
       for (const tool of ['Write', 'Edit', 'NotebookEdit']) expect(writes(tool, place), `${tool} ${place}`).toBe(false)
     expect(writes('Write', join(at.worktree, '.vinaya', 'hooks', 'pre-push'))).toBe(false)
@@ -1320,9 +1320,9 @@ describe('places that make git start a program', () => {
   })
 
   for (const surface of ['.vinaya/hooks', '.vinaya/hooks/**', '.vinaya/hooks/*', '.vinaya', '.vinaya/**'])
-    test(`a Surface naming the hook folder as \`${surface}\` opens that folder alone`, () => {
+    test(`a Surface naming the hook folder as \`${surface}\` opens that folder alone`, async () => {
       const at = hookedRepository()
-      const { refused, writes } = developerLaunch(at, briefNaming(surface))
+      const { refused, writes } = await developerLaunch(at, briefNaming(surface))
       const hooks = join(at.worktree, '.vinaya', 'hooks')
       expect(refused.sort()).toEqual(
         expectedPlaces(at)
@@ -1333,25 +1333,25 @@ describe('places that make git start a program', () => {
       for (const place of refused) expect(writes('Write', place), place).toBe(false)
     })
 
-  test('an unreadable brief, or one naming less than the folder, opens nothing', () => {
+  test('an unreadable brief, or one naming less than the folder, opens nothing', async () => {
     const unreadable = () => {
       throw new Error('the forge is down')
     }
     for (const brief of [unreadable, briefNaming('.vinaya/hooks/pre-push'), briefNaming('.vinaya/*')]) {
       const at = hookedRepository()
-      const { refused, writes } = developerLaunch(at, brief)
+      const { refused, writes } = await developerLaunch(at, brief)
       expect(refused.sort()).toEqual(expectedPlaces(at).sort())
       expect(writes('Write', join(at.worktree, '.vinaya', 'hooks', 'pre-push'))).toBe(false)
     }
   })
 
-  test('a husky folder is named where the worktree has one', () => {
+  test('a husky folder is named where the worktree has one', async () => {
     const at = hookedRepository()
     mkdirSync(join(at.worktree, '.husky'))
-    expect(developerLaunch(at, briefNaming('packages/**')).refused).toContain(join(at.worktree, '.husky'))
+    expect((await developerLaunch(at, briefNaming('packages/**'))).refused).toContain(join(at.worktree, '.husky'))
   })
 
-  test('in a clone the places within the Git folder are named, and never the folder itself', () => {
+  test('in a clone the places within the Git folder are named, and never the folder itself', async () => {
     const grants = loadRoleGrants(grantsPath('developer'))
     const settings = generateClaudeSettings(grants, {
       generatedDir: '/gen',
@@ -1365,7 +1365,7 @@ describe('places that make git start a program', () => {
     expect(refused).not.toContain('/clone/.git')
   })
 
-  test('a role that writes nowhere gets no list', () => {
+  test('a role that writes nowhere gets no list', async () => {
     const at = hookedRepository()
     for (const role of ['code-reviewer', 'security-reviewer', 'plan-reviewer']) {
       const config = generateClaudeSettings(loadRoleGrants(grantsPath(role)), {
@@ -1390,13 +1390,13 @@ type CodexSettings = {
 }
 
 /** The Codex Developer's launch as the Engine generates it for a task whose frozen brief names `surface`. */
-function codexDeveloperLaunch(at: HookedRepository, frozenBrief: () => string) {
+async function codexDeveloperLaunch(at: HookedRepository, frozenBrief: () => string) {
   const generatedRoot = join(at.runDir, 'generated-codex')
   createRoleLaunchers({
     vendor: 'codex',
     generatedRoot,
     variables: at.variables,
-    surfaceIn: surfaceInOf({ frozenBrief } as Parameters<typeof surfaceInOf>[0])
+    surfaceIn: await surfaceInOf({ frozenBrief } as unknown as Parameters<typeof surfaceInOf>[0])
   })
   const dir = join(generatedRoot, 'developer')
   const settings = Bun.TOML.parse(readFileSync(join(dir, 'config.toml'), 'utf8')) as CodexSettings
@@ -1420,17 +1420,17 @@ function codexDeveloperLaunch(at: HookedRepository, frozenBrief: () => string) {
 describe("Codex Developer's refused git places", () => {
   const developer = () => loadRoleGrants(grantsPath('developer'))
 
-  test('the parsed settings refuse every place the Claude settings refuse', () => {
+  test('the parsed settings refuse every place the Claude settings refuse', async () => {
     const at = hookedRepository()
-    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
-    expect(codex.refused.sort()).toEqual(developerLaunch(at, briefNaming('packages/**')).refused.sort())
+    const codex = await codexDeveloperLaunch(at, briefNaming('packages/**'))
+    expect(codex.refused.sort()).toEqual((await developerLaunch(at, briefNaming('packages/**'))).refused.sort())
     expect(codex.refused.sort()).toEqual(expectedPlaces(at).sort())
     expect(codex.filesystem[':root']).toBe('read')
   })
 
-  test('a Surface naming the hook folder opens that folder alone', () => {
+  test('a Surface naming the hook folder opens that folder alone', async () => {
     const at = hookedRepository()
-    const codex = codexDeveloperLaunch(at, briefNaming('.vinaya/hooks'))
+    const codex = await codexDeveloperLaunch(at, briefNaming('.vinaya/hooks'))
     const hooks = join(at.worktree, '.vinaya', 'hooks')
     expect(codex.refused.sort()).toEqual(
       expectedPlaces(at)
@@ -1440,9 +1440,9 @@ describe("Codex Developer's refused git places", () => {
     expect(codex.patches(join(hooks, 'pre-push'))).toBe(true)
   })
 
-  test('the write entries are the writable roots and the folders above a refused place, and no other', () => {
+  test('the write entries are the writable roots and the folders above a refused place, and no other', async () => {
     const at = hookedRepository()
-    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const codex = await codexDeveloperLaunch(at, briefNaming('packages/**'))
     const common = at.variables.GIT_COMMON_DIR as string
     const roots = resolveGrantValues(developer().writable_roots, at.variables)
     expect(roots).toContain(at.worktree)
@@ -1453,9 +1453,9 @@ describe("Codex Developer's refused git places", () => {
     expect(codex.written).not.toContain(tmpdir())
   })
 
-  test('the network and the domains are those of the grants, and neither older key is present', () => {
+  test('the network and the domains are those of the grants, and neither older key is present', async () => {
     const at = hookedRepository()
-    const { settings } = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const { settings } = await codexDeveloperLaunch(at, briefNaming('packages/**'))
     expect(settings.permissions[CODEX_PERMISSION_PROFILE]!.network).toEqual({ enabled: true })
     expect(settings.features.network_proxy.enabled).toBe(true)
     expect(Object.keys(settings.features.network_proxy.domains)).toEqual(developer().network_domains)
@@ -1463,7 +1463,7 @@ describe("Codex Developer's refused git places", () => {
     expect(settings).not.toHaveProperty('sandbox_workspace_write')
   })
 
-  test('the launch and the resumed launch name the profile', () => {
+  test('the launch and the resumed launch name the profile', async () => {
     const at = hookedRepository()
     const { launch, resumeLaunch } = generateCodexConfig(developer(), {
       generatedDir: join(at.runDir, 'gen'),
@@ -1477,7 +1477,7 @@ describe("Codex Developer's refused git places", () => {
     }
   })
 
-  test('no rule lets a command leave the sandbox, and each denied command stays forbidden', () => {
+  test('no rule lets a command leave the sandbox, and each denied command stays forbidden', async () => {
     const at = hookedRepository()
     const rules = generatedFile(
       generateCodexConfig(developer(), {
@@ -1495,9 +1495,9 @@ describe("Codex Developer's refused git places", () => {
     for (const rule of rules) expect(rule).toContain('decision = "forbidden"')
   })
 
-  test('the generated hook refuses the file tool a write to a refused place, by its path and through a link', () => {
+  test('the generated hook refuses the file tool a write to a refused place, by its path and through a link', async () => {
     const at = hookedRepository()
-    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const codex = await codexDeveloperLaunch(at, briefNaming('packages/**'))
     for (const place of expectedPlaces(at)) expect(codex.patches(place), place).toBe(false)
     expect(codex.patches('.vinaya/hooks/pre-push')).toBe(false)
     symlinkSync(join(at.variables.GIT_COMMON_DIR as string, 'config'), join(at.worktree, 'link'))
@@ -1505,9 +1505,9 @@ describe("Codex Developer's refused git places", () => {
     expect(codex.patches(join(at.worktree, 'ordinary.ts'))).toBe(true)
   })
 
-  test('the generated hook reads a padded patch header as Codex does', () => {
+  test('the generated hook reads a padded patch header as Codex does', async () => {
     const at = hookedRepository()
-    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const codex = await codexDeveloperLaunch(at, briefNaming('packages/**'))
     const common = at.variables.GIT_COMMON_DIR as string
     const config = join(common, 'config')
     const ordinary = join(at.worktree, 'ordinary.ts')
@@ -1524,7 +1524,7 @@ describe("Codex Developer's refused git places", () => {
   })
 })
 
-test('a role without a writable folder keeps the read-only settings', () => {
+test('a role without a writable folder keeps the read-only settings', async () => {
   const at = hookedRepository()
   const generatedRoot = join(at.runDir, 'generated-reviewers')
   createRoleLaunchers({ vendor: 'codex', generatedRoot, variables: at.variables })
@@ -1537,10 +1537,10 @@ test('a role without a writable folder keeps the read-only settings', () => {
   }
 })
 
-test('git writes none of the refused places in a linked worktree', () => {
+test('git writes none of the refused places in a linked worktree', async () => {
   const at = hookedRepository()
   const { git, worktree } = at
-  const { refused } = developerLaunch(at, briefNaming('packages/**'))
+  const { refused } = await developerLaunch(at, briefNaming('packages/**'))
   const stateOf = (path: string): string => {
     if (!existsSync(path)) return 'absent'
     if (!statSync(path).isDirectory()) return `file ${readFileSync(path, 'base64')}`

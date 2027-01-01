@@ -1042,9 +1042,9 @@ const attachedWithApprovals = (approvals: { rulingOrdinal?: number } = {}, extra
   let posted: { reviewer: string; security: string } | null = null
   return {
     attachAtRound: 1,
-    setUp: (world) => {
+    setUp: async (world) => {
       world.commit(true)
-      posted = world.approvalsOfHead(approvals)
+      posted = await world.approvalsOfHead(approvals)
     },
     postedVerdicts: () => posted,
     ...extra
@@ -1079,9 +1079,9 @@ for (const agent of AGENTS) {
       let blocking: { reviewer: string; security: string } | null = null
       const observed = await runV2(agent, {
         attachAtRound: 1,
-        setUp: (world) => {
+        setUp: async (world) => {
           world.commit(true)
-          const clean = world.approvalsOfHead()
+          const clean = await world.approvalsOfHead()
           blocking = {
             reviewer: clean.reviewer.replace('VERDICT: APPROVE', 'VERDICT: REQUEST CHANGES'),
             security: clean.security
@@ -1097,9 +1097,9 @@ for (const agent of AGENTS) {
       let unreadable: { reviewer: string; security: string } | null = null
       const observed = await runV2(agent, {
         attachAtRound: 1,
-        setUp: (world) => {
+        setUp: async (world) => {
           world.commit(true)
-          const clean = world.approvalsOfHead()
+          const clean = await world.approvalsOfHead()
           unreadable = {
             reviewer: clean.reviewer.replace(/Judged head: .*/, 'Judged head: unknown'),
             security: clean.security

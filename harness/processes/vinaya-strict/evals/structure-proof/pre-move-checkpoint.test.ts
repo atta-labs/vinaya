@@ -278,11 +278,11 @@ async function writeFixture(): Promise<void> {
     const runtimeDir = fixtureDir('pre-move-write-')
     let refused = false
     const run = stubRun(agent, runtimeDir, writerCommit, {
-      'vinaya.prepare-sources': () => {
+      'vinaya.prepare-sources': async () => {
         if (refused) return { exitCode: 0 }
         refused = true
         const detail = 'a required source could not be read'
-        run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+        await run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
         return { exitCode: 1, stdout: detail, refused: true }
       }
     })

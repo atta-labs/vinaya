@@ -7,10 +7,11 @@ import {
 import { printJson } from '@harness/kernel/effects/envelope'
 import {
   makeCheckError,
-  postMarkedComment,
+  postMarkedPullRequestComment,
+  postTaskComment,
   nextRulingMarker,
   refuse,
-  refuseUnlessPrincipal
+  refuseUnlessPrincipalNamed
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   isRulingKind,
@@ -28,6 +29,17 @@ const RETRY: Record<RulingTarget, string> = {
   issue: `vinaya task rule <issue> --kind <${KIND_LIST}> --file <ruling.md>`
 }
 const LABEL: Record<RulingTarget, string> = { pr: 'PR', issue: 'Issue' }
+
+/**
+ * What the program's entry hands in: called before the post with what is posted where, it returns the function that
+ * records the ruling once it is posted.
+ */
+export type PrepareRulingRecord = (post: {
+  target: RulingTarget
+  number: number
+  file: string
+  text: string
+}) => Promise<(posted: { rulingKind: RulingKind; by: string }) => void>
 
 /**
  * VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
@@ -86,10 +98,12 @@ function refuseIfAuthoredMarker(body: string, filePath: string, target: RulingTa
   }
 }
 
-function fetchCommentBodies(target: RulingTarget, ref: string): string[] {
+/** The comments' texts, and for an Issue the address `gh` read them at: the ruling is posted to that repository. */
+function fetchCommentBodies(target: RulingTarget, ref: string): { bodies: string[]; url?: string } {
+  const fields = target === 'issue' ? 'comments,url' : 'comments'
   let out: string
   try {
-    out = execFileSync('gh', [target, 'view', ref, '--json', 'comments'], {
+    out = execFileSync('gh', [target, 'view', ref, '--json', fields], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -103,7 +117,8 @@ function fetchCommentBodies(target: RulingTarget, ref: string): string[] {
     ])
   }
   try {
-    return (JSON.parse(out) as { comments: Array<{ body: string }> }).comments.map((c) => c.body)
+    const read = JSON.parse(out) as { comments: Array<{ body: string }>; url?: string }
+    return { bodies: read.comments.map((c) => c.body), url: read.url }
   } catch {
     refuse([
       makeCheckError(
@@ -229,7 +244,7 @@ function readKind(rest: string[], target: RulingTarget): RulingKind {
 }
 
 /** One post-a-ruling path for both targets: the same validation, the same grammar checks, the same marker generation. */
-function postRuling(target: RulingTarget, args: string[]): void {
+async function postRuling(target: RulingTarget, args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
   const retry = RETRY[target]
   const json = args.includes('--json')
   const rest = args.filter((a) => a !== '--json')
@@ -273,7 +288,7 @@ function postRuling(target: RulingTarget, args: string[]): void {
     ])
   }
 
-  refuseUnlessPrincipal(retry)
+  const login = await refuseUnlessPrincipalNamed(retry)
 
   let body: string
   try {
@@ -295,25 +310,40 @@ function postRuling(target: RulingTarget, args: string[]): void {
 
   // Rulings posted before the rename carry the retired spelling; counting both
   // keeps `k` strictly increasing across the rename.
-  const marker = nextRulingMarker(ref, fetchCommentBodies(target, ref), kind)
-  const url = postMarkedComment(target, ref, marker, body)
+  const read = fetchCommentBodies(target, ref)
+  const marker = nextRulingMarker(ref, read.bodies, kind)
+  // Read before the post: a waiting run takes the ruling within seconds and clears its pause.
+  const recordRulingDecided = await prepareRecord({ target, number: Number(ref), file: filePath, text: body })
+  const url =
+    target === 'pr'
+      ? postMarkedPullRequestComment(ref, marker, body)
+      : await postTaskComment(ref.replace(/^0+(?=\d)/, ''), marker, body, read.url).catch((error) =>
+          refuse([
+            makeCheckError(
+              'forge-comment',
+              `Could not post comment on issue ${ref} (\`gh api\`): ${error instanceof Error ? error.message : String(error)}`,
+              'Check `gh auth status` and network, then retry.'
+            )
+          ])
+        )
 
   if (json) printJson({ posted: true, url, kind })
   else process.stdout.write(`${url}\n`)
+  recordRulingDecided({ rulingKind: kind, by: login })
 }
 
-export function prRuleCommand(args: string[]): void {
-  postRuling('pr', args)
+export function prRuleCommand(args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
+  return postRuling('pr', args, prepareRecord)
 }
 
 /** The same ruling for the task Issue, for the pause that has no pull request yet. */
-export function issueRuleCommand(args: string[]): void {
-  postRuling('issue', args)
+export function issueRuleCommand(args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
+  return postRuling('issue', args, prepareRecord)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  'pr rule': { date: '2026-09-05', callsToday: 5, retiresVia: 'forgeWrite' },
-  'task rule': { date: '2026-12-14', callsToday: 5, retiresVia: 'forgeWrite' }
+  'pr rule': { date: '2026-09-05', callsToday: 6, retiresVia: 'forgeWrite' },
+  'task rule': { date: '2026-12-14', callsToday: 6, retiresVia: 'forgeWrite' }
 }

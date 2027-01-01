@@ -901,13 +901,13 @@ describe('a live driver is never read as gone', () => {
   const task = () => batch().tasks[0] as never
 
   for (const zone of ['Asia/Bangkok', 'America/Los_Angeles']) {
-    test(`under the time zone ${zone}`, () => {
+    test(`under the time zone ${zone}`, async () => {
       const was = process.env.TZ
       process.env.TZ = zone
       try {
         const pid = unrelatedProcess()
         writeLock(101, { pid, startedAt: new Date().toISOString(), token: 'driver' })
-        const reading = readRunOnThisHost(task(), { tranche }, runtimeDir)
+        const reading = await readRunOnThisHost(task(), { tranche }, runtimeDir)
         expect(reading.driverLive).toBe(true)
       } finally {
         if (was === undefined) delete process.env.TZ
@@ -916,13 +916,13 @@ describe('a live driver is never read as gone', () => {
     })
   }
 
-  test('a record written four minutes before the process started is inside the margin', () => {
+  test('a record written four minutes before the process started is inside the margin', async () => {
     const pid = unrelatedProcess()
     writeLock(101, { pid, startedAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(), token: 'driver' })
-    expect(readRunOnThisHost(task(), { tranche }, runtimeDir).driverLive).toBe(true)
+    expect((await readRunOnThisHost(task(), { tranche }, runtimeDir)).driverLive).toBe(true)
   })
 
-  test('a start time that cannot be read reads running', () => {
+  test('a start time that cannot be read reads running', async () => {
     const pid = unrelatedProcess()
     writeLock(101, { pid, startedAt: THREE_WEEKS_AGO(), token: 'driver' })
     const unreadable = (at: number, recordedAt: string) =>
@@ -931,9 +931,9 @@ describe('a live driver is never read as gone', () => {
           throw new Error('ps failed')
         }
       })
-    expect(readRunOnThisHost(task(), { tranche }, runtimeDir, unreadable).driverLive).toBe(true)
+    expect((await readRunOnThisHost(task(), { tranche }, runtimeDir, unreadable)).driverLive).toBe(true)
     // The same lock read with the real reader belongs to a later process.
-    expect(readRunOnThisHost(task(), { tranche }, runtimeDir).driverLive).toBe(false)
+    expect((await readRunOnThisHost(task(), { tranche }, runtimeDir)).driverLive).toBe(false)
   })
 })
 

@@ -81,6 +81,7 @@ import {
   stagedPullRequestStore,
   withV2DevTools
 } from './flow-v2-live'
+import { unmetPersonChecks } from './person-checks'
 import { runLocalChecks, runRoundTestsStep, type V2Functions } from './v2-actions'
 import type { TaskInput } from '@harness/workflow/executing/actions'
 import { acquireRoundTestLock, ROUND_TEST_FILE_CONCURRENCY } from './round-test-lock'
@@ -110,6 +111,7 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { records, runV2, setUpWorld, tearDownWorld } from './v2-world'
+import { testTracker } from '@harness/workflow/tests/round-fakes'
 
 describe('external-CI reruns across a restart', () => {
   beforeAll(setUpWorld)
@@ -303,6 +305,7 @@ describe('mid-run deterministic plan repair', () => {
         fetchTitle: () => 'Task',
         fetchLabels: () => [],
         forge,
+        tracker: testTracker(),
         planRepair: f.deps
       })
     const task = await input()
@@ -465,7 +468,10 @@ test('merged bare dependency renders through the production repair path', async 
     const f = fixture()
     let reads = 0
     const read = f.deps.read
-    f.deps.read = () => ({ ...read(), brief: ++reads === 1 ? read().brief : 'external edit' })
+    f.deps.read = async () => {
+      const state = await read()
+      return { ...state, brief: ++reads === 1 ? state.brief : 'external edit' }
+    }
     expect((await repairDeveloperPlan(f.deps)).ok).toBe(false)
     expect(f.writes()).toBe(0)
     expect(f.records).toEqual([])
@@ -776,6 +782,161 @@ describe('the pull request carries the plain summary of its task', () => {
       'Saves `3` lists (up to `40`). `Closes #\u206012`, `fixes owner/repo#\u20607` and `v2`.\n`<!--` VINAYA:EVIDENCE:START -->\n'
     )
     expect(checkBareDigits(body).violations).toEqual([])
+  })
+})
+
+describe('a check for a person keeps the words of the task', () => {
+  const check = 'After merge: open the page and see 3 saved lists. `(O1)`'
+  const line = `- [ ] **[principal]** ${check}`
+  const issueWith = (...lines: string[]) => `## Objectives\nO1. x\n\n## Test plan\n\n${lines.join('\n')}\n`
+  const bodyWith = (...lines: string[]) =>
+    `Closes #1\n\n## Decisions\n\n- kept it small\n\n## Test Plan\n\n${lines.join('\n')}\n`
+  const exact = '- [ ] **[principal]** After merge: open the page and see `3` saved lists. `(O1)`'
+
+  /** The Developer's real context and version 2's tools over it, before or after the pull request is open. */
+  const setUp = (agent: 'claude' | 'codex', open: boolean, readIssueBody: () => string) => {
+    const dir = repo()
+    const world = makeWorld(open ? { pr: { number: 9 } } : {})
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const context = createLiveDeveloperContext({
+      d: fakeDeps(world),
+      task: 8,
+      branch: BRANCH,
+      repo: null,
+      worktree: '/worktree',
+      runtimeRoot: join(dir, 'run'),
+      loopLogPath: join(dir, 'driver.log'),
+      state,
+      agent,
+      round: () => 1,
+      helpers: {
+        ownChangesRangeBase: (_worktree, base) => base,
+        defaultGitWorktreeUntrackedPaths: () => [],
+        worktreeCheckEnv: () => ({})
+      }
+    })
+    const store = stagedPullRequestStore(join(dir, 'run'))
+    const tools = withV2DevTools(context, {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: BRANCH,
+      store,
+      findOpenPullRequest: () => (open ? { number: 9 } : null),
+      onStoragePush: () => {},
+      readIssueBody
+    })
+    /** What the Developer's text reached: the saved one before the pull request is open, its own body after. */
+    const reached = () => (open ? world.prBody : (store.read()?.body ?? ''))
+    return { tools, store, world, reached }
+  }
+
+  /** Both writing tools on one refused text: each answers with `wanted`, and nothing is saved or sent. */
+  const refused = async (issue: string, body: string, wanted: string[]) => {
+    for (const agent of ['claude', 'codex'] as const) {
+      for (const open of [false, true]) {
+        const { tools, store, world } = setUp(agent, open, () => issue)
+        for (const result of [await tools.openPullRequest('t', body), await tools.updatePullRequestBody(body)]) {
+          expect(result.ok).toBe(false)
+          if (result.ok) continue
+          expect(result.error.check).toBe('person-checks')
+          expect(result.error.retryDisposition).toBe('same_attempt')
+          for (const each of wanted) expect(result.error.output).toContain(each)
+          expect(result.error.fix).toContain('in place of')
+          expect(result.error.fix).toContain('backticks')
+        }
+        expect(store.read()).toBeNull()
+        expect(world.prBody).toBe('')
+      }
+    }
+  }
+
+  /** The text is taken by both agents: saved before the pull request is open, written after. */
+  const taken = async (readIssueBody: () => string, body: string, kept: string[]) => {
+    for (const agent of ['claude', 'codex'] as const) {
+      for (const open of [false, true]) {
+        const { tools, reached } = setUp(agent, open, readIssueBody)
+        if (!open) expect((await tools.openPullRequest('t', body)).ok).toBe(true)
+        expect((await tools.updatePullRequestBody(body)).ok).toBe(true)
+        for (const each of kept) expect(reached()).toContain(each)
+      }
+    }
+  }
+
+  test('a comma for the colon, a free wording and a check left out are each refused with the task’s line', async () => {
+    const issue = issueWith(line)
+    await refused(issue, bodyWith(exact.replace('After merge:', 'After merge,')), [line])
+    await refused(issue, bodyWith('- [ ] **[principal]** After merge: look at the saved lists.'), [line])
+    await refused(issue, bodyWith('Nothing for a person.'), [line])
+    await refused(issue, 'Closes #1\n\n## Decisions\n\n- kept it small\n', [line])
+  })
+
+  test('the task’s line as written is taken', async () => {
+    await taken(() => issueWith(line), bodyWith(exact), [exact])
+  })
+
+  test('backticks, blank space, letter case, a tick, the list mark and missing objective ids are taken', async () => {
+    for (const own of [
+      exact,
+      '- [ ] **[principal]**   after MERGE:   Open the page  and see `3` saved lists. `(O1)`',
+      '* [x] [principal] After merge: open the page and see `3` saved lists.',
+      '- [X] **[principal]** After merge: open the page and `see 3` saved lists. (O1)'
+    ])
+      await taken(() => issueWith(line), bodyWith(own), [own])
+  })
+
+  test('objective ids that differ from the task’s only in backticks are taken', async () => {
+    const plain = '- [ ] **[principal]** After merge: see the lists.'
+    for (const [asked, own] of [
+      ['`O1`', 'O1'],
+      ['O1', '`O1`'],
+      ['`(O1)`', '(`O1`)'],
+      ['(O1)', '`O1`'],
+      ['`(O1, O2)`', '(`O1`, `O2`)'],
+      ['`O1`', '']
+    ])
+      await taken(() => issueWith(`${plain} ${asked}`), bodyWith(`${plain} ${own}`), [`${plain} ${own}`])
+  })
+
+  test('a line of id lists and backtick runs is read at once', () => {
+    const long = `${line} ${'```O1```'.repeat(2000)}!`
+    expect(unmetPersonChecks(issueWith(line), bodyWith(long))).toEqual([line])
+    expect(unmetPersonChecks(issueWith(long), bodyWith(exact))).toHaveLength(1)
+  })
+
+  test('a longer check that contains the task’s words is refused', async () => {
+    await refused(issueWith(line), bodyWith(`${exact.replace(' `(O1)`', '')} Then close it.`), [line])
+  })
+
+  test('two equal checks with only one in the text are refused, naming the missing one once', async () => {
+    const issue = issueWith(line, line.replace('[ ]', '[x]'))
+    await refused(issue, bodyWith(exact), [line])
+    const { tools } = setUp('claude', false, () => issue)
+    const result = await tools.openPullRequest('t', bodyWith(exact))
+    expect(result.ok ? 0 : result.error.output.split(line).length - 1).toBe(1)
+    await taken(() => issue, bodyWith(exact, exact), [`${exact}\n${exact}`])
+  })
+
+  test('a mark the gate does not read as due after merge is refused', async () => {
+    await refused(issueWith(line), bodyWith(exact.replace('After merge:', 'After  merge:')), [line])
+    await refused(issueWith(line), bodyWith(exact.replace('After merge:', '`After merge:`')), [line])
+  })
+
+  test('a check of the Developer’s own is saved beside the task’s, both as sent', async () => {
+    const own = '- [ ] **[principal]** Try it on a phone.'
+    await taken(() => issueWith(line), bodyWith(exact, own), [`${exact}\n${own}`])
+  })
+
+  test('no person’s check, no Test plan or an Issue that cannot be read leaves the text as before', async () => {
+    const body = bodyWith('- [ ] **[principal]** After merge, anything.')
+    for (const readIssueBody of [
+      () => issueWith('```', 'bun test ./a.test.ts → 0 fail (O1)', '```'),
+      () => '## Objectives\nO1. x\n',
+      (): string => {
+        throw new Error('gh: could not resolve host')
+      }
+    ])
+      await taken(readIssueBody, body, ['After merge, anything.'])
   })
 })
 
@@ -4866,10 +5027,10 @@ for (const agent of ['claude', 'codex'] as const) {
       let posted: { reviewer: string; security: string } | null = null
       return {
         attachAtRound: 1,
-        setUp: (world) => {
+        setUp: async (world) => {
           world.commit(true)
           // The approvals were cast before the send-back; the review inputs now bind the send-back's ordinal.
-          posted = world.approvalsOfHead({ rulingOrdinal: 0 })
+          posted = await world.approvalsOfHead({ rulingOrdinal: 0 })
           world.rulingOrdinal = ruling.ordinal
         },
         postedVerdicts: () => posted,

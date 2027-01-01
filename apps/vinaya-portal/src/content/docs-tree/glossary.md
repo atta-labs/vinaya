@@ -77,7 +77,7 @@ Parent: Reference
 
 **Planner** — The role that reads the code first, cuts work into tasks, and drafts each as an Issue with its facts, scope and relations.
 
-**Principal** — A person accountable for what merges, named in `principals`. There is no built-in one. Approves the plan, rules when a run stops, works live on vibe issues, and merges releases and vibe issues. Merges every other pull request too, unless the merge switch is on.
+**Principal** — A person accountable for what merges, named in `principals`. There is no built-in one. Approves the plan, rules when a run stops, works live on vibe issues, and merges releases. Merges vibe issues unless `vibeAutoMerge` is on, and every other pull request unless the merge switch is on.
 
 **Proposal** — One change that the Council suggests for one finding. A person accepts or dismisses it. See [Proposals](/docs/features/proposals).
 

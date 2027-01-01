@@ -21,6 +21,14 @@ import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from 
 import { pauseWords, reasonWaitsOn } from '@harness/kernel/log/client/narration'
 import { emptyRecordMemory, isStage, rememberAgent, type Stage, translateRecord } from '../record-lines'
 import {
+  ADVICE_ANSWER_WORDS,
+  ADVICE_CHECK_WORDS,
+  ADVICE_DECISION_WORDS,
+  ADVICE_PER_ROUND_MAX,
+  ADVICE_REASON_WORDS,
+  type AdviceEntry,
+  type AdviceSession,
+  type AdviceSessionState,
   CHANGE_LEAVES_AFTER_MS,
   committedTerminalEnd,
   FEED_CAP,
@@ -171,11 +179,16 @@ function knownCause(value: unknown): string | undefined {
 function causeReason(code: string | null, cause: string): string {
   const words = pauseWords(null, null, cause)
   const unknown = words === pauseWords(null, null, 'unknown')
-  // `paused` is the reading's own stand-in for a code it does not keep, so it says nothing of its own.
-  if (unknown && code !== null && code !== 'paused' && Object.hasOwn(REASON_SENTENCES, code)) {
-    return REASON_SENTENCES[code] as string
-  }
-  return `paused: ${words}`
+  return (unknown ? ownSentence(code) : null) ?? `paused: ${words}`
+}
+
+/**
+ * The sentence a pause's code has of its own; `null` for none. `paused` is the reading's own stand-in for a code it does
+ * not keep, so it says nothing of its own.
+ */
+function ownSentence(code: string | null): string | null {
+  if (code === null || code === 'paused' || !Object.hasOwn(REASON_SENTENCES, code)) return null
+  return REASON_SENTENCES[code] as string
 }
 
 function usageResetOf(task: TaskPicture): number | null {
@@ -207,7 +220,9 @@ export function standingOf(task: TaskPicture, now: number | null, limits: Silenc
   const waitingForReset = reset !== null && (now ?? task.lastSign) <= usageWaitUntil(task, reset)
   const question = handoff ?? (waitingForReset ? undefined : infrastructureHandoff)
   if (question) {
-    return { state: 'needs_you', amber: false, reason: caused ?? reasonSentence(question.class), decision: null }
+    // An open pause says more of why the task waits than the kind of the question asked about it.
+    const reason = caused ?? ownSentence(pause?.code ?? null) ?? reasonSentence(question.class)
+    return { state: 'needs_you', amber: false, reason, decision: null }
   }
   if (waitingForReset) return { state: 'running', amber: false, reason: null, decision: null }
   if (pause) {
@@ -293,8 +308,8 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
 }
 
 /**
- * The fixed sentence for each code the loop records as a task's reason: a pause code, a stop condition, a handoff
- * class or a driver exit reason. A code with no sentence here reads as recorded.
+ * The fixed sentence for each code the loop records as a task's reason: a pause code, a stop condition, the kind of a
+ * question to a person or a driver exit reason. A code with no sentence here reads as recorded.
  */
 const REASON_SENTENCES: Record<string, string> = {
   escalation: 'paused: a role escalated a question',
@@ -329,6 +344,8 @@ const REASON_SENTENCES: Record<string, string> = {
   error: 'the driver exited with an error',
   signal: 'the driver was stopped by a signal',
   unknown: 'the driver exited without saying why',
+  authority: 'a person was asked to decide as the authority',
+  product: 'a person was asked for a product decision',
   strategy: 'a person was asked for a strategy decision',
   handoff: 'a person was asked to take over',
   review_change_requested: 'stopped: a reviewer asked for a change',
@@ -406,7 +423,9 @@ function nowLineOf(
 ): string {
   const { pause } = task.signals
   // A question's line says nothing of where the task is, so the line before it stays.
-  const newest = task.feed.filter((entry) => entry.position !== null && entry.text !== QUESTION_LINE).at(-1)
+  const newest = task.feed
+    .filter((entry) => entry.position !== null && entry.text !== QUESTION_LINE && !entry.aside)
+    .at(-1)
   const latest = newest?.text ?? null
   switch (standing.state) {
     case 'presumed_dead':
@@ -490,7 +509,7 @@ function settle(
 ): TaskPicture {
   const standing = standingOf(task, now, limits)
   return {
-    ...task,
+    ...withAdviceStates(task),
     ...standing,
     ...whoAndCommand(task, standing.state),
     prState: prStateOf(task),
@@ -1294,6 +1313,194 @@ function recordTime({ record, receivedAt }: RecordEvent): RecordTime {
   return { time: record.time, writerId: record.writerId, seq: record.seq, receivedAt }
 }
 
+/** The task with each round's advice entries replaced by what `change` makes of them. */
+function mapAdvice(task: TaskPicture, change: (entry: AdviceEntry) => AdviceEntry): TaskPicture {
+  if (!task.rounds.some((round) => round.advice)) return task
+  return {
+    ...task,
+    rounds: task.rounds.map((round) => {
+      // Read apart from the round: a call on `<object>.advice` is what the Log's caller test reads as a record written.
+      const { advice } = round
+      return advice ? { ...round, advice: advice.map(change) } : round
+    })
+  }
+}
+
+/** The two sessions' states and the mark of the open pause, worked out from what has been read. */
+function withAdviceStates(task: TaskPicture): TaskPicture {
+  return mapAdvice(task, (entry) => {
+    const over = entry.pauseEnded || entry.runOver || task.signals.change !== null
+    const waiting: AdviceSessionState = over ? 'no_word' : 'working'
+    const advisor: AdviceSessionState = entry.answered ? 'done' : entry.asked ? waiting : 'not_started'
+    const ruled = entry.advisor.outcome === 'ruling'
+    const checker: AdviceSessionState = entry.checked ? 'done' : ruled ? waiting : 'not_started'
+    return {
+      ...entry,
+      open: !entry.pauseEnded && entry.key === task.signals.pauseQuestion,
+      advisor: { ...entry.advisor, state: advisor },
+      checker: { ...entry.checker, state: checker }
+    }
+  })
+}
+
+/** The pause that was open has ended: nothing read of it before this record is of a pause still open. */
+function endPause(task: TaskPicture, event: RecordEvent): TaskPicture {
+  const { signals } = task
+  const key = signals.pauseQuestion
+  if (key !== undefined) signals.endedQuestions = [...endedQuestionsBut(signals, key), key].slice(-ADVICE_PER_ROUND_MAX)
+  delete signals.pauseQuestion
+  delete signals.pauseSpan
+  delete signals.pauseRunOver
+  if (!signals.pauseEndedAt || !beforeLoopResume(event, signals.pauseEndedAt)) signals.pauseEndedAt = recordTime(event)
+  return mapAdvice(task, (entry) => (entry.pauseEnded ? entry : { ...entry, pauseEnded: true }))
+}
+
+const endedQuestionsBut = (signals: TaskPicture['signals'], key: string): string[] =>
+  (signals.endedQuestions ?? []).filter((ended) => ended !== key)
+
+/**
+ * The task after an end record of the run that paused: no session still at work on its pause will hear back. Another
+ * run's end, such as a session's own, says nothing of it.
+ */
+function endPausedRun(task: TaskPicture, record: OtelRecord): TaskPicture {
+  const { signals } = task
+  if (isSessionRecord(record) || (signals.pauseRun ?? record.traceId) !== record.traceId) return task
+  signals.pauseRunOver = true
+  return mapAdvice(task, (entry) => (entry.runOver ? entry : { ...entry, runOver: true }))
+}
+
+function noSession(): AdviceSession {
+  return {
+    state: 'not_started',
+    agent: null,
+    model: null,
+    startedAt: null,
+    endedAt: null,
+    durationMs: null,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadInputTokens: null,
+    outcome: null,
+    reason: null
+  }
+}
+
+/** A recorded word as its closed list has it: `unknown` for another one, `null` when none was recorded. */
+function listed(words: readonly string[], value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  return typeof value === 'string' && words.includes(value) ? value : 'unknown'
+}
+
+/** A recorded duration or token count; a negative one is no figure, and the page would refuse it. */
+function figure(value: unknown): number | null {
+  const n = whole(value)
+  return n !== null && n >= 0 ? n : null
+}
+
+/** The session with what the record of its end says it ran on, cost and came to. */
+function endedSession(
+  session: AdviceSession,
+  a: OtelRecord['attributes'],
+  outcomes: readonly string[],
+  at: number | null
+): AdviceSession {
+  return {
+    ...session,
+    agent: text(a[A.codingAgent]),
+    model: text(a[A.requestModel]),
+    endedAt: at,
+    durationMs: figure(a[A.adviceDurationMs]),
+    inputTokens: figure(a[A.adviceInputTokens]),
+    outputTokens: figure(a[A.adviceOutputTokens]),
+    cacheReadInputTokens: figure(a[A.adviceCacheReadInputTokens]),
+    outcome: listed(outcomes, a[A.adviceOutcome]),
+    reason: listed(ADVICE_REASON_WORDS, a[A.reason])
+  }
+}
+
+/** The entry after one record of the Advisor; `null` when the record changes nothing. */
+function adviceAfter(before: AdviceEntry, record: OtelRecord, at: number | null): AdviceEntry | null {
+  const a = record.attributes
+  if (record.name === E.adviceNotAsked) {
+    // A question once asked stays asked.
+    return before.asked ? null : { ...before, reason: listed(ADVICE_REASON_WORDS, a[A.reason]) }
+  }
+  const adviceId = text(a[A.adviceId])
+  if (adviceId === null) return null
+  if (record.name === E.adviceDecided) {
+    if (before.adviceId !== adviceId || (at ?? 0) < (before.decision?.at ?? 0)) return null
+    return { ...before, decision: { decision: listed(ADVICE_DECISION_WORDS, a[A.adviceDecision]) ?? 'unknown', at } }
+  }
+  if (record.name === E.adviceAsked) {
+    // Another advice on the same question starts the entry over; `pauseEnded` and `runOver` are this one's own.
+    if (before.adviceId === adviceId) return null
+    return {
+      ...before,
+      adviceId,
+      asked: true,
+      reason: null,
+      advisor: { ...noSession(), startedAt: at },
+      checker: noSession(),
+      decision: null,
+      answered: false,
+      checked: false
+    }
+  }
+  if (before.adviceId !== null && before.adviceId !== adviceId) return null
+  const known = { ...before, adviceId, asked: true, reason: null }
+  if (record.name === E.adviceAnswered) {
+    const advisor = endedSession(known.advisor, a, ADVICE_ANSWER_WORDS, at)
+    const checker = advisor.outcome === 'ruling' ? { ...known.checker, startedAt: at } : known.checker
+    return { ...known, advisor, checker, answered: true }
+  }
+  return { ...known, checker: endedSession(known.checker, a, ADVICE_CHECK_WORDS, at), checked: true }
+}
+
+/**
+ * The task with one record of the Advisor in its round's entry. Nothing else of the task moves. A record of a round the
+ * picture has not read adds no round.
+ */
+function readAdvice(task: TaskPicture, event: RecordEvent): TaskPicture {
+  const { record } = event
+  const key = text(record.attributes[A.questionKey])
+  const n = roundOfRecord(record)
+  const round = task.rounds.find((r) => r.n === n)
+  if (key === null || round === undefined) return task
+  const entries = round.advice ?? []
+  const known = entries.find((entry) => entry.key === key)
+  // A decision alone tells of no question the picture can show.
+  if (known === undefined && record.name === E.adviceDecided) return task
+  const { pauseEndedAt, pauseRunOver, endedQuestions } = task.signals
+  // A new advice is of the pause as it stands at its record, not as an earlier advice on the question found it.
+  const restarts = record.name === E.adviceAsked && known?.adviceId !== text(record.attributes[A.adviceId])
+  const standing = {
+    // By the question's key for a record made after its pause ended, by time for a question never read.
+    pauseEnded:
+      (endedQuestions?.includes(key) ?? false) || (pauseEndedAt !== undefined && beforeLoopResume(event, pauseEndedAt)),
+    runOver: pauseRunOver ?? false
+  }
+  const before: AdviceEntry = known
+    ? { ...known, ...(restarts ? standing : {}) }
+    : {
+        key,
+        adviceId: null,
+        asked: false,
+        reason: null,
+        open: false,
+        advisor: noSession(),
+        checker: noSession(),
+        decision: null,
+        answered: false,
+        checked: false,
+        ...standing
+      }
+  const at = nanosToMs(record.time) ?? (event.receivedAt > 0 ? event.receivedAt : null)
+  const after = adviceAfter(before, record, at)
+  if (after === null) return task
+  const advice = known ? entries.map((entry) => (entry === known ? after : entry)) : [...entries, after]
+  return withRound(task, round.n, (r) => ({ ...r, advice: advice.slice(-ADVICE_PER_ROUND_MAX) }))
+}
+
 function clearUsagePause(task: TaskPicture, event: RecordEvent): void {
   const { signals } = task
   if (signals.pause?.cause !== 'usage-limit') return
@@ -1304,6 +1511,7 @@ function clearUsagePause(task: TaskPicture, event: RecordEvent): void {
     signals.deferredQuestionClosedAt = recordTime(event)
   }
   signals.pause = null
+  task.rounds = endPause(task, event).rounds
   if (signals.stop?.condition === 'principal_stop') signals.stop = null
   if (signals.exit?.reason === 'paused') signals.exit = null
 }
@@ -1377,6 +1585,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       delete signals.checks
       // The resume is a watermark too: a signal recorded before it and delivered after it is not set again.
       markEnd()
+      next = endPause(next, event)
     }
     if (round !== null) next = withRound(next, round, (r) => ({ ...r, startedAt: r.startedAt ?? happenedAt }))
   } else if (isSpanOf(record, S.round)) {
@@ -1526,6 +1735,11 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
     const cause = knownCause(a[A.pauseCause])
     if (!beforeResume && (!late || (cause === 'usage-limit' && awaitingPause))) {
+      // A new pause over one whose end was never read ends that one.
+      if (signals.pauseSpan !== undefined && signals.pauseSpan !== record.spanId) next = endPause(next, event)
+      signals.pauseSpan = record.spanId
+      if (signals.pauseRun !== record.traceId) delete signals.pauseRunOver
+      signals.pauseRun = record.traceId
       signals.pause = { code: why, reason: why, ...(cause === undefined ? {} : { cause }) }
       // A decided pause records a stop for a person just before it, and the run goes on by itself.
       if (retriesByItself(why, cause) && signals.stop?.condition === 'principal_stop') signals.stop = null
@@ -1539,6 +1753,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
         markEnd('resume')
       }
       signals.pause = null
+      next = endPause(next, event)
       if (!vibe && !beforeResume && a[A.pauseBy] === 'person') {
         if (signals.stop?.condition !== 'cancelled') signals.stop = null
         markEnd('resume')
@@ -1551,6 +1766,13 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       else {
         const closed = signals.deferredQuestionClosedAt
         if (!closed || !beforeLoopResume(event, closed)) signals.infrastructureHandoff = handoff
+      }
+      const key = text(a[A.questionKey])
+      // A question repeated after its pause ended carries its first time.
+      const ofEndedPause = signals.pauseEndedAt !== undefined && beforeLoopResume(event, signals.pauseEndedAt)
+      if (key !== null && !ofEndedPause) {
+        signals.pauseQuestion = key
+        signals.endedQuestions = endedQuestionsBut(signals, key)
       }
     }
   } else if (isSpanOf(record, S.person)) {
@@ -1574,6 +1796,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.pause = null
       signals.stop = { condition: 'cancelled' }
       markEnd()
+      next = endPause(next, event)
     }
   } else if (record.name === E.exited) {
     // A review's exit delivered behind a newer end of the task changes nothing, like its run's end.
@@ -1593,6 +1816,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       noteReviewEnd()
     }
     markEnd()
+    if (!late && driverLeft(signals.exit)) next = endPausedRun(next, record)
   } else if (isSpanOf(record, S.run) && vibe) {
     // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
     // what an earlier review's end set, and an end delivered behind a newer end of the task changes nothing.
@@ -1606,6 +1830,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       markEnd()
     }
   } else if (isSpanOf(record, S.run)) {
+    if (!late) next = endPausedRun(next, record)
     if (outcome === 'ready') {
       signals.endedReady = true
       signals.over = true
@@ -1629,6 +1854,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       if (!vibe && !beforeResume) {
         if (signals.stop?.condition !== 'cancelled') signals.stop = null
         markEnd('resume')
+        next = endPause(next, event)
       }
       signals.endedReady = false
       signals.over = false
@@ -1648,6 +1874,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       state: record.name === E.changeMerged ? 'merged' : 'closed',
       at: nanosToMs(record.time) ?? event.receivedAt
     }
+    next = endPause(next, event)
   }
   return next
 }
@@ -1666,7 +1893,21 @@ const STORY_EVENTS: ReadonlySet<string> = new Set([
   E.changeConflicted,
   E.changeOpened,
   E.changeMerged,
-  E.changeClosed
+  E.changeClosed,
+  E.adviceAsked,
+  E.adviceNotAsked,
+  E.adviceAnswered,
+  E.adviceChecked,
+  E.adviceDecided
+])
+
+/** The records of the Advisor, a process of its own: they are not the loop going on. */
+const ADVICE_EVENTS: ReadonlySet<string> = new Set([
+  E.adviceAsked,
+  E.adviceNotAsked,
+  E.adviceAnswered,
+  E.adviceChecked,
+  E.adviceDecided
 ])
 
 const STOP_RULES: readonly string[] = Object.keys(CONDITION_OF_RULE)
@@ -1782,6 +2023,22 @@ export function permittedNarratable(record: OtelRecord): NarratableRecord | null
       const change = changeNumber(a[A.change]) ?? changeNumber(a[A.workChange])
       return keep(change === null ? {} : { [A.change]: String(change) })
     }
+    case E.adviceAsked:
+    case E.adviceNotAsked:
+    case E.adviceAnswered:
+    case E.adviceChecked:
+    case E.adviceDecided: {
+      const known = (attribute: string, words: readonly string[]) => {
+        const value = a[attribute]
+        return typeof value === 'string' && words.includes(value) ? { [attribute]: value } : {}
+      }
+      return keep({
+        ...roundAttributes,
+        ...known(A.reason, ADVICE_REASON_WORDS),
+        ...known(A.adviceOutcome, record.name === E.adviceChecked ? ADVICE_CHECK_WORDS : ADVICE_ANSWER_WORDS),
+        ...known(A.adviceDecision, ADVICE_DECISION_WORDS)
+      })
+    }
     default:
       return keep({})
   }
@@ -1856,6 +2113,7 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
     kind: line.kind,
     text: line.text,
     lengthMs: lengthOfSpan(record),
+    ...(ADVICE_EVENTS.has(record.name) ? { aside: true } : {}),
     personNeeded: personNeededByRecord(record, narratable),
     // The command as the task stood when this record was read: kept with the entry, never refreshed from a later one.
     command: whoAndCommand(task, standingOf(task, null).state).command
@@ -1951,6 +2209,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (READ_PAST.has(record.name)) return read
   const id = taskOfRecord(read, record)
   if (id === null) return read
+  if (ADVICE_EVENTS.has(record.name)) return reduceAdvice(read, event, id)
 
   const known = read.tasks.find((t) => t.task === id)
   // A run whose task already left the picture stays gone: its later records (the exit written just after the merge, a
@@ -2013,6 +2272,33 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const rest = read.tasks.filter((t) => t.task !== id)
   const kept = left ? rest : [...rest, settled]
   return withHeld({ ...read, loops, tasks: ordered(kept) }, others)
+}
+
+/**
+ * A record of the Advisor, read into a task the picture already holds: its round's entry, one story line and one
+ * terminal line. The task's state, wait, last sign, place on or off the board, rounds, seats and tokens stay as they
+ * are, so it is never settled again; and a task the picture does not hold is not started by one.
+ */
+function reduceAdvice(picture: Picture, event: RecordEvent, id: number): Picture {
+  const { attributes } = event.record
+  const provenance = attributes[A.provenance]
+  // The terminal takes the same known words as the story.
+  const known = {
+    ...event.record,
+    attributes: {
+      ...(permittedNarratable(event.record)?.attributes as OtelRecord['attributes']),
+      ...(provenance === undefined ? {} : { [A.provenance]: provenance })
+    }
+  }
+  const apply = (task: TaskPicture): TaskPicture => {
+    const read = addStory(withAdviceStates(readAdvice(task, event)), event.record, event)
+    return addTerminal(read, { ...event, record: known })
+  }
+  if (picture.tasks.some((t) => t.task === id)) {
+    return { ...picture, tasks: picture.tasks.map((t) => (t.task === id ? apply(t) : t)) }
+  }
+  const held = picture.held?.[String(id)]
+  return held === undefined ? picture : { ...picture, held: { ...picture.held, [String(id)]: apply(held) } }
 }
 
 /** The picture holding the off-board tasks given; with no `held` key at all when there are none. */

@@ -13,6 +13,7 @@ import {
   loadGateTrigger,
   newestProposals,
   readBatchStatus,
+  loadRulingRecord,
   registerOperationRecord,
   runBatch,
   runBuild,
@@ -254,7 +255,7 @@ try {
     case 'pr': {
       const [subcommand, ...rest] = args
       if (subcommand === 'rule') {
-        ;(await import('./commands/pr-rule.js')).prRuleCommand(rest)
+        await (await import('./commands/pr-rule.js')).prRuleCommand(rest, await loadRulingRecord())
       } else {
         console.error(`Unknown 'pr' subcommand: ${subcommand ?? '(none)'} (expected 'rule')`)
         process.exit(2)
@@ -289,7 +290,7 @@ try {
     case 'task': {
       const [subcommand, ...rest] = args
       if (subcommand === 'rule') {
-        ;(await import('./commands/pr-rule.js')).issueRuleCommand(rest)
+        await (await import('./commands/pr-rule.js')).issueRuleCommand(rest, await loadRulingRecord())
       } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
       } else if (subcommand === 'continue') {

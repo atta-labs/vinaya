@@ -11,6 +11,18 @@ Two more files hold that start. Read both before designing, drawing or building 
 
 For design work handed to a helper, Claude Code has the `portal-designer` agent, which starts with three skills loaded. Any other agent starts by reading the same three skills, in this order: `ui-design-page`, `ui-use-library`, `ui-new-component`. The last two are linked below.
 
+## Previews
+
+A push to a pull request's branch deploys nothing. The job `.github/workflows/site-preview.yml` starts a preview of the newest commit when the pull request is not a draft, comes from this repository and changes a visible file: one below `apps/vinaya-portal/src`, `apps/vinaya-portal/public` or the `src` folder of `@vinaya/cms`, `configuration`, `mission-control`, `mission-control-reading`, `statistics`, `statistics-reading` or `ui`; this app's `next.config.ts`, `package.json`, `postcss.config.js`, `tsconfig.json` or `vercel.json`; or the command list and the configuration keys the documentation prints. Tests, fixtures (also `src/process/fixtures`), scripts and notes for agents do not count, and neither does any other harness file, also one whose sentences or figures a live page shows.
+
+A later push gives a new preview only when the content, name or presence of a visible file differs from the last one; bringing in `main` alone gives none. The address is in one comment on the pull request, with the commit it shows. The next preview changes that comment. The job never turns a pull request red: when there is no preview or no comment, its run carries a warning that says why. When Vercel skips or cancels the deployment, the warning gives Vercel's own words, such as `Vercel says: Skipped - Not affected`.
+
+To start one by hand, also for a draft, for a change that is not visible or again for the same commit:
+
+```
+gh workflow run site-preview.yml -f pull_request=<number>
+```
+
 ## UI rules
 
 Every UI change in this app follows three rule files at the repository root. Read all three before writing or editing any component, page, style or icon here:

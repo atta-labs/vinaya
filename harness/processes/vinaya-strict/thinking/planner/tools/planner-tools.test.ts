@@ -24,7 +24,7 @@ function stubOps(
   }
   const ops: PlannerOperations = {
     createIssue: async (input) => {
-      calls.push({ op: 'create', arg: input, body: bodyOf(input.ghArgs) })
+      calls.push({ op: 'create', arg: input, body: input.body })
       return {
         ok: true,
         written: !input.validateOnly,
@@ -34,7 +34,7 @@ function stubOps(
       }
     },
     editIssue: async (input) => {
-      calls.push({ op: 'edit', arg: input, body: bodyOf(input.args) })
+      calls.push({ op: 'edit', arg: input, body: input.body })
       return {
         ok: true,
         written: !input.validateOnly,
@@ -63,7 +63,7 @@ function stubOps(
       calls.push({ op: 'draft-submit', arg: input })
       return { ok: true, tranche: 'sample-plan', fingerprint: 'sha256:abc', tasks: 1 }
     },
-    draftPlanFromIssues: (input) => {
+    draftPlanFromIssues: async (input) => {
       calls.push({ op: 'draft-from-issues', arg: input })
       return { ok: true, tranche: input.tranche ?? `issue-${input.issue}`, fingerprint: 'sha256:def', tasks: 1 }
     },
@@ -87,7 +87,7 @@ function stubOps(
         findings: [{ check: 'plan-review', message: 'no draft is stored', recovery: 'Submit the draft first.' }]
       }
     },
-    planReviewStatus: (tranche) => {
+    planReviewStatus: async (tranche) => {
       calls.push({ op: 'review-status', arg: tranche })
       return {
         ok: false,
@@ -247,7 +247,7 @@ describe('the plan draft tools', () => {
 
   it('plan_draft_from_issues returns each reason the operation refused with', async () => {
     const r = await call(
-      stubOps({ draftPlanFromIssues: () => ({ ok: false, errors: ['Issue #9 could not be read'] }) }),
+      stubOps({ draftPlanFromIssues: async () => ({ ok: false, errors: ['Issue #9 could not be read'] }) }),
       'plan_draft_from_issues',
       { issue: 9 }
     )
@@ -611,7 +611,7 @@ describe('the plan review tools', () => {
       unread: [{ task: 3, issue: 13, reason: 'unreadable' }]
     }
     const withDrift = await call(
-      stubOps({ planReviewStatus: () => ({ ok: true, status: { ...STATUS, drift } as never }) }),
+      stubOps({ planReviewStatus: async () => ({ ok: true, status: { ...STATUS, drift } as never }) }),
       'plan_review_status',
       { tranche: 'sample-plan' }
     )
@@ -629,7 +629,7 @@ describe('the plan review tools', () => {
 
   it('plan_review_status returns the status and refuses an absent draft', async () => {
     const present = await call(
-      stubOps({ planReviewStatus: () => ({ ok: true, status: STATUS as never }) }),
+      stubOps({ planReviewStatus: async () => ({ ok: true, status: STATUS as never }) }),
       'plan_review_status',
       { tranche: 'sample-plan' }
     )
@@ -773,7 +773,7 @@ describe('the Planner tool entries', () => {
 })
 
 describe('success returns the library’s outcome', () => {
-  it('task_issue_create returns the written Issue’s link and hands the library the body as a file', async () => {
+  it('task_issue_create returns the written Issue’s link and hands the library named fields', async () => {
     const ops = stubOps()
     const r = await call(ops, 'task_issue_create', { title: 'T', body: '## Objectives\nO1.', labels: ['a', 'b'] })
     expect(r).toEqual({
@@ -781,15 +781,13 @@ describe('success returns the library’s outcome', () => {
       result: { written: true, url: 'https://example.test/issues/7', renderSkipped: null, warnings: [] }
     })
     expect(ops.calls[0]?.body).toBe('## Objectives\nO1.')
-    const ghArgs = ((ops.calls[0] as { arg: unknown }).arg as { ghArgs: string[] }).ghArgs
-    expect(ghArgs).toContain('--title')
-    expect(ghArgs.filter((a) => a === '--label')).toHaveLength(2)
+    expect(ops.calls[0]?.arg).toEqual({ title: 'T', body: '## Objectives\nO1.', labels: ['a', 'b'] })
   })
-  it('task_issue_edit passes the Issue first and returns the link', async () => {
+  it('task_issue_edit passes the Issue reference and returns the link', async () => {
     const ops = stubOps()
     const r = await call(ops, 'task_issue_edit', { issue: 9, body: 'B', addLabels: ['x'] })
     expect(r).toMatchObject({ ok: true, result: { written: true, url: 'https://example.test/issues/9' } })
-    expect(((ops.calls[0] as { arg: unknown }).arg as { args: string[] }).args[0]).toBe('9')
+    expect(ops.calls[0]?.arg).toEqual({ issue: '9', body: 'B', addLabels: ['x'] })
     expect(ops.calls[0]?.body).toBe('B')
   })
   it('task_issue_validate runs validate-only for create and for edit and writes nothing', async () => {

@@ -71,7 +71,7 @@ export interface HandoffRun {
   /** The pull request open for the branch, or null while none is. */
   prNumber: (detail: string) => number | null
   /** The input versions read when the pause is raised; may throw, in which case no escalation record is written. */
-  versions: () => InputVersions
+  versions: () => InputVersions | Promise<InputVersions>
   /** Halts the run through its run control. */
   halt: (reason: string) => void
   /** Keeps the words of a stop on this machine; absent, none are kept. */
@@ -152,7 +152,7 @@ export interface HandoffResult {
 
 export interface Handoff {
   /** Makes the pause durable, tells the forge once and halts the run. Never throws. */
-  pause: (request: PauseRequest) => HandoffResult
+  pause: (request: PauseRequest) => Promise<HandoffResult>
   /**
    * Binds a pause raised before any pull request existed to `pr`, the open pull
    * request on the run's own branch. Returns the bound record, or null when no
@@ -181,167 +181,180 @@ export function commentRetryEvent(
 }
 
 export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps): Handoff {
-  let done: HandoffResult | null = null
-  return {
-    pause: (request) => {
-      if (done !== null) return { ...done, repeated: true }
-      const round = run.round()
-      const head = run.head()
+  // `pending` is the pause still running; `done` is the one that reached the halt. A pause that failed before it
+  // leaves neither, so the next call tries again.
+  let pending: Promise<HandoffResult> | undefined
+  let done: HandoffResult | undefined
+  async function pause(request: PauseRequest): Promise<HandoffResult> {
+    const round = run.round()
+    const head = run.head()
+    try {
+      run.keepWords?.({
+        id: `stop:${randomUUID()}`,
+        round,
+        type: 'stop',
+        kind: request.reason,
+        text: request.detail
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      ;(deps.report ?? defaultReport)(`the words of this stop could not be kept: ${message}`)
+    }
+    // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
+    const cause =
+      request.reason === 'infrastructure'
+        ? pauseCauseOf({ error: request.error, ...(request.cause === undefined ? {} : { siteCause: request.cause }) })
+        : undefined
+    noteHandoffCause(loopId, cause)
+    const pr = run.prNumber(request.detail)
+    let generation: number | null = null
+    try {
+      generation = run.generation?.() ?? null
+    } catch {
+      generation = null
+    }
+    // The budget a prior pause already spent is read back, so it carries across runs.
+    // The supervisor's restarts draw on the same budget, so the larger of the two counts is the one carried on.
+    const prior = Math.max(
+      deps.readPauseState(run.runtimeDir, run.task)?.infrastructureRetries ?? 0,
+      deps.readRestarts?.(run.runtimeDir, run.task) ?? 0
+    )
+    // A clean infrastructure pause and a stale-driver stop each spend one retry; an infrastructure pause that
+    // carries an error spends one only when the error is a kind the budget bounds.
+    const spends =
+      request.reason === 'stale_driver' ||
+      (run.inputRecovery === true && isInputChangePause(request.reason)) ||
+      (request.reason === 'infrastructure' &&
+        !isForgeOutagePauseDetail(request.detail) &&
+        (request.error === undefined || spendsInfrastructureRetry(request.error)))
+    const infrastructureRetries = spends ? prior + 1 : prior
+    // The run retries an infrastructure pause by itself while the budget holds, whether or not this pause spent one.
+    // A usage limit and a refused sign-in are still asked about: a person can act on them while the run waits.
+    const retriedByItself =
+      request.reason === 'infrastructure' &&
+      request.notRetried !== true &&
+      infrastructureRetries < MAX_INFRASTRUCTURE_RETRIES &&
+      cause !== 'usage-limit' &&
+      cause !== 'sign-in-refused'
+    let escalation: EscalationRecord | null = null
+    let rulingOrdinal: number | undefined
+    const automaticRateLimit = isRateLimitPauseDetail(request.detail) || isForgeOutagePauseDetail(request.detail)
+    // The records come first, escalation then pause, before anything is posted. A ruling resolves only an
+    // escalation that has its record, and the versions it binds are forge reads, so a failed attempt is retried
+    // before the pause goes ahead without one, and the failure is reported rather than dropped.
+    for (let attempt = 1; escalation === null && attempt <= ESCALATION_RECORD_ATTEMPTS; attempt++) {
       try {
-        run.keepWords?.({
-          id: `stop:${randomUUID()}`,
-          round,
-          type: 'stop',
-          kind: request.reason,
-          text: request.detail
-        })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        ;(deps.report ?? defaultReport)(`the words of this stop could not be kept: ${message}`)
-      }
-      // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
-      const cause =
-        request.reason === 'infrastructure'
-          ? pauseCauseOf({ error: request.error, ...(request.cause === undefined ? {} : { siteCause: request.cause }) })
-          : undefined
-      noteHandoffCause(loopId, cause)
-      const pr = run.prNumber(request.detail)
-      let generation: number | null = null
-      try {
-        generation = run.generation?.() ?? null
-      } catch {
-        generation = null
-      }
-      // The budget a prior pause already spent is read back, so it carries across runs.
-      // The supervisor's restarts draw on the same budget, so the larger of the two counts is the one carried on.
-      const prior = Math.max(
-        deps.readPauseState(run.runtimeDir, run.task)?.infrastructureRetries ?? 0,
-        deps.readRestarts?.(run.runtimeDir, run.task) ?? 0
-      )
-      // A clean infrastructure pause and a stale-driver stop each spend one retry; an infrastructure pause that
-      // carries an error spends one only when the error is a kind the budget bounds.
-      const spends =
-        request.reason === 'stale_driver' ||
-        (run.inputRecovery === true && isInputChangePause(request.reason)) ||
-        (request.reason === 'infrastructure' &&
-          !isForgeOutagePauseDetail(request.detail) &&
-          (request.error === undefined || spendsInfrastructureRetry(request.error)))
-      const infrastructureRetries = spends ? prior + 1 : prior
-      // The run retries an infrastructure pause by itself while the budget holds, whether or not this pause spent one.
-      // A usage limit and a refused sign-in are still asked about: a person can act on them while the run waits.
-      const retriedByItself =
-        request.reason === 'infrastructure' &&
-        request.notRetried !== true &&
-        infrastructureRetries < MAX_INFRASTRUCTURE_RETRIES &&
-        cause !== 'usage-limit' &&
-        cause !== 'sign-in-refused'
-      let escalation: EscalationRecord | null = null
-      let rulingOrdinal: number | undefined
-      const automaticRateLimit = isRateLimitPauseDetail(request.detail) || isForgeOutagePauseDetail(request.detail)
-      // The records come first, escalation then pause, before anything is posted. A ruling resolves only an
-      // escalation that has its record, and the versions it binds are forge reads, so a failed attempt is retried
-      // before the pause goes ahead without one, and the failure is reported rather than dropped.
-      for (let attempt = 1; escalation === null && attempt <= ESCALATION_RECORD_ATTEMPTS; attempt++) {
-        try {
-          const versions = automaticRateLimit
-            ? { briefHash: null, objectivesVersion: null, rulingOrdinal: 0, policyDigest: 'unknown' }
-            : run.versions()
-          rulingOrdinal = versions.rulingOrdinal
-          escalation = deps.writeEscalationRecord({
-            task: run.task,
-            round,
-            head,
-            branch: run.branch,
-            pr,
-            runId: run.runId,
-            agent: run.agent,
-            reason: request.reason,
-            detail: request.detail,
-            evidence: request.evidence,
-            automaticRateLimit,
-            ...(retriedByItself ? { retriedByItself } : {}),
-            ...versions
-          })
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          ;(deps.report ?? defaultReport)(
-            `the escalation record for this pause could not be written (attempt ${attempt} of ${ESCALATION_RECORD_ATTEMPTS}): ${message}`
-          )
-          if (attempt < ESCALATION_RECORD_ATTEMPTS) (deps.sleepSync ?? defaultSleepSync)(ESCALATION_RECORD_RETRY_MS)
-        }
-      }
-      let commentPosted = false
-      const accepted: AcceptedNeedsRuling | null =
-        request.acceptedResult === undefined
-          ? null
-          : {
-              status: 'needs_ruling',
-              task: run.task,
-              round,
-              head,
-              ...(generation === null ? {} : { generation }),
-              ...(escalation ? { escalationId: escalation.escalationId } : {}),
-              question: request.acceptedResult.question,
-              decisions: [...request.acceptedResult.decisions],
-              summary: request.acceptedResult.summary
-            }
-      try {
-        deps.writePauseState(run.runtimeDir, {
+        const versions = automaticRateLimit
+          ? { briefHash: null, objectivesVersion: null, rulingOrdinal: 0, policyDigest: 'unknown' }
+          : await run.versions()
+        rulingOrdinal = versions.rulingOrdinal
+        escalation = deps.writeEscalationRecord({
           task: run.task,
           round,
           head,
           branch: run.branch,
-          prNumber: pr,
+          pr,
+          runId: run.runId,
+          agent: run.agent,
           reason: request.reason,
           detail: request.detail,
-          pausedAt: new Date().toISOString(),
-          agent: run.agent,
-          ...(run.model ? { model: run.model } : {}),
-          ...(run.effort ? { effort: run.effort } : {}),
-          escalationId: escalation?.escalationId,
-          infrastructureRetries,
-          ...(accepted ? { acceptedResult: accepted } : {})
+          evidence: request.evidence,
+          automaticRateLimit,
+          ...(retriedByItself ? { retriedByItself } : {}),
+          ...versions
         })
-        // A run continues through `task run`, with or without a pull request.
-        const invocation = {
-          agent: run.agent,
-          ...(run.model ? { model: run.model } : {}),
-          ...(run.effort ? { effort: run.effort } : {}),
-          ...(request.notRetried ? { notRetried: true } : {}),
-          ...(run.inputRecovery === true && isInputChangePause(request.reason) ? { inputRecovery: true } : {}),
-          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, run.effort)
-        }
-        const commentDetail =
-          automaticRateLimit && escalation !== null
-            ? `${request.detail}. To cancel by Principal ruling, include a line reading Escalation: ${escalation.escalationId}`
-            : request.detail
-        const posted =
-          pr === null
-            ? deps.postIssuePauseComment(
-                run.task,
-                run.branch,
-                round,
-                request.reason,
-                commentDetail,
-                invocation,
-                escalation?.rulingOrdinal ?? rulingOrdinal
-              )
-            : deps.postPauseComment(run.task, round, head, pr, request.reason, commentDetail, invocation)
-        commentPosted = posted.posted
-        const retried = commentRetryEvent(loopId, round, posted)
-        if (retried !== null) deps.log(retried)
-      } catch {
-        // The pause record is authoritative; a failed write or post never undoes the halt.
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        ;(deps.report ?? defaultReport)(
+          `the escalation record for this pause could not be written (attempt ${attempt} of ${ESCALATION_RECORD_ATTEMPTS}): ${message}`
+        )
+        if (attempt < ESCALATION_RECORD_ATTEMPTS) (deps.sleepSync ?? defaultSleepSync)(ESCALATION_RECORD_RETRY_MS)
       }
-      done = {
-        ...(escalation ? { escalationId: escalation.escalationId } : {}),
-        commentPosted,
+    }
+    let commentPosted = false
+    const accepted: AcceptedNeedsRuling | null =
+      request.acceptedResult === undefined
+        ? null
+        : {
+            status: 'needs_ruling',
+            task: run.task,
+            round,
+            head,
+            ...(generation === null ? {} : { generation }),
+            ...(escalation ? { escalationId: escalation.escalationId } : {}),
+            question: request.acceptedResult.question,
+            decisions: [...request.acceptedResult.decisions],
+            summary: request.acceptedResult.summary
+          }
+    try {
+      deps.writePauseState(run.runtimeDir, {
+        task: run.task,
+        round,
+        head,
+        branch: run.branch,
+        prNumber: pr,
+        reason: request.reason,
+        detail: request.detail,
+        pausedAt: new Date().toISOString(),
+        agent: run.agent,
+        ...(run.model ? { model: run.model } : {}),
+        ...(run.effort ? { effort: run.effort } : {}),
+        escalationId: escalation?.escalationId,
         infrastructureRetries,
-        retryBudgetSpent: infrastructureRetries >= MAX_INFRASTRUCTURE_RETRIES,
-        repeated: false
+        ...(accepted ? { acceptedResult: accepted } : {})
+      })
+      // A run continues through `task run`, with or without a pull request.
+      const invocation = {
+        agent: run.agent,
+        ...(run.model ? { model: run.model } : {}),
+        ...(run.effort ? { effort: run.effort } : {}),
+        ...(request.notRetried ? { notRetried: true } : {}),
+        ...(run.inputRecovery === true && isInputChangePause(request.reason) ? { inputRecovery: true } : {}),
+        resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, run.effort)
       }
-      run.halt(request.reason)
-      return done
+      const commentDetail =
+        automaticRateLimit && escalation !== null
+          ? `${request.detail}. To cancel by Principal ruling, include a line reading Escalation: ${escalation.escalationId}`
+          : request.detail
+      const posted =
+        pr === null
+          ? await deps.postIssuePauseComment(
+              run.task,
+              run.branch,
+              round,
+              request.reason,
+              commentDetail,
+              invocation,
+              escalation?.rulingOrdinal ?? rulingOrdinal
+            )
+          : deps.postPauseComment(run.task, round, head, pr, request.reason, commentDetail, invocation)
+      commentPosted = posted.posted
+      const retried = commentRetryEvent(loopId, round, posted)
+      if (retried !== null) deps.log(retried)
+    } catch {
+      // The pause record is authoritative; a failed write or post never undoes the halt.
+    }
+    const result = {
+      ...(escalation ? { escalationId: escalation.escalationId } : {}),
+      commentPosted,
+      infrastructureRetries,
+      retryBudgetSpent: infrastructureRetries >= MAX_INFRASTRUCTURE_RETRIES,
+      repeated: false
+    }
+    done = result
+    run.halt(request.reason)
+    return result
+  }
+  return {
+    pause: async (request) => {
+      if (done !== undefined) return { ...done, repeated: true }
+      if (pending !== undefined) return { ...(await pending), repeated: true }
+      pending = pause(request)
+      try {
+        return await pending
+      } finally {
+        pending = undefined
+      }
     },
     bindToPullRequest: (pr) => {
       const held = deps.readPauseState(run.runtimeDir, run.task)

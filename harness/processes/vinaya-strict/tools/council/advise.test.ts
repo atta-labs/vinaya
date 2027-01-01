@@ -130,9 +130,13 @@ const facts = (over: Partial<ReadOnlySessionFacts> = {}): ReadOnlySessionFacts =
 
 type Answer = Partial<ReadOnlySessionFacts> | Error
 
+/** One record as the Log would take it, with which of the four it is. */
+type Written = { what: string } & Record<string, unknown>
+
 interface Setup {
   request: AdviseRequest
   sessions: AdviseSession[]
+  written: Written[]
   ask: () => ReturnType<typeof adviseQuestion>
   outcome: () => Promise<AdviceRecord['outcome']>
 }
@@ -155,7 +159,17 @@ function setup(
     `${JSON.stringify({ id: 'x', runId: 'r-old', round: 1, time: '2026-12-29T00:00:00.000Z', type: 'stop', kind: 'escalation' })}\n${JSON.stringify({ id: 'y', runId: 'r1', round: 1, time: '2026-12-30T00:00:00.000Z', type: 'stop', kind: 'escalation', text: options.words ?? MESSAGE })}\n`
   )
   const sessions: AdviseSession[] = []
+  const written: Written[] = []
+  const write = (what: string) => (record: object) => void written.push({ what, ...record })
   const request: AdviseRequest = {
+    log: {
+      asked: write('asked'),
+      notAsked: write('not_asked'),
+      answered: write('answered'),
+      checked: write('checked'),
+      decided: write('decided'),
+      runOf: () => undefined
+    },
     pause: pauseOf(),
     setting: () => ({ agent: 'claude', model: 'm-1', checkerModel: 'm-2', perDay: 5, ...options.setting }),
     hostPaused: () => null,
@@ -186,6 +200,7 @@ function setup(
   return {
     request,
     sessions,
+    written,
     ask,
     outcome: async () => {
       const result = await ask()
@@ -515,5 +530,112 @@ describe('the check (O4)', () => {
   test('the same failures of the first session are outcomes too', async () => {
     const s = setup({ advisor: new Error('spawn claude ENOENT') })
     expect(await s.outcome()).toMatchObject({ kind: 'no_answer', reason: 'agent_missing' })
+  })
+})
+
+describe('what the Log is told of the sessions', () => {
+  const spent = { durationMs: 1200, usage: { inputTokens: 30, outputTokens: 9, cacheReadInputTokens: 4 } }
+  const figures = { durationMs: 1200, inputTokens: 30, outputTokens: 9, cacheReadInputTokens: 4 }
+  const head_ = () => ({ round: 1, key: `person:7-1-${head}`, adviceId: `7-1-${head}` })
+
+  for (const [chosen, first, second] of [
+    ['claude', 'claude-code', 'codex'],
+    ['codex', 'codex', 'claude-code']
+  ] as const) {
+    test(`the agent, model, time and tokens of both sessions, ${first} first`, async () => {
+      const s = setup({ setting: { agent: chosen }, advisor: spent, checker: spent })
+      await s.ask()
+      expect(s.written).toEqual([
+        { what: 'asked', ...head_() },
+        { what: 'answered', ...head_(), agent: first, model: 'm-1', outcome: 'ruling', ...figures },
+        { what: 'checked', ...head_(), agent: second, model: 'm-2', outcome: 'holds', ...figures }
+      ])
+    })
+  }
+
+  const answeredAs: [string, Answer, object][] = [
+    ['a refused answer', { raw: advice({ citations: [] }) }, { outcome: 'refused', reason: 'uncited' }],
+    ['no answer', { hasResult: false }, { outcome: 'no_answer', reason: 'missing' }],
+    [
+      'an answer a person must decide',
+      { raw: advice({ ruling: null, personDecides: 'the Surface changes', changedFiles: [] }) },
+      { outcome: 'person' }
+    ]
+  ]
+  for (const [name, advisor, said] of answeredAs) {
+    test(`${name} is recorded with its code alone, and tokens that were not reported are absent`, async () => {
+      const s = setup({ advisor })
+      await s.ask()
+      expect(s.written).toEqual([
+        { what: 'asked', ...head_() },
+        { what: 'answered', ...head_(), agent: 'claude-code', model: 'm-1', ...said }
+      ])
+    })
+  }
+
+  const checkedAs: [string, Answer, object][] = [
+    ['a check without a verdict', { raw: { nope: 1 } }, { outcome: 'unchecked', reason: 'unusable' }],
+    ['a check that gave no answer', { hasResult: false }, { outcome: 'unchecked', reason: 'missing' }],
+    ['a ruling that is wrong', { raw: judgement({ verdict: 'wrong' }) }, { outcome: 'wrong' }]
+  ]
+  for (const [name, checker, said] of checkedAs) {
+    test(`${name} is recorded with its code alone`, async () => {
+      const s = setup({ checker })
+      await s.ask()
+      expect(s.written[2]).toEqual({ what: 'checked', ...head_(), agent: 'codex', model: 'm-2', ...said })
+    })
+  }
+
+  const told = (s: Setup) => s.written.map((w) => [w.what, w.outcome, w.reason])
+
+  test('a first session that cannot be started is a question not asked', async () => {
+    const s = setup({ request: { scratchParent: join(tmp(), 'not', 'there') } })
+    expect((await s.outcome())?.kind).toBe('no_answer')
+    expect(s.sessions).toEqual([])
+    expect(told(s)).toEqual([['not_asked', undefined, 'facts_unreadable']])
+  })
+
+  test('a check that cannot be started has no record of a check', async () => {
+    const s: Setup = setup({
+      onSession: () => {
+        s.request.scratchParent = join(tmp(), 'not', 'there')
+      }
+    })
+    expect((await s.outcome())?.kind).toBe('unchecked')
+    expect(s.sessions).toHaveLength(1)
+    expect(told(s)).toEqual([
+      ['asked', undefined, undefined],
+      ['answered', 'ruling', undefined]
+    ])
+  })
+
+  test('an error in reading an answer keeps the time and tokens of its session', async () => {
+    const raw = Object.defineProperty({}, 'advice', {
+      enumerable: true,
+      get: () => {
+        throw new Error('unreadable')
+      }
+    })
+    const s = setup({ advisor: { raw, ...spent } })
+    expect((await s.outcome())?.kind).toBe('no_answer')
+    expect(s.written[1]).toEqual({
+      what: 'answered',
+      ...head_(),
+      agent: 'claude-code',
+      model: 'm-1',
+      outcome: 'no_answer',
+      reason: 'provider_error',
+      ...figures
+    })
+  })
+
+  test('a kept file that cannot be counted stops the command and records that nothing was asked', async () => {
+    const s = setup()
+    const folder = adviceFolder(s.request.runtimeDir)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'another.json'), 'not json')
+    await expect(s.ask()).rejects.toThrow('is not valid')
+    expect(s.sessions).toEqual([])
+    expect(told(s)).toEqual([['not_asked', undefined, 'facts_unreadable']])
   })
 })

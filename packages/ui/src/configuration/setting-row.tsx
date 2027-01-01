@@ -4,12 +4,16 @@ import { Button, Text } from '../components'
 import { cn } from '../lib/utils'
 import { Info } from 'lucide-react'
 import type { SettingReading } from '@vinaya/configuration'
-import type { Setting } from '@vinaya/configuration'
+import type { Setting, SettingControl } from '@vinaya/configuration'
 import { OwnBadge } from './own-badge'
-import { ReadOnlyControl } from './setting-control'
+import { SettingValueText } from './setting-value'
 
 /** Where a setting's row stands on the page. */
 export const rowId = (id: string) => `setting-${id}`
+
+/** A value of a word or two, which stays beside its name on a phone. */
+const isShort = ({ kind }: SettingControl) =>
+  kind === 'switch' || kind === 'sides' || kind === 'number' || kind === 'soon'
 
 export function SettingRow({
   setting,
@@ -22,7 +26,7 @@ export function SettingRow({
 }) {
   const { control, more } = setting
   const changed = reading?.team !== undefined
-  const wide = control.kind === 'text'
+  const short = isShort(control)
   const open = more && reading?.value !== false
   return (
     <li
@@ -36,9 +40,7 @@ export function SettingRow({
       <div
         className={cn(
           'flex gap-x-6 gap-y-3',
-          wide || control.kind !== 'switch'
-            ? 'flex-col items-start lg:flex-row lg:items-center lg:justify-between'
-            : 'items-center justify-between'
+          short ? 'items-center justify-between' : 'flex-col items-start lg:flex-row lg:items-center lg:justify-between'
         )}
       >
         <div className='flex min-w-0 flex-col gap-0.5 sm:max-w-md'>
@@ -57,16 +59,23 @@ export function SettingRow({
                 <Info aria-hidden />
               </Button>
             </span>
-            {setting.own && <OwnBadge mine={changed} />}
+            {(setting.own || reading?.locked) && (
+              <OwnBadge state={changed ? 'yours' : reading?.locked ? 'locked' : (setting.own ?? 'any')} />
+            )}
           </span>
           <Text as='span' size='md' tone='muted'>
             {setting.line}
           </Text>
         </div>
-        <span className={cn('flex shrink-0 flex-col lg:items-end', wide && 'max-lg:w-full lg:max-w-72')}>
-          <ReadOnlyControl label={setting.name} control={control} value={reading?.value} />
+        <span
+          className={cn(
+            'flex flex-col',
+            short ? 'shrink-0 items-end text-right' : 'max-w-full lg:max-w-80 lg:items-end'
+          )}
+        >
+          <SettingValueText control={control} value={reading?.value} />
           {changed && (
-            <Text as='p' size='sm' tone='accent' className='mt-2 mb-0'>
+            <Text as='p' size='sm' tone='accent' className={cn('mt-2 mb-0', short && 'max-sm:max-w-28')}>
               Yours, not the team’s {reading.team}
             </Text>
           )}
@@ -79,19 +88,15 @@ export function SettingRow({
               key={each.label}
               className={cn(
                 'flex gap-x-6 gap-y-2',
-                each.control.kind === 'text' || each.control.kind === 'select'
-                  ? 'flex-col lg:flex-row lg:items-center lg:justify-between'
-                  : 'flex-wrap items-center justify-between'
+                isShort(each.control)
+                  ? 'items-center justify-between'
+                  : 'flex-col lg:flex-row lg:items-center lg:justify-between'
               )}
             >
               <Text as='span' size='md' tone='muted'>
                 {each.label}
               </Text>
-              <ReadOnlyControl
-                label={`${setting.name}, ${each.label}`}
-                control={each.control}
-                value={reading?.more?.[index]}
-              />
+              <SettingValueText control={each.control} value={reading?.more?.[index]} />
             </li>
           ))}
         </ul>

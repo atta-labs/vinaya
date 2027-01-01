@@ -67,27 +67,14 @@ type SelectTriggerProps = Omit<Ariakit.SelectProps, 'store'> &
   VariantProps<typeof selectTriggerVariants> & {
     /** Marks the trigger as narrowing something, so the `code` variant shows it in full ink. */
     chosen?: boolean
-    /** Shows the value in the trigger's look and nothing else: never opens, out of the keyboard's order, no hover. */
-    readOnly?: boolean
   }
 
-function SelectTrigger({ className, variant, size, chosen, readOnly, children, ...props }: SelectTriggerProps) {
+function SelectTrigger({ className, variant, size, chosen, children, ...props }: SelectTriggerProps) {
   return (
     <Ariakit.Select
       data-slot='select-trigger'
       data-chosen={chosen ? '' : undefined}
-      aria-readonly={readOnly || undefined}
-      {...(readOnly && {
-        tabIndex: -1,
-        toggleOnClick: false,
-        showOnKeyDown: false,
-        moveOnKeyDown: false
-      })}
-      className={cn(
-        selectTriggerVariants({ variant, size }),
-        readOnly && 'pointer-events-none cursor-default',
-        className
-      )}
+      className={cn(selectTriggerVariants({ variant, size }), className)}
       {...props}
     >
       {children}

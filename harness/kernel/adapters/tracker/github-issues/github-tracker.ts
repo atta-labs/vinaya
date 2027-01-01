@@ -123,9 +123,31 @@ function describe(err: unknown): string {
   return detail && !message.includes(detail) ? `${message} (${detail})` : message
 }
 
+/**
+ * A failed `gh` call names its whole command line, which holds the body it was sending. The body is taken out, so it
+ * reaches no error text and none of its words is read as the failure's cause.
+ */
+function withoutBody(err: unknown, fields: Field[]): unknown {
+  const body = fields.find((f) => f.name === 'body')?.value
+  if (!body || !(err instanceof Error)) return err
+  const held = err as Error & { cmd?: string }
+  const hide = (text: string) => text.split(`body=${body}`).join('body=(omitted)')
+  held.message = hide(held.message)
+  if (held.stack !== undefined) held.stack = hide(held.stack)
+  if (held.cmd !== undefined) held.cmd = hide(held.cmd)
+  return held
+}
+
 /** True only for an HTTP 404 answer — the one response that confirms a thing does not exist. */
 function isNotFound(err: unknown): boolean {
   return !(err instanceof SyntaxError) && /\(HTTP 404\)/.test(execErrorText(err))
+}
+
+/** GitHub answers 410 for a deleted Issue. It answers 410 for a repository without Issues too, which is no absence. */
+function isDeletedIssue(err: unknown): boolean {
+  if (err instanceof SyntaxError) return false
+  const text = execErrorText(err)
+  return /\(HTTP 410\)/.test(text) && /issue was deleted/i.test(text)
 }
 
 function stdoutOf(err: unknown): string {
@@ -148,20 +170,38 @@ function budgetRefusal(budget: RateLimitBudget, err: unknown): string {
   return `${budget}${when}: ${describe(err)}`
 }
 
-/** Only a spent-budget refusal permits a second route for the same read. */
-async function readThroughEitherBudget<T>(rest: () => Promise<T>, graphql: () => Promise<T>): Promise<T> {
+/** The two refusals are available to callers that already report GitHub's budget resets. */
+export class GitHubTrackerBudgetsSpentError extends Error {
+  constructor(
+    readonly rest: unknown,
+    readonly graphql: unknown
+  ) {
+    super(
+      `both GitHub budgets refused the read (${budgetRefusal('REST', rest)}; ${budgetRefusal('GraphQL', graphql)})`,
+      { cause: graphql }
+    )
+  }
+}
+
+/** A spent budget permits a second route. Legacy readers can opt in to a throttle fallback too. */
+async function readThroughEitherBudget<T>(
+  rest: () => Promise<T>,
+  graphql: () => Promise<T>,
+  fallbackOnThrottle = false
+): Promise<T> {
+  const allowsFallback = (err: unknown) =>
+    fallbackOnThrottle
+      ? !(err instanceof SyntaxError) && isGithubRateLimitError(execErrorText(err))
+      : isSpentBudgetRefusal(err)
   try {
     return await rest()
   } catch (restError) {
-    if (!isSpentBudgetRefusal(restError)) throw restError
+    if (!allowsFallback(restError)) throw restError
     try {
       return await graphql()
     } catch (graphqlError) {
-      if (!isSpentBudgetRefusal(graphqlError)) throw graphqlError
-      throw new Error(
-        `both GitHub budgets refused the read (${budgetRefusal('REST', restError)}; ${budgetRefusal('GraphQL', graphqlError)})`,
-        { cause: graphqlError }
-      )
+      if (!allowsFallback(graphqlError)) throw graphqlError
+      throw new GitHubTrackerBudgetsSpentError(restError, graphqlError)
     }
   }
 }
@@ -218,13 +258,13 @@ type GraphqlComment = {
 }
 
 /** REST names a GitHub App's comment author `<name>[bot]`; GraphQL names it `<name>`. */
-function fromGraphqlComment({ body, url, createdAt, author }: GraphqlComment): ForgeComment {
+function fromGraphqlComment({ body, url, createdAt, author }: GraphqlComment, useProviderLogin: boolean): ForgeComment {
   if (author === null) return { body, url, createdAt, author: null }
   return {
     body,
     url,
     createdAt,
-    author: { login: author.__typename === 'Bot' ? `${author.login}[bot]` : author.login }
+    author: { login: !useProviderLogin && author.__typename === 'Bot' ? `${author.login}[bot]` : author.login }
   }
 }
 
@@ -326,7 +366,12 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     fields: Field[],
     subject: string
   ): Promise<T> => {
-    const out = await runBoundedAsync(runner, ['api', '-X', method, path, ...fieldArgs(fields)], subject, 0)
+    let out: string
+    try {
+      out = await runBoundedAsync(runner, ['api', '-X', method, path, ...fieldArgs(fields)], subject, 0)
+    } catch (err) {
+      throw withoutBody(err, fields)
+    }
     return (out.trim() === '' ? null : JSON.parse(out)) as T
   }
 
@@ -370,7 +415,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
 
   const noTask = (operation: TrackerOperation, ref: TaskRef) => new TrackerError(operation, `no task ${ref}`)
 
-  /** The Issue's row, or `null` for a confirmed 404 or a pull request. */
+  /** The Issue's row, or `null` for a confirmed 404, a deleted Issue or a pull request. */
   const readRow = async (number: number, includeBody: boolean, headers = false): Promise<RestIssue | null> => {
     try {
       const extra = includeBody ? [] : ['--jq', 'del(.body)']
@@ -378,7 +423,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       const row = await getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`, extra)
       return row.pull_request ? null : row
     } catch (err) {
-      if (isNotFound(err)) return null
+      if (isNotFound(err) || isDeletedIssue(err)) return null
       throw err
     }
   }
@@ -467,7 +512,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     }
   }
 
-  const readGraphqlComments = async (number: number): Promise<ForgeComment[]> => {
+  const readGraphqlComments = async (number: number, useProviderLogin: boolean): Promise<ForgeComment[]> => {
     const read = graphqlIssueReader(number, true)
     const comments: ForgeComment[] = []
     let cursor: string | undefined
@@ -477,7 +522,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         cursor
       )
       if (row === null) throw noTask('listComments', String(number))
-      comments.push(...row.comments.nodes.map(fromGraphqlComment))
+      comments.push(...row.comments.nodes.map((comment) => fromGraphqlComment(comment, useProviderLogin)))
       cursor = nextCursor(row.comments, cursor)
     } while (cursor !== undefined)
     return comments
@@ -690,9 +735,23 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         }
 
         const have = labelNames(current.labels)
+        const labelKey = (name: string) => name.toLowerCase()
+        const existingLabels = new Set(have.map(labelKey))
+        const removedLabels = new Set(update.removeLabels?.map(labelKey))
+        const additions = new Map(update.addLabels?.map((name) => [labelKey(name), name]))
+        const replacement =
+          update.labels === undefined
+            ? null
+            : new Map(
+                update.labels.filter((name) => !removedLabels.has(labelKey(name))).map((name) => [labelKey(name), name])
+              )
+        const wanted = replacement === null ? additions : new Map([...replacement, ...additions])
         const haveAssignees = (current.assignees ?? []).flatMap((a) => (a.login ? [a.login] : []))
-        const addLabels = update.labels?.filter((name) => !have.includes(name)) ?? []
-        const dropLabels = update.labels ? have.filter((name) => !update.labels?.includes(name)) : []
+        const addLabels = [...wanted].filter(([key]) => !existingLabels.has(key)).map(([, name]) => name)
+        const dropLabels = have.filter((name) => {
+          const key = labelKey(name)
+          return !wanted.has(key) && (replacement !== null || removedLabels.has(key))
+        })
         const addAssignees = update.assignees?.filter((login) => !haveAssignees.includes(login)) ?? []
         const dropAssignees = update.assignees
           ? haveAssignees.filter((login) => !update.assignees?.includes(login))
@@ -716,13 +775,17 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         return toTask(latest)
       }),
 
-    listComments: (ref) =>
+    listComments: (ref, options) =>
       guarded('listComments', async () => {
         const number = parseNumber(ref)
         if (number === null) throw noTask('listComments', ref)
         try {
           const comments = await readIssueCommentsAsync(number, `Issue ${number}`, runner, context, (rest) =>
-            readThroughEitherBudget(rest, () => readGraphqlComments(number))
+            readThroughEitherBudget(
+              rest,
+              () => readGraphqlComments(number, options?.author === 'provider'),
+              options?.fallbackOnThrottle
+            )
           )
           return comments.map((c) => toComment({ ...c, author: c.author?.login ?? null }))
         } catch (err) {

@@ -99,8 +99,11 @@ export type DraftCheckReport = {
 export type DraftCheckDeps = {
   /** Gate groups to replace — a test supplies the ones that need live state. */
   gate?: Partial<TaskIssueValidationDeps>
-  /** The open task Issues and pull requests compared against; defaults to the forge read. */
-  readPeers?: (allTrackedFiles: string[], retryCommand: string) => FetchCollisionPeersResult
+  /** The open task Issues and pull requests compared against; defaults to the gate's read. */
+  readPeers?: (
+    allTrackedFiles: string[],
+    retryCommand: string
+  ) => FetchCollisionPeersResult | Promise<FetchCollisionPeersResult>
   /** Whether a label exists in this repository. Throws if the read fails. */
   readLabel?: (name: string) => boolean
   /** The `gh` command the Issues named `#<n>` are read with; throws as `gh` fails. Defaults to `gh` in `cwd`. */
@@ -750,8 +753,8 @@ function gateDepsFor(
     // forge read is made for it. A task without an Issue is judged as a create.
     ...(task.issue === null ? {} : { liveBody: task.body }),
     computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, draft: { tasks } }),
-    fetchPeers: (scope, _subject, tracked, retry) => {
-      const read = (deps.readPeers ?? ((t, r) => fetchCollisionPeers(scope, null, t, r)))(tracked, retry)
+    fetchPeers: async (scope, _subject, tracked, retry) => {
+      const read = await (deps.readPeers ?? ((t, r) => fetchCollisionPeers(scope, null, t, r)))(tracked, retry)
       if (!read.ok) return read
       const value = {
         ...read.value,

@@ -214,9 +214,33 @@ test('an infrastructure pause names its cause whatever reason code it records', 
 test('an infrastructure pause names its cause, and a reason code with words of its own keeps them beside unknown', () => {
   expect(pauseWords('sandbox_refused', null, 'unknown')).toBe(pauseWords('sandbox_refused'))
   expect(pauseWords('sandbox_refused', null, 'other')).toBe(pauseWords('sandbox_refused'))
-  expect(pauseWords('developer_turn_stale', null, 'unknown')).toBe(UNKNOWN_WORDS)
+  expect(pauseWords('developer_turn_stale', null, 'unknown')).toBe(pauseWords('developer_turn_stale'))
   expect(pauseWords('infrastructure', null, 'free text')).toBe(UNKNOWN_WORDS)
   expect(pauseWords('nothing', null, 'constructor')).toBeNull()
+})
+
+const TURN_RESULT_PAUSES = [
+  ['developer_turn_blocked', 'the Developer reported a blocker'],
+  ['developer_turn_needs_ruling', 'the Developer needs a ruling'],
+  ['developer_turn_rejected', "the Developer's turn result was rejected"],
+  ['developer_turn_stale', "the Developer's turn result was stale"],
+  ['developer_turn_no_adapter', 'no adapter could run the Developer']
+] as const
+
+test("a pause on a Developer's turn result reads as a sentence, and who acts stays as the cause decides", () => {
+  for (const [why, words] of TURN_RESULT_PAUSES) {
+    expect(infrastructure(undefined, why)).toEqual({
+      kind: 'blocked',
+      text: `The loop paused for a person: ${words}.`
+    })
+    expect(reasonWaitsOn(why)).toBe('person')
+    for (const cause of ['unknown', 'other']) {
+      expect(infrastructure(cause, why)).toEqual({ kind: 'paused', text: `The loop paused itself: ${words}.` })
+      expect(reasonWaitsOn(why, null, cause)).toBe('loop')
+    }
+    expect(pauseWords(why, null, 'forge-timeout')).toBe(pauseWords(null, null, 'forge-timeout'))
+  }
+  expect(infrastructure(undefined, 'developer_turn_unheard_of')?.text).toBe('Paused: developer_turn_unheard_of.')
 })
 
 test('who an infrastructure pause waits on: a person for a refused sign-in and a used-up usage limit', () => {

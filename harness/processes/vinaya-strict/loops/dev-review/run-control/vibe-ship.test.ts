@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +22,7 @@ import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contrac
 import { checkForgeTitle, COMMIT_TYPES } from '@harness/workflow/tools/task-contract/brief-validation.js'
 import { readProjectPaths, validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
+import { readVibeAutoMergeSetting, type VinayaConfig } from '@harness/workflow/integration/config/compose.js'
 import { buildInitOps } from '@harness/workflow/integration/artifacts.js'
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
 import {
@@ -39,6 +40,8 @@ import {
   type VibeShipDeps,
   vibeDraftName
 } from './vibe-ship.js'
+import type { MergeStepDeps } from './batch-merge.js'
+import type { MergeNoticeSeen } from './merge-wait-notice.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import type { MergeCheckRun, MergeCommitStatus } from './batch-merge.js'
 import type { RestWorkflowRun } from '../driver/gate-reading.js'
@@ -46,8 +49,10 @@ import {
   parseDeferralMarker,
   READY_TESTS_CHECK,
   READY_TESTS_WORKFLOW,
+  readDeferredTestsRecord,
   readyCiPlanCommand
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
+import { programFile } from '@harness/workflow/tools/programs.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
@@ -377,6 +382,11 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       return { number: 7, url: 'https://example.test/pull/7', state: self.pull.state, head, body: self.pull.body }
     },
     reviewCovers: async (pr, _issue, head) => reviewed.has(`${pr} ${head}`),
+    // Off, as in a repository without the key; no merge step is ever built.
+    autoMergeSetting: () => ({ on: false }),
+    mergeStepDeps: () => {
+      throw new Error('no merge step while vibeAutoMerge is off')
+    },
     // What the Developer's recording was handed; `vibe-record.test.ts` proves what it writes.
     recordWork: async (input) => {
       recorded.push(input)
@@ -1276,21 +1286,21 @@ describe('vibe ship --approve on a branch that moved forward', () => {
     )
   })
 
-  it('a second resume after a failed later step ships the recorded head, not a newer one', async () => {
+  it('a second resume after a failed later step ships the newer descendant of the pushed head', async () => {
     const w = world()
     await runVibeShip({ agent: 'claude' }, w.deps)
     const brief = failing(w, 'task-brief')
     expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
     brief.on = false
     const report = failing(w, 'pr-report')
-    const moved = commitOn(w, 'src/more.ts')
+    commitOn(w, 'src/more.ts')
     expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
-    commitOn(w, 'src/even-more.ts')
+    const newest = commitOn(w, 'src/even-more.ts')
     git(w.remote, 'update-ref', '-d', `refs/heads/task/issue-${ISSUE}`)
     report.on = false
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind, result.message).toBe('opened')
-    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(moved)
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(newest)
   })
 
   it('a head that does not descend from the drafted one is refused', async () => {
@@ -2209,6 +2219,304 @@ describe('a refused first ship, run again', () => {
       expect(onHost(w)).toBe(host)
     })
   }
+})
+
+describe('a first ship that stopped after its push, run again', () => {
+  const recordFile = (w: World) => join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`)
+  const readRecord = (w: World) => JSON.parse(readFileSync(recordFile(w), 'utf8')) as Record<string, unknown>
+  const onHost = (w: World): string =>
+    git(w.remote, 'for-each-ref', '--format=%(objectname)', `refs/heads/${TASK_BRANCH}`)
+  const headOf = (w: World): string => git(w.work, 'rev-parse', 'HEAD')
+  const requiredCiLine = readyCiPlanCommand({ workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK })
+
+  /**
+   * A pre-push hook that refuses an empty list of commits, as a push of a commit the host already holds hands it. It
+   * logs each list it is given; while `refuse` exists it refuses, and while `lose` exists the commit arrives and the
+   * push still fails. With `defer` it leaves the record the real hook leaves for a push that left its tests to CI.
+   */
+  function hook(w: World, opts: { defer?: boolean } = {}) {
+    const root = dirname(w.remote)
+    const [log, refuse, lose] = ['push-log', 'refuse-push', 'lose-answer'].map((name) => join(root, name)) as [
+      string,
+      string,
+      string
+    ]
+    const hooks = join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    writeFileSync(
+      join(hooks, 'pre-push'),
+      [
+        '#!/bin/sh',
+        `if ! read lref lsha rref rsha; then echo empty >> "${log}"; exit 1; fi`,
+        `echo "$lsha" >> "${log}"`,
+        `if [ -f "${refuse}" ]; then exit 1; fi`,
+        `if [ -f "${lose}" ]; then git push --no-verify origin "$lsha:$rref"; exit 1; fi`,
+        ...(opts.defer
+          ? [
+              'record="$(git rev-parse --git-path vinaya/ready-tests-deferred.json)"',
+              'mkdir -p "$(dirname "$record")"',
+              `printf '{"version":1,"kind":"ship","head":"%s","branch":"${TASK_BRANCH}","runId":"${shipRunId(ISSUE)}","workflow":"${READY_TESTS_WORKFLOW}","check":"${READY_TESTS_CHECK}","recordedAt":"now"}\\n' "$lsha" > "$record"`
+            ]
+          : []),
+        'exit 0',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    return {
+      pushes: (): string[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []),
+      refuse: (on: boolean) => (on ? writeFileSync(refuse, '') : rmSync(refuse, { force: true })),
+      lose: (on: boolean) => (on ? writeFileSync(lose, '') : rmSync(lose, { force: true }))
+    }
+  }
+
+  /**
+   * The report program's stand-in: it fails until `repair` is called, and, like the real one, refuses a line that
+   * leaves tests to CI when its checkout holds no deferred-tests record for the commit there.
+   */
+  function report(w: World) {
+    let failing = true
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) => {
+      const result = runProgram(name, args, cwd)
+      if (name !== 'pr-report' || args[0] !== '--write') return result
+      const body = readFileSync(args[1] as string, 'utf8')
+      const head = git(cwd, 'rev-parse', 'HEAD')
+      if (body.includes('required-ci') && readDeferredTestsRecord(cwd, { head }) === null)
+        return { status: 1, stdout: '', stderr: 'no deferred-tests record names this head' }
+      return failing ? { status: 1, stdout: '', stderr: 'a check failed' } : result
+    }
+    return {
+      repair: () => {
+        failing = false
+      }
+    }
+  }
+
+  /** A first ship whose push arrived and whose report then failed. */
+  async function stoppedAfterPush(w: World, agent: 'claude' | 'codex' = 'claude') {
+    const program = report(w)
+    await runVibeShip({ agent }, w.deps)
+    const head = headOf(w)
+    const stopped = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(stopped.message).toContain('filling the evidence failed')
+    expect(onHost(w)).toBe(head)
+    return { head, repair: program.repair }
+  }
+
+  async function opens(w: World, head: string, agent = 'claude') {
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(onHost(w)).toBe(head)
+    expect(w.calls.filter((c) => c === 'program pr create')).toHaveLength(1)
+    expect(w.reviews).toEqual([`7 ${agent}`])
+    expect(w.reviewed.has(`7 ${head}`)).toBe(true)
+    return result
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, ships a correcting commit with the Issue and the brief brought level`, async () => {
+      const w = world()
+      const { repair } = await stoppedAfterPush(w, agent)
+      const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+      repair()
+      const calls = w.calls.length
+      await opens(w, head, agent)
+      expect(w.calls.slice(calls)).toContain('program task-brief --issue --body-file')
+      expect(w.issues.get(ISSUE)?.body).toContain('`docs/fix.md`')
+      expect(w.checkRuns.at(-1)?.commit).toBe(head)
+    })
+
+    it(`on ${agent}, a correction that newly changes a protected path stops with a fingerprint first`, async () => {
+      const w = world()
+      const { head: first, repair } = await stoppedAfterPush(w, agent)
+      const head = commitOnBranch(w, '.github/workflows/glow.yml', 'name: glow\n')
+      repair()
+      const issue = w.issues.get(ISSUE)?.body
+      const stopped = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(stopped.kind, stopped.message).toBe('stopped')
+      expect(stopped.message).toContain('- .github/workflows/glow.yml')
+      expect(onHost(w)).toBe(first)
+      expect(w.issues.get(ISSUE)?.body).toBe(issue)
+      const fingerprint = /Fingerprint: (\S+)/.exec(stopped.message)?.[1] as string
+      const result = await runVibeShip({ approve: fingerprint }, w.deps)
+      expect(result.kind, result.message).toBe('opened')
+      expect(onHost(w)).toBe(head)
+    })
+
+    it(`on ${agent}, a correction that fails its checks writes nothing`, async () => {
+      const w = world()
+      const { head: first, repair } = await stoppedAfterPush(w, agent)
+      commitOnBranch(w, 'src/broken.ts', 'CHECK_ERROR\n')
+      repair()
+      const record = readFileSync(recordFile(w), 'utf8')
+      const issue = w.issues.get(ISSUE)?.body
+      const calls = w.calls.length
+      const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(result.message).toContain('ui-rules: src/broken.ts breaks a UI rule')
+      expect(w.calls.slice(calls)).toEqual([])
+      expect(w.issues.get(ISSUE)?.body).toBe(issue)
+      expect(readFileSync(recordFile(w), 'utf8')).toBe(record)
+      expect(onHost(w)).toBe(first)
+    })
+  }
+
+  it('names the commit it keeps and why when the branch no longer descends from it', async () => {
+    const w = world()
+    const { head, repair } = await stoppedAfterPush(w)
+    git(w.work, 'commit', '--amend', '-m', 'rewritten')
+    const rewritten = headOf(w)
+    repair()
+    const result = await opens(w, head)
+    expect(result.message).toContain(`Shipping ${head}, which this ship already sent to \`${TASK_BRANCH}\``)
+    expect(result.message).toContain(`not the last commit ${rewritten}: the last commit does not descend from it`)
+  })
+
+  it('judges the kept commit, not the branch, when the Issue has to return to it', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { head, repair } = await stoppedAfterPush(w)
+    commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.refuse(true)
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    git(w.work, 'reset', '--hard', 'main')
+    pushes.refuse(false)
+    repair()
+    await opens(w, head)
+    expect(w.checkRuns.at(-1)?.commit).toBe(head)
+    expect(w.issues.get(ISSUE)?.body).not.toContain('docs')
+  })
+
+  for (const defer of [true, false]) {
+    it(`does not push a finished commit again, with its tests ${defer ? 'left to CI' : 'run here'}`, async () => {
+      const w = world()
+      const pushes = hook(w, { defer })
+      const { head, repair } = await stoppedAfterPush(w)
+      // A second stop keeps the saved answer for the run after it.
+      expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('a check failed')
+      repair()
+      await opens(w, head)
+      expect(pushes.pushes()).toEqual([head])
+      const body = w.programCwds.body as string
+      expect(body.includes(requiredCiLine)).toBe(defer)
+      expect(body.includes('Test Plan: unit-tests-only')).toBe(!defer)
+    })
+  }
+
+  /** Rewrites the record to the form that held one commit as sent and one flag for its arrival. */
+  function asSentAndFlag(w: World): void {
+    const { arrivedHead: _arrived, finishedPush: _finished, ...record } = readRecord(w)
+    writeFileSync(recordFile(w), JSON.stringify({ ...record, pushed: true }))
+  }
+
+  it('pushes again when no answer of a finished push is saved', async () => {
+    const w = world()
+    const { head, repair } = await stoppedAfterPush(w)
+    asSentAndFlag(w)
+    const calls: string[] = []
+    const install = w.deps.install
+    w.deps.install = (checkout) => {
+      calls.push(checkout)
+      return install(checkout)
+    }
+    const pushes = hook(w)
+    repair()
+    // Git hands the hook an empty list for a commit the host holds, which this hook refuses: proof of a second push.
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(pushes.pushes()).toEqual(['empty'])
+    expect(calls).toHaveLength(1)
+    expect(onHost(w)).toBe(head)
+  })
+
+  it('reads a record that holds one commit and one flag, and goes on with a later commit', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { head: first, repair } = await stoppedAfterPush(w)
+    asSentAndFlag(w)
+    const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.refuse(true)
+    repair()
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(readRecord(w)).toMatchObject({ arrivedHead: first, shippedHead: head })
+    pushes.refuse(false)
+    await opens(w, head)
+  })
+
+  it('goes on after the push of a later commit was refused', async () => {
+    const w = world()
+    const pushes = hook(w, { defer: true })
+    const { head: first, repair } = await stoppedAfterPush(w)
+    const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.refuse(true)
+    repair()
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(onHost(w)).toBe(first)
+    pushes.refuse(false)
+    await opens(w, head)
+    expect(pushes.pushes()).toEqual([first, head, head])
+    expect(w.programCwds.body).toContain(requiredCiLine)
+  })
+
+  it('goes on after the answer of a later push was lost', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { repair } = await stoppedAfterPush(w)
+    const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.lose(true)
+    repair()
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(onHost(w)).toBe(head)
+    pushes.lose(false)
+    // No finished push of this commit left an answer, so it is pushed again, and this hook refuses the empty list.
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(readRecord(w)).toMatchObject({ arrivedHead: head })
+    rmSync(join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks', 'pre-push'))
+    await opens(w, head)
+  })
+
+  it('refuses a commit on the task branch that this ship never sent, and pushes nothing', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { repair } = await stoppedAfterPush(w)
+    commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    const foreign = git(w.remote, 'rev-parse', 'refs/heads/main')
+    git(w.remote, 'update-ref', `refs/heads/${TASK_BRANCH}`, foreign)
+    repair()
+    const calls = w.calls.length
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.message).toContain('this ship did not record')
+    expect(w.calls.slice(calls)).toEqual([])
+    expect(pushes.pushes()).toHaveLength(1)
+    expect(onHost(w)).toBe(foreign)
+  })
+
+  it('names the failed check the real report program found', async () => {
+    const w = world()
+    // The program's checks ask the forge about the Issue: a `gh` of the test's own answers, never the real one.
+    const bin = join(dirname(w.remote), 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "no forge in this test" >&2\nexit 1\n', { mode: 0o755 })
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name !== 'pr-report') return runProgram(name, args, cwd)
+      const file = args[1] as string
+      writeFileSync(file, `${readFileSync(file, 'utf8')}\nCloses the gap that 4711 left.\n`)
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VINAYA_')))
+      const ran = spawnSync('bun', [programFile(name), ...args], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...env, HOME: dirname(w.remote), PATH: `${bin}:${process.env.PATH}` }
+      })
+      return { status: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('refused')
+    expect(result.message).toContain('filling the evidence failed')
+    // The added line makes the Scope section two paragraphs, which this body check refuses.
+    expect(result.message).toContain('check failed: pr-report-density')
+    expect(result.message).toContain('"## Scope" holds 2 paragraphs')
+  }, 60_000)
 })
 
 describe('closing lines name the declared check', () => {
@@ -3233,4 +3541,182 @@ describe('vibe ship on a pull request that conflicts with the default branch', (
       })
     }
   }
+})
+
+describe('vibe ship with vibeAutoMerge', () => {
+  type Pr = { check: 'SUCCESS' | 'FAILURE' | 'RUNNING' }
+
+  /** The real merge step over a fake code host: the pull request is the world's, its one required check is `pr.check`. */
+  function autoMerge(w: World, pr: Pr, over: Partial<MergeStepDeps> = {}) {
+    const merges: string[] = []
+    const writes: string[] = []
+    const notices: MergeNoticeSeen[] = []
+    const lines: string[] = []
+    // Read once, on the first ask: a wait of an hour asks many times.
+    let shipped: string | undefined
+    const head = () => (shipped ??= git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`))
+    const steps: MergeStepDeps = {
+      repo: { owner: 'acme', repo: 'widgets' },
+      readFactoryMode: () => true,
+      readRequiredCheck: () => null,
+      readPrincipals: () => ['principal-login'],
+      readPublishedHead: () => head(),
+      readReading: () => ({
+        number: 7,
+        branch: `task/issue-${ISSUE}`,
+        baseRef: 'main',
+        author: 'principal-login',
+        head: head(),
+        mergeable: 'MERGEABLE',
+        mergeState: pr.check === 'SUCCESS' ? 'CLEAN' : 'UNSTABLE',
+        facts: { head: head(), ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+        checks: {
+          head: head(),
+          runs: [
+            {
+              name: 'ci',
+              required: true,
+              status: pr.check === 'RUNNING' ? 'IN_PROGRESS' : 'COMPLETED',
+              conclusion: pr.check === 'RUNNING' ? null : pr.check,
+              stepCount: 3,
+              checkSuiteId: 1,
+              startedAt: '2026-01-01T00:00:00Z'
+            }
+          ],
+          statuses: []
+        },
+        workflowRuns: [],
+        unconsumedSendBack: false,
+        rulingAfterPublication: false
+      }),
+      isReleasePr: () => false,
+      merge: async (number, at) => {
+        merges.push(`${number} ${at}`)
+        if (w.pull) w.pull.state = 'merged'
+      },
+      recordWrite: ({ action, target }) => writes.push(`${action} ${target}`),
+      notice: (seen) => {
+        notices.push(seen)
+      },
+      ...over
+    }
+    w.deps.autoMergeSetting = () => ({ on: true })
+    w.deps.mergeStepDeps = () => steps
+    w.deps.out = (line) => lines.push(line)
+    return { merges, writes, notices, lines, steps }
+  }
+
+  async function ship(w: World) {
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    return result.message
+  }
+
+  const head = (w: World) => git(w.work, 'rev-parse', 'HEAD')
+
+  it('off: builds no merge step and ends on the required checks as before', async () => {
+    const w = world()
+    const message = await ship(w)
+    expect(message).not.toMatch(/Merged|Not merged/)
+    expect(message.split('\n').at(-1)).toContain(`Required checks on ${head(w)}: still running.`)
+  })
+
+  it('on and green: waits for the running check, merges the shipped commit once and records it', async () => {
+    const w = world()
+    const pr: Pr = { check: 'RUNNING' }
+    const host = autoMerge(w, pr)
+    w.deps.sleep = async () => {
+      pr.check = 'SUCCESS'
+    }
+    const message = await ship(w)
+    expect(host.merges).toEqual([`7 ${head(w)}`])
+    expect(host.writes).toEqual(['pr merge acme/widgets#7'])
+    expect(message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
+    expect(message).not.toContain('not ready to merge')
+    expect(host.lines.join('\n')).toContain('check ci is in_progress')
+
+    const again = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(again.kind, again.message).toBe('updated')
+    expect(again.message).toContain('Merged already')
+    expect(host.merges).toHaveLength(1)
+  })
+
+  it('on and red: merges nothing and says which check', async () => {
+    const w = world()
+    const host = autoMerge(w, { check: 'FAILURE' })
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: ')
+    expect(message).toContain('required check ci is completed failure')
+    expect(message).toContain('vinaya vibe ship --agent claude')
+  })
+
+  it('on and a listed part touched: merges nothing and asks the named person', async () => {
+    const w = world()
+    const host = autoMerge(
+      w,
+      { check: 'SUCCESS' },
+      {
+        readRiskyChanges: () => [{ name: 'the feature', paths: ['src/**'], person: 'owner' }],
+        readChangedFiles: () => ({ baseOid: 'c'.repeat(40), files: ['src/feature.ts'] })
+      }
+    )
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: waiting for a person to merge: the feature (src/feature.ts) — @owner')
+    expect(host.notices.map((seen) => seen.outcome.kind)).toEqual(['ready_to_merge'])
+  })
+
+  it('a personal file holds it off: no merge step, and the ship says why', async () => {
+    const w = world()
+    const host = autoMerge(w, { check: 'SUCCESS' })
+    writeFileSync(join(w.main, 'vinaya.config.local.json'), '{"vibeAutoMerge":false}')
+    w.deps.autoMergeSetting = () => readVibeAutoMergeSetting({ vibeAutoMerge: true } as VinayaConfig, w.work)
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('it sets vibeAutoMerge to false, waiting for a person to merge')
+  })
+
+  it('a refused review never merges', async () => {
+    const w = world({ reviewRefusal: 'security: FAIL' })
+    const host = autoMerge(w, { check: 'SUCCESS' })
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: no approving reviews')
+  })
+
+  it('a paused computer merges nothing', async () => {
+    const w = world()
+    const host = autoMerge(
+      w,
+      { check: 'SUCCESS' },
+      { hostPause: () => ({ kind: 'paused', pausedBy: 'principal-login', pausedAt: '2026-01-01T00:00:00Z' }) }
+    )
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('this computer is paused')
+  })
+
+  it('a check that never finishes stops at the bound', async () => {
+    const w = world()
+    const host = autoMerge(w, { check: 'RUNNING' })
+    w.deps.pullRequestOf = async () => null
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: timed out after 60 minutes')
+    // One wait of thirty seconds for each half minute of the hour.
+    expect(w.sleeps).toHaveLength(120)
+  })
+
+  it('a later update of the open pull request merges the new commit', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    const host = autoMerge(w, { check: 'SUCCESS' })
+    const next = commitOnBranch(w, 'docs/guide.md', 'the guide\n')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(host.merges).toEqual([`7 ${next}`])
+    expect(result.message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
+  })
 })

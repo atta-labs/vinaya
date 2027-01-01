@@ -1,5 +1,6 @@
 import { createGitHubTracker } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import * as realChildProcess from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import {
@@ -89,7 +90,8 @@ mock.module('node:child_process', () => {
       const args = rest[0] as string[]
       forge.requested.push(args)
       const page = Number(new URLSearchParams((args[1] ?? '').split('?')[1] ?? '').get('page') ?? '1')
-      return JSON.stringify(forge.respond(page, args))
+      const answer = forge.respond(page, args)
+      return typeof answer === 'string' ? answer : JSON.stringify(answer)
     }
   }
 })
@@ -97,7 +99,7 @@ mock.module('node:child_process', () => {
 const freshGhPath = '../../../../../../kernel/adapters/code-host/github/gh?fresh-after-mock'
 const freshGh = (await import(freshGhPath)) as typeof import('@harness/kernel/adapters/code-host/github/gh')
 mock.module('@harness/kernel/adapters/code-host/github/gh', () => ({ ...freshGh }))
-const { ghApiGetAllPages, ghApiGetAllPagesAsync } = freshGh
+const { ghApiGetAllPagesAsync } = freshGh
 
 const items = (n: number, offset = 0): { id: number }[] => Array.from({ length: n }, (_, i) => ({ id: offset + i }))
 
@@ -112,6 +114,22 @@ const requestedPerPage = (): (string | null)[] =>
 beforeEach(() => {
   forge.requested.length = 0
   forge.respond = () => []
+})
+
+it('posts exactly the marked bytes on a pull request and returns its comment URL', async () => {
+  const modulePath = '../../../../../../kernel/adapters/code-host/github/pull-request-comments?fresh-after-mock'
+  const { postPullRequestComment } = (await import(
+    modulePath
+  )) as typeof import('@harness/kernel/adapters/code-host/github/pull-request-comments')
+  forge.respond = (_page, args) => {
+    expect(args.slice(0, 4)).toEqual(['pr', 'comment', '13', '--body-file'])
+    expect(readFileSync(args[4]!, 'utf8')).toBe('<!-- marker -->\nfirst line\r\nsecond line\n\n')
+    return 'https://github.com/o/r/pull/13#issuecomment-27\n'
+  }
+  expect(postPullRequestComment('13', '<!-- marker -->', 'first line\r\nsecond line\n')).toBe(
+    'https://github.com/o/r/pull/13#issuecomment-27'
+  )
+  expect(forge.requested).toHaveLength(1)
 })
 
 describe('ghApiGetAllPagesAsync', () => {
@@ -187,41 +205,6 @@ describe('ghApiGetAllPagesAsync', () => {
     await ghApiGetAllPagesAsync('repos/o/r/milestones?state=all')
 
     expect(forge.requested[0]).not.toContain('-q')
-  })
-})
-
-describe('ghApiGetAllPages', () => {
-  const path = 'repos/o/r/milestones?state=all'
-
-  it('makes one request when the first page is short', () => {
-    forge.respond = () => items(99)
-
-    expect(ghApiGetAllPages(path)).toHaveLength(99)
-    expect(forge.requested).toEqual([['api', `${path}&per_page=100&page=1`]])
-  })
-
-  it('walks pages until a short one, in the order the code host gives them', () => {
-    forge.respond = (page) => (page === 1 ? items(100) : items(20, 100))
-
-    expect(ghApiGetAllPages<{ id: number }>(path)).toEqual(items(120))
-    expect(requestedPages()).toEqual([1, 2])
-  })
-
-  it('fails the whole read when the second page cannot be read', () => {
-    forge.respond = (page) => {
-      if (page === 2) throw new Error('gh: Server Error (HTTP 500)')
-      return items(100)
-    }
-
-    expect(() => ghApiGetAllPages(path)).toThrow('HTTP 500')
-    expect(requestedPages()).toEqual([1, 2])
-  })
-
-  it('refuses to walk forever when every page comes back full', () => {
-    forge.respond = () => items(100)
-
-    expect(() => ghApiGetAllPages(path)).toThrow(/did not terminate within/)
-    expect(forge.requested).toHaveLength(100)
   })
 })
 

@@ -32,11 +32,20 @@
  * module is built on. Neither replaces the other.
  */
 
-import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import {
+  type AsyncEffectReconciler,
+  type EffectIdentity,
+  type EffectReconciler,
+  type EffectReconcileResult,
+  markedCommentBody,
+  sha256Hex
+} from './identity'
 import {
   acquireOwnership,
   type ControlStoreDeps,
   readEffect,
+  StaleEpochWriteError,
   writeEffect
 } from '../connectors/checkpoint/control-store/index'
 import { type ActionRecord, writeAction } from '../log/outside-log.js'
@@ -59,32 +68,8 @@ export function controlStoreRoot(): string {
   return tasksExecutionRoot(runtimeDirForThisRepo())
 }
 
-export function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
-}
-
-/** What one external effect is: the operation, its target, the input version it was derived from, and a digest of the exact payload — the four facts a retry must reconcile before it is allowed to repeat a write. */
-export type EffectIdentity = {
-  operation: string
-  target: string
-  inputVersion: number
-  payloadDigest: string
-}
-
-/**
- * `'confirmed'` — the remote already carries this exact identity; the URL
- * it can be found at. `'absent'` — the remote was read successfully and
- * genuinely does not carry it; safe to post now. `'ambiguous'` — the remote
- * could not be read (or its content could not be trusted); the caller
- * cannot tell, so the effect stays `'uncertain'` rather than retrying
- * blind.
- */
-export type EffectReconcileResult =
-  | { outcome: 'confirmed'; url: string }
-  | { outcome: 'absent' }
-  | { outcome: 'ambiguous'; reason: string }
-
-export type EffectReconciler = (identity: EffectIdentity) => EffectReconcileResult
+export { markedCommentBody, sha256Hex }
+export type { AsyncEffectReconciler, EffectIdentity, EffectReconciler, EffectReconcileResult }
 
 /** Thrown when a prior attempt at this identity recorded (or a reconciliation just produced) an `'uncertain'` outcome — the effect is refused, not retried, until something outside this executor resolves it (a later reconciliation attempt, or a Principal's own read of the target). */
 export class EffectRetryRefusedError extends Error {
@@ -136,6 +121,12 @@ export type EffectExecuteInput = {
   reconcileRetry?: ReconcileRetryPolicy
 }
 
+export type AsyncEffectExecuteInput = Omit<EffectExecuteInput, 'poster' | 'reconcile' | 'reconcileRetry'> & {
+  poster: () => Promise<string>
+  reconcile: AsyncEffectReconciler
+  reconcileRetry?: Omit<ReconcileRetryPolicy, 'sleep'>
+}
+
 /** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/pause-resume.ts`'s own `sleepSyncMs` (and `gate-reading.ts`'s, and `dispatch.ts`'s) already use, restated here rather than imported across a module boundary — this file has no dependency on the driver modules that call into it. */
 function sleepSyncMs(ms: number): void {
   if (ms <= 0) return
@@ -152,6 +143,8 @@ function sameIdentity(a: EffectIdentity, b: EffectIdentity): boolean {
 }
 
 export class EffectExecutor {
+  private readonly pending = new Set<string>()
+
   constructor(
     private readonly deps: ControlStoreDeps,
     private readonly task: number,
@@ -193,6 +186,90 @@ export class EffectExecutor {
 
     // 'absent' — nothing was ever recorded for this key; safe to post fresh.
     return this.postAndRecord(key, identity, poster)
+  }
+
+  /** Each store write takes its own short lock. Network calls and backoff run outside it. */
+  async executeAsync(input: AsyncEffectExecuteInput): Promise<string> {
+    const { key, identity, poster, reconcile, reconcileRetry } = input
+    if (this.pending.has(key)) throw new EffectRetryRefusedError(this.task, key, 'an attempt is still running')
+    this.pending.add(key)
+    try {
+      const existing = readEffect(this.deps, this.task, key)
+      if (existing.status === 'corrupt') {
+        this.logFinal('uncertain', identity)
+        throw new EffectRetryRefusedError(this.task, key, `existing effect record is corrupt: ${existing.reason}`)
+      }
+      if (existing.status === 'ok' && sameIdentity(existing.value, identity)) {
+        const recorded = existing.value
+        if (recorded.status === 'verified') {
+          if (!recorded.url) {
+            throw new Error(
+              `effects: '${key}' for task ${this.task} is recorded 'verified' with no url — this executor never writes that shape`
+            )
+          }
+          this.logFinal('success', identity)
+          return recorded.url
+        }
+        if (recorded.status === 'uncertain') {
+          this.logFinal('uncertain', identity)
+          throw new EffectRetryRefusedError(
+            this.task,
+            key,
+            'a prior attempt recorded an ambiguous outcome and was never confirmed'
+          )
+        }
+        const attempts = reconcileRetry?.attempts ?? 1
+        let result = await reconcile(identity)
+        let attempt = 1
+        while (result.outcome === 'ambiguous' && attempt < attempts) {
+          const wait = (reconcileRetry?.backoffMs ?? 0) * attempt++
+          if (wait > 0) await delay(wait)
+          result = await reconcile(identity)
+        }
+        reconcileRetry?.onAttempts?.(attempt)
+        const recordedAt = this.deps.now().toISOString()
+        if (result.outcome === 'confirmed') return this.recordLanded(key, identity, result.url)
+        if (result.outcome === 'ambiguous') {
+          writeEffect(this.deps, this.task, this.epoch, key, { ...identity, status: 'uncertain', recordedAt })
+          this.logFinal('uncertain', identity)
+          throw new EffectRetryRefusedError(this.task, key, result.reason)
+        }
+      }
+      writeEffect(this.deps, this.task, this.epoch, key, {
+        ...identity,
+        status: 'started',
+        recordedAt: this.deps.now().toISOString()
+      })
+      let url: string
+      try {
+        url = await poster()
+      } catch (error) {
+        this.logFinal('failure', identity)
+        throw error
+      }
+      return this.recordLanded(key, identity, url)
+    } finally {
+      this.pending.delete(key)
+    }
+  }
+
+  /**
+   * Records an effect known to be on the remote after a wait. Another writer may have taken the task's store during
+   * that wait: the record then stays `started`, so a later call reconciles it, and the effect is still reported done.
+   */
+  private recordLanded(key: string, identity: EffectIdentity, url: string): string {
+    try {
+      writeEffect(this.deps, this.task, this.epoch, key, {
+        ...identity,
+        status: 'verified',
+        url,
+        recordedAt: this.deps.now().toISOString()
+      })
+    } catch (error) {
+      if (!(error instanceof StaleEpochWriteError)) throw error
+    }
+    this.logFinal('success', identity)
+    return url
   }
 
   private reconcileExisting(

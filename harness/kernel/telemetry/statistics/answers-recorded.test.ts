@@ -3,10 +3,12 @@ import { QUESTIONS } from '../questions'
 import {
   changeSizeBands,
   completionByModel,
+  advisorUse,
   confidenceComparison,
   timeByRun,
   usageByUnitAndSeat
 } from './answers-recorded'
+import { ADVICE_RUNS } from './advice-runs.fixture'
 import { STATISTICS_QUESTIONS } from './questions'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
@@ -437,6 +439,71 @@ describe('a run that merged', () => {
       figure: '4 to 10.timeToGreenMs, run e',
       reason: 'no time to green recorded'
     })
+  })
+})
+
+describe('does the Advisor help', () => {
+  const runs = [
+    run('a', { advice: ADVICE_RUNS.a }),
+    run('b', { advice: ADVICE_RUNS.b }),
+    run('c', { advice: ADVICE_RUNS.c })
+  ]
+  const answer = advisorUse(runs)
+  if (!answer.questions.known) throw new Error(answer.questions.reason)
+  const questions = answer.questions.value
+  const counts = <K extends string>(rows: readonly ({ count: number } & Record<K, string>)[], key: K) =>
+    Object.fromEntries(rows.map((row) => [row[key], row.count]))
+
+  test('counts the questions asked and those not asked by reason', () => {
+    expect([questions.total.count, questions.asked.count, questions.notAsked.count]).toEqual([15, 13, 2])
+    expect(counts(questions.notAskedByReason, 'reason')).toEqual({ daily_limit: 1, 'not recorded': 1 })
+    expect(questions.asked.runIds).toEqual(['a', 'b', 'c'])
+  })
+
+  test('counts answers and checks by outcome', () => {
+    expect(counts(questions.answersOfAsked, 'outcome')).toEqual({
+      ruling: 9,
+      person: 1,
+      refused: 1,
+      no_answer: 1,
+      'not recorded': 1
+    })
+    expect(questions.checked.count).toBe(9)
+    expect(counts(questions.checksByOutcome, 'outcome')).toEqual({ holds: 6, wrong: 1, not_proven: 1, unchecked: 1 })
+  })
+
+  test('counts ready answers by what a person did, those with no decision as such', () => {
+    expect(questions.ready.count).toBe(6)
+    expect(counts(questions.readyByDecision, 'decision')).toEqual({
+      posted: 1,
+      posted_changed: 1,
+      other_ruling: 1,
+      accepted: 1,
+      dismissed: 1
+    })
+    expect(questions.readyWithoutDecision).toEqual({ count: 1, runIds: ['a'] })
+  })
+
+  test('adds time and tokens by agent and model, unknown where nothing was recorded', () => {
+    expect(
+      questions.use.map((u) => [
+        u.session,
+        u.agent,
+        u.model,
+        u.sessions,
+        u.durationMs.known ? u.durationMs.value : null,
+        u.inputTokens.known ? u.inputTokens.value : null,
+        u.outputTokens.known ? u.outputTokens.value : null
+      ])
+    ).toEqual([
+      ['advisor', 'claude', 'opus', 12, 720_000, 12_000, 2400],
+      ['checker', 'codex', 'gpt', 8, 240_000, 3200, 800],
+      ['checker', 'not recorded', 'not recorded', 1, null, null, null]
+    ])
+  })
+
+  test('with no question recorded the figures are unknown, never zero', () => {
+    expect(advisorUse([run('a')]).questions).toEqual(U('no question to the Advisor was recorded'))
   })
 })
 

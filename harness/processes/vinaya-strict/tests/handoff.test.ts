@@ -82,6 +82,9 @@ function setup(options: {
   keep?: Parameters<typeof keepRunWords>[2]
   /** Whether the run continues a moved review input by itself, as version 2 does. */
   inputRecovery?: boolean
+  waitForIssuePost?: Promise<void>
+  /** How the run reads its head, when the test makes the read fail. */
+  head?: () => string
 }) {
   const invocations: unknown[] = []
   const runtimeDir = options.runtimeDir ?? fixtureDir('handoff-run-')
@@ -98,8 +101,9 @@ function setup(options: {
       invocations.push(args[6])
       return inner.postPauseComment(...args)
     },
-    postIssuePauseComment: (...args: Parameters<typeof inner.postIssuePauseComment>) => {
+    postIssuePauseComment: async (...args: Parameters<typeof inner.postIssuePauseComment>) => {
       onDisk.push(readPauseState(runtimeDir, TASK) !== null)
+      if (options.waitForIssuePost) await options.waitForIssuePost
       return inner.postIssuePauseComment(...args)
     }
   }
@@ -111,7 +115,7 @@ function setup(options: {
     runId: 'run-1',
     agent: options.agent,
     round: () => 2,
-    head: () => 'abc123',
+    head: options.head ?? (() => 'abc123'),
     ...(options.generation ? { generation: options.generation } : {}),
     prNumber: () => pr,
     versions:
@@ -206,10 +210,50 @@ function assessing(handoff: Handoff, rounds: VerdictObservation[][]) {
 
 for (const agent of ['claude', 'codex'] as const) {
   describe(`a pause on the Engine path (${agent})`, () => {
-    test('an infrastructure pause the handoff halts writes the cause its typed error names; any other writes none', () => {
-      const endOf = (reason: string, error?: Error) => {
+    test('the step and a repeated pause wait for the Issue post before halting', async () => {
+      let finishPost!: () => void
+      const waitForIssuePost = new Promise<void>((resolve) => {
+        finishPost = resolve
+      })
+      const { handoff, control, recorded, onDisk } = setup({ agent, pr: null, waitForIssuePost })
+      const assess = assessing(handoff, [
+        verdictsOf({ role: 'reviewer', verdict: 'ESCALATE', objectives: [], findings: [] })
+      ])
+      let stepEnded = false
+      const step = assess().then((result) => {
+        stepEnded = true
+        return result
+      })
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(onDisk).toEqual([true])
+      expect(control.halted).toBe(false)
+      expect(stepEnded).toBe(false)
+
+      const repeated = handoff.pause({ reason: 'escalation', detail: 'duplicate request' })
+      finishPost()
+      expect((await step).exitCode).toBe(1)
+      expect(await repeated).toMatchObject({ repeated: true, commentPosted: true })
+      expect(recorded.calls).toEqual(['escalation:escalation', 'pause-state:escalation', 'comment:issue:escalation'])
+      expect(control.halted).toBe(true)
+    })
+
+    test('a pause that failed before the halt is tried again by the next call', async () => {
+      let reads = 0
+      const head = () => {
+        if (reads++ === 0) throw new Error('the head could not be read')
+        return 'abc123'
+      }
+      const { handoff, control } = setup({ agent, pr: null, head })
+      await expect(handoff.pause({ reason: 'escalation', detail: 'first' })).rejects.toThrow('could not be read')
+      expect(control.halted).toBe(false)
+      expect(await handoff.pause({ reason: 'escalation', detail: 'second' })).toMatchObject({ repeated: false })
+      expect(control.halted).toBe(true)
+    })
+
+    test('an infrastructure pause the handoff halts writes the cause its typed error names; any other writes none', async () => {
+      const endOf = async (reason: string, error?: Error) => {
         const { handoff, control } = setup({ agent, pr: null })
-        handoff.pause({
+        await handoff.pause({
           reason: reason as never,
           detail: 'detail text that names nothing',
           ...(error === undefined ? {} : { error })
@@ -222,15 +266,15 @@ for (const agent of ['claude', 'codex'] as const) {
         })
         return ended?.find((event) => event.event === 'paused') as Record<string, unknown>
       }
-      expect(endOf('infrastructure', new Error('API rate limit already exceeded for user ID 1')).cause).toBe(
+      expect((await endOf('infrastructure', new Error('API rate limit already exceeded for user ID 1'))).cause).toBe(
         'forge-rate-limit'
       )
-      expect(endOf('infrastructure', new DispatchSignInRefused('claude', 'the developer')).cause).toBe(
+      expect((await endOf('infrastructure', new DispatchSignInRefused('claude', 'the developer'))).cause).toBe(
         'sign-in-refused'
       )
-      expect(endOf('infrastructure').cause).toBe('unknown')
-      expect(endOf('escalation')).not.toHaveProperty('cause')
-      expect(endOf('refusal_cap')).not.toHaveProperty('cause')
+      expect((await endOf('infrastructure')).cause).toBe('unknown')
+      expect(await endOf('escalation')).not.toHaveProperty('cause')
+      expect(await endOf('refusal_cap')).not.toHaveProperty('cause')
     })
 
     test('an escalation writes the escalation record, then the pause record, then one comment, and halts the run', async () => {
@@ -259,7 +303,7 @@ for (const agent of ['claude', 'codex'] as const) {
       })
     })
 
-    test('an outage pause writes its escalation record with no forge read and spends no infrastructure retry', () => {
+    test('an outage pause writes its escalation record with no forge read and spends no infrastructure retry', async () => {
       const reads: string[] = []
       const { handoff, recorded, runtimeDir } = setup({
         agent,
@@ -269,7 +313,7 @@ for (const agent of ['claude', 'codex'] as const) {
           throw new Error('gh: Service Unavailable (HTTP 503)')
         }
       })
-      const result = handoff.pause({ reason: 'infrastructure', detail: FORGE_OUTAGE_PAUSE_DETAIL })
+      const result = await handoff.pause({ reason: 'infrastructure', detail: FORGE_OUTAGE_PAUSE_DETAIL })
       expect(reads).toEqual([])
       expect(recorded.calls).toEqual([
         'escalation:infrastructure',
@@ -286,12 +330,14 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(held?.escalationId).toBeDefined()
       // Any other infrastructure pause with no error still spends one.
       const other = setup({ agent, pr: null })
-      expect(other.handoff.pause({ reason: 'infrastructure', detail: 'something else' }).infrastructureRetries).toBe(1)
+      expect(
+        (await other.handoff.pause({ reason: 'infrastructure', detail: 'something else' })).infrastructureRetries
+      ).toBe(1)
     })
 
-    test('an accepted needs_ruling result is bound to the pause record by task, round, head, generation and escalation', () => {
+    test('an accepted needs_ruling result is bound to the pause record by task, round, head, generation and escalation', async () => {
       const { handoff, runtimeDir } = setup({ agent, pr: null })
-      handoff.pause({
+      await handoff.pause({
         reason: 'escalation',
         detail: 'the Developer asks for a ruling',
         acceptedResult: {
@@ -321,9 +367,9 @@ for (const agent of ['claude', 'codex'] as const) {
       ).toBeNull()
     })
 
-    test('the generation the checkpoint names is carried; a generation read that fails leaves it out', () => {
+    test('the generation the checkpoint names is carried; a generation read that fails leaves it out', async () => {
       const first = setup({ agent, pr: null, generation: () => 3 })
-      first.handoff.pause({
+      await first.handoff.pause({
         reason: 'escalation',
         detail: 'd',
         acceptedResult: { question: 'q', decisions: ['widen_surface'], summary: 's' }
@@ -336,7 +382,7 @@ for (const agent of ['claude', 'codex'] as const) {
           throw new Error('checkpoint not read yet')
         }
       })
-      second.handoff.pause({
+      await second.handoff.pause({
         reason: 'escalation',
         detail: 'd',
         acceptedResult: { question: 'q', decisions: ['widen_surface'], summary: 's' }
@@ -344,9 +390,9 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(readPauseState(second.runtimeDir, TASK)?.acceptedResult).not.toHaveProperty('generation')
     })
 
-    test('a pause with no accepted result, and one whose escalation record could not be written, bind nothing', () => {
+    test('a pause with no accepted result, and one whose escalation record could not be written, bind nothing', async () => {
       const plain = setup({ agent, pr: null })
-      plain.handoff.pause({ reason: 'escalation', detail: 'd' })
+      await plain.handoff.pause({ reason: 'escalation', detail: 'd' })
       expect(readPauseState(plain.runtimeDir, TASK)).not.toHaveProperty('acceptedResult')
       const unrecorded = setup({
         agent,
@@ -355,7 +401,7 @@ for (const agent of ['claude', 'codex'] as const) {
           throw new Error('forge unreachable')
         }
       })
-      unrecorded.handoff.pause({
+      await unrecorded.handoff.pause({
         reason: 'escalation',
         detail: 'd',
         acceptedResult: { question: 'q', decisions: ['widen_surface'], summary: 's' }
@@ -391,9 +437,9 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(readPauseState(runtimeDir, TASK)).toMatchObject({ reason: 'repeat_finding', prNumber: 70 })
     })
 
-    test('an infrastructure error pauses the run through the same records, spending one retry', () => {
+    test('an infrastructure error pauses the run through the same records, spending one retry', async () => {
       const { handoff, control, recorded, runtimeDir } = setup({ agent, pr: 70 })
-      const result = handoff.pause({
+      const result = await handoff.pause({
         reason: 'infrastructure',
         detail: 'an uncaught error ended round 2',
         error: new Error('socket closed')
@@ -408,7 +454,7 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(readPauseState(runtimeDir, TASK)?.infrastructureRetries).toBe(1)
     })
 
-    test('a forge read that fails once still leaves the escalation record a ruling resolves', () => {
+    test('a forge read that fails once still leaves the escalation record a ruling resolves', async () => {
       const runtimeDir = fixtureDir('handoff-run-')
       const recorded = recordedHandoff()
       const reported: string[] = []
@@ -433,14 +479,14 @@ for (const agent of ['claude', 'codex'] as const) {
         'loop-1',
         { ...recorded.deps, report: (line) => void reported.push(line), sleepSync: () => {} }
       )
-      handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+      await handoff.pause({ reason: 'escalation', detail: 'needs a call' })
       expect(recorded.calls[0]).toBe('escalation:escalation')
       expect(reported).toEqual([
         'the escalation record for this pause could not be written (attempt 1 of 3): HTTP 502 from the forge'
       ])
     })
 
-    test('the pause comment names the Engine resume command, with and without a pull request', () => {
+    test('the pause comment names the Engine resume command, with and without a pull request', async () => {
       for (const pr of [70, null]) {
         const runtimeDir = fixtureDir('handoff-run-')
         const recorded = recordedHandoff()
@@ -475,49 +521,49 @@ for (const agent of ['claude', 'codex'] as const) {
           'loop-1',
           deps
         )
-        handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+        await handoff.pause({ reason: 'escalation', detail: 'needs a call' })
         expect(bodies).toHaveLength(1)
         expect(bodies[0]).toContain(`vinaya task run --issue ${TASK} --agent ${agent} --runner vinaya-engine`)
         expect(bodies[0]).not.toContain('dev-review-loop --resume')
       }
     })
 
-    test('the comment is told a moved review input continues by itself only when the run does that', () => {
+    test('the comment is told a moved review input continues by itself only when the run does that', async () => {
       for (const [inputRecovery, reason, told] of [
         [true, 'ruling_posted', true],
         [false, 'ruling_posted', undefined],
         [true, 'escalation', undefined]
       ] as const) {
         const { handoff, invocations } = setup({ agent, inputRecovery })
-        handoff.pause({ reason, detail: 'moved' })
+        await handoff.pause({ reason, detail: 'moved' })
         expect((invocations[0] as { inputRecovery?: boolean }).inputRecovery).toBe(told)
       }
     })
 
-    test('a pause handed off twice in one run writes its records and its comment once', () => {
+    test('a pause handed off twice in one run writes its records and its comment once', async () => {
       const { handoff, recorded } = setup({ agent })
-      handoff.pause({ reason: 'escalation', detail: 'needs a call' })
-      const again = handoff.pause({ reason: 'infrastructure', detail: 'a later error', error: new Error('x') })
+      await handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+      const again = await handoff.pause({ reason: 'infrastructure', detail: 'a later error', error: new Error('x') })
       expect(again.repeated).toBe(true)
       expect(recorded.calls).toEqual(['escalation:escalation', 'pause-state:escalation', 'comment:pr:escalation'])
     })
 
-    test('an escalation record that cannot be written leaves the pause record and the comment', () => {
+    test('an escalation record that cannot be written leaves the pause record and the comment', async () => {
       const unreadable = () => {
         throw new Error('the forge is unreachable')
       }
       const { handoff, control, recorded, runtimeDir } = setup({ agent, versions: unreadable })
-      const result = handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+      const result = await handoff.pause({ reason: 'escalation', detail: 'needs a call' })
       expect(recorded.calls).toEqual(['pause-state:escalation', 'comment:pr:escalation'])
       expect(result.escalationId).toBeUndefined()
       expect(control.halted).toBe(true)
       expect(readPauseState(runtimeDir, TASK)?.escalationId).toBeUndefined()
     })
 
-    test('a pause comment that took several attempts, or never landed, is logged as an infrastructure retry', () => {
+    test('a pause comment that took several attempts, or never landed, is logged as an infrastructure retry', async () => {
       const slow = setup({ agent })
       slow.recorded.postResult = { attempts: 3, posted: true }
-      slow.handoff.pause({ reason: 'escalation', detail: 'd' })
+      await slow.handoff.pause({ reason: 'escalation', detail: 'd' })
       expect(slow.recorded.logged).toEqual([
         expect.objectContaining({
           kind: 'dev_review_loop',
@@ -531,19 +577,19 @@ for (const agent of ['claude', 'codex'] as const) {
       ])
       const lost = setup({ agent })
       lost.recorded.postResult = { attempts: 5, posted: false }
-      const result = lost.handoff.pause({ reason: 'escalation', detail: 'd' })
+      const result = await lost.handoff.pause({ reason: 'escalation', detail: 'd' })
       expect(result.commentPosted).toBe(false)
       expect(lost.recorded.logged).toEqual([expect.objectContaining({ attempts: 5, outcome: 'exhausted' })])
       const quiet = setup({ agent })
-      quiet.handoff.pause({ reason: 'escalation', detail: 'd' })
+      await quiet.handoff.pause({ reason: 'escalation', detail: 'd' })
       expect(quiet.recorded.logged).toEqual([])
     })
 
-    test('each infrastructure pause spends the retry budget, and a run that has spent it no longer grants a bare resume', () => {
+    test('each infrastructure pause spends the retry budget, and a run that has spent it no longer grants a bare resume', async () => {
       let last = setup({ agent })
       for (let spent = 1; spent <= MAX_INFRASTRUCTURE_RETRIES; spent++) {
         const next = spent === 1 ? last : again(last, agent)
-        const result = next.handoff.pause({ reason: 'infrastructure', detail: 'd', error: new Error('boom') })
+        const result = await next.handoff.pause({ reason: 'infrastructure', detail: 'd', error: new Error('boom') })
         expect(result.infrastructureRetries).toBe(spent)
         expect(result.retryBudgetSpent).toBe(spent >= MAX_INFRASTRUCTURE_RETRIES)
         const held = readPauseState(next.runtimeDir, TASK)!
@@ -553,37 +599,41 @@ for (const agent of ['claude', 'codex'] as const) {
       }
       // A sixth pause stays at the spent budget and still pauses.
       const sixth = again(last, agent)
-      const result = sixth.handoff.pause({ reason: 'infrastructure', detail: 'd', error: new Error('boom') })
+      const result = await sixth.handoff.pause({ reason: 'infrastructure', detail: 'd', error: new Error('boom') })
       expect(result.retryBudgetSpent).toBe(true)
       expect(sixth.control.halted).toBe(true)
       expect(pauseGrantsBareResume(readPauseState(sixth.runtimeDir, TASK)!)).toBe(false)
     })
 
-    test('a clean infrastructure pause and a stale-driver stop each spend one retry, once', () => {
+    test('a clean infrastructure pause and a stale-driver stop each spend one retry, once', async () => {
       const clean = setup({ agent })
-      const result = clean.handoff.pause({ reason: 'infrastructure', detail: 'the child exited' })
+      const result = await clean.handoff.pause({ reason: 'infrastructure', detail: 'the child exited' })
       expect(result.infrastructureRetries).toBe(1)
       // A repeated call on the same leg writes nothing and spends nothing more.
-      expect(clean.handoff.pause({ reason: 'infrastructure', detail: 'the child exited' })).toMatchObject({
+      expect(await clean.handoff.pause({ reason: 'infrastructure', detail: 'the child exited' })).toMatchObject({
         infrastructureRetries: 1,
         repeated: true
       })
       const stale = setup({ agent })
-      expect(stale.handoff.pause({ reason: 'stale_driver', detail: 'git pull failed' }).infrastructureRetries).toBe(1)
+      expect(
+        (await stale.handoff.pause({ reason: 'stale_driver', detail: 'git pull failed' })).infrastructureRetries
+      ).toBe(1)
       const decision = setup({ agent })
-      expect(decision.handoff.pause({ reason: 'escalation', detail: 'needs a call' }).infrastructureRetries).toBe(0)
+      expect(
+        (await decision.handoff.pause({ reason: 'escalation', detail: 'needs a call' })).infrastructureRetries
+      ).toBe(0)
     })
 
-    test('the supervisor’s restarts and the pauses draw on one budget', () => {
+    test('the supervisor’s restarts and the pauses draw on one budget', async () => {
       const run = setup({ agent, restarts: 4 })
-      const result = run.handoff.pause({ reason: 'infrastructure', detail: 'd' })
+      const result = await run.handoff.pause({ reason: 'infrastructure', detail: 'd' })
       expect(result.infrastructureRetries).toBe(5)
       expect(result.retryBudgetSpent).toBe(true)
     })
 
-    test('a refused sign-in spends no retry', () => {
+    test('a refused sign-in spends no retry', async () => {
       const run = setup({ agent })
-      const result = run.handoff.pause({
+      const result = await run.handoff.pause({
         reason: 'infrastructure',
         detail: 'sign in again',
         error: new DispatchSignInRefused('claude', 'the developer')
@@ -592,9 +642,9 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(readPauseState(run.runtimeDir, TASK)?.infrastructureRetries).toBe(0)
     })
 
-    test('a pause raised before any pull request existed is bound to the pull request once one opens', () => {
+    test('a pause raised before any pull request existed is bound to the pull request once one opens', async () => {
       const run = setup({ agent, pr: null })
-      run.handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+      await run.handoff.pause({ reason: 'escalation', detail: 'needs a call' })
       expect(readPauseState(run.runtimeDir, TASK)?.prNumber).toBeNull()
       run.setPr(70)
       const bound = run.handoff.bindToPullRequest(70)
@@ -609,11 +659,11 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(readPauseState(run.runtimeDir, TASK)?.prNumber).toBe(70)
     })
 
-    test('no pause is held, or one on another branch, binds nothing', () => {
+    test('no pause is held, or one on another branch, binds nothing', async () => {
       const none = setup({ agent, pr: null })
       expect(none.handoff.bindToPullRequest(70)).toBeNull()
       const other = setup({ agent, pr: null })
-      other.handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+      await other.handoff.pause({ reason: 'escalation', detail: 'needs a call' })
       const stranger = createHandoff(
         {
           task: TASK,
@@ -639,7 +689,7 @@ for (const agent of ['claude', 'codex'] as const) {
 }
 
 /** One run of a world's task over the real escalation records, so the question each pause records can be read back. */
-function pauseOf(world: LoopWorld, request: PauseRequest, restarts?: number): HandoffResult {
+function pauseOf(world: LoopWorld, request: PauseRequest, restarts?: number): Promise<HandoffResult> {
   const deps = {
     ...recordedHandoff().deps,
     writeEscalationRecord,
@@ -661,11 +711,11 @@ function pauseOf(world: LoopWorld, request: PauseRequest, restarts?: number): Ha
 }
 
 /** Runs `body` over a world of its own, with the Log bound to it. */
-async function inWorld(body: (world: LoopWorld) => void): Promise<void> {
+async function inWorld(body: (world: LoopWorld) => Promise<void>): Promise<void> {
   const world = makeWorld()
   await withWorldEnv(world, async () => {
     runRecorder().bind({})
-    body(world)
+    await body(world)
   })
 }
 
@@ -688,39 +738,39 @@ describe('a retried pause asks nobody', () => {
   }
 
   test('a retried pause asks nobody: five pauses in a row record one question, at the fifth', async () => {
-    await inWorld((world) => {
+    await inWorld(async (world) => {
       for (let spent = 1; spent < MAX_INFRASTRUCTURE_RETRIES; spent++) {
-        const paused = pauseOf(world, failed)
+        const paused = await pauseOf(world, failed)
         expect(paused.infrastructureRetries).toBe(spent)
         expect(askedIn(world)).toHaveLength(0)
-        resumedByTheRun(world, paused)
+        await resumedByTheRun(world, paused)
       }
-      expect(pauseOf(world, failed).retryBudgetSpent).toBe(true)
+      expect((await pauseOf(world, failed)).retryBudgetSpent).toBe(true)
       expect(askedIn(world)).toHaveLength(1)
       expect(personRecordsOf(world).spans()).toHaveLength(0)
     })
   })
 
   test('a retried pause asks nobody: a lost connection spends no retry, and asks only once they are spent', async () => {
-    await inWorld((world) => {
-      const paused = pauseOf(world, unreached)
+    await inWorld(async (world) => {
+      const paused = await pauseOf(world, unreached)
       expect(paused.infrastructureRetries).toBe(0)
       expect(askedIn(world)).toHaveLength(0)
-      resumedByTheRun(world, paused)
-      pauseOf(world, unreached, MAX_INFRASTRUCTURE_RETRIES)
+      await resumedByTheRun(world, paused)
+      await pauseOf(world, unreached, MAX_INFRASTRUCTURE_RETRIES)
       expect(askedIn(world)).toHaveLength(1)
     })
   })
 
   test('a retried pause asks nobody: an unresolved fourth pause repeated as the fifth records the question', async () => {
-    await inWorld((world) => {
-      const fourth = pauseOf(world, failed, 3)
+    await inWorld(async (world) => {
+      const fourth = await pauseOf(world, failed, 3)
       expect(askedIn(world)).toHaveLength(0)
-      const fifth = pauseOf(world, failed, 3)
+      const fifth = await pauseOf(world, failed, 3)
       expect(fifth.escalationId).toBe(fourth.escalationId!)
       expect(fifth.retryBudgetSpent).toBe(true)
       expect(askedIn(world)).toHaveLength(1)
-      ruled(world, fifth)
+      await ruled(world, fifth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })
@@ -729,8 +779,8 @@ describe('a retried pause asks nobody', () => {
     const world = makeWorld()
     await withWorldEnv(world, async () => {
       runRecorder().bind({})
-      for (let spent = 1; spent < 3; spent++) resumedByTheRun(world, pauseOf(world, failed))
-      const fourth = pauseOf(world, failed, 3)
+      for (let spent = 1; spent < 3; spent++) await resumedByTheRun(world, await pauseOf(world, failed))
+      const fourth = await pauseOf(world, failed, 3)
       expect(askedIn(world)).toHaveLength(0)
       const stop = new AbortController()
       const waited = await watchForRuling(
@@ -752,7 +802,7 @@ describe('a retried pause asks nobody', () => {
       )
       expect(waited.kind).toBe('stopped')
       expect(askedIn(world)).toHaveLength(1)
-      ruled(world, fourth)
+      await ruled(world, fourth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })
@@ -761,7 +811,7 @@ describe('a retried pause asks nobody', () => {
     const world = makeWorld()
     await withWorldEnv(world, async () => {
       runRecorder().bind({})
-      resumedByTheRun(world, pauseOf(world, failed))
+      await resumedByTheRun(world, await pauseOf(world, failed))
       // A pause raised while the code host was down holds no escalation id of its own.
       const { escalationId: _none, ...held } = readPauseState(world.runtimeDir, world.task)!
       writePauseState(world.runtimeDir, { ...held, infrastructureRetries: MAX_INFRASTRUCTURE_RETRIES })
@@ -814,7 +864,7 @@ describe('a retried pause asks nobody', () => {
       const world = makeWorld()
       await withWorldEnv(world, async () => {
         runRecorder().bind({})
-        pauseOf(world, failed, 3)
+        await pauseOf(world, failed, 3)
         expect(askedIn(world)).toHaveLength(0)
         await superviseEngine({
           spawnChild: () => ({ pid: 1, exited: Promise.resolve({ code: null, signal: 'SIGKILL' }) }),
@@ -835,13 +885,13 @@ describe('a retried pause asks nobody', () => {
   })
 
   test('a retried pause asks nobody: the repeat of a later pause at one head records its question and answer', async () => {
-    await inWorld((world) => {
-      for (let spent = 1; spent < 4; spent++) resumedByTheRun(world, pauseOf(world, failed))
-      const fourth = pauseOf(world, failed)
-      const fifth = pauseOf(world, failed)
+    await inWorld(async (world) => {
+      for (let spent = 1; spent < 4; spent++) await resumedByTheRun(world, await pauseOf(world, failed))
+      const fourth = await pauseOf(world, failed)
+      const fifth = await pauseOf(world, failed)
       expect(fifth.escalationId).toBe(fourth.escalationId!)
       expect(askedIn(world)).toHaveLength(1)
-      ruled(world, fifth)
+      await ruled(world, fifth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })
@@ -851,8 +901,8 @@ describe('a pause a person can act on asks at once', () => {
   afterEach(cleanupWorlds)
 
   const asksOnce = (request: PauseRequest) =>
-    inWorld((world) => {
-      pauseOf(world, request)
+    inWorld(async (world) => {
+      await pauseOf(world, request)
       expect(askedIn(world)).toHaveLength(1)
     })
 
@@ -889,9 +939,9 @@ describe('a pause a person can act on asks at once', () => {
 describe('the words of a stop are kept', () => {
   const stop = (detail: string) => ({ reason: 'escalation' as const, detail })
 
-  test('one line with the run, round, time, kind and text', () => {
+  test('one line with the run, round, time, kind and text', async () => {
     const { handoff, runtimeDir } = setup({ agent: 'claude', keep: {} })
-    handoff.pause(stop('the coherence check got no answer from the code host'))
+    await handoff.pause(stop('the coherence check got no answer from the code host'))
     expect(readRunWords(runtimeDir)).toEqual([
       {
         id: expect.stringMatching(/^stop:/),
@@ -905,17 +955,17 @@ describe('the words of a stop are kept', () => {
     ])
   })
 
-  test('a second call of the same handoff leaves no other', () => {
+  test('a second call of the same handoff leaves no other', async () => {
     const { handoff, runtimeDir } = setup({ agent: 'claude', keep: {} })
-    handoff.pause(stop('first'))
-    expect(handoff.pause(stop('second')).repeated).toBe(true)
+    await handoff.pause(stop('first'))
+    expect((await handoff.pause(stop('second'))).repeated).toBe(true)
     expect(readRunWords(runtimeDir).map((w) => w.text)).toEqual(['first'])
   })
 
-  test('a secret, an address with credentials and the home folder are gone, and a long text is cut', () => {
+  test('a secret, an address with credentials and the home folder are gone, and a long text is cut', async () => {
     const { handoff, runtimeDir } = setup({ agent: 'claude', keep: { home: '/Users/someone' } })
     const token = `ghp_${'a1B2'.repeat(9)}`
-    handoff.pause(
+    await handoff.pause(
       stop(`token ${token} at postgres://admin:hunter2@db.example/x in /Users/someone/work ${'y'.repeat(3000)}`)
     )
     const [kept] = readRunWords(runtimeDir)
@@ -925,20 +975,20 @@ describe('the words of a stop are kept', () => {
     expect(kept?.text).toHaveLength(2000)
   })
 
-  test('when the cleaning fails the line holds no text and says so', () => {
+  test('when the cleaning fails the line holds no text and says so', async () => {
     const { handoff, runtimeDir } = setup({ agent: 'claude', keep: { clean: () => undefined } })
-    handoff.pause(stop('raw words'))
+    await handoff.pause(stop('raw words'))
     const [kept] = readRunWords(runtimeDir)
     expect(kept).toMatchObject({ kind: 'escalation', notKept: true })
     expect(kept).not.toHaveProperty('text')
     expect(readFileSync(runWordsPath(runtimeDir, TASK), 'utf8')).not.toContain('raw words')
   })
 
-  test('a folder that cannot be written leaves the stop, its record and its comment as they were', () => {
+  test('a folder that cannot be written leaves the stop, its record and its comment as they were', async () => {
     const broken = setup({ agent: 'claude', keep: {} })
     writeFileSync(dirname(runWordsPath(broken.runtimeDir, TASK)), 'a file where the folder belongs')
     const whole = setup({ agent: 'claude' })
-    expect(broken.handoff.pause(stop('words'))).toEqual(whole.handoff.pause(stop('words')))
+    expect(await broken.handoff.pause(stop('words'))).toEqual(await whole.handoff.pause(stop('words')))
     expect(broken.recorded.calls).toEqual(whole.recorded.calls)
     expect(broken.control.haltReason).toBe(handoffHaltReason('escalation'))
     expect(readPauseState(broken.runtimeDir, TASK)).toMatchObject({ reason: 'escalation', detail: 'words' })

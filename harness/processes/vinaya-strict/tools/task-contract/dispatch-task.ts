@@ -265,7 +265,7 @@ function principalAllowlist(): string[] {
  *
  * A `severity: 'warning'` finding (an unmerged Depends-on, an open
  * Conflicts-with PR, a pinned-file overlap under the collision threshold) is
- * reported but never refuses on its own — the same split `validateTaskIssue`
+ * reported but never refuses on its own — the same split the Issue write gate
  * itself applies; a real `error` finding throws, naming every finding,
  * warnings included. Warnings are EMITTED here rather than discarded: the
  * pinned-file collision gate's whole under-threshold half is a warning, and a
@@ -366,40 +366,46 @@ const normalizeEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
  * current now. Reads only; a read that fails, or a record that is missing,
  * stale or names a task whose text could not be read, plans nothing for it.
  */
-function planRecordRefreshes(
+async function planRecordRefreshes(
   issue: number,
   repairedBody: string,
   readers: ReviewRecordReaders
-): { plans: PlannedRecordRefresh[] } | null {
+): Promise<{ plans: PlannedRecordRefresh[] } | null> {
   try {
     const principals = readers.principals()
-    const before = readers.readIssue(issue)
+    const before = await readers.readIssue(issue)
     const after: IssueText = { title: before.title, body: repairedBody, labels: before.labels }
     const texts = new Map<number, IssueText>([[issue, before]])
-    const textOf = (n: number): IssueText => {
+    const textOf = async (n: number): Promise<IssueText> => {
       const known = texts.get(n)
       if (known !== undefined) return known
-      const text = readers.readIssue(n)
+      const text = await readers.readIssue(n)
       texts.set(n, text)
       return text
     }
     // A text as it will be once the repair is written: the repaired task's own is the repaired one.
-    const afterTexts = (names: readonly number[]): Map<number, IssueText> =>
-      new Map(names.map((n) => [n, n === issue ? after : textOf(n)]))
-    const planFor = (n: number): PlannedRecordRefresh | null => {
-      const comments = readers.readComments(n)
+    const afterTexts = async (names: readonly number[]): Promise<Map<number, IssueText>> => {
+      const read = new Map<number, IssueText>()
+      for (const n of names) read.set(n, n === issue ? after : await textOf(n))
+      return read
+    }
+    const planFor = async (n: number): Promise<PlannedRecordRefresh | null> => {
+      const comments = await readers.readComments(n)
       const record = newestPlanReviewRecord(comments, principals)
       if (record === null) return null
       const names = record.related.map((r) => r.issue)
+      const live = await textOf(n)
+      const related = new Map<number, IssueText>()
+      for (const r of names) related.set(r, await textOf(r))
       const state = judgePlanReviewRecord({
         comments,
         principals,
-        live: textOf(n),
-        related: new Map(names.map((r) => [r, textOf(r)])),
+        live,
+        related,
         questionVersion: readers.questionVersion
       })
       if (state.state !== 'current') return null
-      const refreshed = refreshPlanReviewRecord(record, n === issue ? after : textOf(n), afterTexts(names))
+      const refreshed = refreshPlanReviewRecord(record, n === issue ? after : await textOf(n), await afterTexts(names))
       if (refreshed === null) return null
       const accepted = (state.accepted ?? []).map(describeAcceptedChange)
       return {
@@ -410,15 +416,15 @@ function planRecordRefreshes(
           (accepted.length > 0 ? ` (it had accepted without review: ${accepted.join('; ')})` : '')
       }
     }
-    const own = planFor(issue)
+    const own = await planFor(issue)
     if (own === null) return { plans: [] }
     const plans = [own]
-    const ownRecord = newestPlanReviewRecord(readers.readComments(issue), principals)
+    const ownRecord = newestPlanReviewRecord(await readers.readComments(issue), principals)
     for (const r of ownRecord?.related ?? []) {
       try {
-        const rc = newestPlanReviewRecord(readers.readComments(r.issue), principals)
+        const rc = newestPlanReviewRecord(await readers.readComments(r.issue), principals)
         if (rc === null || !rc.related.some((x) => x.issue === issue)) continue
-        const plan = planFor(r.issue)
+        const plan = await planFor(r.issue)
         if (plan !== null) plans.push(plan)
       } catch {
         // its record is left as it was: the start refuses on it as it does today
@@ -444,7 +450,8 @@ async function postRecordRefreshes(
 ): Promise<string[]> {
   if (planned.plans.length === 0) return []
   try {
-    if (normalizeEndings(deps.readers.readIssue(issue).body).trimEnd() !== normalizeEndings(repairedBody).trimEnd()) {
+    const { body } = await deps.readers.readIssue(issue)
+    if (normalizeEndings(body).trimEnd() !== normalizeEndings(repairedBody).trimEnd()) {
       return [`no review record was refreshed: Issue #${issue} was not the repaired text when read back`]
     }
   } catch (err) {
@@ -518,7 +525,7 @@ export async function repairIssueAtDispatch(
     )
   }
   // Judged before the write: a record already stale stays a refusal, and only a current one is refreshed.
-  const planned = deps.records ? planRecordRefreshes(issue, repaired.body, deps.records.readers) : null
+  const planned = deps.records ? await planRecordRefreshes(issue, repaired.body, deps.records.readers) : null
   await deps.writeBody(issue, repaired.body)
   const refreshed =
     deps.records && planned ? await postRecordRefreshes(issue, repaired.body, planned, deps.records) : []

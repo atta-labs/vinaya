@@ -6,7 +6,7 @@
 
 - **Asynchronous.** Every operation returns a promise. No operation has a synchronous twin, so an adapter may reach a tracker over the network.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export type GroupRef = string -->
-- **Opaque references.** A task is named by a `TaskRef`, a comment by a `CommentRef` and a group by a `GroupRef`. The adapter supplies these strings and callers pass them back without parsing them. One exception: the milestone tools take and answer GitHub's milestone numbers, which are the GitHub adapter's group references, so they read a `GroupRef` as a number. No other caller parses a reference.
+- **Opaque references.** A task is named by a `TaskRef`, a comment by a `CommentRef` and a group by a `GroupRef`. The adapter supplies these strings. Where a tool already has a numeric interface, the milestone tools convert the group reference and the Planner converts the task reference at its boundary.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:return { number: Number(group.ref), url: group.url } -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export class TrackerError extends Error -->
 - **Absent is not failed.** `getTask(ref)` answers `null` for a task that does not exist. A call the tracker could not complete throws `TrackerError`, which carries the `operation` it names and its message. A call that hangs is a failed call. A failed read is never returned as an empty list, an empty string or `null`.
@@ -27,9 +27,18 @@
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:limit?: number -->
 - `createTask(task)` — a new open task from a title and optional body, labels, group and assignees; returns it.
 - `updateTask(ref, update)` — changes the title, body, labels, state (with a close reason), group or assignees named in `update`; a field left out stays. `labels` and `assignees` replace the whole list. Returns the task.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:Named label changes apply after any replacement, removing before adding. -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:addLabels?: string[] -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:removeLabels?: string[] -->
+Use `addLabels` and `removeLabels` to change labels by name while keeping the others. Named removals apply before named additions, after any replacement.
 - `listComments(ref)` — the task's comments, oldest first.
 - `postComment(ref, body)` — appends a comment and returns it.
 - `editComment(ref, comment, body)` — replaces a comment's body and returns it.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:await tracker.postComment(ref, markedCommentBody(marker, body)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:await tracker.listComments(ref) -->
+Vinaya posts its marked comments on a task with `postComment`, and looks with `listComments` for one whose post got no answer.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:throw withoutBody(err, fields) -->
+The GitHub adapter leaves the body it was sending out of a failed write's error.
 - `listLabels()` — every label the tracker has.
 - `ensureLabel(label)` — returns the label of that name, creating it when absent; an existing label is left as it is.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:countTasksByLabel(prefix: string): Promise<LabelTaskCount[]> -->

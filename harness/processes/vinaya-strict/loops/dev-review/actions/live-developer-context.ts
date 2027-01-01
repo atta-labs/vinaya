@@ -403,7 +403,7 @@ export type LiveDeveloperContextParams = LivePublicationScope & {
    * Reads the ruling that continued the run, from trusted controller state: `null` when the run was not continued by
    * a ruling or the ruling moves scope, the ruling otherwise; throws when it cannot be read. Absent means no guard.
    */
-  readContinuation?: () => NonScopeContinuation | null
+  readContinuation?: () => NonScopeContinuation | null | Promise<NonScopeContinuation | null>
   /**
    * Reads the repository's `scopeBoundary` mode from the default branch's configuration. Called only when a path lies
    * outside the Surface after a non-scope ruling. Absent, or a throw, means `refuse`.
@@ -461,9 +461,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   const scope: LivePublicationScope = params
   const prNumberNow = (): number | null => d.findOpenPrForBranch(branch)?.number ?? null
   const modelRuns = (): DeveloperModelRun[] => readDeveloperModelRuns(root, task)
-  const issueTitle = (): string => {
+  const issueTitle = async (): Promise<string> => {
     try {
-      return d.fetchIssueTitle(task)
+      return await d.fetchIssueTitle(task)
     } catch {
       return `[task ${task}]`
     }
@@ -528,18 +528,18 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // The Principal scope boundary check: `null` when the run was not continued by a non-scope ruling, or when every
   // changed path lies inside the frozen Surface; otherwise the refusal naming the first path outside it and the ruling.
   // A continuation or Surface that cannot be read refuses too — the guard never passes on a failed read.
-  const scopeBoundaryRefusal = (
-    readContinuation: () => NonScopeContinuation | null,
+  const scopeBoundaryRefusal = async (
+    readContinuation: () => NonScopeContinuation | null | Promise<NonScopeContinuation | null>,
     rangeHead: string | null,
     judged: Extract<Judged, { ok: true }>
-  ): { ok: false; error: ReturnType<typeof devToolError> } | null => {
+  ): Promise<{ ok: false; error: ReturnType<typeof devToolError> } | null> => {
     const refuse = (output: string, fix: string, reason?: string) => ({
       ok: false as const,
       error: devToolError('policy_refusal', 'same_attempt', 'not_started', 'scope-boundary', output, fix, reason)
     })
     let continuation: NonScopeContinuation | null
     try {
-      continuation = readContinuation()
+      continuation = await readContinuation()
     } catch (err) {
       return refuse(
         `the ruling that continued this run could not be read: ${err instanceof Error ? err.message : String(err)}`,
@@ -547,76 +547,79 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       )
     }
     if (continuation === null) return null
-    const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+    const surface = d.resolveTaskSurface ? await d.resolveTaskSurface(task) : null
     if (surface === null)
       return refuse(
         `the task's Surface could not be read, so the next change cannot be compared with it (continuing ruling ${continuation.rulingId}, kind ${continuation.kind})`,
         'Stop and report the failed Surface read; no change publishes until it can be read.'
       )
-    // A path the default branch itself moved is no task change: it is exempt, as the push classification exempts it.
-    let exempt = new Set<string>()
-    const { own } = judged
-    const tip = own ? null : d.readDefaultBranchTip(defaultRemoteUrl)
-    const committedHead = own ? null : d.readWorktreeHead(worktree)
-    if (own && !own.stale) {
-      // An uncommitted edit is the task's, whatever the committed content of its path is.
-      const committed = own.changedPaths.filter((path) => !own.uncommitted.has(path))
-      const classified = own.history.classify(own.head, own.tip, committed)
-      exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
-    } else if (tip !== null && committedHead !== null) {
-      const classified = d.classifyAgainstDefaultTip(
-        worktree,
-        committedHead,
-        tip,
-        committedPaths(rangeHead),
-        defaultRemoteUrl
-      )
-      if (classified !== null) exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
-    }
-    // A path the default branch declares as a generated output is the loop's own: a Developer edit there is put back
-    // and regenerated before the push, so it is never compared with the Surface.
-    const declared = judged.declared
-    const outside = (own ? own.changedPaths : worktreeChangedPaths(rangeHead)).filter(
-      (path) =>
-        !exempt.has(path) &&
-        !declared.has(path) &&
-        !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
-    )
-    if (outside.length === 0) return null
-    let mode: 'refuse' | 'record' = 'refuse'
-    try {
-      mode = params.scopeBoundary?.() ?? 'refuse'
-    } catch {
-      mode = 'refuse'
-    }
-    if (mode === 'record') {
-      // A protected administrative path the Surface does not cover is refused at the push, never recorded here.
-      const recordable = outside.filter((path) => blockingPaths([path], surface).length === 0)
-      for (const path of recordable) {
-        appendDriverLine(
-          loopLogPath,
-          `Publishing \`${path}\` outside the task's Surface, recorded as added after the ruling \`${continuation.rulingId}\` (scopeBoundary record)`,
-          'working'
+    const { rulingId, kind } = continuation
+    return withBranchProgramsOff(() => {
+      // A path the default branch itself moved is no task change: it is exempt, as the push classification exempts it.
+      let exempt = new Set<string>()
+      const { own } = judged
+      const tip = own ? null : d.readDefaultBranchTip(defaultRemoteUrl)
+      const committedHead = own ? null : d.readWorktreeHead(worktree)
+      if (own && !own.stale) {
+        // An uncommitted edit is the task's, whatever the committed content of its path is.
+        const committed = own.changedPaths.filter((path) => !own.uncommitted.has(path))
+        const classified = own.history.classify(own.head, own.tip, committed)
+        exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
+      } else if (tip !== null && committedHead !== null) {
+        const classified = d.classifyAgainstDefaultTip(
+          worktree,
+          committedHead,
+          tip,
+          committedPaths(rangeHead),
+          defaultRemoteUrl
         )
+        if (classified !== null) exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
       }
-      if (recordable.length > 0) {
-        try {
-          recordRulingMarks(root, task, recordable, continuation.rulingId)
-        } catch (err) {
-          return refuse(
-            `the ruling mark for ${recordable.map((path) => `\`${path}\``).join(', ')} could not be written: ${err instanceof Error ? err.message : String(err)}`,
-            'Stop and report the failed write; no change publishes until the mark can be recorded.'
+      // A path the default branch declares as a generated output is the loop's own: a Developer edit there is put back
+      // and regenerated before the push, so it is never compared with the Surface.
+      const declared = judged.declared
+      const outside = (own ? own.changedPaths : worktreeChangedPaths(rangeHead)).filter(
+        (path) =>
+          !exempt.has(path) &&
+          !declared.has(path) &&
+          !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
+      )
+      if (outside.length === 0) return null
+      let mode: 'refuse' | 'record' = 'refuse'
+      try {
+        mode = params.scopeBoundary?.() ?? 'refuse'
+      } catch {
+        mode = 'refuse'
+      }
+      if (mode === 'record') {
+        // A protected administrative path the Surface does not cover is refused at the push, never recorded here.
+        const recordable = outside.filter((path) => blockingPaths([path], surface).length === 0)
+        for (const path of recordable) {
+          appendDriverLine(
+            loopLogPath,
+            `Publishing \`${path}\` outside the task's Surface, recorded as added after the ruling \`${rulingId}\` (scopeBoundary record)`,
+            'working'
           )
         }
+        if (recordable.length > 0) {
+          try {
+            recordRulingMarks(root, task, recordable, rulingId)
+          } catch (err) {
+            return refuse(
+              `the ruling mark for ${recordable.map((path) => `\`${path}\``).join(', ')} could not be written: ${err instanceof Error ? err.message : String(err)}`,
+              'Stop and report the failed write; no change publishes until the mark can be recorded.'
+            )
+          }
+        }
+        return null
       }
-      return null
-    }
-    return refuse(
-      `${outside.map((path) => `\`${path}\``).join(', ')} lie outside the task's Surface, and the ruling that continued this run (${continuation.rulingId}, kind ${continuation.kind}) does not widen it.`,
-      'Stop before publishing these paths: keep the change inside the Surface, or report that the Principal must rule widen-surface for them. A continue, answer or other non-scope ruling never authorizes an out-of-Surface edit.',
-      // Read by the controller: after this refusal a request to widen the Surface reaches the Principal.
-      OUTSIDE_SURFACE_UNRULED_REASON
-    )
+      return refuse(
+        `${outside.map((path) => `\`${path}\``).join(', ')} lie outside the task's Surface, and the ruling that continued this run (${rulingId}, kind ${kind}) does not widen it.`,
+        'Stop before publishing these paths: keep the change inside the Surface, or report that the Principal must rule widen-surface for them. A continue, answer or other non-scope ruling never authorizes an out-of-Surface edit.',
+        // Read by the controller: after this refusal a request to widen the Surface reaches the Principal.
+        OUTSIDE_SURFACE_UNRULED_REASON
+      )
+    })
   }
   let driverUnpushedCommit: { sha: string; parent: string | null } | null = null
   // The base of `driverUnpushedCommit` — a merge commit the driver made
@@ -841,9 +844,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   })
   const declaredNow = (): ReadonlySet<string> => params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
   // Whether a copy that may be out of date shows nothing a fresh one could refuse.
-  const showsNothingToRefuse = (own: OwnJudgement, declared: ReadonlySet<string>): boolean => {
+  const showsNothingToRefuse = async (own: OwnJudgement, declared: ReadonlySet<string>): Promise<boolean> => {
     const paths = own.changedPaths.filter((path) => !declared.has(path))
-    const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+    const surface = d.resolveTaskSurface ? await d.resolveTaskSurface(task) : null
     if (surface === null) return paths.length === 0
     return (
       blockingPaths(paths, surface).length === 0 &&
@@ -910,7 +913,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         return { ok: true, own, declared }
       }
       const declared = history.declaredOutputs()
-      if (showsNothingToRefuse(own, declared)) return { ok: true, own, declared }
+      if (await showsNothingToRefuse(own, declared)) return { ok: true, own, declared }
       outage = `the configured remote did not answer, and the copy of the history from before shows changes it cannot settle: ${refreshed.remoteFailure}`
     }
     return forgeOutageRefusal('own-history', outage, 'not_started')
@@ -941,13 +944,13 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       withBranchProgramsOff(() => rebuildWorktreeIndex(worktree))
       const judged = known ?? (await judgeChanges(rangeHead))
       if (!judged.ok) return judged
-      return withBranchProgramsOff(() => judgeProtected(rangeHead, judged))
+      return await judgeProtected(rangeHead, judged)
     } catch (err) {
       return unlistedRefusal(err)
     }
   }
-  const judgeProtected = (rangeHead: string | null, { own, declared }: Extract<Judged, { ok: true }>) => {
-    if (own === null && publicationRange(rangeHead).base === null)
+  const judgeProtected = async (rangeHead: string | null, { own, declared }: Extract<Judged, { ok: true }>) => {
+    if (own === null && withBranchProgramsOff(() => publicationRange(rangeHead).base) === null)
       return {
         ok: false as const,
         error: devToolError(
@@ -965,7 +968,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     if (protectedPaths.length === 0) return null
     let surface: IssueSurface | null
     try {
-      surface = (d.readTaskSurface ?? d.resolveTaskSurface)?.(task) ?? null
+      surface = (await (d.readTaskSurface ?? d.resolveTaskSurface)?.(task)) ?? null
     } catch (error) {
       const reason = firstErrorLine(
         error instanceof Error ? error.message : String(error),
@@ -985,7 +988,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     }
     const blocking = blockingPaths(protectedPaths, surface)
     if (blocking.length === 0) return null
-    const exempt = notTheTasksOwn(blocking, own)
+    const exempt = withBranchProgramsOff(() => notTheTasksOwn(blocking, own))
     const ownPaths = blocking.filter((path) => !exempt.has(path))
     const first = ownPaths[0]
     if (first === undefined) return null
@@ -1113,7 +1116,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         base,
         expectedBase,
         changedPaths: worktreeChangedPaths(checkingPending ? null : remoteHead),
-        surface: d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+        surface: d.resolveTaskSurface ? await d.resolveTaskSurface(task) : null
       }
     },
     commitFormat: () => readRepoCommitFormat(worktree),
@@ -1208,7 +1211,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       if (pending === null && params.readContinuation !== undefined) {
         const read = params.readContinuation
         const found = judged
-        const refusal = withBranchProgramsOff(() => scopeBoundaryRefusal(read, rangeHead, found))
+        const refusal = await scopeBoundaryRefusal(read, rangeHead, found)
         if (refusal !== null) return refusal
       }
       // A push already sent is settled; anything else is judged before the build and the commit.
@@ -1326,7 +1329,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           }
         }
         const localHead: string = intendedHead ?? developerHead
-        const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+        const surface = d.resolveTaskSurface ? await d.resolveTaskSurface(task) : null
         // The push is judged by the same decision as the call was, asked again when the head moved since.
         let atPush: Judged = judged
         if (judged.own && judged.own.head !== localHead) {
@@ -1531,7 +1534,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       }
       const errors = await d.validatePrBodyForCreate({
         body,
-        title: title ?? issueTitle(),
+        title: title ?? (await issueTitle()),
         changedFiles,
         branch,
         baseBranch: 'main'
@@ -1801,7 +1804,7 @@ export async function writeDraftPullRequestBody(
 /** `body` with its `VINAYA:BEYOND-SURFACE` block rewritten to list every path the task branch changed (from its merge base, the same three-dot diff the `surface-scope` check reads) that the task's Surface does not cover — the driver's own marked region, replaced on every body write the way the `**For:**` line is, so an agent edit to it never survives. The block is written empty when the Surface, the head or the merge base cannot be read, so a list the agent wrote never survives a read failure. */
 export async function withBeyondSurfaceRecord(scope: LivePublicationScope, body: string): Promise<string> {
   const { d, task, worktree } = scope
-  const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+  const surface = d.resolveTaskSurface ? await d.resolveTaskSurface(task) : null
   if (!surface) return withBeyondSurfaceBlock(body, [])
   try {
     const head = d.readWorktreeHead(worktree)
@@ -2514,17 +2517,19 @@ export type PublishDeveloperTurnDeps<T> = {
   turnPreStop: string | null
   findOpenPullRequest: () => T | null
   readUnpushedWork: (worktreePath: string) => UnpushedWork
-  fetchDeveloperStop: () => { identity: string } | null
+  fetchDeveloperStop: () => Promise<{ identity: string } | null>
   noPushDetail: (branch: string, work: UnpushedWork) => string
   refusal: (check: string, detail: string) => unknown
 }
 
 /** Detects work a Developer turn left unpublished; it never writes or pushes. */
-export function publishDeveloperTurn<T>(deps: PublishDeveloperTurnDeps<T>): { kind: 'nothing' } | unknown {
+export async function publishDeveloperTurn<T>(
+  deps: PublishDeveloperTurnDeps<T>
+): Promise<{ kind: 'nothing' } | unknown> {
   if (!existsSync(deps.worktreePath)) return { kind: 'nothing' }
   const existingPr = deps.findOpenPullRequest()
   const unpushed = deps.readUnpushedWork(deps.worktreePath)
-  const currentStop = deps.fetchDeveloperStop()
+  const currentStop = await deps.fetchDeveloperStop()
   if (currentStop !== null && currentStop.identity !== deps.turnPreStop) return { kind: 'nothing' }
   if (unpushed.dirtyFiles.length === 0 && unpushed.aheadCount === 0) return { kind: 'nothing' }
   const missingPr = existingPr ? '' : '; no open pull request'

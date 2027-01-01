@@ -304,11 +304,11 @@ for (const agent of AGENTS) {
         agent,
         watch,
         actions: {
-          'vinaya.prepare-sources': () => {
+          'vinaya.prepare-sources': async () => {
             if (refused) return { exitCode: 0 }
             refused = true
             const detail = 'a required source could not be read'
-            first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+            await first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
             return { exitCode: 1, stdout: detail, refused: true }
           }
         }
@@ -366,9 +366,9 @@ for (const agent of AGENTS) {
           agent,
           watch,
           actions: {
-            'harness.run-gates': () => {
+            'harness.run-gates': async () => {
               if (by === 'driver') throw new Error('the gate runner broke')
-              first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail: 'source unavailable' })
+              await first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail: 'source unavailable' })
               return { exitCode: 0 }
             }
           }
@@ -425,7 +425,10 @@ for (const agent of AGENTS) {
 
     // A pause raised after the round's dispatch was recorded: the discard of that round's held verdicts shows whether
     // the leg replaced the dispatched snapshot (an input recovery) or kept it (an ordinary crash resume).
-    const resumeAfterDispatch = async (pause: (first: ReturnType<typeof stubRun>) => void, ruled = false) => {
+    const resumeAfterDispatch = async (
+      pause: (first: ReturnType<typeof stubRun>) => Promise<unknown> | undefined,
+      ruled = false
+    ) => {
       const { forge, deps } = fakeForge()
       let paused = false
       const discarded: Array<[string, number, number]> = []
@@ -443,10 +446,10 @@ for (const agent of AGENTS) {
             exitCode: 0,
             stdout: JSON.stringify({ round: 1, attempt: 1, inputs: null })
           }),
-          'vinaya.validate-reviewer-outputs': () => {
+          'vinaya.validate-reviewer-outputs': async () => {
             if (paused) return { exitCode: 0 }
             paused = true
-            pause(first)
+            await pause(first)
             return { exitCode: 0 }
           }
         }
@@ -702,9 +705,9 @@ describe('--resume <pr>', () => {
     return { runtimeDir, ...fake, claim: () => claimResume(runtimeDir, { pr: PR, agent }, fake.deps) }
   }
 
-  test('takes the task from the pull request’s Closes line, and claims the ruling once', () => {
+  test('takes the task from the pull request’s Closes line, and claims the ruling once', async () => {
     const run = claimFor('claude', ({ forge }) => forge.post())
-    const claim = run.claim()
+    const claim = await run.claim()
     expect(claim).toMatchObject({
       task: TASK,
       agent: 'claude',
@@ -715,10 +718,10 @@ describe('--resume <pr>', () => {
     expect(run.forge.claims).toEqual([{ expectedPr: PR, decision: 'resume', by: 'principal', from: `${PR}-1` }])
   })
 
-  test('an infrastructure pause under the budget resumes as the driver’s own, and an unreadable budget never does', () => {
+  test('an infrastructure pause under the budget resumes as the driver’s own, and an unreadable budget never does', async () => {
     const run = claimFor('claude')
     writePauseState(run.runtimeDir, heldPause({ reason: 'infrastructure', infrastructureRetries: 2 }))
-    const within = claimResume(
+    const within = await claimResume(
       run.runtimeDir,
       { pr: PR, agent: 'claude' },
       { ...run.deps, infrastructureRetries: () => 2 }
@@ -729,13 +732,13 @@ describe('--resume <pr>', () => {
     ])
     const unreadable = claimFor('claude')
     writePauseState(unreadable.runtimeDir, heldPause({ reason: 'infrastructure', infrastructureRetries: 0 }))
-    expect(() =>
+    await expect(
       claimResume(
         unreadable.runtimeDir,
         { pr: PR, agent: 'claude' },
         { ...unreadable.deps, infrastructureRetries: () => null }
       )
-    ).toThrow('no Principal ruling comment')
+    ).rejects.toThrow('no Principal ruling comment')
     expect(unreadable.forge.claims).toEqual([])
   })
 
@@ -791,82 +794,108 @@ describe('--resume <pr>', () => {
     })
   }
 
-  test('refuses a pull request body with no Closes line', () => {
+  test('refuses a pull request body with no Closes line', async () => {
     const run = claimFor('claude', ({ forge }) => (forge.body = 'no reference'))
-    expect(run.claim).toThrow('carries no `Closes #N` reference')
+    await expect(run.claim()).rejects.toThrow('carries no `Closes #N` reference')
     expect(run.forge.claims).toEqual([])
   })
 
-  test('refuses when no pause is held for the task, or it names another pull request', () => {
+  test('refuses when no pause is held for the task, or it names another pull request', async () => {
     const none = fakeForge()
-    expect(() => claimResume(fixtureDir('resume-claim-'), { pr: PR }, none.deps)).toThrow('no held pause state')
+    await expect(claimResume(fixtureDir('resume-claim-'), { pr: PR }, none.deps)).rejects.toThrow('no held pause state')
     const other = claimFor('claude', ({ forge }) => (forge.body = 'Closes #7'))
     writePauseState(other.runtimeDir, heldPause({ prNumber: 99 }))
-    expect(other.claim).toThrow('names PR #99, not PR #70')
+    await expect(other.claim()).rejects.toThrow('names PR #99, not PR #70')
   })
 
-  test('refuses when the held pause’s agent differs from the requested one', () => {
+  test('refuses when the held pause’s agent differs from the requested one', async () => {
     const run = claimFor('codex', ({ forge }) => forge.post())
-    expect(run.claim).toThrow('paused on claude')
-    expect(run.claim).toThrow('task switch --issue')
+    await expect(run.claim()).rejects.toThrow('paused on claude')
+    await expect(run.claim()).rejects.toThrow('task switch --issue')
     expect(run.forge.claims).toEqual([])
   })
 
-  test('takes the held pause’s agent when none is asked for', () => {
+  test('takes the held pause’s agent when none is asked for', async () => {
     const run = claimFor(undefined, ({ forge }) => forge.post())
-    expect(run.claim().agent).toBe('claude')
+    expect((await run.claim()).agent).toBe('claude')
   })
 
-  test('refuses with no Principal ruling posted, and consumes nothing', () => {
+  test('refuses with no Principal ruling posted, and consumes nothing', async () => {
     const run = claimFor('claude')
-    expect(run.claim).toThrow('no Principal ruling comment')
+    await expect(run.claim()).rejects.toThrow('no Principal ruling comment')
     expect(run.forge.claims).toEqual([])
   })
 
-  test('refuses a pause that has no escalation record to bind a ruling to', () => {
+  test('refuses a pause that has no escalation record to bind a ruling to', async () => {
     const run = claimFor('claude', ({ forge }) => {
       forge.post()
       forge.escalation = null
     })
-    expect(run.claim).toThrow('is stale')
+    await expect(run.claim()).rejects.toThrow('is stale')
   })
 
-  test('refuses while a live driver holds the task', () => {
+  test('refuses while a live driver holds the task', async () => {
     const run = claimFor('claude', ({ forge }) => {
       forge.post()
       forge.driver = { pid: 4242, startedAt: '2026-01-01T00:00:00.000Z' }
     })
-    expect(run.claim).toThrow('a driver is already running (pid 4242')
+    await expect(run.claim()).rejects.toThrow('a driver is already running (pid 4242')
     expect(run.forge.claims).toEqual([])
   })
 
-  test('attaches when the resolution was already consumed as a resume, instead of refusing', () => {
+  test('attaches when the resolution was already consumed as a resume, instead of refusing', async () => {
     const run = claimFor('claude', ({ forge }) => {
       forge.post()
       forge.consumed = resolutionOf('resume')
     })
-    expect(run.claim()).toMatchObject({ task: TASK, attached: true })
+    expect(await run.claim()).toMatchObject({ task: TASK, attached: true })
   })
 
-  test('refuses a resolution already consumed as a cancel', () => {
+  test('refuses a simultaneous resume whose ruling read finishes after the pause was claimed', async () => {
+    const run = claimFor('claude', ({ forge }) => forge.post())
+    const reading = Promise.withResolvers<void>()
+    const bothReading = Promise.withResolvers<void>()
+    let reads = 0
+    run.deps.fetchRulingKind = async () => {
+      reads += 1
+      if (reads === 2) bothReading.resolve()
+      await reading.promise
+      return 'continue' as const
+    }
+    run.deps.resolveEscalation = (_task, _id, expectedPr, decision, by, from) => {
+      run.forge.claims.push({ expectedPr, decision, by, from })
+      const resolution = resolutionOf(decision)
+      run.forge.resolution = resolution
+      return { escalation: {} as EscalationRecord, resolution, epoch: 1 }
+    }
+    const outcomes = Promise.allSettled([run.claim(), run.claim()])
+    await bothReading.promise
+    reading.resolve()
+    const [first, second] = await outcomes
+    expect(first).toMatchObject({ status: 'fulfilled', value: { attached: false } })
+    expect(second).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('replay refused') } })
+    expect(run.forge.claims).toHaveLength(1)
+  })
+
+  test('refuses a resolution already consumed as a cancel', async () => {
     const run = claimFor('claude', ({ forge }) => {
       forge.post()
       forge.consumed = resolutionOf('cancel')
     })
-    expect(run.claim).toThrow('already has a consumed resolution')
+    await expect(run.claim()).rejects.toThrow('already has a consumed resolution')
   })
 
-  test('an infrastructure pause within its retry allowance resumes with no ruling', () => {
+  test('an infrastructure pause within its retry allowance resumes with no ruling', async () => {
     const run = claimFor('claude', ({ forge }) => (forge.escalation = null))
     writePauseState(run.runtimeDir, heldPause({ reason: 'infrastructure', infrastructureRetries: 0 }))
-    expect(run.claim()).toMatchObject({ attached: false })
+    expect(await run.claim()).toMatchObject({ attached: false })
     expect(run.forge.claims[0]).toMatchObject({ by: 'driver-self', from: `${PR}-infrastructure-retry` })
   })
 
-  test('a pause raised before any pull request existed is bound to the open one on its branch', () => {
+  test('a pause raised before any pull request existed is bound to the open one on its branch', async () => {
     const run = claimFor('claude', ({ forge }) => forge.post())
     writePauseState(run.runtimeDir, heldPause({ prNumber: null }))
-    expect(run.claim()).toMatchObject({ task: TASK })
+    expect(await run.claim()).toMatchObject({ task: TASK })
     expect(run.forge.bound).toEqual([PR])
     // Its ruling is read where its comment was posted, so the claim names no pull request.
     expect(run.forge.claims[0]?.expectedPr).toBeNull()
@@ -1094,7 +1123,7 @@ describe('a run-engine --resume start ends the person span an earlier process as
       }
       const claim = await harness.withWorldEnv(world, async () => {
         support.raiseInAnotherProcess(facts)
-        const claimed = claimResume(world.runtimeDir, { pr: world.prNumber }, deps)
+        const claimed = await claimResume(world.runtimeDir, { pr: world.prNumber }, deps)
         await (await import('@harness/kernel/log/run-recorder')).runRecorder().drain()
         return claimed
       })
@@ -1171,7 +1200,7 @@ describe('resolving an escalation while a newer claim takes the ownership number
   test('a resume whose transition is refused after its own resolution was recorded returns that resolution', async () => {
     const { result, stderr } = await withEscalation(async ({ task, pr, escalationId }) => {
       const store = await racingStore(task, (base) => readResolution(base, task, escalationId).status === 'ok')
-      const resolved = resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
+      const resolved = await resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
       return {
         resolved,
         raced: store.raced(),
@@ -1201,7 +1230,7 @@ describe('resolving an escalation while a newer claim takes the ownership number
       )
       let thrown: unknown = null
       try {
-        resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
+        await resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
       } catch (error) {
         thrown = error
       }
@@ -1215,10 +1244,10 @@ describe('resolving an escalation while a newer claim takes the ownership number
   test('a cancel after a recorded resume is refused as a replayed resolution, with the message it always had', async () => {
     const { result } = await withEscalation(async ({ task, pr, escalationId }) => {
       const store = await racingStore(task, (base) => readResolution(base, task, escalationId).status === 'ok')
-      const resumed = resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
+      const resumed = await resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
       let thrown: unknown = null
       try {
-        resolveEscalation(task, escalationId, pr, 'cancel', 'principal-1', `${pr}-cancel`, store.base)
+        await resolveEscalation(task, escalationId, pr, 'cancel', 'principal-1', `${pr}-cancel`, store.base)
       } catch (error) {
         thrown = error
       }
@@ -1240,9 +1269,9 @@ describe('a waiting run cancelled by a ruling', () => {
         if (poll === 1) forge.post()
       }),
       actions: {
-        'vinaya.prepare-sources': () => {
+        'vinaya.prepare-sources': async () => {
           const detail = 'a required source could not be read'
-          run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+          await run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
           return { exitCode: 1, stdout: detail, refused: true }
         }
       }
@@ -1265,13 +1294,13 @@ describe('--resume <pr> reads the kind of the ruling it would resume on', () => 
     return { forge, claim: () => claimResume(runtimeDir, { pr: PR, agent: 'claude' }, deps) }
   }
 
-  test('a cancel ruling is refused as cancelled, and records no decision', () => {
+  test('a cancel ruling is refused as cancelled, and records no decision', async () => {
     const run = attempt(() => 'cancel')
-    expect(run.claim).toThrow(`task ${TASK} was cancelled`)
+    await expect(run.claim()).rejects.toThrow(`task ${TASK} was cancelled`)
     expect(run.forge.claims).toEqual([])
   })
 
-  test('a kind that reads as nothing or throws is refused, and records no decision', () => {
+  test('a kind that reads as nothing or throws is refused, and records no decision', async () => {
     for (const unread of [
       () => null,
       () => {
@@ -1279,18 +1308,18 @@ describe('--resume <pr> reads the kind of the ruling it would resume on', () => 
       }
     ]) {
       const run = attempt(unread)
-      expect(run.claim).toThrow('cannot be read')
+      await expect(run.claim()).rejects.toThrow('cannot be read')
       expect(run.forge.claims).toEqual([])
     }
   })
 
-  test('a continue ruling, read by the identity the claim records, is claimed', () => {
+  test('a continue ruling, read by the identity the claim records, is claimed', async () => {
     const read: string[] = []
     const run = attempt((from) => {
       read.push(from)
       return 'continue'
     })
-    expect(run.claim()).toMatchObject({ by: 'principal', attached: false })
+    expect(await run.claim()).toMatchObject({ by: 'principal', attached: false })
     expect(read).toEqual([`${PR}-1`])
     expect(run.forge.claims.map((claim) => claim.decision)).toEqual(['resume'])
   })

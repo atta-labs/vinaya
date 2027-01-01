@@ -106,8 +106,8 @@ export function writeProposalDecided(record: ProposalDecidedRecord, scope?: Reco
   return through(scope, (log) => log.proposal.decided(record))
 }
 
-/** The task and the run a record of the Advisor belongs to: its caller always knows both. */
-export type AdviceScope = Required<RecordScope>
+/** The task a record of the Advisor belongs to, and the paused run when its caller knows it. */
+export type AdviceScope = RecordScope & { task: number }
 
 type AdviceHandle = LogHandle['advice']
 /** One record of the Advisor as its caller gives it: the task's Issue comes from the scope. */

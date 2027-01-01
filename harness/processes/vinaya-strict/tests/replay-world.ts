@@ -1,6 +1,6 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { recordedHandoff } from './handoff-fakes'
-import { keepLogLocal, QUIET_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
+import { keepLogLocal, QUIET_FORGE_GATES, useRuntimeDir, testSides, type TrackerStubs } from './round-fakes'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -289,7 +289,7 @@ export interface Scenario {
   /** Whether the forge's comments can be read back when an interrupted write is reconciled; absent, they can. */
   forgeReadable?: () => boolean
   /** Replaces these forge reads and writes. */
-  forge?: Partial<EngineForge>
+  forge?: Partial<EngineForge> & TrackerStubs
   /** The forge-gate steps' poll budget; absent, the standalone loop's. */
   gatePoll?: GatePoll
   /** Wraps each step's action, as a fault that delivers it differently would. */
@@ -367,7 +367,7 @@ export async function replay(scenario: Scenario) {
       boundary(`effect:${key}:after-acknowledgement`)
     }
   }
-  const forge: EngineForge = testForge({
+  const { forge, tracker } = testSides({
     checkTaskDispatchReadiness: (b) => {
       forgeCall(`readiness ${b}`)
       return { ready: true, output: 'ready' } as never
@@ -422,7 +422,8 @@ export async function replay(scenario: Scenario) {
     fetchTitle: () => 'A backlog task',
     fetchLabels: () => [],
     policy,
-    forge
+    forge,
+    tracker
   })
   // The fixture repository has no installed hooks and no sandbox to probe; the preparation controls have their own tests.
   // It configures no security scan either, so the scan step never reads the trust anchor from the forge.
@@ -490,6 +491,7 @@ export async function replay(scenario: Scenario) {
     out: () => {},
     developerFacts: liveDeveloperFacts({
       forge,
+      tracker,
       policy,
       task: TASK,
       repoRoot: root,

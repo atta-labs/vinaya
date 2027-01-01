@@ -23,7 +23,7 @@ import { engineLiveDevToolsContext, liveTaskInput, runEngine, type Agent, type E
 import { createActions } from '../executing/actions'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
-import { keepLogLocal, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
+import { keepLogLocal, SCENARIO_ENV_KEYS, useRuntimeDir, testSides } from './round-fakes'
 import { brokerPush, fakeDeps, makeWorld, OWN, SURFACE, WORKFLOW } from './live-developer-context-world'
 
 // The forge gates of the Engine Flow — mergeability, the forge's CI and the premise re-check — each driven end to
@@ -263,7 +263,7 @@ async function run(
   }
   const next = <T>(queue: T[]): T => (queue.length > 1 ? (queue.shift() as T) : (queue[0] as T))
   let reran = false
-  const engineForge: EngineForge = testForge({
+  const { forge: engineForge, tracker } = testSides({
     checkTaskDispatchReadiness: () => ({ ready: true, output: 'ready' }),
     createTaskWorktree: () => worktree,
     findOpenPrForBranch: () => (world.prOpen ? { number: PR, branch: BRANCH } : null),
@@ -296,7 +296,7 @@ async function run(
       return next(forge.mergeable)
     },
     fetchConflictingFiles: () => forge.conflictFiles,
-    postMarkedComment: (_kind, _ref, marker) => {
+    postMarkedComment: (_ref, marker) => {
       observed.markers.push(marker)
       return 'https://example.invalid/comment'
     },
@@ -323,6 +323,7 @@ async function run(
     fetchTitle: () => 'A test task',
     policy: () => DEFAULT_REVIEW_POLICY,
     forge: engineForge,
+    tracker,
     forgeRetrySleep: (ms) => observed.retryWaits.push(ms),
     repository: 'attalabs/forge-gates'
   })
@@ -371,7 +372,7 @@ async function run(
       observed.markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     },
-    postIssuePauseComment: (_task, _branch, _round, reason) => {
+    postIssuePauseComment: async (_task, _branch, _round, reason) => {
       observed.markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     }

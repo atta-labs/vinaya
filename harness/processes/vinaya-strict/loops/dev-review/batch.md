@@ -570,9 +570,10 @@ refused start and is not counted.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = await deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:postTaskComment(String(issue), marker, body, () => repositoryTracker( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:why: 'start_refused', -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return taken.has(id) ? [] : [startOrReadEnded(task, disposition, checkoutDigest, quiet)] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return taken.has(id) ? null : startOrReadEnded(task, disposition, checkoutDigest, quiet) -->
 A refusal that needs a change is also a pause a person sees, from the tick that
 records it. The snapshot reads the record and, while none of its inputs changed,
 gives the task a pause with the reason `escalation`, the refusal's message as one
@@ -586,7 +587,7 @@ the task on the first tick that reads a changed input. A loop's own pause ends
 the batch only when no live process holds its run (see the end of the batch
 below).
 
-The batch tells a person once per refusal. It posts one comment on the task's
+The batch tells a person once per refusal. It uses the tracker to post one comment on the task's
 Issue carrying the marker a loop's `escalation` pause posts, naming the refusal
 and saying the batch starts the task again by itself once the Issue, the default
 branch or the main checkout changes, and it records one question to a person in
@@ -905,7 +906,7 @@ recorded as a forge write. After a merge the same tick reads the pull request
 again and starts the dependent tasks that became ready (see Continuation).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const setting = readFactoryModeSetting(held.config, personalFolder) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const setting = readSetting(held.config, personalFolder) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried } -->
 Factory mode is the repository configuration key `factoryMode`, off when
 absent. It is read from the default branch's configuration only, as the
@@ -1094,8 +1095,8 @@ read nothing is removed. The age protects a copy another batch is still
 installing, which no command line names yet. A copy that cannot be removed is
 one log line and never ends the start.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(own.task, own.batch, deps, dispatchedHere) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export async function reconcileRun( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = await reconcileRun(own.task, own.batch, deps, dispatchedHere) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: { ...live, driverLive: false, stopped: true }, found: STOPPED_FOUND } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const STOPPED_WAIT_MS = 10 * 60 * 1000 -->

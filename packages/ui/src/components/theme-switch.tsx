@@ -61,13 +61,13 @@ const SPIN = { duration: 0.8, ease: [0.25, 1, 0.5, 1] } as const
 const PULSE = { duration: 0.45, ease: 'easeInOut' } as const
 
 /** A theme's own value for one colour field in one scheme — data from the CMS theme document, not a colour of ours. */
-function themeColor(theme: CMSTheme, scheme: ColorScheme, field: string): string | undefined {
+export function themeColor(theme: CMSTheme, scheme: ColorScheme, field: string): string | undefined {
   const raw = theme[scheme]?.[field] ?? theme[scheme === 'dark' ? 'light' : 'dark']?.[field]
   return typeof raw === 'string' ? raw : (raw as { value?: string } | undefined)?.value
 }
 
 /** The page's current colour scheme, following the toggle as it flips `data-theme`. */
-function useScheme(): ColorScheme {
+export function useScheme(): ColorScheme {
   const [scheme, setScheme] = useState<ColorScheme>('dark')
   useEffect(() => {
     const read = () =>
@@ -304,19 +304,21 @@ function HexItems({
   })
 }
 
+/** Holds a visitor's saved theme against the themes a control offers, as soon as that control is on the page. */
+export function useThemeRefresh(themes: CMSTheme[]) {
+  const { refresh } = useTheme()
+  useEffect(() => refresh(themes), [refresh, themes])
+}
+
 function useThemeRadio(themes: CMSTheme[]) {
   const { theme, setTheme } = useTheme()
+  useThemeRefresh(themes)
   return {
     value: theme?._id ?? null,
     onValueChange: (id: string) => {
       const next = themes.find((t) => t._id === id)
       if (!next || next._id === theme?._id) return
       setTheme(next)
-      // The page's canvases (the hero skies, the fabric, the motes) repaint when <html>'s data-theme changes, as the
-      // colour-scheme toggle changes it. A theme swap rewrites only the theme's style tag, so write data-theme again,
-      // same value: that still tells every one of them to read the new colours.
-      const root = document.documentElement
-      root.setAttribute('data-theme', root.getAttribute('data-theme') ?? '')
     }
   }
 }
@@ -855,10 +857,13 @@ function Choice({
   value,
   onValueChange,
   plain = false,
+  end = false,
   children
 }: {
   name: string
   now?: string
+  /** Its name and hexagons stand against the right edge, for the second of two rows that share a line. */
+  end?: boolean
   /** The name in the ink of a heading with what is picked beside it, for a window; else small, as a popup's label. */
   plain?: boolean
   value: string | null
@@ -866,7 +871,7 @@ function Choice({
   children: React.ReactNode
 }) {
   return (
-    <div className='flex flex-col gap-1.5'>
+    <div className={cn('flex flex-col gap-1.5', end && 'ml-auto items-end')}>
       <div aria-hidden className={cn('flex items-baseline', plain ? 'gap-2' : 'justify-between gap-4')}>
         {plain ? (
           <Text as='span' size='sm' weight='semibold' tone='foreground'>
@@ -921,7 +926,10 @@ function HexOption({
   /** What the hexagon shows, told whether it is pointed at or focused. */
   children: (hot: boolean) => React.ReactNode
 }) {
-  const panel = Ariakit.useHovercardContext()
+  // the panel it stands in: a hovercard (the bar's switch) or a popover (the Brain's)
+  const hovercard = Ariakit.useHovercardContext()
+  const popover = Ariakit.usePopoverContext()
+  const panel = hovercard ?? popover
   const reduce = useReducedMotion() ?? false
   const [hot, setHot] = useState(false)
   const [turns, setTurns] = useState(0)
@@ -984,13 +992,16 @@ function HexOption({
 export function AppearanceRows({
   themes = [],
   onSurfacePick,
-  plain
+  plain,
+  sideBySide
 }: {
   themes?: CMSTheme[]
   /** Told before a picked surface fades in. */
   onSurfacePick?: () => void
   /** Each row's name as a window's own heading, not a popup's small label. */
   plain?: boolean
+  /** Surface and scheme share a line, the scheme at its right end; they wrap where there is no room. */
+  sideBySide?: boolean
 }) {
   const { theme } = useTheme()
   const scheme = useScheme()
@@ -1013,48 +1024,51 @@ export function AppearanceRows({
           })}
         </Choice>
       ) : null}
-      <Choice
-        plain={plain}
-        name='Surface'
-        now={SURFACES.find(({ id }) => id === surface.picked)?.name}
-        value={surface.picked}
-        onValueChange={(id) => {
-          onSurfacePick?.()
-          surface.pick(id)
-        }}
-      >
-        {SURFACES.map(({ id, name }) => (
-          <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
-            {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
-            {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
-          </HexOption>
-        ))}
-      </Choice>
-      <Choice
-        plain={plain}
-        name='Scheme'
-        now={SCHEMES.find(({ id }) => id === scheme)?.name}
-        value={scheme}
-        onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
-      >
-        {SCHEMES.map(({ id, name, Icon }) => (
-          <HexOption key={id} value={id} name={name} picked={id === scheme}>
-            {/* each in the theme's own page and ink for that scheme */}
-            {() => (
-              <svg viewBox='0 0 24 24' className='block size-full'>
-                <polygon points={OUTER} fill={theme ? themeColor(theme, id, 'background') : 'transparent'} />
-                <Icon
-                  x={6.5}
-                  y={6.5}
-                  width={11}
-                  height={11}
-                  color={theme ? themeColor(theme, id, 'foreground') : 'currentColor'}
-                />
-              </svg>
-            )}
-          </HexOption>
-        ))}
-      </Choice>
+      <div className={sideBySide ? 'flex flex-wrap items-start justify-between gap-x-6 gap-y-4' : 'contents'}>
+        <Choice
+          plain={plain}
+          name='Surface'
+          now={SURFACES.find(({ id }) => id === surface.picked)?.name}
+          value={surface.picked}
+          onValueChange={(id) => {
+            onSurfacePick?.()
+            surface.pick(id)
+          }}
+        >
+          {SURFACES.map(({ id, name }) => (
+            <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
+              {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
+              {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
+            </HexOption>
+          ))}
+        </Choice>
+        <Choice
+          plain={plain}
+          name='Scheme'
+          end={sideBySide}
+          now={SCHEMES.find(({ id }) => id === scheme)?.name}
+          value={scheme}
+          onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
+        >
+          {SCHEMES.map(({ id, name, Icon }) => (
+            <HexOption key={id} value={id} name={name} picked={id === scheme}>
+              {/* each in the theme's own page and ink for that scheme */}
+              {() => (
+                <svg viewBox='0 0 24 24' className='block size-full'>
+                  <polygon points={OUTER} fill={theme ? themeColor(theme, id, 'background') : 'transparent'} />
+                  <Icon
+                    x={6.5}
+                    y={6.5}
+                    width={11}
+                    height={11}
+                    color={theme ? themeColor(theme, id, 'foreground') : 'currentColor'}
+                  />
+                </svg>
+              )}
+            </HexOption>
+          ))}
+        </Choice>
+      </div>
     </>
   )
 }

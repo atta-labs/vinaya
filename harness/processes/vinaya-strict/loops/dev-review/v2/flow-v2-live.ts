@@ -77,12 +77,12 @@ export type MidRunPlanState = {
 }
 
 export type MidRunPlanRepairDeps = {
-  read: () => MidRunPlanState
+  read: () => MidRunPlanState | Promise<MidRunPlanState>
   collect: (body: string, state: MidRunPlanState) => Promise<Parameters<typeof repairPlan>[0]['findings']>
   importers: Parameters<typeof repairPlan>[0]['importers']
   renames: (body: string) => Parameters<typeof repairPlan>[0]['renames']
   render: (body: string, state: MidRunPlanState) => Promise<string>
-  publish: (body: string, brief: string, state: MidRunPlanState, reasons: string[]) => void
+  publish: (body: string, brief: string, state: MidRunPlanState, reasons: string[]) => void | Promise<void>
   record: (repair: ToolPlanRepair) => void
 }
 
@@ -90,7 +90,7 @@ export type MidRunPlanRepairDeps = {
 export async function repairDeveloperPlan(
   deps: MidRunPlanRepairDeps
 ): ReturnType<NonNullable<DevToolContext['repairPlan']>> {
-  const state = deps.read()
+  const state = await deps.read()
   const needsRuling = (output: string) => ({
     ok: false as const,
     error: devToolError(
@@ -129,7 +129,7 @@ export async function repairDeveloperPlan(
     surface(state.brief) !== surface(brief)
   )
     return needsRuling('Rendering the repair would change objectives or Surface in:.')
-  const now = deps.read()
+  const now = await deps.read()
   if (
     now.body !== state.body ||
     now.brief !== state.brief ||
@@ -137,8 +137,8 @@ export async function repairDeveloperPlan(
     now.objectivesVersion !== state.objectivesVersion
   )
     return needsRuling('The plan or objectives changed during repair; no repair was published.')
-  deps.publish(repaired.body, brief, state, repaired.reasons)
-  const written = deps.read()
+  await deps.publish(repaired.body, brief, state, repaired.reasons)
+  const written = await deps.read()
   if (written.brief !== brief || written.objectivesVersion !== state.objectivesVersion)
     return {
       ok: false,
@@ -257,6 +257,7 @@ import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
 import { summaryOf, withoutSummary } from '@harness/workflow/tools/task-contract/issue-sections'
 import { shownSummary, withSummarySection } from './pull-request-summary'
+import { unmetPersonChecks } from './person-checks'
 import {
   type ExplicitCommandsResult,
   explicitTestPlanCommands,
@@ -498,6 +499,19 @@ const stagedCredentialRefusal = (reason: string) => ({
   )
 })
 
+/** The refusal of a body whose Test plan does not carry the task's checks for a person as the task words them. */
+const personCheckRefusal = (lines: string[]) => ({
+  ok: false as const,
+  error: devToolError(
+    'policy_refusal',
+    'same_attempt',
+    'not_started',
+    'person-checks',
+    `the pull request text's Test Plan leaves out, or words differently, these checks of the task's Test plan:\n\n${lines.join('\n')}`,
+    'Put each line into the Test Plan as written here, in place of your own wording of it, not beside it; a number may be put in backticks. Then call the tool again; nothing was saved or sent.'
+  )
+})
+
 /**
  * The Developer's driver tools in version 2. While no pull request is open, `publish_changes` is a storage push
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
@@ -505,6 +519,7 @@ const stagedCredentialRefusal = (reason: string) => ({
  * an Evidence section, adding the placeholder one to a body sent without it. Once a pull request is open, every tool
  * is the version 1 one. Every body the Developer sends, before or after the pull request is open, gets the task
  * Issue's `## Summary` when the text's checks take it, and no `## Summary` of the Developer's own either way.
+ * Before any of that, a body that does not carry the task's checks for a person is refused.
  */
 export function withV2DevTools(
   base: DeveloperToolContext,
@@ -529,8 +544,11 @@ export function withV2DevTools(
       title: string,
       body: string
     ) => Promise<{ ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }>
-    /** The task Issue's body, whose `## Summary` the pull request body carries; a read that throws adds none. */
-    readIssueBody?: () => string
+    /**
+     * The task Issue's body, whose `## Summary` the pull request body carries and whose checks for a person its
+     * Test plan must hold; a read that throws adds no Summary and asks for no check.
+     */
+    readIssueBody?: () => string | Promise<string>
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -621,6 +639,18 @@ export function withV2DevTools(
     const fence = '`'.repeat(Math.max(3, longest + 1))
     return `Head ${head} is published, but the Test Plan command \`${last?.command ?? '(unknown)'}\` ${what} when the driver ran it on that head, so no green receipt is recorded for it and the pull request's Evidence for ${head} stays refused. Its output (tail, untrusted):\n\n${fence}\n${text}\n${fence}\n\nFix the code or the command, then publish_changes again in this turn.`
   }
+  /** The refusal of `body` for the task's checks for a person, or null. An Issue that cannot be read asks for none. */
+  const unmetPersonCheckRefusal = async (body: string): Promise<ReturnType<typeof personCheckRefusal> | null> => {
+    let issue: string
+    try {
+      issue = (await options.readIssueBody?.()) ?? ''
+    } catch {
+      return null
+    }
+    // Judged without a `## Summary`, which is never saved or sent as the Developer wrote it.
+    const unmet = unmetPersonChecks(issue, withoutSummary(body))
+    return unmet.length === 0 ? null : personCheckRefusal(unmet)
+  }
   /**
    * The one completion of a Developer's body, for every way it gets in: `text` with the Issue's `## Summary`, when the
    * text's checks take it. `text` is null when there is none to add or it is refused; `outage` is set when the checks
@@ -631,7 +661,7 @@ export function withV2DevTools(
     body: string
   ): Promise<{ text: string | null; outage?: string }> => {
     try {
-      const summary = summaryOf(options.readIssueBody?.() ?? '')
+      const summary = summaryOf((await options.readIssueBody?.()) ?? '')
       if (summary === null) return { text: null }
       const text = withSummarySection(body, shownSummary(summary))
       // Judged as it will be saved or written, which is with the Evidence section.
@@ -707,6 +737,8 @@ export function withV2DevTools(
       return failure === null ? result : { ok: true, result: { ...result.result, explicitCommands: failure } }
     },
     openPullRequest: async (title, body) => {
+      const unmet = await unmetPersonCheckRefusal(body)
+      if (unmet !== null) return unmet
       if (openPr() !== null) return handOnWithSummary(title, body, (text) => base.openPullRequest(title, text))
       const credentials = credentialRefusal(title, body)
       if (credentials !== null) return stagedCredentialRefusal(credentials)
@@ -760,6 +792,8 @@ export function withV2DevTools(
       return { ok: true, result }
     },
     updatePullRequestBody: async (body) => {
+      const unmet = await unmetPersonCheckRefusal(body)
+      if (unmet !== null) return unmet
       if (openPr() !== null)
         return handOnWithSummary(options.store.read()?.title ?? '', body, (text) => base.updatePullRequestBody(text))
       const credentials = credentialRefusal(null, body)

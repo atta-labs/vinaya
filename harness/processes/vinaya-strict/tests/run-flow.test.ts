@@ -108,7 +108,7 @@ describe('bindings read run state when their step runs', () => {
   const agentResult = (output: unknown) =>
     ({ kind: 'agent-spawn', nodeId: 'x', exitCode: 0, events: [output] }) as never
 
-  test('publish receives the pull request number and head found when it runs', () => {
+  test('publish receives the pull request number and head found when it runs', async () => {
     const published: Array<{ root: string; input: Record<string, unknown> }> = []
     let prNumber: number | null = null
     const task = {
@@ -127,10 +127,10 @@ describe('bindings read run state when their step runs', () => {
       }
     } as unknown as TaskInput
     const publish = createActions(task)['harness.publish'] as (context: never) => unknown
-    expect(() => publish({} as never)).toThrow('no open pull request')
+    await expect(publish({} as never) as Promise<unknown>).rejects.toThrow('no open pull request')
     // The pull request is opened after the task started, before the publish step runs.
     prNumber = 4242
-    publish({} as never)
+    await publish({} as never)
     expect(published).toEqual([
       {
         root: '/runtime',
@@ -139,7 +139,7 @@ describe('bindings read run state when their step runs', () => {
     ])
   })
 
-  test('validating the reviewer outputs holds both verdicts for the round in progress', () => {
+  test('validating the reviewer outputs holds both verdicts for the round in progress', async () => {
     const held: Array<[string, number, number, string, string]> = []
     const task = {
       runtimeDir: '/runtime',
@@ -156,26 +156,26 @@ describe('bindings read run state when their step runs', () => {
       'code-review': agentResult(review('code-reviewer')),
       'security-review': agentResult(review('security-reviewer'))
     }
-    validate({ results } as never)
+    await validate({ results } as never)
     expect(held).toEqual([
       ['/runtime', 9, 3, 'reviewer', 'rendered reviewer'],
       ['/runtime', 9, 3, 'security', 'rendered security']
     ])
   })
 
-  test('an invalid reviewer output holds nothing and is retried, never thrown', () => {
+  test('an invalid reviewer output holds nothing and is retried, never thrown', async () => {
     const held: unknown[] = []
     const task = {
       reviewRound: () => 1,
       buildVerdict: (role: string) => ({ observation: { role }, rendered: '' }),
       bound: { writeHeldVerdict: () => void held.push(1) }
     } as unknown as TaskInput
-    const validate = createActions(task)['vinaya.validate-reviewer-outputs'] as (context: never) => {
+    const validate = createActions(task)['vinaya.validate-reviewer-outputs'] as (context: never) => Promise<{
       exitCode: number
       stdout: string
-    }
+    }>
     const results = { 'code-review': agentResult(review('code-reviewer')), 'security-review': agentResult({}) }
-    const result = validate({ results } as never)
+    const result = await validate({ results } as never)
     expect(result.exitCode).toBe(1)
     expect((JSON.parse(result.stdout) as { next: string }).next).toBe('retry')
     expect(held).toEqual([])

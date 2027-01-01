@@ -1,9 +1,15 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
-import { DEFAULT_STATISTICS_FILTERS, type StatisticsGap, type StatisticsReply } from '@vinaya/statistics'
+import {
+  DEFAULT_STATISTICS_FILTERS,
+  type StatisticsAnswer,
+  type StatisticsGap,
+  type StatisticsReply
+} from '@vinaya/statistics'
+import { demoStatisticsPicture } from '@vinaya/statistics/demo'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { mockNextNavigation } from '@/testing/next-navigation'
+import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 
 mockNextNavigation()
 const { LiveStatisticsAnswer, LiveStatisticsBoard } = await import('./live-statistics')
@@ -75,6 +81,35 @@ afterEach(async () => {
 const boardState = () => container.querySelector('[data-slot="statistics-board"]')?.getAttribute('data-state')
 const tryAgain = () =>
   Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Try again')
+
+test('the Advisor’s question is in the list under its topic and opens', async () => {
+  const shown = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+  if (shown.kind !== 'answers') throw new Error('the demo holds no answers')
+  const advisor: StatisticsAnswer = {
+    id: 'advisor',
+    number: 'Q12',
+    question: 'Does the Advisor help?',
+    figure: null,
+    figureLabel: 'no question to the Advisor was recorded',
+    figureTone: 'muted',
+    bars: [],
+    unknowns: [],
+    note: null,
+    coverage: '12 runs'
+  }
+  answers = [Response.json({ kind: 'picture', picture: { ...shown, answers: [...shown.answers, advisor] } })]
+  await act(async () =>
+    root.render(
+      <TestSearchParams.Provider value={new URLSearchParams('view=list&question=advisor')}>
+        <LiveStatisticsBoard />
+      </TestSearchParams.Provider>
+    )
+  )
+  const row = container.querySelector('[role="group"][aria-label="Outcome"] [data-answer="advisor"]')
+  expect(row?.getAttribute('aria-pressed')).toBe('true')
+  expect(row?.textContent).toContain('Does the Advisor help?')
+  expect(container.querySelector('a[href*="/statistics/advisor"]')?.textContent).toContain('Open answer')
+})
 
 test('Try again keeps the keyboard’s place: busy while it reads, and the focus stays where the button was', async () => {
   await act(async () => root.render(<LiveStatisticsBoard />))

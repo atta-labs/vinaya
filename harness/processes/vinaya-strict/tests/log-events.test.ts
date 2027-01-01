@@ -1043,7 +1043,7 @@ describe('the deciding steps write their own rows', () => {
 })
 
 describe('the handoff writes its rows', () => {
-  test('one raised for the escalation record and one infrastructure_retry for a pause comment that took several attempts', () => {
+  test('one raised for the escalation record and one infrastructure_retry for a pause comment that took several attempts', async () => {
     const recorded = recordedHandoff()
     const events: Array<Record<string, unknown>> = []
     // The real escalation writer logs one raised event once its records are written; the stand-in does the same.
@@ -1065,7 +1065,7 @@ describe('the handoff writes its rows', () => {
     }
     recorded.postResult = { attempts: 3, posted: true }
     const runtimeDir = fixtureDir('handoff-log-')
-    createHandoff(
+    await createHandoff(
       {
         task: 1570,
         branch: 'task/issue-1570',

@@ -188,7 +188,7 @@ import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/drive
 import { fetchPrBody } from '../loops/dev-review/driver/developer-dispatch'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
-  postMarkedComment,
+  postMarkedPullRequestComment,
   upsertDeferredFindingsIssue,
   type DeferredFindingEntry,
   type DeferredFindingsIssueRef
@@ -263,16 +263,16 @@ export interface TaskInput {
   /** Moves the review round forward to `round` (never back), for a run that continues rounds the forge already holds. */
   seedRound?: (round: number) => void
   /** The review-input manifest of the task head as it stands now, or null when it cannot be built. */
-  currentManifest?: () => ReviewInputManifest | null
+  currentManifest?: () => Promise<ReviewInputManifest | null>
   /** Exact driver-recorded repair transitions, independent of the immutable review manifest. */
   isToolBriefRepair?: (before: ReviewInputManifest, current: ReviewInputManifest) => boolean
   /** The command of the objectives edit that moved the objectives, or null when no edit can be found. */
-  objectivesEdit?: () => string | null
+  objectivesEdit?: () => Promise<string | null>
   /**
    * The round's review inputs, taken once when its reviewers are dispatched: the manifest snapshot every reviewer
    * prompt, held verdict and publication of the round reads, persisted best-effort to the control store.
    */
-  reviewInputs?: (round: number) => ReviewRoundInputs
+  reviewInputs?: (round: number) => Promise<ReviewRoundInputs>
   /**
    * The reviewer prompt for `role`, built over this round's staged candidate and the security-scan step's
    * recorded outcome (absent in stub runs).
@@ -287,16 +287,16 @@ export interface TaskInput {
    * The round's staged, head-verified candidate copy the security scan runs over, or null when none could be staged;
    * staged from the recorded results, so a changed conflict repair's interdiff is staged with it.
    */
-  candidateDir?: (results: Readonly<Record<string, StepNodeResult>>) => string | null
+  candidateDir?: (results: Readonly<Record<string, StepNodeResult>>) => Promise<string | null>
   /** The task's frozen brief, whose `[live]` Test Plan lines the live-check step runs. */
-  frozenBrief?: () => string
+  frozenBrief?: () => Promise<string>
   /** The reviewers' verdicts for the round, read from the recorded results; advances the round. */
   verdicts: (results: Readonly<Record<string, StepNodeResult>>) => readonly VerdictObservation[]
   /**
    * The `publishRound` input for the pull request and judged head found when the step runs: the
    * pull request does not exist when the task starts, and the head moves with every revision.
    */
-  publish: (at: PublishTarget) => PublishInput
+  publish: (at: PublishTarget) => Promise<PublishInput>
   /**
    * The input and output tokens of the role's latest agent launch, read from that launch's own output; null when it
    * reported none. Absent, every role reads as having reported none.
@@ -310,7 +310,7 @@ export interface TaskInput {
     review: ReviewResult,
     inputs: ReviewRoundInputs,
     sessionId?: string
-  ) => RoundVerdictParse
+  ) => Promise<RoundVerdictParse>
   /** The branch's head on the remote, or null when it cannot be read. */
   remoteHead?: () => string | null
   /** The task worktree's unpushed work (`readUnpushedWorkDetail`); the worktree itself is read when absent. */
@@ -329,13 +329,13 @@ export interface TaskInput {
   /** The one function every pausing exit calls; the runner supplies it, bound to its run control. */
   handoff?: Handoff
   /** The brief, objectives, ruling and policy versions an escalation record binds its ruling to; throws when they cannot be read. */
-  inputVersions?: () => InputVersions
+  inputVersions?: () => Promise<InputVersions>
   /** The repository root the local enforcement controls are read from and a live-check checkout is cut from; the working directory when absent. */
   repoRoot?: string
   /** Reads the review policy, throwing when it cannot be read; absent for a run with no policy to read. */
   reviewPolicy?: () => ReturnType<typeof reviewPolicyForLoop>
   /** The plan that proves the Developer's agent sandbox runs a command, or null when the run launches no sandboxed agent. */
-  sandboxPlan?: () => SandboxProbePlan | null
+  sandboxPlan?: () => SandboxProbePlan | null | Promise<SandboxProbePlan | null>
   /** Prepares the task's required Documentation sources into the controller-owned store; absent for a run with no sources to prepare. */
   prepareSources?: () => Promise<PrepareSourcesResult>
   /** The budget the forge-gate steps poll a pending CI read or an unresolved mergeability within; the standalone loop's own when absent. */
@@ -498,7 +498,10 @@ export interface BoundFunctions {
   prepareLiveCheckout: LiveCheckoutPreparer
   discardHeldVerdicts: typeof discardHeldVerdicts
   /** Opens or updates the pull request's one deferred-findings Issue. */
-  writeDeferredFindingsIssue: (input: { prNumber: number; entries: DeferredFindingEntry[] }) => DeferredFindingsIssueRef
+  writeDeferredFindingsIssue: (input: {
+    prNumber: number
+    entries: DeferredFindingEntry[]
+  }) => DeferredFindingsIssueRef | Promise<DeferredFindingsIssueRef>
   cleanupAllReviewerIsolationArtifacts: typeof cleanupAllReviewerIsolationArtifacts
   /** The repository's local gate control, read for the enforcement controls every dispatch requires. */
   localGateControl: () => EnforcementControl
@@ -522,7 +525,7 @@ export interface BoundFunctions {
   fetchMergeableState: typeof fetchMergeableState
   fetchConflictingFiles: typeof fetchConflictingFiles
   /** Posts a marked comment on the pull request: the round marker the reviewers' dispatch leaves. */
-  postMarkedComment: typeof postMarkedComment
+  postMarkedComment: typeof postMarkedPullRequestComment
   /** Regenerates the pull request body's Evidence block for the worktree's head and writes it back; throws when nothing reached the forge. */
   refreshPrEvidence: (input: { worktreePath: string; prNumber: number }) => { head: string; checksPassed: boolean }
   /** The merge base of the worktree's head with the default branch (the comparison the Evidence is judged against), or null when git cannot say. */
@@ -830,9 +833,9 @@ export const BACK = 1
 export const WORKTREE_POLICY_GATE_HEADER = 'The worktree was refused before checks ran.'
 
 /** A pause the handoff makes durable; throws when no handoff is wired, since a pause nobody records would be lost. */
-export function pauseThrough(task: TaskInput, step: string, request: PauseRequest): void {
+export async function pauseThrough(task: TaskInput, step: string, request: PauseRequest): Promise<void> {
   if (!task.handoff) throw new Error(`${step} decided a pause but no handoff is wired to make it durable`)
-  task.handoff.pause(request)
+  await task.handoff.pause(request)
 }
 
 /**
@@ -904,13 +907,13 @@ async function checkReadinessAcrossForgeOutage(task: TaskInput): Promise<Dispatc
  * unrecorded and the resume after its cause is fixed runs it again. A deciding step's pause is recorded instead: its
  * record carries the decision the resume continues from.
  */
-function refuseThrough(
+async function refuseThrough(
   task: TaskInput,
   step: string,
   request: PauseRequest
-): { exitCode: number; stdout: string; refused: true } {
+): Promise<{ exitCode: number; stdout: string; refused: true }> {
   if (!task.handoff) throw new Error(`${step} refused (${request.reason}) but no handoff is wired to make it durable`)
-  task.handoff.pause(request)
+  await task.handoff.pause(request)
   return { exitCode: 1, stdout: request.detail, refused: true }
 }
 
@@ -1094,10 +1097,10 @@ type Judged =
   | { ok: false; failures: string[] }
 
 /** The `in:` globs of the task's frozen brief Surface; none when the brief cannot be read, which covers no path. */
-export function surfaceInOf(task: TaskInput): string[] {
+export async function surfaceInOf(task: TaskInput): Promise<string[]> {
   let brief = ''
   try {
-    brief = task.frozenBrief?.() ?? ''
+    brief = (await task.frozenBrief?.()) ?? ''
   } catch {
     return []
   }
@@ -1109,8 +1112,8 @@ export function surfaceInOf(task: TaskInput): string[] {
  * Whether a ruling request names a protected administrative path no `in:` glob of the Surface covers — the pair
  * the push refusal judges with (`isProtectedAdminPath` and the Surface), so the two never differ on a path.
  */
-function namesUncoveredProtectedPath(task: TaskInput, question: string, summary: string): boolean {
-  const surfaceIn = surfaceInOf(task)
+async function namesUncoveredProtectedPath(task: TaskInput, question: string, summary: string): Promise<boolean> {
+  const surfaceIn = await surfaceInOf(task)
   // A root-level protected file (`vinaya.config.json`) has no `/`, so the shared path reader leaves it out.
   const bare = [...`${question}\n${summary}`.matchAll(/`([^`\s/]+)`/g)].map((m) => m[1] as string)
   return [...rulingRequestPaths(question, summary), ...bare].some((path) => {
@@ -1124,14 +1127,14 @@ function namesUncoveredProtectedPath(task: TaskInput, question: string, summary:
  * turn's own context, the round-1 and handoff rules, and a citation only behind a delivery receipt the controller
  * recorded — never the Developer's word.
  */
-function judgeTurn(
+async function judgeTurn(
   task: TaskInput,
   results: Results,
   round: number,
   knownFindingIds: readonly string[],
   answersFindings: boolean,
   head: string | null
-): Judged {
+): Promise<Judged> {
   const validation = validateDeveloperTurnResult(agentOutput(results, 'develop'), {
     knownFindingIds,
     requiredSources: task.developerContext.requiredSources,
@@ -1148,7 +1151,7 @@ function judgeTurn(
   if (
     result.status === 'needs_ruling' &&
     offersWidenSurface(result.rulingRequest.decisions) &&
-    !namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary) &&
+    !(await namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary)) &&
     !publicationAwaitsWidenRuling(safeReceipts(task))
   )
     failures.push(WIDEN_NOT_NEEDED_FAILURE)
@@ -1217,6 +1220,16 @@ export const safeRead = <T>(read: (() => T) | undefined): T | null => {
   if (read === undefined) return null
   try {
     return read()
+  } catch {
+    return null
+  }
+}
+
+/** `safeRead` for a read that answers later. */
+export const safeReadLater = async <T>(read: (() => Promise<T>) | undefined): Promise<T | null> => {
+  if (read === undefined) return null
+  try {
+    return await read()
   } catch {
     return null
   }
@@ -2332,7 +2345,10 @@ export function classifyReviewerOutputs(context: ActionContext): { exitCode: num
 }
 
 /** The Developer's turn just validated: its result judged, then — for a sent-back turn — whether its push landed. */
-function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function validateDeveloperOutput(
+  task: TaskInput,
+  context: ActionContext
+): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const previous = latestRecord(results)
   let state = carriedLoopState(results, task.loopState)
@@ -2359,7 +2375,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     })
   })
   /** A decided pause: logged as the standalone loop logs one, made durable, and routed to where its resume continues. */
-  const pause = (
+  const pause = async (
     reason: PauseReason,
     reasonCode: string,
     detail: string,
@@ -2372,7 +2388,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     events.push(
       ...driverDecidedPauseEvents(loopIdOf(state), state, round, worktreeStats(task.worktreePath, 0), reasonCode, cause)
     )
-    pauseThrough(task, 'validate-developer-output', {
+    await pauseThrough(task, 'validate-developer-output', {
       reason,
       detail,
       ...(cause === undefined ? {} : { cause }),
@@ -2384,7 +2400,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     return out(BACK, { counters: NO_COUNTERS, sendBack: original, decision: { type: 'pause', reason } })
   }
   /** An assessed mechanical failure of an attempt that produced no head; a pause when the assessment decides one. */
-  const assessFailure = (failure: string) => {
+  const assessFailure = async (failure: string) => {
     const assessed = assessRound(
       state,
       { kind: 'mechanical_failure', round, failure, stats: worktreeStats(task.worktreePath, 0) },
@@ -2393,7 +2409,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     state = assessed.state
     events.push(...assessed.events)
     if (assessed.decision.type !== 'pause') return null
-    pauseThrough(task, 'validate-developer-output', {
+    await pauseThrough(task, 'validate-developer-output', {
       reason: assessed.decision.reason,
       detail: assessed.decision.detail ?? assessed.decision.reason
     })
@@ -2407,7 +2423,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   const answersFindings = correcting ? answered.answersFindings === true : answered?.kind === 'review'
   const knownFindingIds = correcting ? (answered.knownFindingIds ?? []) : answersFindings ? handedOverIds(results) : []
   const head = worktreeHeadOf(task)
-  let judged = judgeTurn(task, results, round, knownFindingIds, answersFindings, head)
+  let judged = await judgeTurn(task, results, round, knownFindingIds, answersFindings, head)
   if (judged.ok && correcting && answered.head !== undefined && head !== answered.head)
     judged = {
       ok: false,
@@ -2451,7 +2467,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'question_refusal', check: 'widen-not-needed' })
     else if (judged.failures.some((f) => f.startsWith('blocker.kind:') && f.includes(UNSUPPORTED_BLOCKER_MARK)))
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'tool_refusal', check: 'controller-unsupported-blocker' })
-    const capped = refusalCap()
+    const capped = await refusalCap()
     if (capped !== null) return capped
     if (correcting) {
       const rejection = new DeveloperTurnResultPause(
@@ -2473,7 +2489,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       decision: { type: 'correction' }
     })
   }
-  const spent = refusalCap()
+  const spent = await refusalCap()
   if (spent !== null) return spent
   if (judged.result.status === 'completed' && judged.result.assumptions !== undefined && head !== null)
     acceptedTurn = { round, head, assumptions: [...judged.result.assumptions] }
@@ -2565,7 +2581,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     // The one resume did not land either: a push that did not land is a mechanical failure, then `no_push`.
     const still = readUnpushed()
     if (still.aheadCount > 0) {
-      const paused = assessFailure(unpushedFailureMessage(task.branch, headBefore, still))
+      const paused = await assessFailure(unpushedFailureMessage(task.branch, headBefore, still))
       if (paused !== null) return paused
     }
     if (still.dirtyFiles.length === 0 && still.aheadCount === 0 && remote === headBefore)
@@ -2577,7 +2593,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     const unpushed = readUnpushed()
     if (unpushed.dirtyFiles.length > 0 || unpushed.aheadCount > 0) {
       if (unpushed.aheadCount > 0) {
-        const paused = assessFailure(unpushedFailureMessage(task.branch, headBefore, unpushed))
+        const paused = await assessFailure(unpushedFailureMessage(task.branch, headBefore, unpushed))
         if (paused !== null) return paused
       }
       events.push({
@@ -2631,7 +2647,7 @@ function roundWallMs(task: TaskInput, results: Results, fallback: number): numbe
 }
 
 /** The gate step's result, observed by the assessment: a red gate is a gate observation like a green one. */
-function assessGate(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function assessGate(task: TaskInput, context: ActionContext): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const gate = results['run-mechanical-gates']
   if (!gate) throw new Error('assess-gate found no recorded result for the gate step run-mechanical-gates')
@@ -2665,13 +2681,13 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
     exitCode,
     stdout: recordOutput(results, state, { counters: NO_COUNTERS, ...fields, events, decision })
   })
-  const paused = (
+  const paused = async (
     decision: { reason: PauseReason; detail?: string },
     sendBack: SendBack,
     error?: unknown,
     cause?: PauseCause
   ) => {
-    pauseThrough(task, 'assess-gate', {
+    await pauseThrough(task, 'assess-gate', {
       reason: decision.reason,
       detail: decision.detail ?? decision.reason,
       ...(cause === undefined ? {} : { cause }),
@@ -2787,7 +2803,10 @@ function keepSiblingVerdict(task: TaskInput, round: number, role: HeldVerdictRol
 }
 
 /** The reviewer steps' results, each classified; a retry, a re-dispatch or a pause when either gave no usable review. */
-function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function validateReviewerOutputs(
+  task: TaskInput,
+  context: ActionContext
+): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const dispatch = recordedDispatch(results)
   const round = dispatch?.round ?? task.reviewRound()
@@ -2827,7 +2846,10 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
         })
         continue
       }
-      accepted[role] = task.buildVerdict(role, parsed.result, { manifest: {} as ReviewInputManifest, objectives: [] })
+      accepted[role] = await task.buildVerdict(role, parsed.result, {
+        manifest: {} as ReviewInputManifest,
+        objectives: []
+      })
       continue
     }
     // The vendor session the attempt ran in, named in a miss as the standalone loop names it.
@@ -2858,7 +2880,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
       continue
     }
     try {
-      accepted[role] = task.buildVerdict(role, review, inputs, sessionId)
+      accepted[role] = await task.buildVerdict(role, review, inputs, sessionId)
     } catch (error) {
       if (!(error instanceof ReviewerResultRejected)) throw error
       if (accepted[role] === undefined)
@@ -2910,7 +2932,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
         pauseCauseOf({ error: failure })
       ).filter((event) => event.event !== 'round_ended')
     )
-    pauseThrough(task, 'validate-reviewer-outputs', {
+    await pauseThrough(task, 'validate-reviewer-outputs', {
       reason: 'infrastructure',
       detail: [failure.message, ...keptNotes].join(' — '),
       error: failure
@@ -2920,7 +2942,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
 
   // Both reviews stand only for inputs that did not move while the reviewers ran.
   if (inputs !== null && task.currentManifest !== undefined) {
-    const current = safeRead(task.currentManifest)
+    const current = await safeReadLater(task.currentManifest)
     const changed = current === null ? null : changedReviewInputs(inputs.manifest, current, task.isToolBriefRepair)
     if (changed === null || changed.length > 0) {
       ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, round)
@@ -2931,7 +2953,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
         const detail =
           changed === null
             ? 'the review inputs could not be read again before the verdicts were held, so neither verdict is kept'
-            : inputsChangedDetail(task, reason, inputs.manifest, current!, round)
+            : await inputsChangedDetail(task, reason, inputs.manifest, current!, round)
         // Inputs that could not be read again are a forge read that failed; any other infrastructure reason names none.
         const cause =
           reason === 'infrastructure'
@@ -2947,7 +2969,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
             reason === 'infrastructure' ? cause : undefined
           )
         )
-        pauseThrough(task, 'validate-reviewer-outputs', {
+        await pauseThrough(task, 'validate-reviewer-outputs', {
           reason,
           detail,
           ...(reason === 'infrastructure' && cause !== undefined ? { cause } : {}),
@@ -2968,17 +2990,17 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
 }
 
 /** Why a moved review input paused the round, one wording per input. */
-function inputsChangedDetail(
+async function inputsChangedDetail(
   task: TaskInput,
   reason: PauseReason,
   dispatched: ReviewInputManifest,
   current: ReviewInputManifest,
   round: number
-): string {
+): Promise<string> {
   switch (reason) {
     case 'objectives_changed': {
       const command =
-        safeRead(task.objectivesEdit) ??
+        (await safeReadLater(task.objectivesEdit)) ??
         `task_objectives_edit ${task.issueNumber} ... (edit comment not found on re-read)`
       return `objectives moved from ${dispatched.objectivesVersion ?? 'none'} to ${current.objectivesVersion ?? 'none'} between reviewer dispatch and assessment — superseded by \`${command}\``
     }
@@ -3012,7 +3034,10 @@ function recordRoundDecision(task: TaskInput, results: Results, round: number, d
 }
 
 /** The round's verdicts, observed by the assessment, which decides the round. */
-function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function assessVerdictsAction(
+  task: TaskInput,
+  context: ActionContext
+): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const recorded = carriedLoopState(results, task.loopState)
   const state0 =
@@ -3063,7 +3088,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
       decision.detail ??
       deriveVerdictPauseDetail(decision.reason, assessment.events, escalated('reviewer'), escalated('security'))
     // The pause is a decision, not a failure: it is handed off and the run halts at this step's boundary.
-    pauseThrough(task, 'assess-round', { reason: decision.reason, detail: detail ?? decision.reason })
+    await pauseThrough(task, 'assess-round', { reason: decision.reason, detail: detail ?? decision.reason })
   }
   return { exitCode: decision.type === 'publish' ? 0 : 1, stdout }
 }
@@ -3188,8 +3213,8 @@ async function checkMergeability(
   const assessed = assessRound(state, { kind: 'mechanical_failure', round, failure: detail, stats }, task.clock)
   state = assessed.state
   events.push(...assessed.events)
-  const paused = (decision: { reason: PauseReason; detail?: string }, error?: unknown, cause?: PauseCause) => {
-    pauseThrough(task, 'check-mergeability', {
+  const paused = async (decision: { reason: PauseReason; detail?: string }, error?: unknown, cause?: PauseCause) => {
+    await pauseThrough(task, 'check-mergeability', {
       reason: decision.reason,
       detail: decision.detail ?? decision.reason,
       ...(cause === undefined ? {} : { cause }),
@@ -3563,10 +3588,10 @@ function defaultComparisonBase(worktreePath: string): string | null {
  * repeat it, and a moved head or base writes again. A write that never reaches the pull request is retried within
  * `EVIDENCE_WRITE_ATTEMPTS`, then pauses through recovery as infrastructure; it is never read as success.
  */
-export function refreshEvidenceStep(
+export async function refreshEvidenceStep(
   task: TaskInput,
   context: ActionContext
-): { exitCode: number; stdout: string; refused?: true } {
+): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const gate = context.results['run-mechanical-gates']
   if (gate !== undefined && gate.exitCode !== 0) return ok(JSON.stringify({ evidence: 'skipped', head: null }))
   if (unpushedHeadOf(task) !== null) return ok(JSON.stringify({ evidence: 'skipped', head: null }))
@@ -3603,13 +3628,13 @@ export function refreshEvidenceStep(
  * (`checkPremiseAtHead`). A stale pin pauses through the handoff before any reviewer is dispatched; a body that
  * cannot be read, or carries no `Premise:` block, is dormant.
  */
-function checkPremise(task: TaskInput): { exitCode: number; stdout: string; refused?: true } {
+async function checkPremise(task: TaskInput): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const prNumber = openPullRequestOf(task, 'check-premise')
   const result = checkPremiseAtHead(prNumber, task.bound?.fetchPrBody ?? fetchPrBody)
   if (result === null || result.pass) return ok(JSON.stringify({ premise: result === null ? 'dormant' : 'holds' }))
   const failures = result.errors.map((error) => error.message)
   const head = worktreeHeadOf(task)
-  pauseThrough(task, 'check-premise', {
+  await pauseThrough(task, 'check-premise', {
     reason: 'escalation',
     detail: `a Premise pin no longer holds at ${head ?? 'the task head'}, so no reviewer is dispatched: ${failures.join('; ')}`
   })
@@ -3633,10 +3658,9 @@ function postRoundMarker(task: TaskInput, results: Results, round: number, input
     }
   }
   const completed = turn?.turnResult?.status === 'completed' ? turn.turnResult : null
-  const post = task.bound?.postMarkedComment ?? postMarkedComment
+  const post = task.bound?.postMarkedComment ?? postMarkedPullRequestComment
   postForgeEffectOnce(task.runtimeDir, task.issueNumber, `developer-round-comment-${round}-${head}`, () =>
     post(
-      'pr',
       String(prNumber),
       developerRoundMarker(round),
       renderDeveloperRoundComment(
@@ -3718,7 +3742,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         })
       }
       // The sandbox is proved by running a real command in it, before the first agent step.
-      const plan = task.sandboxPlan?.() ?? null
+      const plan = (await task.sandboxPlan?.()) ?? null
       if (plan !== null) {
         const probe = await (task.bound?.probeAgentSandbox ?? probeAgentSandbox)(plan)
         if (!probe.ok) {
@@ -3750,7 +3774,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'vinaya.prepare-sources': {
     adapts: [fetchSourceRevision, prepareSources],
     build: (task) => async () => {
-      const revision = (task.bound?.fetchSourceRevision ?? fetchSourceRevision)(task.issueNumber)
+      const revision = await (task.bound?.fetchSourceRevision ?? fetchSourceRevision)(task.issueNumber)
       let prepared: Awaited<ReturnType<NonNullable<TaskInput['prepareSources']>>> | undefined
       try {
         prepared = await task.prepareSources?.()
@@ -3829,7 +3853,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'vinaya.classify-gate-result': { adapts: [classifyGateResult], build: () => classifyGateResult },
   'vinaya.run-security-scan': {
     adapts: [decideSecurityScan, defaultRunSecurityScanSubprocess, resolveTrustAnchorSecurityScanCommand],
-    build: (task) => (context) => {
+    build: (task) => async (context) => {
       // The scan runs here, before either reviewer is dispatched and outside both reviewers' sandboxes. Its
       // outcome reaches the security reviewer's prompt only, and a scan that cannot run never stops the round.
       let outcome: SecurityScanOutcome
@@ -3840,7 +3864,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         outcome = decideSecurityScan({
           command,
           changedPaths: command === null ? [] : (task.bound?.changedPaths ?? worktreeChangedPaths)(task.worktreePath),
-          candidateDir: task.candidateDir?.(context?.results ?? {}) ?? null,
+          candidateDir: (await task.candidateDir?.(context?.results ?? {})) ?? null,
           runScan: task.bound?.runSecurityScan ?? defaultRunSecurityScanSubprocess
         })
       } catch (error) {
@@ -3851,14 +3875,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   },
   'vinaya.dispatch-reviewers': {
     adapts: [dispatchReviewers, persistManifestRecord, renderDeveloperRoundComment],
-    build: (task) => (context) => {
+    build: (task) => async (context) => {
       const round = task.reviewRound()
       const previous = recordedDispatch(context.results)
       const reviews = recordedReviews(context.results)
       // A fresh retry keeps the round's snapshot; a new round, a re-dispatch after moved inputs or a resumed pause takes one.
       const retry =
         previous !== null && previous.round === round && reviews?.round === round && reviews.next === 'retry'
-      const inputs = retry ? previous.inputs : (task.reviewInputs?.(round) ?? null)
+      const inputs = retry ? previous.inputs : ((await task.reviewInputs?.(round)) ?? null)
       // The round marker precedes the reviewers, as the standalone loop posts it; a stub run with no inputs posts none.
       // Version 2's rounds are local while no pull request is open: the Log holds them, and no marker is posted.
       const markerTarget =
@@ -3870,8 +3894,8 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   },
   'vinaya.validate-reviewer-outputs': {
     adapts: [classifyReviewOutcome, writeHeldVerdict, buildManifestRecord, cleanupReviewerIsolationForRound],
-    build: (task) => (context) => {
-      const answer = validateReviewerOutputs(task, context)
+    build: (task) => async (context) => {
+      const answer = await validateReviewerOutputs(task, context)
       const { round, next } = JSON.parse(answer.stdout) as { round: number; next: ReviewNext }
       // Both reviewers and the round's tests have ended; only a retry still works from the round's copies of the code.
       if (next !== 'retry') cleanupReviewerIsolationForRound(task.runtimeDir, task.issueNumber, round)
@@ -3938,7 +3962,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // Fails closed: a brief that cannot be read, or whose `[live]` lines cannot be learned, stops the run.
       let commands: string[]
       try {
-        commands = parseLiveTestPlanItems(task.frozenBrief())
+        commands = parseLiveTestPlanItems(await task.frozenBrief())
       } catch (error) {
         throw new Error(
           `the live check could not read the frozen brief's [live] lines at ${head}: ${error instanceof Error ? error.message : String(error)}`
@@ -3996,7 +4020,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // cannot run is recorded unverified instead and held by the merge gate like an unticked principal item.
       if (atCap) {
         if (!task.handoff) throw new Error('run-live-checks decided a pause but no handoff is wired to make it durable')
-        task.handoff.pause({
+        await task.handoff.pause({
           reason: 'max_rounds',
           detail: `max rounds: ${state.config.maxRounds} — both reviewers approved ${head}, but its \`[live]\` line(s) failed: ${failures.map((f) => `\`${f.command}\` (${f.detail})`).join(', ')}`
         })
@@ -4029,7 +4053,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   },
   'harness.publish': {
     adapts: [publishRound, upsertDeferredFindingsIssue],
-    build: (task) => (context) => {
+    build: (task) => async (context) => {
       const findPr = task.bound?.findOpenPrForBranch ?? findOpenPrForBranch
       const readHead = task.bound?.readWorktreeHead ?? readWorktreeHead
       const publish = task.bound?.publishRound ?? publishRound
@@ -4061,7 +4085,9 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           .map((seat) => ({ seat, body: baseline[seat]! }))
         if (missing.length > 0)
           (task.bound?.publishCarriedVerdicts ?? publishCarriedVerdicts)(task.runtimeDir, {
-            task: task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound(), rounds: rounds() }).task,
+            task: (
+              await task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound(), rounds: rounds() })
+            ).task,
             prNumber: pr.number,
             judgedHead: carried.judgedHead,
             verdicts: missing
@@ -4090,7 +4116,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const deferredFindings = recordedDeferredFindings(results)
       const deferredIssue =
         deferredFindings.length > 0
-          ? (task.bound?.writeDeferredFindingsIssue ?? upsertDeferredFindingsIssue)({
+          ? await (task.bound?.writeDeferredFindingsIssue ?? upsertDeferredFindingsIssue)({
               prNumber: pr.number,
               entries: deferredFindings
             })
@@ -4099,13 +4125,13 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const manifest = dispatchedManifest(results)
       publish(task.runtimeDir, {
         ...(task.flow === 'v2' ? { headScopedEffects: true } : {}),
-        ...task.publish({
+        ...(await task.publish({
           prNumber: pr.number,
           expectedHead,
           round: task.reviewRound(),
           rounds: rounds(),
           ...(manifest === undefined ? {} : { manifest })
-        }),
+        })),
         ...(deferredIssue === undefined ? {} : { deferredIssue })
       })
       // The publication succeeded: the journal's close, held back by the live-check step, is this step's to hand on.

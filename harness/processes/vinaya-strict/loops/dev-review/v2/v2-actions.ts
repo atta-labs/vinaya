@@ -155,6 +155,7 @@ import {
   recordOutput,
   renderRoundTestsSection,
   safeRead,
+  safeReadLater,
   requiredRead,
   type SendBack,
   startReviewRound,
@@ -316,6 +317,8 @@ export interface StagedPullRequest {
   body: string
 }
 
+type Continuation = { rulingId: string; kind: string }
+
 /** The forge and process functions version 2's steps call; the runner supplies the live ones, a test its fakes. */
 export interface V2Functions {
   /** Runs the repository's pre-push hook in its ready mode on `head`; `deferTests` asks it to defer to required CI. */
@@ -340,7 +343,7 @@ export interface V2Functions {
    * (never from anything the Developer wrote): `null` when no such ruling continued it; throws when it cannot be read.
    * The red-CI recheck reads its kind. Absent: no ruling continued the run.
    */
-  readContinuation?: () => { rulingId: string; kind: string } | null
+  readContinuation?: () => Continuation | null | Promise<Continuation | null>
   /** Fresh read of the controller repository's task ref after the approved gates finish. */
   verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
@@ -590,7 +593,7 @@ export async function runLocalChecks(
   const gates = run(env)
   if (!gates.passed) return { exitCode: 1, stdout: gates.output }
   // The brief's named tests the candidate does not hold go back to the Developer before any reviewer is dispatched.
-  const missing = namedTestsMissing(task, fns)
+  const missing = await namedTestsMissing(task, fns)
   if (missing.length === 0) return testsBeforeReviewers(task, context, gates.output, kept)
   fns.log?.(`local checks: ${missing.length} named Test Plan test(s) missing`)
   const listing = [
@@ -699,7 +702,7 @@ async function testsBeforeReviewers(
   const passed = { exitCode: 0, stdout: gateOutput }
   const head = worktreeHeadOf(task)
   if (head === null || fns.runRoundTests === undefined) return passed
-  const { order, reason } = reviewOrderOf(task, head)
+  const { order, reason } = await reviewOrderOf(task, head)
   fns.log?.(
     `local checks: the round's tests run ${order === 'tests-first' ? 'before' : 'beside'} the reviewers: ${reason}`
   )
@@ -734,11 +737,11 @@ async function testsBeforeReviewers(
 }
 
 /** The named tests of the frozen brief's Test Plan that the candidate lacks; none when the brief cannot be read. */
-function namedTestsMissing(task: TaskInput, fns: V2Functions): NamedTestLine[] {
+async function namedTestsMissing(task: TaskInput, fns: V2Functions): Promise<NamedTestLine[]> {
   if (task.frozenBrief === undefined) return []
   let brief: string
   try {
-    brief = task.frozenBrief()
+    brief = await task.frozenBrief()
   } catch {
     return []
   }
@@ -769,13 +772,13 @@ function newestRedCheckSendBack(results: Results): SendBack | null {
  * then those the last red required check reported as failed, read from the lines its send-back recorded. A source
  * that cannot be read names nothing.
  */
-function roundNamedTests(task: TaskInput, results: Results, head: string): string[] {
+async function roundNamedTests(task: TaskInput, results: Results, head: string): Promise<string[]> {
   const listed = gitIn(task.worktreePath, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', head])
   if (listed.status !== 0) return []
   const tracked = listed.stdout.split('\0').filter(isTestFilePath)
   let brief = ''
   try {
-    brief = task.frozenBrief?.() ?? ''
+    brief = (await task.frozenBrief?.()) ?? ''
   } catch {
     // The round still runs its plan; only the brief's files go unnamed.
   }
@@ -835,7 +838,7 @@ async function runSelection(
   const request = { head, ...(context.signal ? { signal: context.signal } : {}) }
   let ran: RoundTestsResult
   try {
-    const named = smallRound ? roundNamedTests(task, context.results, head) : []
+    const named = smallRound ? await roundNamedTests(task, context.results, head) : []
     ran = await fns.runRoundTests(smallRound ? { ...request, reviewRound: { named } } : request)
     // The adapter refuses the whole selection for one named file its inventory does not hold.
     if (ran.namedRefused) {
@@ -957,7 +960,7 @@ export async function runRoundTestsStep(
  * The premise re-check against the staged pull-request body (no pull request is open during the local rounds): a
  * stale pin pauses before any reviewer is dispatched; a body that carries no `Premise:` block is dormant.
  */
-export function checkPremiseStaged(task: TaskInput): { exitCode: number; stdout: string } {
+export async function checkPremiseStaged(task: TaskInput): Promise<{ exitCode: number; stdout: string }> {
   const fns = v2Of(task)
   const open = requiredRead(fns.findOpenPullRequest)
   const staged = safeRead(fns.stagedPullRequest)
@@ -968,7 +971,7 @@ export function checkPremiseStaged(task: TaskInput): { exitCode: number; stdout:
   if (result === null || result.pass) return ok(JSON.stringify({ premise: result === null ? 'dormant' : 'holds' }))
   const failures = result.errors.map((error) => error.message)
   const head = worktreeHeadOf(task)
-  pauseThrough(task, 'check-premise', {
+  await pauseThrough(task, 'check-premise', {
     reason: 'escalation',
     detail: `a Premise pin no longer holds at ${head ?? 'the task head'}, so no reviewer is dispatched: ${failures.join('; ')}`
   })
@@ -1162,12 +1165,12 @@ const fenced = (text: string): string => {
  * and output, through the ready push's own failure count; a timeout pauses, since it proved nothing about the code; a
  * head or tree that moved during verification publishes nothing and sends the Developer back to publish its work.
  */
-function explicitCommandsRefused(
+async function explicitCommandsRefused(
   task: TaskInput,
   results: Results,
   head: string,
   explicit: ExplicitCommandsResult
-): { exitCode: number; stdout: string } {
+): Promise<{ exitCode: number; stdout: string }> {
   const last = explicit.results.at(-1)
   const summary = explicit.results.map(({ command, outcome }) => ({ command, outcome }))
   if (explicit.outcome === 'drift')
@@ -1180,7 +1183,7 @@ function explicitCommandsRefused(
     )
   if (explicit.outcome === 'timed-out') {
     const detail = `the ready push of ${head} stopped the Test Plan command \`${last?.command ?? '(unknown)'}\` at its limit; the approved code was not changed. Shorten the command, raise the limit, or run it another way, then resume.`
-    pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
+    await pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1197,7 +1200,7 @@ function explicitCommandsRefused(
   if (failures >= READY_PUSH_FAILURE_LIMIT) {
     ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
     const detail = `the ready push failed ${failures} consecutive times; the last failing Test Plan command: \`${last?.command ?? '(unknown)'}\``
-    pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
+    await pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1260,7 +1263,7 @@ export async function readyPush(
       policy = fns.readyTestsPolicy()
     } catch (error) {
       const detail = `the default branch's ready-tests policy could not be read, so the ready push of ${head} cannot tell whether its tests run locally or in required CI: ${error instanceof Error ? error.message : String(error)}. Nothing ran; resume once the forge read works.`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1281,7 +1284,7 @@ export async function readyPush(
       owedCi = fns.requiredCiPolicy()
     } catch (error) {
       const detail = `the default branch's required-CI policy could not be read, so the ready push of ${head} cannot tell which required check it owes: ${error instanceof Error ? error.message : String(error)}. Nothing ran; resume once the trusted read works.`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1349,7 +1352,7 @@ export async function readyPush(
     const approved = approvedTestPlanBody(fns)
     if (approved === null) {
       const detail = `the ready push of ${head} ${deferred ? 'deferred its selected tests' : noLocalTests ? 'ran no local tests' : 'ran its selected tests'}, but the approved Test Plan (the staged pull-request body) could not be read, so its explicit commands cannot run; the live body grants no command authority. Restore the staged body, then resume.`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1384,7 +1387,7 @@ export async function readyPush(
       observed = fns.verifyReadyHead()
     } catch (error) {
       const detail = `the ready checks ran for ${head}, but the controller repository's task branch could not be read: ${String(error)}`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1470,7 +1473,7 @@ export async function readyPush(
     const files =
       gate.selectedCount !== undefined ? `${gate.selectedCount} selected test files` : 'its selected test files'
     const detail = `the ready push stopped ${files} at its ${limit}-minute limit (reviewPolicy.readyPushTimeoutMinutes); the approved code was not changed. Raise the limit, or run the tests another way, then resume.`
-    pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
+    await pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1488,7 +1491,7 @@ export async function readyPush(
     const silent = unjudged.silent.length > 0
     const pushes = silent || (firstUnjudged?.silent.length ?? 0) > 0 ? 'the second ready push' : 'both ready pushes'
     const detail = `${unjudgedChecksText(unjudged)} on ${pushes} of ${head}; the approved code was not changed, and the same head is pushed again on the retry.`
-    pauseThrough(task, 'ready-push', {
+    await pauseThrough(task, 'ready-push', {
       reason: 'infrastructure',
       detail,
       cause: silent ? 'forge-unreadable' : 'other'
@@ -1517,7 +1520,7 @@ export async function readyPush(
         ? 'the last one was refused with no failing test named'
         : `the last one was stopped by the ${stoppedPart} step`
     const detail = `the ready push failed ${failures} consecutive times; ${cause}`
-    pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
+    await pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1736,7 +1739,7 @@ export async function openPullRequestStep(
     opened = await promoteDraft(fns, draft.number, staged)
     if (!opened.ok) {
       const detail = `both reviewers approved ${head}, but ${opened.reason}. The approvals are not at fault and no Developer turn was sent; resume once the code host accepts the write.`
-      pauseThrough(task, 'open-pull-request', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'open-pull-request', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1919,13 +1922,13 @@ export async function readCiOnce(
   const unrecorded = await writeLiveRecordFor(task, results, pr, head)
   if (unrecorded !== null) {
     const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const evidence = await writeEvidenceFor(fns, pr, head)
   if (evidence !== null && !evidence.written) {
     const detail = `the Evidence block for pull request #${pr} at ${head} could not be written: ${evidence.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const step = await readCiStep(task, context, open.number)
@@ -2004,7 +2007,7 @@ async function readCiStep(
     if (fns.readRequiredCi)
       return withCiProgress(fns, (progress) => readRequiredCiStep(task, context, open.number, owed, progress))
     const detail = `the head ${owed.head} owes the required check ${owed.check} (${owed.workflow}), and this driver has no strict required-CI reader, so no CI read can complete the run; the generic check read never stands in for it. Resume under a driver that reads required CI.`
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'ci-setup-failed' })
+    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'ci-setup-failed' })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -2270,7 +2273,7 @@ async function readRequiredCiStep(
         { ...base, conclusion: 'unpushed', failingChecks: [] }
       )
   }
-  const pause = (
+  const pause = async (
     detail: string,
     extra: Record<string, unknown>,
     why: 'infrastructure' | 'poll-budget' = 'infrastructure',
@@ -2279,7 +2282,7 @@ async function readRequiredCiStep(
     // A stalled job already has its own queue or ceiling line.
     if (extra.stalled === undefined) progress?.paused(detail, why)
     if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, recheck.autoRerun?.checks ?? [], detail, cause)
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause })
+    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -2338,15 +2341,15 @@ async function readRequiredCiStep(
   // A `rerun` ruling that continued the run asks the code host for one rerun of the red head's failed jobs, once per
   // ruling: a replayed or resumed execution finds the recorded ask, reads CI again and never asks twice. The kind
   // comes from the controller's own continuation record, never from ruling text.
-  let continuation: { rulingId: string; kind: string } | null | undefined
-  const askedByRuling = (
+  let continuation: Continuation | null | undefined
+  const askedByRuling = async (
     unchanged: UnchangedCiHead,
     runId: number,
     redAttempt: number
-  ): 'none' | 'waiting' | 'asked-now' => {
+  ): Promise<'none' | 'waiting' | 'asked-now'> => {
     if (continuation === undefined) {
       try {
-        continuation = fns.readContinuation?.() ?? null
+        continuation = (await fns.readContinuation?.()) ?? null
       } catch (err) {
         continuation = null
         fns.log?.(
@@ -2470,7 +2473,7 @@ async function readRequiredCiStep(
     }
     if (strict.state === 'red') {
       if (recheck) {
-        const asked = askedByRuling(recheck, strict.runId, redAttempt)
+        const asked = await askedByRuling(recheck, strict.runId, redAttempt)
         if (asked !== 'none') {
           last =
             asked === 'waiting'
@@ -3112,15 +3115,15 @@ function unchangedHeadAfterCiSendBack(task: TaskInput, results: Results): Unchan
 }
 
 /** The live recheck could not clear the unchanged head, so hold the original send-back for recovery. */
-function pauseOnUnchangedCiHead(
+async function pauseOnUnchangedCiHead(
   task: TaskInput,
   results: Results,
   { head, sendBack, rulingRerun, autoRerun }: UnchangedCiHead,
   failingChecks: string[],
   detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`,
   cause: PauseCause = 'ci-setup-failed'
-): { exitCode: number; stdout: string } {
-  pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail, cause })
+): Promise<{ exitCode: number; stdout: string }> {
+  await pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail, cause })
   const previous = latestRecord(results)
   return {
     exitCode: BACK,
@@ -3280,7 +3283,7 @@ export async function proveConflictRepair(
       const recheck = await recheckUnchangedCiHead(task, context, unchanged)
       if (recheck !== null) return recheck
     }
-    return reenterWithApprovals(task, results)
+    return await reenterWithApprovals(task, results)
   }
   const fns = v2Of(task)
   const previous = latestRecord(results)
@@ -3327,7 +3330,7 @@ export async function proveConflictRepair(
   const fields = { head, mainTip: freshTip, mergeable, answered: previous?.answered ?? null }
   if (failure === null) {
     // The proven head and the tip are both frozen here: the approval decision reads only these two revisions.
-    const carry = approvalCarryFor(task, owed.baseline ?? null, head as string, freshTip as string)
+    const carry = await approvalCarryFor(task, owed.baseline ?? null, head as string, freshTip as string)
     fns.log?.(
       carry.kind === 'carry'
         ? `The merge ${carry.head} leaves the pull request's own patch unchanged: the approvals of ${carry.judgedHead} carry to it, with no new review.`
@@ -3375,7 +3378,7 @@ export async function proveConflictRepair(
   if (assessed.decision.type === 'pause') {
     const reason: PauseReason = assessed.decision.reason
     const detail = `${assessed.decision.detail ?? reason}: ${failure.reason}`
-    pauseThrough(task, 'prove-conflict-repair', { reason, detail })
+    await pauseThrough(task, 'prove-conflict-repair', { reason, detail })
     return record({ type: 'pause', reason, detail }, NO_COUNTERS)
   }
   return record({ type: 'dispatch_developer' })
@@ -3387,15 +3390,15 @@ export async function proveConflictRepair(
  * merge base with it and with zero context, so neither the lines the default branch brought in nor the lines around
  * the pull request's own changes count. A changed own patch carries its interdiff for the reviewers.
  */
-export function approvalCarryFor(
+export async function approvalCarryFor(
   task: TaskInput,
   baseline: PostedVerdictBodies | null,
   head: string,
   mainTip: string | null
-): RecordedApprovalCarry {
+): Promise<RecordedApprovalCarry> {
   const none = (reason: string): RecordedApprovalCarry => ({ kind: 'none', reason, head, mainTip, baseline })
   if (baseline === null) return none('no posted approvals were recorded with the conflict')
-  const current = safeRead(task.currentManifest)
+  const current = await safeReadLater(task.currentManifest)
   if (current === null || current.headSha !== head)
     return none('the review inputs of the repaired head could not be read')
   let policy: ReviewPolicy = DEFAULT_REVIEW_POLICY
@@ -3456,7 +3459,7 @@ export function newestApprovedPair(task: TaskInput, results: Results): PostedVer
  * unchanged; the run then goes on to the ready push. A changed candidate, a pair that is not clean, or no pair at
  * all takes the gates and both reviewers in full: new code is never judged by an interdiff here.
  */
-function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: number; stdout: string } {
+async function reenterWithApprovals(task: TaskInput, results: Results): Promise<{ exitCode: number; stdout: string }> {
   const none = ok(JSON.stringify({ proof: 'not-owed' }))
   const head = worktreeHeadOf(task)
   const baseline = head === null ? null : newestApprovedPair(task, results)
@@ -3480,7 +3483,7 @@ function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: nu
     fns.log?.(`A blocking verdict is posted for ${head}: no approval carries; both reviewers judge it in full.`)
     return none
   }
-  const carry = approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
+  const carry = await approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
   if (carry.kind !== 'carry') {
     const why = carry.kind === 'none' ? carry.reason : 'its own patch changed'
     fns.log?.(`No approval carries to ${head}: ${why}; both reviewers judge it in full.`)

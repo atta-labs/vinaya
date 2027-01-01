@@ -63,7 +63,7 @@ describe('the Evidence refresh step on a resumed round', () => {
     return () => refreshEvidenceStep(task, { results: {} } as never)
   }
 
-  test('a completed write is not repeated for the same head and comparison, and is for a changed one', () => {
+  test('a completed write is not repeated for the same head and comparison, and is for a changed one', async () => {
     const writes: string[] = []
     let head = 'h1'
     let base = 'b1'
@@ -72,17 +72,17 @@ describe('the Evidence refresh step on a resumed round', () => {
       () => base,
       writes
     )
-    expect(JSON.parse(run().stdout)).toMatchObject({ evidence: 'written' })
-    expect(JSON.parse(run().stdout)).toMatchObject({ evidence: 'reused' })
+    expect(JSON.parse((await run()).stdout)).toMatchObject({ evidence: 'written' })
+    expect(JSON.parse((await run()).stdout)).toMatchObject({ evidence: 'reused' })
     expect(writes).toEqual(['h1'])
     head = 'h2'
-    expect(JSON.parse(run().stdout)).toMatchObject({ evidence: 'written' })
+    expect(JSON.parse((await run()).stdout)).toMatchObject({ evidence: 'written' })
     base = 'b2'
-    expect(JSON.parse(run().stdout)).toMatchObject({ evidence: 'written' })
+    expect(JSON.parse((await run()).stdout)).toMatchObject({ evidence: 'written' })
     expect(writes).toEqual(['h1', 'h2', 'h2'])
   })
 
-  test('a write that spent its attempts hands on evidence-not-written, with the same reason and detail as before', () => {
+  test('a write that spent its attempts hands on evidence-not-written, with the same reason and detail as before', async () => {
     const requests: Array<{ reason: string; detail: string; cause?: string; error?: unknown }> = []
     const task = {
       runtimeDir: fixtureDir('refresh-evidence-cause-'),
@@ -101,7 +101,7 @@ describe('the Evidence refresh step on a resumed round', () => {
         }
       }
     } as unknown as TaskInput
-    const result = refreshEvidenceStep(task, { results: {} } as never)
+    const result = await refreshEvidenceStep(task, { results: {} } as never)
     expect(result.exitCode).toBe(1)
     expect(requests).toHaveLength(1)
     expect(requests[0]).toMatchObject({ reason: 'infrastructure', cause: 'evidence-not-written' })
@@ -110,21 +110,21 @@ describe('the Evidence refresh step on a resumed round', () => {
     expect(requests[0]).not.toHaveProperty('error')
   })
 
-  test('a red local gate or an unpushed head writes nothing', () => {
+  test('a red local gate or an unpushed head writes nothing', async () => {
     const writes: string[] = []
     const run = stepFor(
       () => 'h1',
       () => 'b1',
       writes
     )
-    const red = refreshEvidenceStep(
+    const red = await refreshEvidenceStep(
       { bound: {}, worktreePath: '/wt' } as unknown as TaskInput,
       {
         results: { 'run-mechanical-gates': { exitCode: 1 } }
       } as never
     )
     expect(JSON.parse(red.stdout)).toMatchObject({ evidence: 'skipped' })
-    expect(run().exitCode).toBe(0)
+    expect((await run()).exitCode).toBe(0)
   })
 
   test('Evidence is skipped when the worktree is judged before the local checks', async () => {
@@ -148,7 +148,7 @@ describe('the Evidence refresh step on a resumed round', () => {
     } as unknown as TaskInput
     const gate = await createActions(task)['harness.run-gates']!({ results: {} } as never)
     expect(gate).toMatchObject({ exitCode: 1, stdout: expect.stringContaining('protected edit') })
-    const refresh = refreshEvidenceStep(task, { results: { 'run-mechanical-gates': gate } } as never)
+    const refresh = await refreshEvidenceStep(task, { results: { 'run-mechanical-gates': gate } } as never)
     expect(JSON.parse(refresh.stdout)).toEqual({ evidence: 'skipped', head: null })
   })
 })

@@ -34,15 +34,20 @@ import type { RequestedAuthority } from '@harness/kernel/tools/catalog/task-tool
 import {
   controlStoreRoot,
   createEffectExecutor,
+  type AsyncEffectReconciler,
   type EffectIdentity,
+  markedCommentBody,
   type EffectReconciler,
   sha256Hex
 } from '@harness/kernel/effects/effects.js'
 import {
-  markedCommentBody,
-  postMarkedCommentOrThrow,
-  reconcileGhComment
-} from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+  postPullRequestComment,
+  reconcilePullRequestComment
+} from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { postTaskComment, reconcileTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import { loadTrustAnchorConfigRead, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
+import { setTimeout as delay } from 'node:timers/promises'
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
 import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
@@ -82,8 +87,8 @@ function sleepSyncMs(ms: number): void {
  * O1 — retries `poster` with backoff for a bounded number of attempts
  * before giving up: a `gh` write that fails once during a network drop
  * gets a bounded chance to recover in-process, rather than the whole
- * driver dying to `postMarkedComment`'s own exit-on-failure (this module
- * calls `postMarkedCommentOrThrow` instead, specifically so a failure here
+ * driver dying to the command's exit-on-failure (this module
+ * calls `postPullRequestComment` instead, specifically so a failure here
  * is catchable). `onAttempts` reports the real attempt count reached — 1
  * on an ordinary first-try success, more once a retry actually ran — so
  * the caller can log a durable `infrastructure_retry` event (O3) only for
@@ -106,11 +111,8 @@ function sleepSyncMs(ms: number): void {
  * identical, idempotent, principal-authored-comment-digest read
  * `reconcileExisting` performs on a fresh process's own retry — and
  * returns the already-landed URL rather than posting a second time when it
- * reads `'confirmed'`. `'absent'`/`'ambiguous'` fall through to an
- * ordinary retry, exactly as before: a bounded, backed-off retry loop is
- * allowed to try again on an inconclusive read, the same tolerance
- * `EffectExecutor` itself extends to a *cross-process* `'started'` retry —
- * only a *confirmed* duplicate is the one outcome this closes.
+ * reads `'confirmed'`. An absent comment permits a repost. An inconclusive
+ * read spends an attempt and waits before looking again.
  */
 export function postWithRetry(
   poster: () => string,
@@ -134,6 +136,10 @@ export function postWithRetry(
         onAttempts(attempt - 1)
         return reconciled.url
       }
+      if (reconciled.outcome === 'ambiguous') {
+        if (attempt < attempts) sleepSyncMs(backoffMs * attempt)
+        continue
+      }
     }
     try {
       const result = poster()
@@ -146,6 +152,36 @@ export function postWithRetry(
   }
   onAttempts(attempts)
   throw lastErr
+}
+
+/** After a failed post, only a successful read can establish that it is safe to post again. */
+export async function postTaskPauseWithRetry(
+  post: () => Promise<string>,
+  reconcile: () => ReturnType<AsyncEffectReconciler>,
+  attempts: number,
+  backoffMs: number,
+  onAttempts: (n: number) => void
+): Promise<string> {
+  let failure: unknown
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) {
+      const wait = backoffMs * (attempt - 1)
+      if (wait > 0) await delay(wait)
+      const reading = await reconcile()
+      if (reading.outcome === 'confirmed') return reading.url
+      if (reading.outcome === 'ambiguous') {
+        onAttempts(attempt)
+        continue
+      }
+    }
+    onAttempts(attempt)
+    try {
+      return await post()
+    } catch (error) {
+      failure = error
+    }
+  }
+  throw failure
 }
 
 /** `sanitizePublicPauseDetail` truncates to this — long enough to stay informative, short enough that a runaway stack trace or subprocess dump never balloons a public PR comment. */
@@ -568,7 +604,7 @@ export type PauseCommentPostResult = { attempts: number; posted: boolean }
  * caller's `writePauseState`/`writeEscalationRecord`, already written
  * before this is ever called) is what stays authoritative regardless.
  */
-export function postIssuePauseComment(
+export async function postIssuePauseComment(
   task: number,
   branch: string,
   round: number,
@@ -576,7 +612,7 @@ export function postIssuePauseComment(
   detail?: string,
   invocation?: PauseInvocation,
   rulingOrdinal?: number
-): PauseCommentPostResult {
+): Promise<PauseCommentPostResult> {
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
   const body = renderNoPushStopComment(task, branch, reason, publicDetail, invocation, rulingOrdinal)
@@ -587,7 +623,13 @@ export function postIssuePauseComment(
     inputVersion: round,
     payloadDigest: sha256Hex(markedCommentBody(marker, body))
   }
-  const reconcile = reconcileGhComment('issue', String(task))
+  const reconcile = reconcileTaskComment(String(task), async () => {
+    const trust = await loadTrustAnchorConfigRead()
+    if (trust.kind !== 'config' || !trust.config.principals) {
+      throw new Error('could not read trusted Principals from the default branch')
+    }
+    return trust.config.principals
+  })
   const retryAttempts = pauseRetryEnvOverride(
     'VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_ATTEMPTS',
     PAUSE_COMMENT_RETRY_ATTEMPTS
@@ -597,6 +639,7 @@ export function postIssuePauseComment(
     PAUSE_COMMENT_RETRY_BACKOFF_MS
   )
   let attempts = 0
+  let reconciliations = 0
   try {
     // `createEffectExecutor` can itself throw — a contended control-store
     // epoch, e.g. two driver processes around a stale-driver re-exec
@@ -607,16 +650,17 @@ export function postIssuePauseComment(
     // other `EffectExecutor` failure this function catches.
     const deps = defaultControlStoreDeps(controlStoreRoot)
     const executor = createEffectExecutor(deps, task, `dev-review-loop:${task}:${key}`)
-    executor.execute({
+    await executor.executeAsync({
       key,
       identity,
       poster: () =>
-        postWithRetry(
-          () => postMarkedCommentOrThrow('issue', String(task), marker, body),
-          reconcile,
-          identity,
+        postTaskPauseWithRetry(
+          () => postTaskComment(String(task), marker, body),
+          () => reconcile(identity),
+          retryAttempts,
+          retryBackoffMs,
           (n) => {
-            attempts += n
+            attempts = reconciliations + n
           }
         ),
       reconcile,
@@ -631,7 +675,8 @@ export function postIssuePauseComment(
         attempts: retryAttempts,
         backoffMs: retryBackoffMs,
         onAttempts: (n) => {
-          attempts += n
+          reconciliations = n
+          attempts = n
         }
       }
     })
@@ -696,7 +741,10 @@ export function postPauseComment(
     inputVersion: round,
     payloadDigest: sha256Hex(markedCommentBody(marker, body))
   }
-  const reconcile = reconcileGhComment('pr', String(prNumber))
+  const reconcile = reconcilePullRequestComment(String(prNumber), () => {
+    const principals = resolveTrustedPrincipals()
+    return (login) => isPrincipal(login, principals)
+  })
   const retryAttempts = pauseRetryEnvOverride(
     'VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_ATTEMPTS',
     PAUSE_COMMENT_RETRY_ATTEMPTS
@@ -716,7 +764,7 @@ export function postPauseComment(
       identity,
       poster: () =>
         postWithRetry(
-          () => postMarkedCommentOrThrow('pr', String(prNumber), marker, body),
+          () => postPullRequestComment(String(prNumber), marker, body),
           reconcile,
           identity,
           (n) => {
@@ -1534,19 +1582,32 @@ export function reraiseSpentEscalation(
   const resolution = readResolution(deps, held.task, escalationId)
   if (escalation.status !== 'ok' || resolution.status !== 'ok') return null
   if (!resolutionPredatesPause(escalation.value, resolution.value)) return null
+  // Claimed before the pause is read, so the read and the replacement stand under one claim: a caller that claimed
+  // earlier can no longer write under its own, and one that claims later refuses the write below.
   const acquired = acquireOwnership(deps, held.task, `dev-review-loop:${held.task}:escalation:${escalationId}`)
   if (!acquired.acquired) {
     throw new Error(
       `reraiseSpentEscalation: could not acquire a control-store epoch for task ${held.task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
     )
   }
+  const current = readPauseState(root, held.task)
+  if (
+    current === null ||
+    current.pausedAt !== held.pausedAt ||
+    current.head !== held.head ||
+    current.round !== held.round
+  ) {
+    throw new StaleEscalationError(held.task, escalationId, 'the held pause changed while its ruling was read')
+  }
+  // Another caller may have moved this pause while the ruling read was in flight. Claim that same new record.
+  if (current.escalationId !== undefined && current.escalationId !== escalationId) return current.escalationId
   const { version: _version, kind: _kind, task: _task, ...facts } = escalation.value
   const record = writeEscalation(deps, held.task, acquired.epoch, {
     ...facts,
     escalationId,
     recordedAt: new Date().toISOString()
   })
-  writePauseState(root, { ...held, escalationId: record.escalationId })
+  writePauseState(root, { ...current, escalationId: record.escalationId })
   return record.escalationId
 }
 
@@ -1606,7 +1667,8 @@ export class ReplayedResolutionError extends Error {
   constructor(
     readonly task: number,
     readonly escalationId: string,
-    readonly existing: ResolutionRecord | null
+    readonly existing: ResolutionRecord | null,
+    readonly raced = false
   ) {
     super(
       `resolution refused — task ${task}'s escalation '${escalationId}' already has a consumed resolution (decision: ${existing?.decision ?? 'unknown'}, by ${existing?.authenticatedBy ?? 'unknown'}, at ${existing?.consumedAt ?? 'an unknown time'}) — the resume already happened; replay refused`
@@ -1614,6 +1676,11 @@ export class ReplayedResolutionError extends Error {
     this.name = 'ReplayedResolutionError'
   }
 }
+
+/** The resolution port also accepts synchronous control-store substitutes. */
+export type ResolveEscalation = (
+  ...args: Parameters<typeof resolveEscalation>
+) => ResolveEscalationResult | Promise<ResolveEscalationResult>
 
 export type ResolveEscalationResult = {
   escalation: EscalationRecord
@@ -1645,7 +1712,7 @@ export type ResolveEscalationResult = {
  * fixture-testable control-store root its other reads already use, never past
  * it into this machine's real `~/.vinaya/control-store/`.
  */
-export function resolveEscalation(
+export async function resolveEscalation(
   task: number,
   escalationId: string,
   expectedPr: number | null,
@@ -1653,43 +1720,41 @@ export function resolveEscalation(
   authenticatedBy: string,
   authenticatedFrom: string,
   storeDeps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot),
-  readBoundRuling: typeof rulingNamesEscalation = rulingNamesEscalation
-): ResolveEscalationResult {
+  readBoundRuling: (
+    ...args: Parameters<typeof rulingNamesEscalation>
+  ) => boolean | Promise<boolean> = rulingNamesEscalation
+): Promise<ResolveEscalationResult> {
   const deps = storeDeps
-  const escalation = readEscalation(deps, task, escalationId)
-  if (escalation.status !== 'ok') {
-    throw new StaleEscalationError(
-      task,
-      escalationId,
-      escalation.status === 'absent' ? 'no escalation record was ever written for it' : escalation.reason
-    )
+  const checkClaim = (raced = false) => {
+    const escalation = readEscalation(deps, task, escalationId)
+    if (escalation.status !== 'ok') {
+      throw new StaleEscalationError(
+        task,
+        escalationId,
+        escalation.status === 'absent' ? 'no escalation record was ever written for it' : escalation.reason
+      )
+    }
+    if (escalation.value.pr !== expectedPr) {
+      throw new WrongTargetResolutionError(task, escalationId, escalation.value.pr, expectedPr)
+    }
+    const alreadyResolved = readResolution(deps, task, escalationId)
+    if (alreadyResolved.status === 'ok') {
+      throw new ReplayedResolutionError(task, escalationId, alreadyResolved.value, raced)
+    }
+    return escalation.value
   }
-  if (escalation.value.pr !== expectedPr) {
-    throw new WrongTargetResolutionError(task, escalationId, escalation.value.pr, expectedPr)
+  const needsBinding = (record: EscalationRecord) =>
+    record.requestedDecision === RATE_LIMIT_DECISION && authenticatedBy !== 'driver-self'
+  let escalation = checkClaim()
+  if (needsBinding(escalation)) {
+    const bound = await readBoundRuling(authenticatedFrom, authenticatedBy, task, expectedPr, escalationId)
+    // A concurrent claimant can finish while the tracker answers. Recheck before taking ownership.
+    escalation = checkClaim(true)
+    if (!bound) {
+      throw new StaleEscalationError(task, escalationId, 'the ruling does not name this rate-limit escalation')
+    }
   }
-  // A concurrent duplicate/replayed resolution
-  // attempt must never move state it was already consumed for — checked
-  // BEFORE ever acquiring ownership, so a replay of an ALREADY-consumed
-  // decision is refused without bumping the task's shared epoch at all. This
-  // does not (and cannot) close the narrower race of two genuinely
-  // concurrent FIRST attempts, both racing past this same check before
-  // either has written a resolution — that pair still both reach
-  // `acquireOwnership` below, and the loser's own epoch bump is what
-  // `fenceStartedEffectsAsUncertain`'s re-acquire loop already tolerates.
-  const alreadyResolved = readResolution(deps, task, escalationId)
-  if (alreadyResolved.status === 'ok') {
-    throw new ReplayedResolutionError(task, escalationId, alreadyResolved.value)
-  }
-  // The fresh escalation identity binds the ruling without comparing clocks
-  // or allowing a ruling on a previous pause to authorize this decision.
-  const automaticRateLimit = escalation.value.requestedDecision === RATE_LIMIT_DECISION
-  if (
-    automaticRateLimit &&
-    authenticatedBy !== 'driver-self' &&
-    !readBoundRuling(authenticatedFrom, authenticatedBy, task, expectedPr, escalationId)
-  ) {
-    throw new StaleEscalationError(task, escalationId, 'the ruling does not name this rate-limit escalation')
-  }
+  const automaticRateLimit = escalation.requestedDecision === RATE_LIMIT_DECISION
   const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:resolution:${escalationId}`)
   if (!acquired.acquired) {
     throw new Error(
@@ -1705,7 +1770,7 @@ export function resolveEscalation(
     consumedAt: now
   })
   if (outcome.outcome === 'already-consumed') {
-    throw new ReplayedResolutionError(task, escalationId, outcome.record)
+    throw new ReplayedResolutionError(task, escalationId, outcome.record, true)
   }
   // The resolution above is this call's own and is on disk, so the claim stands from here on. A newer ownership
   // number taken by another claimant between that record and this transition refuses the transition as stale; the
@@ -1730,21 +1795,21 @@ export function resolveEscalation(
   // already-consumed decision (`ReplayedResolutionError`, thrown before this
   // point), and the pre-check earlier in this function refuses one racing in
   // ahead of that.
-  const askedNobody = escalation.value.requestedDecision === RETRIES_BY_ITSELF_DECISION
-  if (decision === 'resume' && !automaticRateLimit && !askedNobody && pauseAsksPerson(escalation.value.reason)) {
+  const askedNobody = escalation.requestedDecision === RETRIES_BY_ITSELF_DECISION
+  if (decision === 'resume' && !automaticRateLimit && !askedNobody && pauseAsksPerson(escalation.reason)) {
     writePersonAnswered(
       {
-        kind: personKindFor(escalation.value.reason),
-        spanId: spanIdFor(escalation.value.runId, personQuestionKey(escalationId)),
-        why: escalation.value.reason,
+        kind: personKindFor(escalation.reason),
+        spanId: spanIdFor(escalation.runId, personQuestionKey(escalationId)),
+        why: escalation.reason,
         decision: PERSON_DECISION,
         answer: outcome.record.decision,
         by: outcome.record.authenticatedBy
       },
-      { task, runId: escalation.value.runId }
+      { task, runId: escalation.runId }
     )
   }
-  return { escalation: escalation.value, resolution: outcome.record, epoch: acquired.epoch }
+  return { escalation: escalation, resolution: outcome.record, epoch: acquired.epoch }
 }
 
 /** The durable resolution record for `(task, escalationId)`, or `null` — never thrown. */

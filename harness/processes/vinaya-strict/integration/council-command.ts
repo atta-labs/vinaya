@@ -19,7 +19,7 @@
  *
  * `advise` answers the question a paused task holds (`tools/council/advise.ts`), when the setting `council.advisor`
  * turns it on. It posts nothing and changes no pause. `list` and `show` also read the outcomes it keeps, and `decide`
- * keeps a person's judgement of one in its file.
+ * keeps a person's judgement of one in its file and writes to the Log who judged it and how.
  *
  * The folders, the server, the session, the clock, the Git user name, the commit and the history come in through
  * `CouncilDeps`, so a fake session and temporary folders prove every behaviour without starting an agent.
@@ -74,6 +74,7 @@ import {
   type TaskFacts,
   writeRulingFile
 } from '../tools/council/advise'
+import { type AdviceLog, liveAdviceLog, recordAdviceDecided } from '../tools/council/advice-log'
 import { chooseFinding } from '../tools/council/next'
 import { loadTrustAnchorConfigStrict, type VinayaConfig, withPersonalSettings } from './config/compose'
 import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
@@ -200,6 +201,8 @@ export type CouncilDeps = {
   taskFacts: (task: number, pr: number | null) => Promise<TaskFacts> | TaskFacts
   /** The launcher of the Advisor's two sessions; the real one when absent. */
   adviseLauncher?: AdviseLauncher
+  /** Where the Advisor's records go; the process's own Log when absent. */
+  adviceLog?: AdviceLog
   timeoutMs?: number
   stdout: (text: string) => void
   stderr: (text: string) => void
@@ -576,7 +579,8 @@ async function advise(args: readonly string[], deps: CouncilDeps): Promise<numbe
       runtimeDir,
       processes: deps.processes,
       now: deps.now,
-      timeoutMs: deps.timeoutMs ?? INVESTIGATION_TIMEOUT_MS
+      timeoutMs: deps.timeoutMs ?? INVESTIGATION_TIMEOUT_MS,
+      ...(deps.adviceLog === undefined ? {} : { log: deps.adviceLog })
     },
     deps.adviseLauncher ?? engineAdviseLauncher()
   )
@@ -650,11 +654,11 @@ async function liveTaskFacts(task: number, pr: number | null): Promise<TaskFacts
     '../loops/dev-review/driver/developer-dispatch'
   )
   const { readTaskSurface } = await import('../loops/dev-review/driver/git-defaults')
-  const surface = readTaskSurface(task)
+  const surface = await readTaskSurface(task)
   if (surface === null) throw new Error(`Issue #${task} carries no readable \`## Surface\``)
   return {
-    brief: fetchFrozenBrief(task),
-    rulings: [...fetchIssueRulingsAfterBrief(task), ...(pr === null ? [] : fetchRulings(pr))],
+    brief: await fetchFrozenBrief(task),
+    rulings: [...(await fetchIssueRulingsAfterBrief(task)), ...(pr === null ? [] : fetchRulings(pr))],
     surface
   }
 }
@@ -901,9 +905,12 @@ async function decide(args: readonly string[], deps: CouncilDeps): Promise<numbe
     else if (!(await readAllProposals(runtimeDir, place.storeDir)).proposals.some((p) => p.id === flags.id)) {
       const advice = listAdvice(runtimeDir)
       if (!advice.outcomes.some((o) => o.id === flags.id) && !advice.unreadable.includes(flags.id)) throw problem
-      // A judgement of an outcome is kept in its file alone: the Log's decision record belongs to a proposal.
+      // The reason stays in the outcome's file: the Log takes who judged and how, never the words.
       const { decision: judgement, reason, date } = decision
       judgeAdvice(runtimeDir, flags.id, { judgement, name, reason, date }, deps.processes)
+      const kept = advice.outcomes.find((o) => o.id === flags.id)
+      if (kept !== undefined)
+        recordAdviceDecided(deps.adviceLog ?? liveAdviceLog, kept.record, kept.id, { decision: judgement, by: name })
       deps.stdout(`Outcome ${flags.id}: ${judgement} by ${name}.\n`)
       return 0
     }

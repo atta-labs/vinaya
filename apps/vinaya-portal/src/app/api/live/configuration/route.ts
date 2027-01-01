@@ -5,7 +5,7 @@ import { liveAnswer } from '@/lib/live/server'
 
 export const dynamic = 'force-dynamic'
 
-const configuration = createLiveConfiguration({ env: process.env })
+const configuration = createLiveConfiguration()
 
 export async function GET() {
   const answer = await configuration()

@@ -6,6 +6,7 @@
  * (rulings, developer stops, objectives edits), and open-PR/branch lookup.
  */
 
+import { execFile } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -18,6 +19,15 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Task, TaskCommentReadOptions, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import {
+  createGhRepository,
+  createRepositoryTracker,
+  rootCause,
+  type TrackerSource
+} from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import {
   normalizeOutcome,
   type NormalizedOutcome,
@@ -77,14 +87,12 @@ import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loo
 import { runPath } from '@harness/kernel/run-paths.js'
 import { documentationSourcePath, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
 import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
-import { resolveParentBranch, sh } from './gate-reading.js'
+import { ghAttemptTimeoutMs, resolveParentBranch, retryTrackerAttempts, sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
-  type ForgeComment,
   type RestComment,
   readRestCommentRows,
-  isForgeReadOversize,
-  readIssueComments
+  isForgeReadOversize
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import {
   execErrorText,
@@ -92,6 +100,7 @@ import {
   type RateLimitReader,
   rateLimitMessage
 } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
+import { GitHubTrackerBudgetsSpentError } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 
 /** A ruling marker line in either spelling — a ruling posted before the rename still reaches the Developer. */
 const RULING_MARKER = {
@@ -227,14 +236,17 @@ export function rulingOrdinalsAround(
 }
 
 /** The conversation comments of a pull request or the task Issue with their creation times, through whichever budget is not spent. */
-export function readTimedComments(target: { pr: number } | { issue: number }): MarkerComment[] {
-  const number = 'pr' in target ? target.pr : target.issue
-  const subject = 'pr' in target ? `PR #${number}` : `Issue #${number}`
+export async function readTimedComments(
+  target: { pr: number } | { issue: number },
+  source: TrackerSource = engineTrackerSource
+): Promise<MarkerComment[]> {
+  if ('issue' in target) return fetchPauseRulingComments(target.issue, 'fetchRulingOrdinalsAround', source)
+  const number = target.pr
+  const subject = `PR #${number}`
   return readThroughEitherBudget(
     `${subject}'s comments`,
     {
-      viaGraphql: () =>
-        markerComments(sh('gh', ['pr' in target ? 'pr' : 'issue', 'view', String(number), '--json', 'comments'])),
+      viaGraphql: () => markerComments(sh('gh', ['pr', 'view', String(number), '--json', 'comments'])),
       viaRest: () => readRestCommentRows(number, subject).map(restRowToMarkerComment)
     },
     'REST'
@@ -242,12 +254,18 @@ export function readTimedComments(target: { pr: number } | { issue: number }): M
 }
 
 /** The ruling ordinals of a pull request or the task Issue around the time of a pause. */
-export function fetchRulingOrdinalsAround(
+export async function fetchRulingOrdinalsAround(
   target: { pr: number } | { issue: number },
-  pausedAt: string
-): RulingOrdinalsAround {
+  pausedAt: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<RulingOrdinalsAround> {
   const number = 'pr' in target ? target.pr : target.issue
-  return rulingOrdinalsAround(readTimedComments(target), principalAllowlist(), number, Date.parse(pausedAt))
+  return rulingOrdinalsAround(
+    await readTimedComments(target, source),
+    principalAllowlist(),
+    number,
+    Date.parse(pausedAt)
+  )
 }
 
 /** A pull request's conversation comments, through the GraphQL budget or, when that refuses on a rate limit, the REST one. */
@@ -407,10 +425,94 @@ export function filterDeveloperStops(comments: readonly MarkerComment[], allowli
     .map((c) => contentAfterOneLine(c.body).trim())
 }
 
+const execFileAsync = promisify(execFile)
+
+/**
+ * The repository `gh` acts on, asked as the pull request commands resolve it (`gh repo view`, which honours
+ * `gh repo set-default`), so the task is never read from or written to another repository than theirs.
+ */
+const engineRepository = createGhRepository(async (args) => {
+  const { stdout } = await execFileAsync('gh', args, {
+    encoding: 'utf8',
+    timeout: ghAttemptTimeoutMs(),
+    killSignal: 'SIGKILL'
+  })
+  return stdout
+})
+
+/** The tracker a run reads its task from: that of the repository `gh` acts on. */
+export const engineTrackerSource: TrackerSource = createRepositoryTracker(engineRepository, (name) =>
+  resolveTracker(name, { timeoutMs: ghAttemptTimeoutMs() })
+)
+
+/** One call on the tracker with the driver's read attempts; `attempts: 1` for a best-effort read. */
+function readTracker<T>(source: TrackerSource, read: (tracker: Tracker) => Promise<T>, attempts?: number): Promise<T> {
+  return retryTrackerAttempts(async () => read(await source()), attempts)
+}
+
+/** The task Issue as the tracker holds it; throws when the read fails or there is no such Issue, never an empty one. */
+export async function readTask(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource,
+  attempts?: number
+): Promise<Task> {
+  const task = await readTracker(source, (tracker) => tracker.getTask(String(issueNumber)), attempts)
+  if (task === null) throw new Error(`there is no Issue #${issueNumber}`)
+  return task
+}
+
+/**
+ * The task Issue's comments through the tracker, oldest first. A read that fails throws, so it is never taken for an
+ * Issue with no brief, no objectives, no stop or no ruling. One try: the callers that retry do so around it.
+ */
+export async function fetchTaskComments(
+  issueNumber: number,
+  caller: string,
+  source: TrackerSource = engineTrackerSource,
+  options?: TaskCommentReadOptions
+): Promise<MarkerComment[]> {
+  try {
+    const comments = await readTracker(source, (tracker) => tracker.listComments(String(issueNumber), options), 1)
+    return comments.map(({ body, author, url, createdAt }) => ({ body, author, url, createdAt }))
+  } catch (err) {
+    // The tracker has already tried both routes. Keep the cancel's existing refusal and reset wording.
+    for (let failure = err; options !== undefined && failure instanceof Error; failure = failure.cause) {
+      if (failure instanceof GitHubTrackerBudgetsSpentError) {
+        // The refused response's own reset header; without one, the budget is asked as every other refusal asks it.
+        const reset = (error: unknown, resource: 'core' | 'graphql'): RateLimitReader | undefined => {
+          const stdout = (error as { stdout?: unknown }).stdout
+          const headers = typeof stdout === 'string' ? stdout.split(/\r?\n\r?\n/, 1)[0] : undefined
+          const at = Number(/^x-ratelimit-reset:[ \t]*(\d+)\s*$/im.exec(headers ?? '')?.[1])
+          return Number.isFinite(at) ? () => JSON.stringify({ resources: { [resource]: { reset: at } } }) : undefined
+        }
+        throw new CodeHostBudgetsSpentError(
+          `Issue #${issueNumber}'s comments`,
+          rateLimitMessage(`GraphQL: ${execErrorText(failure.graphql)}`, reset(failure.graphql, 'graphql')),
+          rateLimitMessage(execErrorText(failure.rest), reset(failure.rest, 'core'))
+        )
+      }
+    }
+    const root = rootCause(err)
+    if (isForgeReadOversize(root)) throw new Error(`${caller}: ${root.message}`)
+    throw new Error(
+      `${caller}: could not fetch Issue #${issueNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
+    )
+  }
+}
+
+/** Pauses use the same exact author spelling their readers used before the tracker move. */
+function fetchPauseRulingComments(issueNumber: number, caller: string, source: TrackerSource = engineTrackerSource) {
+  return fetchTaskComments(issueNumber, caller, source, { author: 'provider', fallbackOnThrottle: true })
+}
+
 /** The newest developer-stop comment and its stable identity on the task Issue. */
-export function fetchDeveloperStop(issueNumber: number): { body: string; identity: string } | null {
+export async function fetchDeveloperStop(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<{ body: string; identity: string } | null> {
   const allowlist = principalAllowlist()
-  const stops = fetchIssueComments(issueNumber, 'fetchDeveloperStop').flatMap((comment, index) => {
+  const stops = (await fetchTaskComments(issueNumber, 'fetchDeveloperStop', source)).flatMap((comment, index) => {
     if (!isPrincipal(comment.author, allowlist as string[])) return []
     if (!DEVELOPER_STOP_MARKER.test(comment.body.split('\n')[0] ?? '')) return []
     return [
@@ -453,8 +555,11 @@ export function fetchRulings(prNumber: number): string[] {
  * comment, or more than one, carries that ordinal, or when `rulingId` names no
  * ruling at all.
  */
-export function fetchRulingText(rulingId: string): string | null {
-  const comments = fetchRulingComments(rulingId, 'fetchRulingText')
+export async function fetchRulingText(
+  rulingId: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<string | null> {
+  const comments = await fetchRulingComments(rulingId, 'fetchRulingText', source)
   return comments === null ? null : principalRulingTextById(comments, principalAllowlist(), rulingId)
 }
 
@@ -463,8 +568,11 @@ export function fetchRulingText(rulingId: string): string | null {
  * by reference and ordinal, with the same refusals as `fetchRulingText`: `null` when the identity names no ruling or
  * matches none or several.
  */
-export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRulingKindById> {
-  const comments = fetchRulingComments(rulingId, 'fetchRulingKind')
+export async function fetchRulingKind(
+  rulingId: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<ReturnType<typeof principalRulingKindById>> {
+  const comments = await fetchRulingComments(rulingId, 'fetchRulingKind', source)
   return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
 }
 
@@ -473,13 +581,23 @@ export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRu
  * limit, the GraphQL read of the same comments reshaped as REST rows — the same comment bodies and author logins,
  * so both paths hand the same principal allowlist the same comments.
  */
-export function readRulingCommentRows(number: number, target: 'pr' | 'issue'): RestComment[] {
-  const subject = target === 'pr' ? `PR #${number}` : `Issue #${number}`
+export async function readRulingCommentRows(
+  number: number,
+  target: 'pr' | 'issue',
+  source: TrackerSource = engineTrackerSource
+): Promise<RestComment[]> {
+  if (target === 'issue') {
+    return (await fetchPauseRulingComments(number, 'rulingNamesEscalation', source)).map((c) => ({
+      body: c.body,
+      user: c.author === null ? null : { login: c.author }
+    }))
+  }
+  const subject = `PR #${number}`
   return readThroughEitherBudget(
     `${subject}'s comments`,
     {
       viaGraphql: () =>
-        markerComments(sh('gh', [target === 'pr' ? 'pr' : 'issue', 'view', String(number), '--json', 'comments'])).map(
+        markerComments(sh('gh', ['pr', 'view', String(number), '--json', 'comments'])).map(
           (c): RestComment => ({ body: c.body, user: c.author === null ? null : { login: c.author } })
         ),
       viaRest: () => readRestCommentRows(number, subject)
@@ -489,21 +607,23 @@ export function readRulingCommentRows(number: number, target: 'pr' | 'issue'): R
 }
 
 /** Authenticates a ruling bound to one pause raised without an ordinal snapshot. */
-export function rulingNamesEscalation(
+export async function rulingNamesEscalation(
   rulingId: string,
   author: string,
   task: number,
   pr: number | null,
   escalationId: string,
-  readComments: (number: number, target: 'pr' | 'issue') => RestComment[] = readRulingCommentRows,
+  readComments: (
+    number: number,
+    target: 'pr' | 'issue'
+  ) => RestComment[] | Promise<RestComment[]> = readRulingCommentRows,
   readAllowlist = principalAllowlist
-): boolean {
+): Promise<boolean> {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null || identity.target !== (pr === null ? 'issue' : 'pr') || identity.ref !== (pr ?? task))
     return false
   const allowlist = readAllowlist()
-  // Issue and pull-request conversation comments use the same REST endpoint.
-  const comments = readComments(identity.ref, identity.target)
+  const comments = await readComments(identity.ref, identity.target)
   const matches = comments.filter((comment) => {
     const login = comment.user?.login
     const marker = parseRulingMarker(comment.body?.split('\n')[0] ?? '')
@@ -525,10 +645,14 @@ export function rulingNamesEscalation(
   )
 }
 
-function fetchRulingComments(rulingId: string, caller: string): MarkerComment[] | null {
+async function fetchRulingComments(
+  rulingId: string,
+  caller: string,
+  source: TrackerSource
+): Promise<MarkerComment[] | null> {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null) return null
-  if (identity.target === 'issue') return fetchIssueComments(identity.ref, caller)
+  if (identity.target === 'issue') return fetchPauseRulingComments(identity.ref, caller, source)
   try {
     return markerComments(sh('gh', ['pr', 'view', String(identity.ref), '--json', 'comments']))
   } catch (err) {
@@ -585,21 +709,15 @@ export function fetchNewestRulingAuthor(prNumber: number): string | null {
   )
 }
 
-/**
- * The Issue-target counterparts of the three readers above — for the one pause
- * that has no pull request to read a ruling from (the before-any-push
- * escalation, whose pause comment goes on the task Issue). Each reads the
- * SAME `fetchIssueComments` this file's frozen-brief/objectives/developer-stop
- * readers already use, and hands it to the IDENTICAL pure parser and the
- * IDENTICAL `principalAllowlist()` its pull-request sibling uses — never a
- * second parser and never a wider trust boundary, so an Issue comment
- * authenticates a resume or a cancel on exactly the terms a pull-request one
- * does: principal-authored, and carrying the `vinaya:principal:ruling:<k>-<n>`
- * marker on its own first line. A non-principal Issue commenter is refused
- * here for the same reason `filterDeveloperStops` refuses one.
- */
-export function fetchIssueRulings(issueNumber: number): string[] {
-  return filterPrincipalRulings(fetchIssueComments(issueNumber, 'fetchIssueRulings'), principalAllowlist())
+/** Principal ruling bodies on the task, in tracker comment order. */
+export async function fetchIssueRulings(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string[]> {
+  return filterPrincipalRulings(
+    await fetchPauseRulingComments(issueNumber, 'fetchIssueRulings', source),
+    principalAllowlist()
+  )
 }
 
 /**
@@ -613,8 +731,14 @@ export function fetchIssueRulings(issueNumber: number): string[] {
  * are composed over that one read. An Issue with no frozen brief yields every
  * ruling it carries.
  */
-export function fetchIssueRulingsAfterBrief(issueNumber: number): string[] {
-  return rulingsAfterNewestBrief(fetchIssueComments(issueNumber, 'fetchIssueRulingsAfterBrief'), principalAllowlist())
+export async function fetchIssueRulingsAfterBrief(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string[]> {
+  return rulingsAfterNewestBrief(
+    await fetchTaskComments(issueNumber, 'fetchIssueRulingsAfterBrief', source),
+    principalAllowlist()
+  )
 }
 
 /** Pure: the principal rulings among `comments` that follow the newest frozen brief comment, in comment order — every ruling when there is no brief. */
@@ -625,19 +749,24 @@ export function rulingsAfterNewestBrief(comments: readonly MarkerComment[], allo
 }
 
 /**
- * The regions the task's `dismiss-finding` rulings name: those on the Issue posted after its newest frozen brief —
- * the rulings `fetchIssueRulingsAfterBrief` hands a reviewer — then those on pull request `prNumber` when one is
- * open. Read through the same allowlist and marker parser as every other ruling reader; a ruling of another kind
- * or from a non-principal author names none.
+ * The regions the task Issue's `dismiss-finding` rulings posted after its newest frozen brief name — the rulings
+ * `fetchIssueRulingsAfterBrief` hands a reviewer. Read through the same allowlist and marker parser as every other
+ * ruling reader; a ruling of another kind or from a non-principal author names none.
  */
-export function fetchDismissedRegions(issueNumber: number, prNumber: number | null): RulingDismissedRegion[] {
+export async function fetchIssueDismissedRegions(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<RulingDismissedRegion[]> {
   const allowlist = principalAllowlist()
-  const issueComments = fetchIssueComments(issueNumber, 'fetchDismissedRegions')
+  const issueComments = await fetchTaskComments(issueNumber, 'fetchDismissedRegions', source)
   const brief = resolveNewestFrozenBrief(issueComments, allowlist)
   const briefIndex =
     brief === null ? -1 : issueComments.findIndex((c) => c.body === brief.body && c.author === brief.author)
-  const regions = dismissedRegionsOf(issueComments.slice(briefIndex + 1), allowlist)
-  if (prNumber === null) return regions
+  return dismissedRegionsOf(issueComments.slice(briefIndex + 1), allowlist)
+}
+
+/** The regions the `dismiss-finding` rulings on pull request `prNumber` name. */
+export function fetchPrDismissedRegions(prNumber: number): RulingDismissedRegion[] {
   let out: string
   try {
     out = sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])
@@ -646,48 +775,53 @@ export function fetchDismissedRegions(issueNumber: number, prNumber: number | nu
       `fetchDismissedRegions: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
     )
   }
-  return [...regions, ...dismissedRegionsOf(markerComments(out), allowlist)]
+  return dismissedRegionsOf(markerComments(out), principalAllowlist())
 }
 
-/** The newest principal ruling ordinal on Issue `issueNumber` — `0` when none. `fetchNewestRulingOrdinal`'s Issue-target counterpart; see `fetchIssueRulings`. */
-export function fetchNewestIssueRulingOrdinal(issueNumber: number): number {
+/** The task Issue's dismissed regions, then those of pull request `prNumber` when one is open. */
+export async function fetchDismissedRegions(
+  issueNumber: number,
+  prNumber: number | null,
+  source: TrackerSource = engineTrackerSource
+): Promise<RulingDismissedRegion[]> {
+  const regions = await fetchIssueDismissedRegions(issueNumber, source)
+  return prNumber === null ? regions : [...regions, ...fetchPrDismissedRegions(prNumber)]
+}
+
+/** The newest principal ruling ordinal on the task Issue, read through the tracker — `0` when none. */
+export async function fetchTaskRulingOrdinal(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<number> {
   return newestPrincipalRulingOrdinal(
-    fetchIssueComments(issueNumber, 'fetchNewestIssueRulingOrdinal'),
+    await fetchTaskComments(issueNumber, 'fetchNewestIssueRulingOrdinal', source),
     principalAllowlist(),
     issueNumber
   )
 }
 
-/** The GitHub login that authored Issue `issueNumber`'s newest principal ruling, or `null`. `fetchNewestRulingAuthor`'s Issue-target counterpart; see `fetchIssueRulings`. */
-export function fetchNewestIssueRulingAuthor(issueNumber: number): string | null {
+/** The newest principal ruling ordinal on Issue `issueNumber` — `0` when none. */
+export async function fetchNewestIssueRulingOrdinal(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<number> {
+  return newestPrincipalRulingOrdinal(
+    await fetchPauseRulingComments(issueNumber, 'fetchNewestIssueRulingOrdinal', source),
+    principalAllowlist(),
+    issueNumber
+  )
+}
+
+/** The author of the task's newest principal ruling, or `null` when none exists. */
+export async function fetchNewestIssueRulingAuthor(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string | null> {
   return newestPrincipalRulingAuthor(
-    fetchIssueComments(issueNumber, 'fetchNewestIssueRulingAuthor'),
+    await fetchPauseRulingComments(issueNumber, 'fetchNewestIssueRulingAuthor', source),
     principalAllowlist(),
     issueNumber
   )
-}
-
-export function fetchIssueComments(issueNumber: number, caller: string): MarkerComment[] {
-  try {
-    return readThroughEitherBudget(
-      `Issue #${issueNumber}'s comments`,
-      {
-        viaGraphql: () => markerComments(sh('gh', ['issue', 'view', String(issueNumber), '--json', 'comments'])),
-        viaRest: () => readIssueComments(issueNumber, `Issue #${issueNumber}`).map(toMarkerComment)
-      },
-      'REST'
-    )
-  } catch (err) {
-    if (err instanceof CodeHostBudgetsSpentError) throw err
-    if (isForgeReadOversize(err)) throw new Error(`${caller}: ${err.message}`)
-    throw new Error(
-      `${caller}: could not fetch Issue #${issueNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-}
-
-function toMarkerComment(c: ForgeComment): MarkerComment {
-  return { body: c.body, author: c.author?.login ?? null, url: c.url }
 }
 
 /**
@@ -697,8 +831,12 @@ function toMarkerComment(c: ForgeComment): MarkerComment {
  * than inventing a brief when none
  * exists yet.
  */
-export function fetchFrozenBrief(issueNumber: number): string {
-  const found = resolveNewestFrozenBrief(fetchIssueComments(issueNumber, 'fetchFrozenBrief'), principalAllowlist())
+export async function fetchFrozenBrief(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string> {
+  const comments = await fetchTaskComments(issueNumber, 'fetchFrozenBrief', source)
+  const found = resolveNewestFrozenBrief(comments, principalAllowlist())
   if (!found) {
     throw new Error(
       `fetchFrozenBrief: Issue #${issueNumber} carries no principal-authored, frozen \`vinaya:brief:v<k>\` comment — \`vinaya-task-brief\` must post the brief before this loop can start.`
@@ -720,17 +858,11 @@ export const NO_SOURCE_REVISION = '(none — pre-task-4 frozen brief)'
  * always carries one (`renderBrief`'s own missing-fact refusal), so this is
  * a migration window, not a permanent case.
  */
-export function fetchSourceRevision(issueNumber: number): string {
-  return extractSourceRevision(fetchFrozenBrief(issueNumber)) ?? NO_SOURCE_REVISION
-}
-
-/** A read of the task Issue's title; `once` asks for a single attempt with no retry backoff. */
-export type IssueTitleRead = (issueNumber: number, options?: { once?: boolean }) => string
-
-/** `once` makes a single attempt with no retry backoff — for a best-effort read whose failure only means no title is recorded. */
-export function fetchIssueTitle(issueNumber: number, options: { once?: boolean } = {}): string {
-  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title'], options.once ? { attempts: 1 } : {})
-  return (JSON.parse(out) as { title: string }).title
+export async function fetchSourceRevision(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string> {
+  return extractSourceRevision(await fetchFrozenBrief(issueNumber, source)) ?? NO_SOURCE_REVISION
 }
 
 /** The one Issue read a fresh loop start makes: its title, address, labels, milestone and body. */
@@ -748,6 +880,37 @@ export function fetchIssueStart(issueNumber: number): ReturnType<IssueStartRead>
     attempts: 1
   })
   return JSON.parse(out) as ReturnType<IssueStartRead>
+}
+
+/** The one Issue read a run starts with, through the tracker: one request, one attempt. */
+export async function readTaskStart(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<ReturnType<IssueStartRead>> {
+  const task = await readTask(issueNumber, source, 1)
+  return {
+    title: task.title,
+    url: task.url,
+    labels: task.labels.map((name) => ({ name })),
+    milestone: task.group === null ? null : { title: task.group },
+    body: task.body ?? ''
+  }
+}
+
+/** The task Issue's title through the tracker; `once` asks for a single attempt. */
+export async function readTaskTitle(
+  issueNumber: number,
+  options: { once?: boolean } = {},
+  source: TrackerSource = engineTrackerSource
+): Promise<string> {
+  return (await readTask(issueNumber, source, options.once ? 1 : undefined)).title
+}
+
+export async function readTaskLabels(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string[]> {
+  return (await readTask(issueNumber, source)).labels
 }
 
 const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
@@ -768,65 +931,79 @@ export function issueStartOrNone(
  * `issueStartOrNone`, also returning the label names the same read gave, so a branch derivation reuses them instead
  * of reading the Issue again. `labels` is absent when the read failed or gave none, and the derivation then reads them.
  */
-export function issueStartWithLabels(
-  issueNumber: number,
-  read: IssueStartRead = fetchIssueStart
-): { start: { title?: string } & TaskStartFacts; labels?: string[] } {
+export function issueStartWithLabels(issueNumber: number, read: IssueStartRead = fetchIssueStart): IssueStart {
   try {
-    const issue = read(issueNumber)
-    const out: { title?: string } & TaskStartFacts = {}
-    if (typeof issue.title === 'string' && issue.title.length > 0) out.title = issue.title
-    out.tracker = 'github'
-    if (typeof issue.url === 'string' && issue.url.length > 0) out.url = issue.url
-    const tranche = (issue.labels ?? []).find((l) => l.name.startsWith(TRANCHE_LABEL_PREFIX))
-    const slug = tranche?.name.slice(TRANCHE_LABEL_PREFIX.length)
-    if (slug) out.group = slug
-    const milestone = issue.milestone?.title
-    if (typeof milestone === 'string' && milestone.length > 0) out.milestone = milestone
-    if (typeof issue.body === 'string') {
-      const documentation = parseIssueDocumentation(issue.body)
-      if (documentation.ok && documentation.value.kind === 'sources') {
-        const sources = documentation.value.sources.map((s) => documentationSourcePath(s.source))
-        if (sources.length > 0) out.sources = sources
-      }
-      const projects = projectsFromBody(issue.body)
-      if (projects.length > 0) out.projects = projects
-    }
-    const labels = Array.isArray(issue.labels) ? issue.labels.map((l) => l.name) : undefined
-    return { start: out, ...(labels === undefined ? {} : { labels }) }
+    return issueStartOf(read(issueNumber))
   } catch {
     return { start: {} }
   }
 }
 
+/** `issueStartWithLabels` for a read that answers later. */
+export async function readIssueStartWithLabels(
+  issueNumber: number,
+  read: (n: number) => ReturnType<IssueStartRead> | Promise<ReturnType<IssueStartRead>> = readTaskStart
+): Promise<IssueStart> {
+  try {
+    return issueStartOf(await read(issueNumber))
+  } catch {
+    return { start: {} }
+  }
+}
+
+export type IssueStart = { start: { title?: string } & TaskStartFacts; labels?: string[] }
+
+function issueStartOf(issue: ReturnType<IssueStartRead>): IssueStart {
+  const out: { title?: string } & TaskStartFacts = {}
+  if (typeof issue.title === 'string' && issue.title.length > 0) out.title = issue.title
+  out.tracker = 'github'
+  if (typeof issue.url === 'string' && issue.url.length > 0) out.url = issue.url
+  const tranche = (issue.labels ?? []).find((l) => l.name.startsWith(TRANCHE_LABEL_PREFIX))
+  const slug = tranche?.name.slice(TRANCHE_LABEL_PREFIX.length)
+  if (slug) out.group = slug
+  const milestone = issue.milestone?.title
+  if (typeof milestone === 'string' && milestone.length > 0) out.milestone = milestone
+  if (typeof issue.body === 'string') {
+    const documentation = parseIssueDocumentation(issue.body)
+    if (documentation.ok && documentation.value.kind === 'sources') {
+      const sources = documentation.value.sources.map((s) => documentationSourcePath(s.source))
+      if (sources.length > 0) out.sources = sources
+    }
+    const projects = projectsFromBody(issue.body)
+    if (projects.length > 0) out.projects = projects
+  }
+  const labels = Array.isArray(issue.labels) ? issue.labels.map((l) => l.name) : undefined
+  return { start: out, ...(labels === undefined ? {} : { labels }) }
+}
+
+/** A title read that answers now or later. */
+export type AsyncTitleRead = (issueNumber: number, options?: { once?: boolean }) => string | Promise<string>
+type AsyncLabelsRead = (issueNumber: number) => string[] | Promise<string[]>
+
 /**
  * The lookups a branch derivation makes after a start read: the labels and title the start read already gave, and,
  * when that read failed, the labels read as the fallback and a title read only where the branch shape needs one.
  */
-export function branchLookupsAfterStart(
+export function branchLookupsAfterStart<Title extends AsyncTitleRead, Labels extends AsyncLabelsRead>(
   startRead: { start: { title?: string }; labels?: string[] } | undefined,
-  fetchTitle: IssueTitleRead,
-  fetchLabels: (n: number) => string[]
-): { fetchTitle: IssueTitleRead; fetchLabels: (n: number) => string[] } {
+  fetchTitle: Title,
+  fetchLabels: Labels
+): { fetchTitle: Title; fetchLabels: Labels } {
   if (startRead === undefined) return { fetchTitle, fetchLabels }
   const { start, labels } = startRead
   const title = start.title
   return {
-    fetchLabels: labels === undefined ? fetchLabels : () => labels,
+    // An answer the start read already holds is given as it stands, so it suits a reader of either kind.
+    fetchLabels: labels === undefined ? fetchLabels : ((() => labels) as AsyncLabelsRead as Labels),
     fetchTitle:
       title !== undefined
-        ? () => title
-        : (n, options) => {
+        ? ((() => title) as AsyncTitleRead as Title)
+        : (((n, options) => {
             // A best-effort title read for a branch that needs none is not repeated after a failed start read.
             if (options?.once) throw new Error('the start read failed; no second title read')
             return fetchTitle(n, options)
-          }
+          }) as AsyncTitleRead as Title)
   }
-}
-
-export function fetchIssueLabels(issueNumber: number): string[] {
-  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'labels'])
-  return (JSON.parse(out) as { labels: { name: string }[] }).labels.map((l) => l.name)
 }
 
 /**
@@ -947,10 +1124,13 @@ export type ObjectivesResolution = {
  * `objectivesOf`/`objectivesVersion` pair the gate calls. Never the live
  * Issue body directly (Traps to avoid; that same security-review finding).
  *
- * One `gh issue view --json comments` call serves both sources.
+ * One read of the Issue's comments serves both sources.
  */
-export function resolveIssueObjectives(issueNumber: number): ObjectivesResolution {
-  const comments = fetchIssueComments(issueNumber, 'resolveIssueObjectives')
+export async function resolveIssueObjectives(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<ObjectivesResolution> {
+  const comments = await fetchTaskComments(issueNumber, 'resolveIssueObjectives', source)
   const allowlist = principalAllowlist()
 
   const latestEdit = findLatestPrincipalObjectivesEdit(comments, allowlist)
@@ -1031,50 +1211,38 @@ const ISSUE_TITLE_SHAPE = /^\[([^\]]+)\]\s+(\d+)\s+[—-]/
  * (a malformed tranche-task title on a labeled Issue), not a backlog Issue,
  * and still throws.
  */
-export function developerBranchFor(
+export async function developerBranchFor(
   issueNumber: number,
-  fetchTitle: IssueTitleRead = fetchIssueTitle,
-  fetchLabels: (n: number) => string[] = fetchIssueLabels
-): string {
-  return developerBranchAndTitleFor(issueNumber, fetchTitle, fetchLabels).branch
-}
-
-/**
- * The task Issue's title, or `undefined` when the read fails or gives an empty
- * title — for a loop start whose branch needs no title, so a title the Log
- * only records can never refuse the start. One attempt, no retry backoff: a
- * read that fails costs one call and records no title.
- */
-export function issueTitleOrNone(
-  issueNumber: number,
-  fetchTitle: IssueTitleRead = fetchIssueTitle
-): string | undefined {
-  try {
-    const title = fetchTitle(issueNumber, { once: true })
-    return typeof title === 'string' && title.length > 0 ? title : undefined
-  } catch {
-    return undefined
-  }
+  fetchTitle: AsyncTitleRead = readTaskTitle,
+  fetchLabels: AsyncLabelsRead = readTaskLabels
+): Promise<string> {
+  return (await developerBranchAndTitleFor(issueNumber, fetchTitle, fetchLabels)).branch
 }
 
 /**
  * `developerBranchFor`, also returning the task Issue's title — the one title
  * read a driver makes at loop start, so the loop records it in `loop_started`
- * without a second forge read. A tranche task's title is the one the branch
+ * without a second read. A tranche task's title is the one the branch
  * derivation reads; a backlog task's branch needs none, so its title is read
  * once here, and a read that fails leaves `title` absent rather than refusing.
  */
-export function developerBranchAndTitleFor(
+export async function developerBranchAndTitleFor(
   issueNumber: number,
-  fetchTitle: IssueTitleRead = fetchIssueTitle,
-  fetchLabels: (n: number) => string[] = fetchIssueLabels
-): { branch: string; title?: string } {
-  const labels = fetchLabels(issueNumber)
-  if (!hasLabel('tranche', labels)) {
-    const title = issueTitleOrNone(issueNumber, fetchTitle)
-    return { branch: issueBranchName(issueNumber), ...(title === undefined ? {} : { title }) }
-  }
-  const title = fetchTitle(issueNumber)
+  fetchTitle: AsyncTitleRead = readTaskTitle,
+  fetchLabels: AsyncLabelsRead = readTaskLabels
+): Promise<{ branch: string; title?: string }> {
+  const labels = await fetchLabels(issueNumber)
+  if (hasLabel('tranche', labels)) return trancheBranchOf(issueNumber, await fetchTitle(issueNumber))
+  let title: string | undefined
+  try {
+    // One attempt: a title the Log only records can never refuse the start.
+    const read = await fetchTitle(issueNumber, { once: true })
+    if (typeof read === 'string' && read.length > 0) title = read
+  } catch {}
+  return { branch: issueBranchName(issueNumber), ...(title === undefined ? {} : { title }) }
+}
+
+function trancheBranchOf(issueNumber: number, title: string): { branch: string; title: string } {
   const m = ISSUE_TITLE_SHAPE.exec(title)
   if (m) return { branch: `task/${m[1]}/${m[2]}`, title }
   throw new Error(

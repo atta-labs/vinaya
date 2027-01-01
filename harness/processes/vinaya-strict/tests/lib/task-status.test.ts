@@ -3045,7 +3045,7 @@ exit 1
         '-e',
         `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
 ${reader.before ?? ''}
-const view = gatherTaskStatusList(${selector}, 'skip')
+const view = await gatherTaskStatusList(${selector}, 'skip')
 console.log('ROWS:' + JSON.stringify(view.rows.map((r) => (${reader.row ?? '{ issue: r.issue, state: r.state }'}))))`
       ],
       { cwd: CLI_ROOT, env, encoding: 'utf8' }
@@ -3303,7 +3303,9 @@ describe('the task status table and labelled tasks', () => {
     const script = `#!/bin/sh
 case "$*" in
   "api repos/acme/widget/contents/vinaya.config.json"*) echo '${Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')}' ;;
-  *issues/801/timeline*) echo '{"label":"vinaya/blocked","actor":"ada","at":"2026-12-20T10:00:00Z"}' ;;
+  "repo view"*) echo 'acme/widget' ;;
+  *issues/801/timeline*) echo '[{"event":"labeled","label":{"name":"vinaya/blocked"},"actor":{"login":"ada"},"created_at":"2026-12-20T10:00:00Z"}]' ;;
+  "api repos/acme/widget/issues/801 "*) echo '{"number":801,"title":"[hold-v1] 1 — Task 1","state":"open","labels":[],"html_url":"https://github.com/acme/widget/issues/801","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}' ;;
   "issue list"*--search*) echo '[]' ;;
   "issue list"*) cat "${join(home, 'issues.json')}" ;;
   "issue view"*) echo '{"comments":[]}' ;;
@@ -3319,7 +3321,7 @@ esac
       [
         '-e',
         `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
-console.log('TABLE:' + JSON.stringify(gatherTaskStatusList(null, 'read').table))`
+console.log('TABLE:' + JSON.stringify((await gatherTaskStatusList(null, 'read')).table))`
       ],
       {
         cwd: cli,
@@ -3434,7 +3436,7 @@ esac
       [
         '-e',
         `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
-console.log('ROWS:' + JSON.stringify(gatherTaskStatusList(null, 'skip').rows))`
+console.log('ROWS:' + JSON.stringify((await gatherTaskStatusList(null, 'skip')).rows))`
       ],
       {
         cwd: cli,
@@ -3610,7 +3612,7 @@ esac
 import { writeDriverLock } from '../../harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 writeDriverLock(runtimeDirForThisRepo(), 515, { pid: ${deadPid()}, startedAt: new Date().toISOString() })
-const { rows, pauseLines } = gatherTaskStatusList()
+const { rows, pauseLines } = await gatherTaskStatusList()
 console.log('VIEW:' + JSON.stringify({ rows, pauseLines }))`
       ],
       {

@@ -25,11 +25,11 @@ import { RunTaskRefusedError } from './task-run.js'
 const HEAD = 'a'.repeat(40)
 const TIP = 'b'.repeat(40)
 
-const held = taskHoldStartRefusal(
+const held = await taskHoldStartRefusal(
   () => 7,
   () => ({ kind: 'held', setBy: 'ada', setAt: '2026-12-01T00:00:00.000Z' })
 )
-const unread = taskHoldStartRefusal(
+const unread = await taskHoldStartRefusal(
   () => {
     throw new Error('boom')
   },

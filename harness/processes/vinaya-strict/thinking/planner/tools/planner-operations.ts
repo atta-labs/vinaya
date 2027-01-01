@@ -1,3 +1,12 @@
+import {
+  postTaskComment,
+  quietRepositoryTracker,
+  rootCause,
+  taskAddressOf,
+  type TrackerSource
+} from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import type { NewTask, Task, TaskUpdate, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { findMilestoneAttachTargetForSlug } from '@harness/workflow/tools/task-contract/forge/fetch-milestone'
 /**
  * The Planner's Issue, surface, objectives and brief operations as a library.
  * Each operation returns an outcome — the written Issue's link, the rendered
@@ -77,16 +86,7 @@ import {
   refuseUnlessPrincipal as refuseUnlessPrincipalLogin,
   replaceVibeIssueProject
 } from '@harness/workflow/loops/dev-review/run-control/planner-seat'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import {
-  ghRunner,
-  isForgeReadOversize,
-  readIssueComments,
-  readIssueFields,
-  runBounded
-} from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import { isForgeReadOversize } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import {
   assembleAndRenderBrief,
   assembleAndRenderBriefForIssue
@@ -103,30 +103,22 @@ import {
   TITLE_PATTERN
 } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import {
-  type BodyResult,
   type DraftRenderContext,
-  ForgeArgError,
   captureRefusal,
   countMarkerComments,
   documentationEditMarkerPrefixes,
   ensureTrancheLabelExistsOutcome,
-  extractLabels,
-  extractTitle,
   fetchForgeLabelsOutcome,
   frozenSectionChangeOutcome,
   issueSurfaceOutcome,
-  locateBody,
   makeCheckError,
   objectivesVersionMarkerPrefixes,
   parseIssueNumberFromRef,
-  postMarkedComment,
-  postMarkedCommentOrThrow,
   refuse,
   refuseUnlessPrincipal,
   renderSurfaceForcedSet,
-  resolveMilestoneAttachOutcome,
+  recordForgeWritten,
   resolvePrincipalsOrRefuse,
-  runGhWriteOutcome,
   validateTaskIssueOutcome
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
@@ -159,7 +151,7 @@ export const RETRY_EDIT = 'task_issue_edit'
 
 // --- outcomes ----------------------------------------------------------------
 
-/** What a refused operation returns: the findings, in the order the gate produced them. `forgeError` is the raw error of a `gh` write that failed after every gate passed. */
+/** What a refused operation returns: the findings, in the order the gate produced them. `forgeError` is the raw error of a tracker write that failed after every gate passed. */
 export type Refused = {
   ok: false
   findings: CheckError[]
@@ -180,20 +172,21 @@ export interface PlannerForge {
   frozenSectionChange: typeof frozenSectionChangeOutcome
   validate: typeof validateTaskIssueOutcome
   ensureTrancheLabel: typeof ensureTrancheLabelExistsOutcome
-  milestoneArgs: typeof resolveMilestoneAttachOutcome
-  ghWrite: typeof runGhWriteOutcome
+  findMilestone: (slug: string) => Promise<string | null>
+  createTask: (task: NewTask) => Promise<CreatedIssue>
+  updateTask: (issue: string, update: TaskUpdate) => Promise<{ url: string }>
   /** Reads one Issue's title, body and labels; throws when it cannot be read. */
-  readIssue: (issue: number) => LiveIssue
+  readIssue: (issue: number) => Promise<LiveIssue>
   /** Lists the open Issues that carry `label`; throws when they cannot be read. */
-  listOpenIssuesWithLabel: (label: string) => Array<LiveIssue & { number: number }>
-  /** Lists the closed Issues that carry `label`, whatever the reason they closed; throws when they cannot be read. A forge without it records no closed task. */
-  listClosedIssuesWithLabel?: (label: string) => Array<LiveIssue & { number: number }>
-  /** Lists every open Issue with the time the forge created it (ISO); throws when they cannot be read. A forge without it cannot recover an interrupted single-Issue publication. */
-  listOpenIssues?: () => Array<LiveIssue & { number: number; createdAt: string }>
+  listOpenIssuesWithLabel: (label: string) => Promise<Array<LiveIssue & { number: number }>>
+  /** Lists the closed Issues that carry `label`, whatever the reason they closed; throws when they cannot be read. */
+  listClosedIssuesWithLabel: (label: string) => Promise<Array<LiveIssue & { number: number }>>
+  /** Lists every open Issue with the time the forge created it (ISO); throws when they cannot be read. */
+  listOpenIssues: () => Promise<Array<LiveIssue & { number: number; createdAt: string }>>
   /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
-  readComments: (issue: number) => RecordComment[]
+  readComments: (issue: number) => Promise<RecordComment[]>
   /** Posts `body` under the marker line `marker` as a comment on an Issue and edits nothing else; returns the comment's link, and throws when it cannot be posted. */
-  postComment: (issue: number, marker: string, body: string) => string
+  postComment: (issue: number, marker: string, body: string) => Promise<string>
   /** The trusted principals' logins; throws when the list cannot be read. */
   principals: () => string[]
 }
@@ -201,97 +194,96 @@ export interface PlannerForge {
 /** An Issue as the forge holds it now. */
 export type LiveIssue = { title: string; body: string; labels: string[] }
 
-/** Maximum number of Issues one label lookup reads. */
-const LABEL_LOOKUP_LIMIT = 1000
-
 /** How far the forge's clock may differ from this machine's when an Issue's creation is compared with a publication's start. */
 const SINGLE_ISSUE_SKEW_MS = 120_000
 
-type RawIssue = { number?: number; title?: string; body?: string; labels?: Array<{ name: string }> }
+type CreatedIssue = { number: number | null; url: string }
 
-const readLiveIssue = (issue: number): LiveIssue => {
-  const fields = readIssueFields<RawIssue>(String(issue), 'title,body,labels')
-  return { title: fields.title ?? '', body: fields.body ?? '', labels: (fields.labels ?? []).map((l) => l.name) }
+const issueNumberOfTask = ({ ref }: Task): number | null => {
+  const number = Number(ref)
+  return /^[0-9]+$/.test(ref) && Number.isSafeInteger(number) && number > 0 ? number : null
 }
 
-const listLiveIssuesWithLabelIn =
-  (state: 'open' | 'closed') =>
-  (label: string): Array<LiveIssue & { number: number }> => {
-    const out = runBounded(
-      ghRunner,
-      [
-        'issue',
-        'list',
-        '--label',
-        label,
-        '--state',
-        state,
-        '--limit',
-        String(LABEL_LOOKUP_LIMIT),
-        '--json',
-        'number,title,body,labels'
-      ],
-      `the ${state} Issues labelled ${label}`,
-      0
-    )
-    return (JSON.parse(out) as RawIssue[]).map((i) => ({
-      number: i.number ?? Number.NaN,
-      title: i.title ?? '',
-      body: i.body ?? '',
-      labels: (i.labels ?? []).map((l) => l.name)
+function requireIssueNumber(task: Task): number {
+  const number = issueNumberOfTask(task)
+  if (number === null) throw new Error(`The tracker did not return a numeric Issue reference for ${task.url}.`)
+  return number
+}
+
+const liveIssueOf = (task: Task): LiveIssue => ({ title: task.title, body: task.body ?? '', labels: task.labels })
+
+async function readTrackerIssue(issue: string, source: TrackerSource) {
+  const { ref, repository } = taskAddressOf(issue)
+  const tracker = await source(repository)
+  const task = await tracker.getTask(ref)
+  if (task === null) throw new Error(`Issue ${issue} could not be found.`)
+  return { task, tracker }
+}
+
+/** Planner I/O against one tracker. The write gate keeps its own dependencies. */
+export function makePlannerForge(source: TrackerSource = quietRepositoryTracker): PlannerForge {
+  const listIssues = async (state: 'open' | 'closed', label?: string) => {
+    const tracker = await source()
+    const tasks = await tracker.listTasks({ state, ...(label === undefined ? {} : { labels: [label] }) })
+    return tasks.map((task) => ({
+      ...liveIssueOf(task),
+      number: requireIssueNumber(task),
+      createdAt: task.createdAt
     }))
   }
-
-const listAllOpenLiveIssues = (): Array<LiveIssue & { number: number; createdAt: string }> => {
-  const out = runBounded(
-    ghRunner,
-    [
-      'issue',
-      'list',
-      '--state',
-      'open',
-      '--limit',
-      String(LABEL_LOOKUP_LIMIT),
-      '--json',
-      'number,title,body,labels,createdAt'
-    ],
-    'the open Issues',
-    0
-  )
-  return (JSON.parse(out) as Array<RawIssue & { createdAt?: string }>).map((i) => ({
-    number: i.number ?? Number.NaN,
-    title: i.title ?? '',
-    body: i.body ?? '',
-    labels: (i.labels ?? []).map((l) => l.name),
-    createdAt: i.createdAt ?? ''
-  }))
+  // A tracker may create a label it is sent, so a misspelled one would become a new label there. `gh` refused it.
+  const requireKnownLabels = async (tracker: Tracker, names: string[]) => {
+    if (names.length === 0) return
+    const known = new Set((await tracker.listLabels()).map((label) => label.name.toLowerCase()))
+    const unknown = names.find((name) => !known.has(name.toLowerCase()))
+    if (unknown !== undefined) throw new Error(`could not add label: '${unknown}' not found`)
+  }
+  // `gh` matched a Milestone's title regardless of case; the contract names a group by its exact title.
+  const groupTitle = async (tracker: Tracker, title: string) => {
+    const groups = await tracker.listGroups()
+    if (groups.some((group) => group.title === title)) return title
+    return groups.find((group) => group.title.toLowerCase() === title.toLowerCase())?.title ?? title
+  }
+  return {
+    readIssue: async (issue) => liveIssueOf((await readTrackerIssue(String(issue), source)).task),
+    listOpenIssuesWithLabel: (label) => listIssues('open', label),
+    listClosedIssuesWithLabel: (label) => listIssues('closed', label),
+    listOpenIssues: () => listIssues('open'),
+    readComments: async (issue) => {
+      const tracker = await source()
+      return (await tracker.listComments(String(issue))).map(({ body, author }) => ({ body, author }))
+    },
+    postComment: (issue, marker, body) => postTaskComment(String(issue), marker, body, source),
+    principals: () => resolveTrustedPrincipals(),
+    fetchLabels: fetchForgeLabelsOutcome,
+    frozenSectionChange: frozenSectionChangeOutcome,
+    validate: validateTaskIssueOutcome,
+    ensureTrancheLabel: (slug) => ensureTrancheLabelExistsOutcome(slug, source),
+    findMilestone: async (slug) => (await findMilestoneAttachTargetForSlug(slug, source))?.title ?? null,
+    createTask: async (input) => {
+      const tracker = await source()
+      await requireKnownLabels(tracker, input.labels ?? [])
+      const group = input.group == null ? input.group : await groupTitle(tracker, input.group)
+      const task = await tracker.createTask({ ...input, group })
+      return { number: issueNumberOfTask(task), url: task.url }
+    },
+    updateTask: async (issue, update) => {
+      const { ref, repository } = taskAddressOf(issue)
+      const tracker = await source(repository)
+      await requireKnownLabels(tracker, update.addLabels ?? [])
+      return tracker.updateTask(ref, update)
+    }
+  }
 }
 
-const listLiveIssuesWithLabel = listLiveIssuesWithLabelIn('open')
-const listClosedLiveIssuesWithLabel = listLiveIssuesWithLabelIn('closed')
-
-export const realPlannerForge: PlannerForge = {
-  readIssue: readLiveIssue,
-  listOpenIssuesWithLabel: listLiveIssuesWithLabel,
-  listClosedIssuesWithLabel: listClosedLiveIssuesWithLabel,
-  listOpenIssues: listAllOpenLiveIssues,
-  readComments: (issue) => readIssueComments(issue).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
-  postComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
-  principals: () => resolveTrustedPrincipals(),
-  fetchLabels: fetchForgeLabelsOutcome,
-  frozenSectionChange: frozenSectionChangeOutcome,
-  validate: validateTaskIssueOutcome,
-  ensureTrancheLabel: ensureTrancheLabelExistsOutcome,
-  milestoneArgs: resolveMilestoneAttachOutcome,
-  ghWrite: runGhWriteOutcome
-}
+export const realPlannerForge = makePlannerForge()
 
 export type IssueWriteOutcome =
   | {
       ok: true
       /** `true` when the forge was written; `false` for a validate-only pass. */
       written: boolean
-      /** The link `gh` printed (empty when it printed none, or nothing was written). */
+      /** The address returned by the tracker, or empty on a validate-only pass. */
       url: string
       /** Non-null when the brief render never ran — a pass that must not be claimed as a full one. */
       renderSkipped: string | null
@@ -306,21 +298,13 @@ const refusedWith = (findings: CheckError[], warnings: CheckError[], forgeError?
   ...(forgeError !== undefined ? { forgeError } : {})
 })
 
-function locateBodyOutcome(
-  ghArgs: string[],
-  retryCommand: string
-): { ok: true; bodyResult: BodyResult | null } | { ok: false; findings: CheckError[] } {
-  try {
-    return { ok: true, bodyResult: locateBody(ghArgs) }
-  } catch (e) {
-    if (e instanceof ForgeArgError) {
-      return {
-        ok: false,
-        findings: [makeCheckError('forge-args', e.message, `Fix the invocation, then re-run \`${retryCommand}\`.`)]
-      }
-    }
-    throw e
-  }
+function trackerWriteRefusal(cause: unknown, warnings: CheckError[]): Refused {
+  const message = `The forge write failed: ${errorText(cause)}`
+  return refusedWith(
+    [makeCheckError('forge-write', message, 'Address the reason the forge gave, then re-run the command.')],
+    warnings,
+    new Error(message, { cause })
+  )
 }
 
 /** Runs the gate once and splits its findings; a blocking one refuses, a warning is reported and passes. */
@@ -342,18 +326,17 @@ async function gate(
 
 // --- create ------------------------------------------------------------------
 
-/**
- * Creates a task Issue: the same gates as `task_issue_create`, then the
- * tranche label, the Milestone attach and the `gh` write. `validateOnly` runs
- * every gate and returns without touching the forge.
- */
+export type CreateIssueInput = {
+  title?: string
+  body?: string
+  labels?: string[]
+  milestone?: string
+  validateOnly?: boolean
+}
+
+/** Grades the Issue text. Approved plan publication owns the create send. */
 export async function createIssue(
-  input: {
-    ghArgs: string[]
-    validateOnly?: boolean
-    /** The tasks of the plan this Issue belongs to: given, a bare task number in its edges resolves against them. */
-    draftTasks?: DraftRenderContext['tasks']
-  },
+  input: CreateIssueInput,
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge
 ): Promise<IssueWriteOutcome> {
@@ -367,28 +350,18 @@ export async function createIssue(
  * a refusal the Issue write gate gave, apart from a failed forge step.
  */
 async function writeIssue(
-  input: {
-    ghArgs: string[]
-    validateOnly?: boolean
-    draftTasks?: DraftRenderContext['tasks']
-  },
+  input: CreateIssueInput & { draftTasks?: DraftRenderContext['tasks'] },
   io: PlannerIo,
   forge: PlannerForge,
   publishing: boolean
-): Promise<IssueWriteOutcome & { gateRefused?: true }> {
-  const { ghArgs } = input
-  const located = locateBodyOutcome(ghArgs, RETRY_CREATE)
-  if (!located.ok) return refusedWith(located.findings, [])
-  const { bodyResult } = located
-  const body = bodyResult?.body ?? null
-  const title = extractTitle(ghArgs)
-  const labels = extractLabels(ghArgs)
+): Promise<IssueWriteOutcome & { gateRefused?: true; number?: number | null }> {
+  const { body = null, title = null, labels = [] } = input
 
   let renderSkipped: string | null = null
   let warnings: CheckError[] = []
   if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
     // No number exists until the write completes — null is fail-closed, never "old enough to skip".
-    const createSource = { kind: 'create', ghArgs } as const
+    const createSource = { kind: 'create', milestone: input.milestone } as const
     const g = await gate(
       forge,
       io,
@@ -417,37 +390,47 @@ async function writeIssue(
     )
   }
   if (slugToEnsure) {
-    const errors = forge.ensureTrancheLabel(slugToEnsure)
+    const errors = await forge.ensureTrancheLabel(slugToEnsure)
     if (errors.length > 0) return refusedWith(errors, warnings)
   }
 
-  const milestone = forge.milestoneArgs(ghArgs, labels)
-  if (milestone.notice) io.notice?.(milestone.notice)
-  const written = forge.ghWrite(['issue', 'create'], milestone.args, bodyResult)
-  if (!written.ok) return refusedWith(written.errors, warnings, written.cause)
-  return { ok: true, written: true, url: written.url, renderSkipped, warnings }
+  let group = input.milestone ?? null
+  if (group === null && slugToEnsure) {
+    try {
+      group = await forge.findMilestone(slugToEnsure)
+    } catch {
+      io.notice?.(
+        `vinaya: milestone lookup for '${slugToEnsure}' failed (\`gh api\`) — creating without --milestone.\n`
+      )
+    }
+  }
+  try {
+    const task = await forge.createTask({ title: title ?? '', body, labels, group })
+    recordForgeWritten({ action: 'issue create', target: task.url })
+    return { ok: true, written: true, url: task.url, number: task.number, renderSkipped, warnings }
+  } catch (cause) {
+    return trackerWriteRefusal(cause, warnings)
+  }
 }
 
 // --- edit --------------------------------------------------------------------
 
-/**
- * Edits an Issue: `args` is the target Issue ref followed by the `gh issue
- * edit` flags. The same gates as `task_issue_edit`; `validateOnly` stops
- * after them. `skipFrozenSectionsCheck` is the objectives edit's own escape
- * hatch; `retryCommand` names the command a refusal tells the caller to re-run.
- */
+export type EditIssueInput = {
+  issue: string
+  title?: string
+  body?: string
+  addLabels?: string[]
+  removeLabels?: string[]
+  validateOnly?: boolean
+}
+
+/** Runs the Issue edit gate and, unless validating only, applies the named changes. */
 export async function editIssue(
-  input: {
-    args: string[]
-    validateOnly?: boolean
-    retryCommand?: string
-    skipFrozenSectionsCheck?: boolean
-  },
+  input: EditIssueInput,
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge
 ): Promise<IssueWriteOutcome> {
-  const retry = input.retryCommand ?? RETRY_EDIT
-  const issueRef = input.args[0]
+  const issueRef = input.issue
   if (!issueRef || issueRef.startsWith('-')) {
     return refusedWith(
       [
@@ -460,21 +443,7 @@ export async function editIssue(
       []
     )
   }
-  const ghArgs = input.args.slice(1)
-  const located = locateBodyOutcome(ghArgs, retry)
-  if (!located.ok) return refusedWith(located.findings, [])
-  return editLocated(
-    {
-      issueRef,
-      ghArgs,
-      bodyResult: located.bodyResult,
-      validateOnly: input.validateOnly,
-      retryCommand: retry,
-      skipFrozenSectionsCheck: input.skipFrozenSectionsCheck
-    },
-    io,
-    forge
-  )
+  return editLocated(input, io, forge)
 }
 
 const CHECK_STALE_RECORD = 'plan-review-record'
@@ -489,58 +458,57 @@ const RELATED_RECORD_RECOVERY = `Bring it current again with \`plan_publish\`, o
  * Warnings for an edit that would turn a published task's current review record
  * stale: the edited task's own, and that of each related task its record names
  * whose own current record names the edited Issue. The edited text is the live
- * Issue with the edit applied (the title and body the edit sets, the labels it
- * leaves). Only a record that is current now and stale after the edit warns;
+ * Issue with the named fields changed. Only a record that is current now and stale after the edit warns;
  * a record that is missing or already stale has its own story in
  * `plan_review_status`. A read that fails is a warning, never a refusal, and
  * the edit is never changed.
  */
-function staleRecordWarnings(
+async function staleRecordWarnings(
   forge: PlannerForge,
   issue: number | null,
-  edit: { title: string | null; body: string | null; labels: string[] }
-): CheckError[] {
+  edit: { title: string | null; body: string | null; addLabels: string[]; removeLabels: string[] }
+): Promise<CheckError[]> {
   if (issue === null || !Number.isInteger(issue)) return []
   const warn = (message: string, recovery: string) => makeCheckError(CHECK_STALE_RECORD, message, recovery, 'warning')
   try {
     const principals = forge.principals()
-    const comments = forge.readComments(issue)
-    const liveIssue = forge.readIssue(issue)
+    const comments = await forge.readComments(issue)
+    const liveIssue = await forge.readIssue(issue)
     const live = issueTextOf(liveIssue)
     const edited: IssueText = {
       title: edit.title ?? live.title,
       body: edit.body ?? live.body,
-      labels: edit.labels
+      labels: [...new Set([...live.labels.filter((label) => !edit.removeLabels.includes(label)), ...edit.addLabels])]
     }
     const record = newestPlanReviewRecord(comments, principals)
     if (record === null) return []
     const questionVersion = PLAN_REVIEW_QUESTION_VERSION
     const texts = new Map<number, IssueText>()
-    const textOf = (n: number): IssueText => {
+    const textOf = async (n: number): Promise<IssueText> => {
       const known = texts.get(n)
       if (known !== undefined) return known
-      const text = issueTextOf(forge.readIssue(n))
+      const text = issueTextOf(await forge.readIssue(n))
       texts.set(n, text)
       return text
     }
     texts.set(issue, live)
     // The texts a record names, as they are live now and as they would be after the edit.
-    const judge = (recordComments: RecordComment[], own: number, withEdit: boolean): RecordState => {
+    const judge = async (recordComments: RecordComment[], own: number, withEdit: boolean): Promise<RecordState> => {
       const named = newestPlanReviewRecord(recordComments, principals)?.related ?? []
       const related = new Map<number, IssueText>()
       for (const r of named) {
         try {
-          related.set(r.issue, r.issue === issue && withEdit ? edited : textOf(r.issue))
+          related.set(r.issue, r.issue === issue && withEdit ? edited : await textOf(r.issue))
         } catch {
           // left out: the reader names it as a related task it could not compare
         }
       }
-      const ownText = own === issue ? (withEdit ? edited : live) : textOf(own)
+      const ownText = own === issue ? (withEdit ? edited : live) : await textOf(own)
       return judgePlanReviewRecord({ comments: recordComments, principals, live: ownText, related, questionVersion })
     }
     const out: CheckError[] = []
-    if (judge(comments, issue, false).state === 'current') {
-      const after = judge(comments, issue, true)
+    if ((await judge(comments, issue, false)).state === 'current') {
+      const after = await judge(comments, issue, true)
       if (after.state === 'stale') {
         out.push(
           warn(
@@ -553,7 +521,7 @@ function staleRecordWarnings(
     for (const r of record.related) {
       let relatedComments: RecordComment[]
       try {
-        relatedComments = forge.readComments(r.issue)
+        relatedComments = await forge.readComments(r.issue)
       } catch (err) {
         out.push(
           warn(
@@ -565,8 +533,8 @@ function staleRecordWarnings(
       }
       const relatedRecord = newestPlanReviewRecord(relatedComments, principals)
       if (relatedRecord === null || !relatedRecord.related.some((x) => x.issue === issue)) continue
-      if (judge(relatedComments, r.issue, false).state !== 'current') continue
-      const after = judge(relatedComments, r.issue, true)
+      if ((await judge(relatedComments, r.issue, false)).state !== 'current') continue
+      const after = await judge(relatedComments, r.issue, true)
       if (after.state === 'stale') {
         out.push(
           warn(
@@ -589,31 +557,22 @@ function staleRecordWarnings(
 
 /** The edit once its body is located — shared with the objectives edit, which writes a body it built itself. */
 async function editLocated(
-  input: {
-    issueRef: string
-    ghArgs: string[]
-    bodyResult: BodyResult | null
-    validateOnly?: boolean
-    retryCommand: string
-    skipFrozenSectionsCheck?: boolean
-  },
+  input: EditIssueInput & { retryCommand?: string; skipFrozenSectionsCheck?: boolean },
   io: PlannerIo,
   forge: PlannerForge
 ): Promise<IssueWriteOutcome> {
-  const { issueRef, ghArgs, bodyResult, retryCommand } = input
-  const body = bodyResult?.body ?? null
-  const title = extractTitle(ghArgs)
+  const { issue: issueRef, title = null, body = null, addLabels = [], removeLabels = [] } = input
+  const retryCommand = input.retryCommand ?? RETRY_EDIT
 
-  // Union the forge's real labels with any passed on argv — argv is normally
-  // silent on edit, so the forge is what decides task-Issue applicability.
-  const fetched = forge.fetchLabels(issueRef, retryCommand)
+  // The gate takes the current labels together with any additions.
+  const fetched = await forge.fetchLabels(issueRef, retryCommand)
   if ('errors' in fetched) return refusedWith(fetched.errors, [])
-  const labels = [...new Set([...fetched.labels, ...extractLabels(ghArgs)])]
+  const labels = [...new Set([...fetched.labels, ...addLabels])]
 
   let renderSkipped: string | null = null
   let warnings: CheckError[] = []
   if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
-    const frozen = forge.frozenSectionChange(issueRef, body, retryCommand, input.skipFrozenSectionsCheck ?? false)
+    const frozen = await forge.frozenSectionChange(issueRef, body, retryCommand, input.skipFrozenSectionsCheck ?? false)
     if (frozen.length > 0) return refusedWith(frozen, [])
     const g = await gate(forge, io, [
       body,
@@ -621,11 +580,16 @@ async function editLocated(
       labels,
       retryCommand,
       parseIssueNumberFromRef(issueRef),
-      { kind: 'edit', issueRef, ghArgs }
+      { kind: 'edit', issueRef }
     ])
     if (!g.ok) return g
     renderSkipped = g.renderSkipped
-    const staleWarnings = staleRecordWarnings(forge, parseIssueNumberFromRef(issueRef), { title, body, labels })
+    const staleWarnings = await staleRecordWarnings(forge, parseIssueNumberFromRef(issueRef), {
+      title,
+      body,
+      addLabels,
+      removeLabels
+    })
     for (const w of staleWarnings) io.warning?.(w)
     warnings = [...g.warnings, ...staleWarnings]
   }
@@ -634,12 +598,21 @@ async function editLocated(
 
   const slugToEnsure = findTrancheSlug(labels)
   if (slugToEnsure) {
-    const errors = forge.ensureTrancheLabel(slugToEnsure)
+    const errors = await forge.ensureTrancheLabel(slugToEnsure)
     if (errors.length > 0) return refusedWith(errors, warnings)
   }
-  const written = forge.ghWrite(['issue', 'edit', issueRef], ghArgs, bodyResult)
-  if (!written.ok) return refusedWith(written.errors, warnings, written.cause)
-  return { ok: true, written: true, url: written.url, renderSkipped, warnings }
+  try {
+    const task = await forge.updateTask(issueRef, {
+      ...(title === null ? {} : { title }),
+      ...(body === null ? {} : { body }),
+      ...(addLabels.length === 0 ? {} : { addLabels }),
+      ...(removeLabels.length === 0 ? {} : { removeLabels })
+    })
+    recordForgeWritten({ action: 'issue edit', target: task.url })
+    return { ok: true, written: true, url: task.url, renderSkipped, warnings }
+  } catch (cause) {
+    return trackerWriteRefusal(cause, warnings)
+  }
 }
 
 // --- surface -----------------------------------------------------------------
@@ -783,8 +756,8 @@ export function appendPartLine(body: string, partLine: string): string {
  * objective alongside another is left untouched, unchanged from before this
  * edit: narrowing a multi-objective citation is out of this rule's scope. If
  * that leaves a Part citing an objective no longer defined,
- * `writeValidatedIssueEdit`'s own pre-existing `checkPartsCiteDefinedObjectives`
- * gate refuses the write naming the dangling citation — the Planner resolves
+ * the Issue write gate's own `checkPartsCiteDefinedObjectives`
+ * refuses the write naming the dangling citation — the Planner resolves
  * it by hand before the drop can proceed. A no-op when there is no
  * `## Parts` heading.
  */
@@ -911,32 +884,31 @@ function parseArgs(args: string[]): { json: boolean; issueRef: string; op: EditO
 /** A comment reduced to what both `countMarkerComments` (body only) and `resolveNewestFrozenBrief` (body + author, O6) need, plus its own URL to name in a superseding-brief context. */
 type IssueComment = FrozenBriefCandidate & { url: string }
 
-export function fetchIssueBodyAndComments(issueRef: string): {
+export async function fetchIssueBodyAndComments(
+  issueRef: string,
+  source = quietRepositoryTracker
+): Promise<{
   number: number
   body: string
   title: string
   labels: string[]
   comments: IssueComment[]
-} {
+  url?: string
+}> {
   try {
-    const parsed = readIssueFields<{
-      number?: number
-      body?: string
-      title?: string
-      labels?: Array<{ name: string }>
-    }>(issueRef, 'number,body,title,labels')
+    const { task, tracker } = await readTrackerIssue(issueRef, source)
     return {
-      number: parsed.number ?? Number.NaN,
-      body: parsed.body ?? '',
-      title: parsed.title ?? '',
-      labels: (parsed.labels ?? []).map((l) => l.name),
-      comments: readIssueComments(issueRef).map((c) => ({ body: c.body, url: c.url, author: c.author?.login ?? null }))
+      ...liveIssueOf(task),
+      number: requireIssueNumber(task),
+      url: task.url,
+      comments: (await tracker.listComments(task.ref)).map(({ body, url, author }) => ({ body, url, author }))
     }
   } catch (err) {
-    if (isForgeReadOversize(err)) {
-      refuse([makeCheckError('forge-fetch', err.message, `Trim the Issue's comments, then re-run \`${RETRY}\`.`)])
+    const failure = rootCause(err)
+    if (isForgeReadOversize(failure)) {
+      refuse([makeCheckError('forge-fetch', failure.message, `Trim the Issue's comments, then re-run \`${RETRY}\`.`)])
     }
-    if (!(err instanceof SyntaxError)) {
+    if (!(failure instanceof SyntaxError)) {
       refuse([
         makeCheckError(
           'forge-fetch',
@@ -948,7 +920,7 @@ export function fetchIssueBodyAndComments(issueRef: string): {
     refuse([
       makeCheckError(
         'forge-fetch',
-        `Could not parse \`gh issue view ${issueRef} --json number,body,title,labels,comments\` output.`,
+        `Could not parse \`gh issue view ${issueRef} --json number,body,title,labels,url,comments\` output.`,
         `Re-run \`${RETRY}\`.`
       )
     ])
@@ -1037,11 +1009,11 @@ export async function editObjectives(
 /** The forge-touching steps the objectives edit runs, replaceable so a test stubs the forge. */
 export interface ObjectivesDeps {
   forge: PlannerForge
-  requirePrincipal: (retryCommand: string) => void
+  requirePrincipal: (retryCommand: string) => void | Promise<void>
   resolvePrincipals: (check: string, retryCommand: string) => string[]
   fetchIssue: typeof fetchIssueBodyAndComments
   supersede: typeof prepareTaskOrIssue
-  postComment: typeof postMarkedComment
+  postComment: (ref: string, marker: string, body: string, number: number) => string | Promise<string>
 }
 
 export const realObjectivesDeps: ObjectivesDeps = {
@@ -1050,7 +1022,19 @@ export const realObjectivesDeps: ObjectivesDeps = {
   resolvePrincipals: resolvePrincipalsOrRefuse,
   fetchIssue: (ref) => fetchIssueBodyAndComments(ref),
   supersede: prepareTaskOrIssue,
-  postComment: postMarkedComment
+  postComment: async (ref, marker, body, number) => {
+    try {
+      return await postTaskComment(String(number), marker, body, ref)
+    } catch (error) {
+      refuse([
+        makeCheckError(
+          'forge-comment',
+          `Could not post comment on issue ${ref} (\`gh api\`): ${errorText(error)}`,
+          'Check `gh auth status` and network, then retry.'
+        )
+      ])
+    }
+  }
 }
 
 /**
@@ -1059,35 +1043,29 @@ export const realObjectivesDeps: ObjectivesDeps = {
  * failures, so the caller learns the Issue and its frozen brief now disagree
  * on `sectionNoun`.
  */
-function restoreIssueBody(
+async function restoreIssueBody(
   forge: PlannerForge,
   issueRef: string,
   body: string,
   cause: unknown,
   sectionNoun: string
-): void {
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-frozen-section-restore-'))
-  const tmp = join(dir, 'body.md')
-  writeFileSync(tmp, body, 'utf8')
+): Promise<void> {
   try {
-    const ghArgs = ['--body-file', tmp]
-    const written = forge.ghWrite(['issue', 'edit', issueRef], ghArgs, locateBody(ghArgs))
-    if (!written.ok) {
-      const why = cause instanceof Error ? cause.message : String(cause)
-      throw new Error(
-        `${why}\nRestoring Issue ${issueRef}'s previous body also failed (${written.errors.map((e) => e.message).join('; ')}): the Issue now holds the new ${sectionNoun} and its frozen brief the previous ${sectionNoun}.`
-      )
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+    const task = await forge.updateTask(issueRef, { body })
+    recordForgeWritten({ action: 'issue edit', target: task.url })
+  } catch (error) {
+    throw new Error(
+      `${errorText(cause)}
+Restoring Issue ${issueRef}'s previous body also failed (${errorText(error)}): the Issue now holds the new ${sectionNoun} and its frozen brief the previous ${sectionNoun}.`
+    )
   }
 }
 
 async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: ObjectivesDeps): Promise<ObjectivesOutcome> {
   const { issueRef, op, reason, part } = parseArgs(args)
-  deps.requirePrincipal(RETRY)
+  await deps.requirePrincipal(RETRY)
 
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = await deps.fetchIssue(issueRef)
   // Resolved before the edit below is written, so a Principal list that does
   // not resolve refuses with nothing changed on the forge.
   const allowlist = deps.resolvePrincipals('principal-only', RETRY)
@@ -1147,6 +1125,7 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1179,6 +1158,8 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
 /** One frozen section's change, as the shared write path takes it. */
 type FrozenSectionWrite = {
   issueRef: string
+  /** The address the Issue was read at, which names the repository the record is posted to; absent, the ref stands. */
+  issueUrl?: string
   number: number
   title: string
   labels: string[]
@@ -1209,28 +1190,14 @@ async function writeFrozenSection(
   io: PlannerIo,
   deps: ObjectivesDeps
 ): Promise<{ ok: true; url: string; supersedeUrl: string | null } | { ok: false; findings: CheckError[] }> {
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-frozen-section-edit-'))
-  const tmp = join(dir, 'body.md')
-  writeFileSync(tmp, w.newBody, 'utf8')
-  try {
-    const ghArgs = ['--body-file', tmp]
-    const written = await editLocated(
-      {
-        issueRef: w.issueRef,
-        ghArgs,
-        bodyResult: locateBody(ghArgs),
-        retryCommand: w.retryCommand,
-        skipFrozenSectionsCheck: true
-      },
-      io,
-      deps.forge
-    )
-    if (!written.ok) {
-      if (written.forgeError !== undefined) throw written.forgeError
-      return { ok: false, findings: written.findings }
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+  const written = await editLocated(
+    { issue: w.issueRef, body: w.newBody, retryCommand: w.retryCommand, skipFrozenSectionsCheck: true },
+    io,
+    deps.forge
+  )
+  if (!written.ok) {
+    if (written.forgeError !== undefined) throw written.forgeError
+    return { ok: false, findings: written.findings }
   }
 
   // The write above moved the Issue and its frozen brief out of agreement.
@@ -1252,12 +1219,12 @@ async function writeFrozenSection(
     } catch (err) {
       // The superseding brief could not be posted: put the Issue body back, so
       // the Issue and its frozen brief keep agreeing.
-      restoreIssueBody(deps.forge, w.issueRef, w.previousBody, err, w.sectionNoun)
+      await restoreIssueBody(deps.forge, w.issueRef, w.previousBody, err, w.sectionNoun)
       throw err
     }
   }
 
-  const url = deps.postComment('issue', w.issueRef, w.recordMarker, w.recordBody)
+  const url = await deps.postComment(w.issueUrl ?? w.issueRef, w.recordMarker, w.recordBody, w.number)
   return { ok: true, url, supersedeUrl }
 }
 
@@ -1337,10 +1304,10 @@ async function editDocumentationOrRefuse(
     )
   }
 
-  deps.requirePrincipal(RETRY_DOCUMENTATION)
+  await deps.requirePrincipal(RETRY_DOCUMENTATION)
 
   const issueRef = String(input.issue)
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = await deps.fetchIssue(issueRef)
   const allowlist = deps.resolvePrincipals('principal-only', RETRY_DOCUMENTATION)
   const frozen = resolveNewestFrozenBrief(comments, allowlist)
   if (frozen === null) {
@@ -1393,6 +1360,7 @@ async function editDocumentationOrRefuse(
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1535,10 +1503,10 @@ async function updateVibeIssueOrRefuse(
     refuseVibeUpdate('forge-args', 'A vibe update requires the whole new Issue body.', 'Give the new body.')
   }
 
-  deps.requirePrincipal(RETRY_VIBE_UPDATE)
+  await deps.requirePrincipal(RETRY_VIBE_UPDATE)
 
   const issueRef = String(input.issue)
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = await deps.fetchIssue(issueRef)
   if (!isVibeSingleIssue(labels)) {
     refuseVibeUpdate(
       'vibe-update-not-vibe',
@@ -1668,6 +1636,7 @@ async function updateVibeIssueOrRefuse(
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1754,12 +1723,12 @@ function planWriteBusy(tranche: string): string {
  * the forge, and nothing at all when it refuses: no open Issue, a title that is
  * not a tranche task title, an Issue that cannot be read, or no default branch.
  */
-export function draftPlanFromIssues(
+export async function draftPlanFromIssues(
   input: { tranche?: string; issue?: number },
   forge: Pick<PlannerForge, 'readIssue' | 'listOpenIssuesWithLabel' | 'listClosedIssuesWithLabel'> = realPlannerForge,
   runtimeDir: string = runtimeDirForThisRepo(),
   readRevision: () => string | null = () => defaultBranchCommit()
-): DraftSubmitOutcome {
+): Promise<DraftSubmitOutcome> {
   const fail = (...errors: string[]): DraftSubmitOutcome => ({ ok: false, errors })
   if ((input.tranche === undefined) === (input.issue === undefined)) {
     return fail('name either a tranche slug or one Issue number, not both and not neither')
@@ -1772,7 +1741,7 @@ export function draftPlanFromIssues(
     if (!isSlug(slug)) return fail(`"${slug}" is not a tranche slug (letters, digits and hyphens)`)
     let listed: Array<LiveIssue & { number: number }>
     try {
-      listed = forge.listOpenIssuesWithLabel(trancheLabel(slug))
+      listed = await forge.listOpenIssuesWithLabel(trancheLabel(slug))
     } catch (err) {
       return fail(
         `the open Issues of "${slug}" could not be read (a failed read, not an empty tranche): ${errorText(err)}`
@@ -1789,7 +1758,7 @@ export function draftPlanFromIssues(
     }
     issues = listed
     try {
-      closedIssues = forge.listClosedIssuesWithLabel?.(trancheLabel(slug)) ?? []
+      closedIssues = await forge.listClosedIssuesWithLabel(trancheLabel(slug))
     } catch (err) {
       return fail(
         `the closed Issues of "${slug}" could not be read (a failed read, not a tranche with none closed): ${errorText(err)}`
@@ -1800,7 +1769,7 @@ export function draftPlanFromIssues(
     slug = standaloneTrancheSlug(number)
     let live: LiveIssue
     try {
-      live = forge.readIssue(number)
+      live = await forge.readIssue(number)
     } catch (err) {
       return fail(
         `Issue #${number} could not be read (a failed read: the number may name no Issue, or the forge could not be reached; no draft was stored): ${errorText(err)}`
@@ -1908,10 +1877,6 @@ export type PublishOutcome =
     }
 
 /** The number the forge gave a written Issue, read from the link it returned; `null` when the link carries none. */
-function issueNumberOfLink(url: string): number | null {
-  const m = /\/issues\/(\d+)\/?\s*$/.exec(url.trim())
-  return m === null ? null : Number(m[1])
-}
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -1975,7 +1940,7 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * current and only the changed task's own record goes stale. A new record posted
  * where only related tasks' text had made the old one stale is added to `renewed`.
  */
-function postPlanReviewRecords(
+async function postPlanReviewRecords(
   draft: PlanDraft,
   approved: ReadonlySet<number>,
   fingerprint: string,
@@ -1984,7 +1949,7 @@ function postPlanReviewRecords(
   withoutRecord: TaskWithoutReviewRecord[],
   renewed: RenewedRecord[],
   configurationRound: number | null
-): CheckError[] | null {
+): Promise<CheckError[] | null> {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
   const tasks = [...draft.tasks]
@@ -2002,10 +1967,10 @@ function postPlanReviewRecords(
   }
   const relatedOf = relatedIssuesByTask(draft)
   const texts = new Map<number, IssueText>()
-  const textOf = (issue: number): IssueText => {
+  const textOf = async (issue: number): Promise<IssueText> => {
     const known = texts.get(issue)
     if (known !== undefined) return known
-    const text = issueTextOf(forge.readIssue(issue))
+    const text = issueTextOf(await forge.readIssue(issue))
     texts.set(issue, text)
     return text
   }
@@ -2015,8 +1980,8 @@ function postPlanReviewRecords(
     let own: IssueText
     let comments: RecordComment[]
     try {
-      own = textOf(issue)
-      comments = forge.readComments(issue)
+      own = await textOf(issue)
+      comments = await forge.readComments(issue)
     } catch (err) {
       return stopped(
         `Issue #${issue} of task ${task.number} could not be read to check its review record, so nothing more was posted: ${errorText(err)}`,
@@ -2037,7 +2002,7 @@ function postPlanReviewRecords(
     const relatedTexts = new Map<number, IssueText>()
     for (const r of related) {
       try {
-        relatedTexts.set(r, textOf(r))
+        relatedTexts.set(r, await textOf(r))
       } catch (err) {
         return stopped(
           `Issue #${r}, related to task ${task.number}, could not be read to record its text, so nothing more was posted: ${errorText(err)}`,
@@ -2057,7 +2022,7 @@ function postPlanReviewRecords(
     const sameRelated = recorded !== null && recorded.related.map((r) => r.issue).join(',') === related.join(',')
     if (current.state === 'current' && sameRelated) continue
     try {
-      forge.postComment(
+      await forge.postComment(
         issue,
         PLAN_REVIEW_RECORD_MARKER,
         renderPlanReviewRecord({
@@ -2107,26 +2072,18 @@ async function writeTaskIssue(
   io: PlannerIo,
   forge: PlannerForge
 ): ReturnType<typeof writeIssue> {
-  const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
-  try {
-    const bodyFile = join(dir, 'body.md')
-    writeFileSync(bodyFile, issue.body, 'utf8')
-    return await writeIssue(
-      {
-        ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
-        validateOnly,
-        // A single Issue has no sibling tasks to resolve an edge against.
-        ...(draft.singleIssue === true
-          ? {}
-          : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
-      },
-      io,
-      forge,
-      true
-    )
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+  return writeIssue(
+    {
+      ...issue,
+      validateOnly,
+      ...(draft.singleIssue === true
+        ? {}
+        : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
+    },
+    io,
+    forge,
+    true
+  )
 }
 
 /** The gate's findings on one task of a publication. */
@@ -2339,33 +2296,15 @@ async function publishLockedPlan(
       }
       found = []
       if (resumed) {
-        if (forge.listOpenIssues === undefined) {
-          return stopAt([
-            makeCheckError(
-              CHECK_PUBLISH,
-              `the publication of "${draft.tranche}" was interrupted, and this forge cannot list the open Issues to find the one it wrote, so nothing more was written`,
-              'Use a forge that lists open Issues with their creation time, then call `plan_publish` again.'
-            )
-          ])
-        }
         let listed: Array<LiveIssue & { number: number; createdAt: string }>
         try {
-          listed = forge.listOpenIssues()
+          listed = await forge.listOpenIssues()
         } catch (err) {
           return stopAt([
             makeCheckError(
               CHECK_PUBLISH,
               `the open Issues could not be read to find the one the interrupted publication of "${draft.tranche}" wrote, so nothing more was written: ${errorText(err)}`,
               'Check the forge connection, then call `plan_publish` again.'
-            )
-          ])
-        }
-        if (listed.length >= LABEL_LOOKUP_LIMIT) {
-          return stopAt([
-            makeCheckError(
-              CHECK_PUBLISH,
-              `the open Issues reached the ${LABEL_LOOKUP_LIMIT} the forge read returns, so the Issue the interrupted publication of "${draft.tranche}" wrote cannot be ruled in or out and nothing more was written`,
-              'Find the Issue the interrupted publication wrote, record its number on the draft task with `plan_draft_submit`, then call `plan_publish` again.'
             )
           ])
         }
@@ -2383,7 +2322,7 @@ async function publishLockedPlan(
       // An Issue an earlier, interrupted publication already wrote for this task.
       if (openIssues === null) {
         try {
-          openIssues = forge.listOpenIssuesWithLabel(trancheLabel(draft.tranche))
+          openIssues = await forge.listOpenIssuesWithLabel(trancheLabel(draft.tranche))
         } catch (err) {
           return stopAt([
             makeCheckError(
@@ -2446,12 +2385,12 @@ async function publishLockedPlan(
       )
     }
     warnings.push(...written.warnings)
-    const issueNumber = issueNumberOfLink(written.url)
+    const issueNumber = written.number ?? null
     if (issueNumber === null) {
       return stopAt([
         makeCheckError(
           CHECK_PUBLISH,
-          `task ${number} was written as ${written.url === '' ? 'an Issue whose link the forge did not return' : written.url}, but its Issue number could not be read from that link, so the publication stopped`,
+          `task ${number} was written as ${written.url === '' ? 'an Issue whose link the forge did not return' : written.url}, but the tracker did not return a numeric Issue reference, so the publication stopped`,
           `Record the number by hand on task ${number} of the draft with \`plan_draft_submit\`, then publish the remaining tasks.`
         )
       ])
@@ -2460,7 +2399,7 @@ async function publishLockedPlan(
     // left unrecorded, so the next call finds it again and stops at it again.
     let live: LiveIssue
     try {
-      live = forge.readIssue(issueNumber)
+      live = await forge.readIssue(issueNumber)
     } catch (err) {
       return stopAt([
         makeCheckError(
@@ -2488,7 +2427,7 @@ async function publishLockedPlan(
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
   const withoutReviewRecord: TaskWithoutReviewRecord[] = []
   const renewed: RenewedRecord[] = []
-  const recordFindings = postPlanReviewRecords(
+  const recordFindings = await postPlanReviewRecords(
     draft,
     approved,
     status.fingerprint,
@@ -2604,26 +2543,26 @@ export type StatusWithDriftOutcome =
 const normalizeLineEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
 
 /** Reads one Issue's live title and body; throws when it cannot be read. */
-export type IssueTextReader = (issue: number) => { title: string; body: string }
+export type IssueTextReader = (issue: number) => Promise<{ title: string; body: string }>
 
-const readLiveIssueText: IssueTextReader = (issue) => {
-  const fields = readIssueFields<{ title?: string; body?: string }>(String(issue), 'title,body')
-  return { title: fields.title ?? '', body: fields.body ?? '' }
-}
+const readLiveIssueText: IssueTextReader = realPlannerForge.readIssue
 
 /**
  * Compares each task of the draft that has an Issue number with the title and
  * body the draft shows for it (line endings normalized; labels are not
  * compared). Reads the forge only; writes nothing.
  */
-export function publishedIssueDrift(draft: PlanDraft, read: IssueTextReader = readLiveIssueText): PublishedDrift {
+export async function publishedIssueDrift(
+  draft: PlanDraft,
+  read: IssueTextReader = readLiveIssueText
+): Promise<PublishedDrift> {
   const drift: PublishedDrift = { matching: [], drifted: [], unread: [] }
   for (const task of [...draft.tasks].sort((a, b) => a.number - b.number)) {
     if (task.issue === null) continue
     const expected = publishedIssueOf(draft, task)
     let live: { title: string; body: string }
     try {
-      live = read(task.issue)
+      live = await read(task.issue)
     } catch (err) {
       drift.unread.push({
         task: task.number,
@@ -2650,7 +2589,7 @@ export type RecordReaders = Pick<PlannerForge, 'readIssue' | 'readComments' | 'p
 }
 
 const realRecordReaders: RecordReaders = {
-  readIssue: readLiveIssue,
+  readIssue: realPlannerForge.readIssue,
   readComments: realPlannerForge.readComments,
   principals: realPlannerForge.principals,
   questionVersion: PLAN_REVIEW_QUESTION_VERSION
@@ -2663,7 +2602,10 @@ const realRecordReaders: RecordReaders = {
  * written. A task whose Issue, comments or the trusted principals cannot be
  * read is reported unread, never as current.
  */
-export function publishedRecords(draft: PlanDraft, readers: RecordReaders = realRecordReaders): PublishedRecord[] {
+export async function publishedRecords(
+  draft: PlanDraft,
+  readers: RecordReaders = realRecordReaders
+): Promise<PublishedRecord[]> {
   const out: PublishedRecord[] = []
   let principals: string[] | Error
   try {
@@ -2672,10 +2614,10 @@ export function publishedRecords(draft: PlanDraft, readers: RecordReaders = real
     principals = err instanceof Error ? err : new Error(String(err))
   }
   const texts = new Map<number, IssueText>()
-  const textOf = (issue: number): IssueText => {
+  const textOf = async (issue: number): Promise<IssueText> => {
     const known = texts.get(issue)
     if (known !== undefined) return known
-    const text = issueTextOf(readers.readIssue(issue))
+    const text = issueTextOf(await readers.readIssue(issue))
     texts.set(issue, text)
     return text
   }
@@ -2694,12 +2636,12 @@ export function publishedRecords(draft: PlanDraft, readers: RecordReaders = real
       continue
     }
     try {
-      const comments = readers.readComments(issue)
-      const live = textOf(issue)
+      const comments = await readers.readComments(issue)
+      const live = await textOf(issue)
       const related = new Map<number, IssueText>()
       for (const r of newestPlanReviewRecord(comments, principals)?.related ?? []) {
         try {
-          related.set(r.issue, textOf(r.issue))
+          related.set(r.issue, await textOf(r.issue))
         } catch {
           // left out: the reader names it as a related task it could not compare
         }
@@ -2733,18 +2675,18 @@ export function publishedRecords(draft: PlanDraft, readers: RecordReaders = real
 }
 
 /** The stored review status, with the drift of the draft's published tasks and the state of each one's review record. */
-export function readStoredPlanReviewStatusWithDrift(
+export async function readStoredPlanReviewStatusWithDrift(
   tranche: string,
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(),
   read: IssueTextReader = readLiveIssueText,
   readers: RecordReaders = realRecordReaders
-): StatusWithDriftOutcome {
+): Promise<StatusWithDriftOutcome> {
   const outcome = readStoredPlanReviewStatus(tranche, deps)
   if (!outcome.ok) return outcome
   const draft = deps.readDraft(tranche)
   const drift: PublishedDrift =
-    draft === null ? { matching: [], drifted: [], unread: [] } : publishedIssueDrift(draft, read)
-  const records = draft === null ? [] : publishedRecords(draft, readers)
+    draft === null ? { matching: [], drifted: [], unread: [] } : await publishedIssueDrift(draft, read)
+  const records = draft === null ? [] : await publishedRecords(draft, readers)
   return { ok: true, status: { ...outcome.status, drift, records } }
 }
 

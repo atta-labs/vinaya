@@ -2,7 +2,7 @@
 
 Status: draft
 
-Statistics is the Brain screen that says what the Log adds up to. It answers ten questions, plus a comparison of stated confidence with the review outcome. Each answer is a figure, or unknown with the reason, and says how many runs it rests on.
+Statistics is the Brain screen that says what the Log adds up to. It answers ten questions, plus a comparison of stated confidence with the review outcome and whether the Advisor helps. Each answer is a figure, or unknown with the reason, and says how many runs it rests on.
 
 ## What it never shows
 
@@ -18,7 +18,7 @@ Statistics is the Brain screen that says what the Log adds up to. It answers ten
 
 At `/statistics`. From the top:
 
-- **Bar.** One bar under the header, which stays at the top while the page scrolls: the title, how many runs were used and since when, **Loop tasks** or **Vibe issues** (drawn only when there are vibe issues), the topics (All, Outcome, Reviews, Checks, Time and cost), the menus, and the view switch at its end: **Overview** or **List**. Up to 1200px wide the kind and the topics are menus too; up to 700px the bar has two rows, the title with the view switch and the menus side by side. The period (last 7, 30 or 90 days, or all time; 30 days by default) is a menu; a page that offers no choice says its period in words. In the Brain the header's Settings picks the one repository and the one workflow (the process: Vinaya strict, Superpowers or GSD; Vinaya strict by default); a page with no such choice, the public site's, offers no workflow choice, or shows the process as chips. Processes are never mixed: every answer counts one repository's runs of one process. A project menu is drawn only when the picture lists projects: it lists the projects named by the chosen repository's runs in the period, with "All projects" first and the default. A run's project is its recorded project names, else the row of the repository's `.vinaya/projects.md` whose path is the longest whole-folder prefix of the folder it ran in; "All projects" keeps every run, those whose project is unknown too.
+- **Bar.** One bar under the header, which stays at the top while the page scrolls: the title, how many runs were used and since when, **Loop tasks** or **Vibe issues** (drawn only when there are vibe issues), the topics (All, Outcome, Reviews, Checks, Time and cost), the menus, and the view switch at its end: **Overview** or **List**. Up to 1200px wide the kind and the topics are menus too; up to 700px the bar has two rows, the title with the view switch and the menus side by side. The period (last 7, 30 or 90 days, or all time; 30 days by default) is a menu; a page that offers no choice says its period in words. In the Brain the header's About picks the one repository and the one workflow (the process: Vinaya strict, Superpowers or GSD; Vinaya strict by default); a page with no such choice, the public site's, offers no workflow choice, or shows the process as chips. Processes are never mixed: every answer counts one repository's runs of one process. A project menu is drawn only when the picture lists projects: it lists the projects named by the chosen repository's runs in the period, with "All projects" first and the default. A run's project is its recorded project names, else the row of the repository's `.vinaya/projects.md` whose path is the longest whole-folder prefix of the folder it ran in; "All projects" keeps every run, those whose project is unknown too.
 - **The address.** The period, process and project are kept as the `period`, `process` and `project` search parameters, and the layout as `view`, `kind`, `topic` and `question`, each left out at its default.
 - **Overview.** A panel per topic with its question, and a card per answer, three to a row when the board is over 1100px wide, two from 700px, one below; the widths are the board's own, not the screen's.
 - **List.** Every question with its figure on one side, under its topic; the picked one in full beside it: the figure, its coverage and note, every bar, every reason something is not known, its table when it says more than the bars, and **Open answer**. In a window from 1024px wide each side scrolls on its own and the page stays still; what the figures rest on follows the answer in its column.
@@ -26,6 +26,16 @@ At `/statistics`. From the top:
 - **About these numbers.** What was read: runs read and used, and how many were left out and why. What ran: the Vinaya releases, engines, loops and loop rules of the runs used, every version when there are three or fewer, else the first, the last and how many, with the number of runs that recorded none. Under both, how many answers from how many processes, the reasons not known (each counted once, however many runs it touches), and whether escapes (reverts and incidents) are recorded.
 
 A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers run records the process name `superpowers` and a GSD run `gsd`, so those two filters find their runs; a run with any other name, or with neither a name nor a version, counts under no process.
+
+## Does the Advisor help?
+
+The twelfth answer, `Q12`, stands last under the **Outcome** topic and opens at `/statistics/advisor`. It reads the questions of pauses that the runs used recorded, as [`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md) counts them. A question of a run that has not ended is counted once the run ends.
+
+- **Figure.** The ready answers over the questions asked. A ready answer is a ruling whose check says it holds.
+- **Bars.** Questions asked, of all questions; questions not asked by reason, of those not asked; answers by outcome, of the questions asked; checks by outcome, of the checks; ready answers by what a person did, with those without a recorded decision, of the ready answers; and the Advisor's and the checking agent's sessions by agent and model, of that agent's sessions, with their time and tokens (input, its cache reads included, and output). Each bar's words say what its share is of, and the card holds every bar.
+- **Nothing recorded.** A period without a question reads "Not known", with "no question to the Advisor was recorded", and draws no bar. A share of nothing is not drawn.
+
+The answer describes and does not say whether the Advisor is good. Its time and tokens are in no other answer. The demo Log holds no record of the Advisor, so its answer says that none was recorded; the fixed copy of real answers and the demo's fixed answers were taken without this question and leave it out.
 
 ## Vibe issues
 
@@ -47,14 +57,14 @@ On the board, the last three offer **Try again**, which reads the Log again.
 
 ## One answer opened
 
-At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage counts as tiles, then a framed table with one row per key and the runs behind the picked key. An answer that could not be read, or has no run behind it, shows the board's state in its place.
+At `/statistics/<answer>`, where `<answer>` is `q1` to `q10`, `confidence` or `advisor`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage counts as tiles, then a framed table with one row per key and the runs behind the picked key. An answer that could not be read, or has no run behind it, shows the board's state in its place.
 
 - **The table.** Each answer names its own columns. Q1's are started, green, paused, escalated, the rounds each green run took (as one bar split into round 1, round 2, and round 3 or later, with the counts) and the median time to green. Pressing a row picks it. The table lays itself out by its own width: below 700px a row becomes a block of labelled values two to a line, and a table of one value column keeps each key and its value on one line.
 - **Runs behind.** The picked key's runs: each run's state (green, escalated, paused, stopped), its title, repository and work reference, process and version, rounds and time, and a link to its Mission Control task page. A run the sweep ended says so, with the sweep's reason, and is never shown as paused.
 
 ## Where the figures come from
 
-The Brain counts nothing itself. It reads each repository's Log the way `vinaya stats` does ([`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md)): `collectSummaries` reads the same Log source Mission Control follows (the log server's records route, or the repository's local Log folder), summarises each run once into the repository's statistics store under `<runtimeDir>/statistics`, and the eleven questions are answered by `STATISTICS_QUESTIONS` over those summaries. A finished run whose files did not change is not read again.
+The Brain counts nothing itself. It reads each repository's Log the way `vinaya stats` does ([`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md)): `collectSummaries` reads the same Log source Mission Control follows (the log server's records route, or the repository's local Log folder), summarises each run once into the repository's statistics store under `<runtimeDir>/statistics`, and the twelve questions are answered by `STATISTICS_QUESTIONS` over those summaries. A finished run whose files did not change is not read again.
 
 The translator (`presentStatisticsPicture` and `presentStatisticsDetail`, in the shared package `@vinaya/statistics-reading`; `src/server/statistics/present.ts` re-exports it) turns those answers into the picture the components draw: it filters the runs by period and process, writes every figure and every unknown reason in plain words, and lists the runs behind each key. It is a pure function of the summaries, the filters and the clock.
 

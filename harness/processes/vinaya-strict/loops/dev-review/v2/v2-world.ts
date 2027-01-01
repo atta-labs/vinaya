@@ -19,8 +19,8 @@ import {
   keepLogLocal,
   QUIET_FORGE_GATES,
   SCENARIO_ENV_KEYS,
-  testForge,
-  useRuntimeDir
+  useRuntimeDir,
+  testSides
 } from '@harness/workflow/tests/round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { clearDriverLock, pauseMarker, writePauseState } from '../driver/pause-resume'
@@ -174,7 +174,7 @@ export interface Scenario {
    */
   recoverHeld?: boolean
   /** Runs once the world is built, before the driver starts: commits on the task branch, a moved default branch. */
-  setUp?: (world: World) => void
+  setUp?: (world: World) => void | Promise<void>
   /**
    * The forge's mergeability of the open pull request, given the answer real git gives for the remote head against
    * the default branch (`git merge-tree`); default that answer.
@@ -295,7 +295,10 @@ export interface World {
    * Both reviewers' approvals of the worktree head as the forge holds them once posted: rendered against the review
    * inputs of that head as they stand now, with `overrides` replacing any line's value.
    */
-  approvalsOfHead: (overrides?: { rulingOrdinal?: number; head?: string }) => { reviewer: string; security: string }
+  approvalsOfHead: (overrides?: {
+    rulingOrdinal?: number
+    head?: string
+  }) => Promise<{ reviewer: string; security: string }>
   /** The local check runs made before each Developer launch, in turn. */
   gateRunsAtDeveloper: number[]
   /** The mergeability reads the fake forge answered, in turn. */
@@ -584,8 +587,8 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       }
       return head
     },
-    approvalsOfHead: (overrides = {}) => {
-      const manifest = task.currentManifest?.()
+    approvalsOfHead: async (overrides = {}) => {
+      const manifest = await task.currentManifest?.()
       if (!manifest) throw new Error('the review inputs of the worktree head could not be read')
       const lines = (verdict: string) =>
         [
@@ -661,7 +664,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   const brief = `# Frozen brief\n\n## Objectives\n\nO1. Do the thing.\n\n**Revision:** ${world.remote}\n${testPlan}`
   const published: Array<Record<string, unknown>> = []
   const markers: string[] = []
-  const forge: EngineForge = testForge({
+  const { forge, tracker } = testSides({
     checkTaskDispatchReadiness: () => ({ ready: true, output: 'ready' }),
     createTaskWorktree: () => worktree,
     findOpenPrForBranch: () => (world.prOpen ? { number: PR, branch: BRANCH } : null),
@@ -734,6 +737,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       fetchTitle: () => 'A test task',
       policy: () => policy,
       forge,
+      tracker,
       repository: 'attalabs/round-decisions'
     })
     fresh.checkProgram = scenario.checkProgram ?? gateCli
@@ -970,7 +974,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     return fresh
   }
   let task = await makeTask()
-  scenario.setUp?.(world)
+  await scenario.setUp?.(world)
   if (scenario.attachAtRound !== undefined) {
     world.prOpen = true
     task.seedRound?.(scenario.attachAtRound)
@@ -1017,7 +1021,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     },
-    postIssuePauseComment: (_task, _branch, _round, reason) => {
+    postIssuePauseComment: async (_task, _branch, _round, reason) => {
       markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     }

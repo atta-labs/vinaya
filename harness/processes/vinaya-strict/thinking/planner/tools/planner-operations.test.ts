@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -77,30 +77,35 @@ function stubForge(
   const calls: string[] = []
   const posted: Array<{ issue: number; marker: string; body: string }> = []
   const forge: PlannerForge = {
-    readComments: (issue) =>
+    readComments: async (issue) =>
       posted.filter((p) => p.issue === issue).map((p) => ({ body: `${p.marker}\n${p.body}\n`, author: 'maintainer' })),
-    postComment: (issue, marker, body) => {
+    postComment: async (issue, marker, body) => {
       posted.push({ issue, marker, body })
       return `https://example.test/issues/${issue}#comment`
     },
     principals: () => ['maintainer'],
-    fetchLabels: () => ({ labels: ['vinaya/tranche:demo'] }),
-    frozenSectionChange: () => [],
+    fetchLabels: async () => ({ labels: ['vinaya/tranche:demo'] }),
+    frozenSectionChange: async () => [],
     validate: async () => ({ errors: [], blocking: false, renderSkipped: null }),
-    ensureTrancheLabel: (slug) => {
+    ensureTrancheLabel: async (slug) => {
       calls.push(`label:${slug}`)
       return []
     },
-    milestoneArgs: (args) => ({ args: [...args, '--milestone', 'M'], notice: null }),
-    ghWrite: (cmd, args) => {
-      calls.push(`gh ${cmd.join(' ')} ${args.join(' ')}`)
-      return { ok: true, url: 'https://example.test/issues/7' }
+    findMilestone: async () => 'M',
+    createTask: async () => {
+      calls.push('create issue')
+      return { number: 7, url: 'https://example.test/issues/7' }
     },
-    readIssue: () => {
+    updateTask: async (issue) => {
+      calls.push(`edit issue ${issue}`)
+      return { url: 'https://example.test/issues/7' }
+    },
+    listOpenIssues: async () => [],
+    readIssue: async () => {
       throw new Error('this test reads no Issue back')
     },
-    listOpenIssuesWithLabel: () => [],
-    listClosedIssuesWithLabel: () => [],
+    listOpenIssuesWithLabel: async () => [],
+    listClosedIssuesWithLabel: async () => [],
     ...over
   }
   return Object.assign(forge, { calls, posted })
@@ -122,21 +127,13 @@ function withBody<T>(body: string, run: (bodyFile: string) => Promise<T> | T): P
   }
 }
 
-const createArgs = (file: string) => [
-  '--title',
-  '[demo] 1 — A task',
-  '--label',
-  'vinaya/tranche:demo',
-  '--body-file',
-  file
-]
-
-const plainArgs = (file: string) => ['--title', 'A backlog Issue', '--body-file', file]
+const taskInput = { title: '[demo] 1 — A task', labels: ['vinaya/tranche:demo'], body: 'body' }
+const plainInput = { title: 'A backlog Issue', body: 'body' }
 
 describe('createIssue', () => {
   it('refuses a tranche-labelled create, naming plan_publish, and writes nothing', async () => {
     const forge = stubForge()
-    const out = await withBody('body', (f) => createIssue({ ghArgs: createArgs(f) }, {}, forge))
+    const out = await createIssue({ ...taskInput }, {}, forge)
     expect(out.ok).toBe(false)
     if (!out.ok) {
       expect(out.findings.map((e) => e.check)).toEqual(['plan-publish-only'])
@@ -147,7 +144,7 @@ describe('createIssue', () => {
 
   it('refuses a single-Issue create too, naming plan_draft_submit and plan_publish, and writes nothing', async () => {
     const forge = stubForge()
-    const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f) }, {}, forge))
+    const out = await createIssue({ ...plainInput }, {}, forge)
     expect(out.ok).toBe(false)
     if (!out.ok) {
       expect(out.findings.map((e) => e.check)).toEqual(['plan-publish-only'])
@@ -159,14 +156,14 @@ describe('createIssue', () => {
 
   it('still grades a single-Issue create on validate-only, writing nothing', async () => {
     const forge = stubForge()
-    const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f), validateOnly: true }, {}, forge))
+    const out = await createIssue({ ...plainInput, validateOnly: true }, {}, forge)
     expect(out).toMatchObject({ ok: true, written: false })
     expect(forge.calls).toEqual([])
   })
 
   it('validate-only runs the gates and writes nothing', async () => {
     const forge = stubForge()
-    const out = await withBody('body', (f) => createIssue({ ghArgs: createArgs(f), validateOnly: true }, {}, forge))
+    const out = await createIssue({ ...taskInput, validateOnly: true }, {}, forge)
     expect(out).toMatchObject({ ok: true, written: false, url: '', renderSkipped: null })
     expect(forge.calls).toEqual([])
   })
@@ -175,7 +172,7 @@ describe('createIssue', () => {
     const forge = stubForge({
       validate: async () => ({ errors: [finding('brief-shape')], blocking: true, renderSkipped: null })
     })
-    const out = await withBody('body', (f) => createIssue({ ghArgs: createArgs(f) }, {}, forge))
+    const out = await createIssue({ ...taskInput }, {}, forge)
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings.map((e) => e.check)).toEqual(['brief-shape'])
     expect(forge.calls).toEqual([])
@@ -185,63 +182,59 @@ describe('createIssue', () => {
     const warning = makeCheckError('depends-on', 'unmerged', 'wait', 'warning')
     const seen: string[] = []
     const forge = stubForge({ validate: async () => ({ errors: [warning], blocking: false, renderSkipped: null }) })
-    const out = await withBody('body', (f) =>
-      createIssue({ ghArgs: createArgs(f), validateOnly: true }, { warning: (e) => seen.push(e.check) }, forge)
-    )
+    const out = await createIssue({ ...taskInput, validateOnly: true }, { warning: (e) => seen.push(e.check) }, forge)
     expect(out.ok).toBe(true)
     expect(seen).toEqual(['depends-on'])
-  })
-
-  it('refuses an unreadable invocation (--body-file with no path) as a forge-args finding', async () => {
-    const out = await createIssue({ ghArgs: ['--body-file'] }, {}, stubForge())
-    expect(out.ok).toBe(false)
-    if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
   })
 })
 
 describe('editIssue', () => {
-  const edit = (f: string) => ['7', '--body-file', f]
+  const edit = { issue: '7', body: 'body' }
 
   it('passes: writes and returns the link', async () => {
     const forge = stubForge()
-    const out = await withBody('body', (f) => editIssue({ args: edit(f) }, {}, forge))
+    const out = await editIssue({ ...edit }, {}, forge)
     expect(out).toMatchObject({ ok: true, written: true, url: 'https://example.test/issues/7' })
-    expect(forge.calls.at(-1)).toContain('gh issue edit 7')
+    expect(forge.calls.at(-1)).toContain('edit issue 7')
   })
 
   it('validate-only writes nothing', async () => {
     const forge = stubForge()
-    const out = await withBody('body', (f) => editIssue({ args: edit(f), validateOnly: true }, {}, forge))
+    const out = await editIssue({ ...edit, validateOnly: true }, {}, forge)
     expect(out).toMatchObject({ ok: true, written: false })
     expect(forge.calls).toEqual([])
   })
 
   it('refuses without a target Issue', async () => {
-    const out = await editIssue({ args: ['--body-file', 'x'] }, {}, stubForge())
+    const out = await editIssue({ issue: '', body: 'x' }, {}, stubForge())
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
   })
 
   it('refuses a change to a frozen section before validating', async () => {
-    const forge = stubForge({ frozenSectionChange: () => [finding('issue-frozen-brief')] })
-    const out = await withBody('body', (f) => editIssue({ args: edit(f) }, {}, forge))
+    const forge = stubForge({ frozenSectionChange: async () => [finding('issue-frozen-brief')] })
+    const out = await editIssue({ ...edit }, {}, forge)
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings[0]?.check).toBe('issue-frozen-brief')
   })
 
   it('refuses when the label fetch fails', async () => {
-    const forge = stubForge({ fetchLabels: () => ({ errors: [finding('forge-fetch')] }) })
-    const out = await withBody('body', (f) => editIssue({ args: edit(f) }, {}, forge))
+    const forge = stubForge({ fetchLabels: async () => ({ errors: [finding('forge-fetch')] }) })
+    const out = await editIssue({ ...edit }, {}, forge)
     expect(out.ok).toBe(false)
     expect(forge.calls).toEqual([])
   })
 
-  it('returns a failed gh write as a refusal carrying the raw error', async () => {
-    const boom = new Error('gh exploded')
-    const forge = stubForge({ ghWrite: () => ({ ok: false, errors: [finding('forge-write')], cause: boom }) })
-    const out = await withBody('body', (f) => editIssue({ args: edit(f) }, {}, forge))
+  it('returns a failed tracker write as a refusal carrying the raw error', async () => {
+    const boom = new Error('tracker refused')
+    const forge = stubForge({
+      updateTask: async () => {
+        throw boom
+      }
+    })
+    const out = await editIssue({ ...edit }, {}, forge)
     expect(out.ok).toBe(false)
-    if (!out.ok) expect(out.forgeError).toBe(boom)
+    if (!out.ok) expect(out.forgeError).toMatchObject({ cause: boom })
   })
 })
 
@@ -285,8 +278,8 @@ describe('editIssue and the review record', () => {
   /** Issues 7 and 8 name each other in their records. */
   const recordForge = (over: Partial<PlannerForge> = {}, withRecords = true) =>
     stubForge({
-      readIssue: (n) => ({ ...(n === 7 ? live7 : live8), labels: [...(n === 7 ? live7 : live8).labels] }),
-      readComments: (n) =>
+      readIssue: async (n) => ({ ...(n === 7 ? live7 : live8), labels: [...(n === 7 ? live7 : live8).labels] }),
+      readComments: async (n) =>
         withRecords
           ? [
               {
@@ -298,7 +291,7 @@ describe('editIssue and the review record', () => {
       ...over
     })
   const run = (body: string, validateOnly: boolean, forge: PlannerForge) =>
-    withBody(body, (f) => editIssue({ args: ['7', '--body-file', f], validateOnly }, {}, forge))
+    editIssue({ issue: '7', body, validateOnly }, {}, forge)
   const staleWarnings = (out: Awaited<ReturnType<typeof editIssue>>) =>
     out.ok ? out.warnings.filter((w) => w.check === 'plan-review-record') : []
 
@@ -315,7 +308,7 @@ describe('editIssue and the review record', () => {
       for (const tool of ['plan_draft_from_issues', 'plan_review_start', 'plan_approve', 'plan_publish']) {
         expect(own[0]?.agent_recovery_prompt).toContain(tool)
       }
-      expect(forge.calls.some((c) => c.startsWith('gh issue edit 7'))).toBe(!validateOnly)
+      expect(forge.calls.some((c) => c.startsWith('edit issue 7'))).toBe(!validateOnly)
     })
   }
 
@@ -348,13 +341,13 @@ describe('editIssue and the review record', () => {
   })
 
   it('gives no such warning for an Issue that is not a task Issue', async () => {
-    const out = await run('plain prose', true, recordForge({ fetchLabels: () => ({ labels: [] }) }))
+    const out = await run('plain prose', true, recordForge({ fetchLabels: async () => ({ labels: [] }) }))
     expect(staleWarnings(out)).toEqual([])
   })
 
   it('writes the edit with a could-not-check warning when the comments cannot be read', async () => {
     const forge = recordForge({
-      readComments: () => {
+      readComments: async () => {
         throw new Error('gh could not read the comments')
       }
     })
@@ -363,7 +356,7 @@ describe('editIssue and the review record', () => {
     const warnings = staleWarnings(out)
     expect(warnings).toHaveLength(1)
     expect(warnings[0]?.message).toContain('could not be checked')
-    expect(forge.calls.some((c) => c.startsWith('gh issue edit 7'))).toBe(true)
+    expect(forge.calls.some((c) => c.startsWith('edit issue 7'))).toBe(true)
   })
 
   it('writes the edit with a could-not-check warning when the principals cannot be read', async () => {
@@ -446,9 +439,9 @@ describe('editObjectives with a stubbed forge', () => {
       forge: forgeStub,
       requirePrincipal: () => {},
       resolvePrincipals: () => ['someone'],
-      fetchIssue: () => ({ number: 7, body: issueBody, title: '[demo] 1 — A task', labels: [], comments: [] }),
+      fetchIssue: async () => ({ number: 7, body: issueBody, title: '[demo] 1 — A task', labels: [], comments: [] }),
       supersede: (async () => ({ commentUrl: 'https://example.test/super' })) as never,
-      postComment: (_kind, _ref, marker) => {
+      postComment: async (_ref, marker) => {
         posted.push(marker)
         return 'https://example.test/comment'
       },
@@ -467,9 +460,15 @@ describe('editObjectives with a stubbed forge', () => {
       author: 'someone'
     }
     const deps = stubDeps({
-      fetchIssue: () => ({ number: 7, body: issueBody, title: '[demo] 1 — A task', labels: [], comments: [prior] })
+      fetchIssue: async () => ({
+        number: 7,
+        body: issueBody,
+        title: '[demo] 1 — A task',
+        labels: [],
+        comments: [prior]
+      })
     })
-    deps.forgeStub.frozenSectionChange = (_ref, _body, _retry, skip) => {
+    deps.forgeStub.frozenSectionChange = async (_ref, _body, _retry, skip) => {
       skips.push(skip === true)
       return skip === true ? [] : [finding('issue-objectives-edit')]
     }
@@ -484,14 +483,42 @@ describe('editObjectives with a stubbed forge', () => {
     const out = await editObjectives(addArgs, {}, deps)
     expect(out).toMatchObject({ ok: true, url: 'https://example.test/comment', supersedeUrl: null })
     expect(deps.posted).toHaveLength(1)
-    expect(deps.forgeStub.calls.at(-1)).toContain('gh issue edit 7')
+    expect(deps.forgeStub.calls.at(-1)).toContain('edit issue 7')
+  })
+
+  it('writes the frozen-section record through a tracker with the same bytes and URL', async () => {
+    const tracker = createMemoryTracker({ reference: () => '7' })
+    const { ref } = await tracker.createTask({ title: 'A task', body: issueBody })
+    const deps = stubDeps({
+      postComment: async (_ref, marker, body, number) =>
+        postTaskComment(String(number), marker, body, async () => tracker)
+    })
+    const out = await editObjectives(addArgs, {}, deps)
+    if (!out.ok) throw new Error('expected an objectives record')
+    const comments = await tracker.listComments(ref)
+    expect(comments.map((comment) => comment.body)).toEqual([
+      [
+        `${objectivesVersionMarkerPrefixes()[0]}1 -->`,
+        'Previous:',
+        'O1. First thing.',
+        '',
+        'Now:',
+        'O1. First thing.',
+        'O2. Second thing.',
+        '',
+        'Reason: because',
+        `Version: ${out.version}`,
+        ''
+      ].join('\n')
+    ])
+    expect(out.url).toBe(comments[0]?.url)
   })
 
   it('refuses when the Principal gate refuses, before reading the Issue', async () => {
     let fetched = false
     const deps = stubDeps({
       requirePrincipal: () => refuse([finding('principal-only')]),
-      fetchIssue: () => {
+      fetchIssue: async () => {
         fetched = true
         throw new Error('unreachable')
       }
@@ -503,18 +530,22 @@ describe('editObjectives with a stubbed forge', () => {
   })
 
   it('refuses with the label-fetch failure and posts nothing', async () => {
-    const deps = stubDeps({ forge: stubForge({ fetchLabels: () => ({ errors: [finding('forge-fetch')] }) }) })
+    const deps = stubDeps({ forge: stubForge({ fetchLabels: async () => ({ errors: [finding('forge-fetch')] }) }) })
     const out = await editObjectives(addArgs, {}, deps)
     expect(out.ok).toBe(false)
     expect(deps.posted).toEqual([])
   })
 
-  it('rethrows a failed gh write and posts no comment', async () => {
-    const boom = new Error('gh exploded')
+  it('rethrows a failed tracker write and posts no comment', async () => {
+    const boom = new Error('tracker refused')
     const deps = stubDeps({
-      forge: stubForge({ ghWrite: () => ({ ok: false, errors: [finding('forge-write')], cause: boom }) })
+      forge: stubForge({
+        updateTask: async () => {
+          throw boom
+        }
+      })
     })
-    await expect(editObjectives(addArgs, {}, deps)).rejects.toBe(boom)
+    await expect(editObjectives(addArgs, {}, deps)).rejects.toThrow(boom.message)
     expect(deps.posted).toEqual([])
   })
 
@@ -522,16 +553,15 @@ describe('editObjectives with a stubbed forge', () => {
   function frozenDeps(over: Partial<ObjectivesDeps> & { failRestore?: boolean } = {}) {
     const bodies: string[] = []
     const forge = stubForge({
-      ghWrite: (_cmd, args) => {
-        bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
-        if (over.failRestore && bodies.length > 1)
-          return { ok: false as const, errors: [finding('forge-write')], cause: undefined }
-        return { ok: true as const, url: 'https://example.test/issues/7' }
+      updateTask: async (_issue, { body }) => {
+        bodies.push(body as string)
+        if (over.failRestore && bodies.length > 1) throw new Error('forge-write message')
+        return { url: 'https://example.test/issues/7' }
       }
     })
     const deps = stubDeps({
       forge,
-      fetchIssue: () => ({
+      fetchIssue: async () => ({
         number: 7,
         body: issueBody,
         title: '[demo] 1 — A task',
@@ -564,7 +594,7 @@ describe('editObjectives with a stubbed forge', () => {
   })
 
   it('returns a failed comment post as findings', async () => {
-    const deps = stubDeps({ postComment: () => refuse([finding('forge-comment')]) })
+    const deps = stubDeps({ postComment: async () => refuse([finding('forge-comment')]) })
     const out = await editObjectives(addArgs, {}, deps)
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings[0]?.check).toBe('forge-comment')
@@ -616,18 +646,17 @@ describe('editDocumentation with a stubbed forge', () => {
           renderSkipped: null
         }
       },
-      ghWrite: (_cmd, args) => {
-        bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
-        if (over.failRestore && bodies.length > 1)
-          return { ok: false as const, errors: [finding('forge-write')], cause: undefined }
-        return { ok: true as const, url: 'https://example.test/issues/7' }
+      updateTask: async (_issue, { body }) => {
+        bodies.push(body as string)
+        if (over.failRestore && bodies.length > 1) throw new Error('forge-write message')
+        return { url: 'https://example.test/issues/7' }
       }
     })
     const deps: ObjectivesDeps = {
       forge,
       requirePrincipal: () => {},
       resolvePrincipals: () => ['someone'],
-      fetchIssue: () => ({
+      fetchIssue: async () => ({
         number: 7,
         body: issueBody,
         title: '[demo] 1 — A task',
@@ -638,7 +667,7 @@ describe('editDocumentation with a stubbed forge', () => {
         supersedes.push(input)
         return { commentUrl: 'https://example.test/brief-v2' }
       }) as never,
-      postComment: (_kind, _ref, marker, body) => {
+      postComment: async (_ref, marker, body) => {
         posted.push({ marker, body })
         return 'https://example.test/record'
       },
@@ -696,7 +725,7 @@ describe('editDocumentation with a stubbed forge', () => {
     let fetched = false
     const { deps, bodies, posted } = documentationDeps({
       requirePrincipal: () => refuse([finding('principal-only')]),
-      fetchIssue: () => {
+      fetchIssue: async () => {
         fetched = true
         throw new Error('unreachable')
       }
@@ -829,17 +858,17 @@ describe('vibe update with a stubbed forge', () => {
     const posted: { marker: string; body: string }[] = []
     const labels = over.labels ?? ['vinaya/vibe']
     const forge = stubForge({
-      fetchLabels: () => ({ labels }),
-      ghWrite: (_cmd, args) => {
-        bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
-        return { ok: true as const, url: 'https://example.test/issues/9' }
+      fetchLabels: async () => ({ labels }),
+      updateTask: async (_issue, { body }) => {
+        bodies.push(body as string)
+        return { url: 'https://example.test/issues/9' }
       }
     })
     const deps: ObjectivesDeps = {
       forge,
       requirePrincipal: () => {},
       resolvePrincipals: () => ['someone'],
-      fetchIssue: () => ({
+      fetchIssue: async () => ({
         number: 9,
         body: over.body ?? published,
         title: 'Feat(cli): The command prints the config',
@@ -850,7 +879,7 @@ describe('vibe update with a stubbed forge', () => {
         supersedes.push(input)
         return { commentUrl: 'https://example.test/brief-v2' }
       }) as never,
-      postComment: (_kind, _ref, marker, body) => {
+      postComment: async (_ref, marker, body) => {
         posted.push({ marker, body })
         return 'https://example.test/record'
       },
@@ -905,6 +934,17 @@ describe('vibe update with a stubbed forge', () => {
     expect(out.ok && out.written).toBe(true)
     expect(posted[0]?.marker).toBe(`${marker}2 -->`)
     expect(posted[0]?.body).toContain('Project: **Project:** cli → **Project:** cli, vinaya')
+  })
+
+  it('vibe update restores the published body when posting the superseding brief fails', async () => {
+    const { deps, bodies, posted } = vibeDeps({
+      supersede: async () => {
+        throw new Error('could not post the superseding brief')
+      }
+    })
+    await expect(updateVibeIssue(input(grown), {}, deps)).rejects.toThrow('could not post the superseding brief')
+    expect(bodies).toEqual([grown, published])
+    expect(posted).toEqual([])
   })
 
   it('vibe update: records the changed declaration after a fenced Project example', async () => {
@@ -979,7 +1019,7 @@ describe('vibe update with a stubbed forge', () => {
   it('vibe update: refuses an empty or two-line reason before any read', async () => {
     for (const reason of [' ', 'one\ntwo']) {
       const { deps, bodies } = vibeDeps({
-        fetchIssue: () => {
+        fetchIssue: async () => {
           throw new Error('unreachable')
         }
       })
@@ -1226,19 +1266,15 @@ describe('publishApprovedTasks', () => {
         gated.push({ draftTasks, body })
         return { errors: [], blocking: false, renderSkipped: null }
       },
-      ghWrite: (_cmd, args) => {
-        const at = (flag: string) => args.indexOf(flag)
-        const issue = {
-          title: args[at('--title') + 1] as string,
-          body: readFileSync(args[at('--body-file') + 1] as string, 'utf8'),
-          labels: args.flatMap((a, i) => (a === '--label' ? [args[i + 1] as string] : []))
-        }
+      createTask: async ({ title, body, labels }) => {
+        const issue = { title, body: body ?? '', labels: labels ?? [] }
         written.push(issue)
-        live.set(100 + written.length, issue)
-        return { ok: true as const, url: `https://example.test/issues/${100 + written.length}` }
+        const number = 100 + written.length
+        live.set(number, issue)
+        return { number, url: `https://example.test/issues/${number}` }
       },
-      readIssue: (n) => live.get(n) as { title: string; body: string; labels: string[] },
-      listOpenIssuesWithLabel: () => [...live].map(([number, i]) => ({ number, ...i })),
+      readIssue: async (n) => live.get(n) as { title: string; body: string; labels: string[] },
+      listOpenIssuesWithLabel: async () => [...live].map(([number, i]) => ({ number, ...i })),
       ...over
     })
     return { forge, written, gated, live }
@@ -1432,15 +1468,15 @@ describe('publishApprovedTasks', () => {
   it('stops at a write the forge refuses and keeps the Issue numbers already recorded', async () => {
     const deps = setup()
     const { forge, written } = recordingForge()
-    const write = forge.ghWrite
-    forge.ghWrite = (cmd, args, body) =>
-      written.length === 1
-        ? { ok: false as const, errors: [finding('forge-write')], cause: new Error('gh exploded') }
-        : write(cmd, args, body)
+    const write = forge.createTask
+    forge.createTask = async (input) => {
+      if (written.length === 1) throw new Error('tracker refused')
+      return write(input)
+    }
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
     if (out.ok) return
-    expect(out.findings).toEqual([finding('forge-write')])
+    expect(out.findings).toMatchObject([{ check: 'forge-write', message: 'The forge write failed: tracker refused' }])
     expect(out.published.map((t) => [t.task, t.issue])).toEqual([[1, 101]])
     const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
     expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
@@ -1560,20 +1596,20 @@ describe('publishApprovedTasks', () => {
     })
   })
 
-  it('stops when the Issue number cannot be read from the link, after recording the earlier ones', async () => {
+  it('stops when the Issue reference is not numeric, after recording the earlier ones', async () => {
     const deps = setup()
     let n = 0
     const { forge } = recordingForge()
-    const write = forge.ghWrite
-    forge.ghWrite = (cmd, args, body) => {
+    const write = forge.createTask
+    forge.createTask = async (input) => {
       n += 1
-      const done = write(cmd, args, body)
-      return n === 1 || !done.ok ? done : { ok: true as const, url: 'https://example.test/nothing' }
+      const done = await write(input)
+      return n === 1 ? done : { ...done, number: null }
     }
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
     if (out.ok) return
-    expect(out.findings[0]?.message).toContain('could not be read')
+    expect(out.findings[0]?.message).toContain('numeric Issue reference')
     const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
     expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
     cleanup()
@@ -1582,7 +1618,7 @@ describe('publishApprovedTasks', () => {
   it('stops at a written Issue whose read-back differs, names the task and what differs, and writes no later task', async () => {
     const deps = setup()
     const { forge, written } = recordingForge({
-      readIssue: (n) => ({ title: '[demo] 1 — First', body: `edited ${n}`, labels: ['b'] })
+      readIssue: async (n) => ({ title: '[demo] 1 — First', body: `edited ${n}`, labels: ['b'] })
     })
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
@@ -1598,8 +1634,8 @@ describe('publishApprovedTasks', () => {
     const deps = setup()
     const { forge, written } = recordingForge()
     const readBack = forge.readIssue
-    forge.readIssue = (n) => {
-      const i = readBack(n)
+    forge.readIssue = async (n) => {
+      const i = await readBack(n)
       return { title: i.title, body: i.body.replace(/\n/g, '\r\n'), labels: [...i.labels].reverse() }
     }
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
@@ -1611,7 +1647,7 @@ describe('publishApprovedTasks', () => {
   it('stops when a written Issue cannot be read back', async () => {
     const deps = setup()
     const { forge, written } = recordingForge({
-      readIssue: () => {
+      readIssue: async () => {
         throw new Error('gh down')
       }
     })
@@ -1628,7 +1664,7 @@ describe('publishApprovedTasks', () => {
     let calls = 0
     const crashing: PlannerForge = {
       ...first.forge,
-      readIssue: () => {
+      readIssue: async () => {
         calls += 1
         throw new Error('process ended')
       }
@@ -1656,7 +1692,7 @@ describe('publishApprovedTasks', () => {
   it('stops at an Issue already found for a task when it differs from the preview, and writes nothing', async () => {
     const deps = setup()
     const { forge, written } = recordingForge({
-      listOpenIssuesWithLabel: () => [
+      listOpenIssuesWithLabel: async () => [
         { number: 40, title: '[demo] 2 — Second', body: 'other', labels: ['vinaya/tranche:demo'] }
       ]
     })
@@ -1670,7 +1706,7 @@ describe('publishApprovedTasks', () => {
   it('matches a found Issue by the task number in its title, never by the title text alone', async () => {
     const deps = setup()
     const { forge, written } = recordingForge({
-      listOpenIssuesWithLabel: () => [{ number: 40, title: '[demo] 9 — First', body: 'x', labels: [] }]
+      listOpenIssuesWithLabel: async () => [{ number: 40, title: '[demo] 9 — First', body: 'x', labels: [] }]
     })
     const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [1] }, {}, forge, dir, deps)
     expect(out.ok).toBe(true)
@@ -1889,7 +1925,7 @@ describe('publishApprovedTasks', () => {
       {},
       {
         ...forge,
-        readIssue: (n) => {
+        readIssue: async (n) => {
           if (n === 102) throw new Error('gh down')
           return forge.readIssue(n)
         }
@@ -1920,7 +1956,7 @@ describe('publishApprovedTasks', () => {
   it('stops when the open Issues cannot be listed, and writes nothing', async () => {
     const deps = setup()
     const { forge, written } = recordingForge({
-      listOpenIssuesWithLabel: () => {
+      listOpenIssuesWithLabel: async () => {
         throw new Error('gh down')
       }
     })
@@ -2169,8 +2205,9 @@ describe('publishApprovedTasks', () => {
       singleIssue: true,
       ...over
     })
-    const asListed = (live: Map<number, { title: string; body: string; labels: string[] }>, created: string) => () =>
-      [...live].map(([number, i]) => ({ number, ...i, createdAt: created }))
+    const asListed =
+      (live: Map<number, { title: string; body: string; labels: string[] }>, created: string) => async () =>
+        [...live].map(([number, i]) => ({ number, ...i, createdAt: created }))
 
     it('is written as one Issue with its title as written, no tranche label and a current review record', async () => {
       const stored = single()
@@ -2205,7 +2242,7 @@ describe('publishApprovedTasks', () => {
       const deps = setup([1], single())
       let down = true
       const first = recordingForge({
-        readIssue: (n) => {
+        readIssue: async (n) => {
           if (down) throw new Error('gh down')
           return live1.get(n) as { title: string; body: string; labels: string[] }
         }
@@ -2237,7 +2274,7 @@ describe('publishApprovedTasks', () => {
         [60, NEXT],
         [70, PAST]
       ])
-      forge.listOpenIssues = () =>
+      forge.listOpenIssues = async () =>
         [...live].map(([number, i]) => ({ number, ...i, createdAt: created.get(number) as string }))
       const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
       expect(out.ok && out.tasks.map((t) => [t.task, t.issue, t.alreadyPublished])).toEqual([[1, 60, true]])
@@ -2258,10 +2295,26 @@ describe('publishApprovedTasks', () => {
       cleanup()
     })
 
+    it('recovers a matching Issue past the old list limit and within the clock allowance', async () => {
+      const stored = single({ publicationStartedAt: '2026-01-01T12:00:00Z' })
+      const deps = setup([1], stored)
+      const preview = publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])
+      const { forge, written, live } = recordingForge()
+      for (let number = 1; number <= 1000; number += 1) live.set(number, { ...preview, title: `Unrelated ${number}` })
+      live.set(1001, preview)
+      forge.listOpenIssues = asListed(live, '2026-01-01T11:58:01Z')
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok && out.tasks).toEqual([{ task: 1, issue: 1001, url: null, alreadyPublished: true }])
+      expect(written).toEqual([])
+      cleanup()
+    })
+
     it('stops, naming a failed forge write with the findings it gave, and records no Issue', async () => {
       const deps = setup([1], single())
       const { forge } = recordingForge({
-        ghWrite: () => ({ ok: false, errors: [finding('forge-write')], cause: new Error('gh exploded') })
+        createTask: async () => {
+          throw new Error('tracker refused')
+        }
       })
       const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
       expect(out.ok).toBe(false)
@@ -2304,7 +2357,7 @@ describe('publishApprovedTasks', () => {
     it('stops, writing nothing, when an interrupted publication cannot list the open Issues', async () => {
       const deps = setup([1], single({ publicationStartedAt: PAST }))
       const { forge, written } = recordingForge()
-      forge.listOpenIssues = () => {
+      forge.listOpenIssues = async () => {
         throw new Error('gh down')
       }
       const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
@@ -2332,7 +2385,7 @@ describe('the review status drift of published tasks', () => {
     scope: []
   })
   const live =
-    (d: PlanDraft, over: Record<number, { title?: string; body?: string } | 'unreadable'>) => (n: number) => {
+    (d: PlanDraft, over: Record<number, { title?: string; body?: string } | 'unreadable'>) => async (n: number) => {
       const task = d.tasks.find((t) => t.issue === n) as PlanDraft['tasks'][number]
       const o = over[task.number]
       if (o === 'unreadable') throw new Error('gh could not read the Issue')
@@ -2340,9 +2393,12 @@ describe('the review status drift of published tasks', () => {
       return { title: o?.title ?? expected.title, body: o?.body ?? expected.body }
     }
 
-  it('lists an edited Issue as drifted, naming what differs, an unchanged one as matching, an unreadable one as unread', () => {
+  it('lists an edited Issue as drifted, naming what differs, an unchanged one as matching, an unreadable one as unread', async () => {
     const d = draft()
-    const out = publishedIssueDrift(d, live(d, { 1: { body: 'edited' }, 3: { title: 'renamed' }, 4: 'unreadable' }))
+    const out = await publishedIssueDrift(
+      d,
+      live(d, { 1: { body: 'edited' }, 3: { title: 'renamed' }, 4: 'unreadable' })
+    )
     expect(out.drifted).toEqual([
       { task: 1, issue: 11, differs: 'body' },
       { task: 3, issue: 13, differs: 'title' }
@@ -2351,27 +2407,32 @@ describe('the review status drift of published tasks', () => {
     expect(out.unread.map((u) => [u.task, u.issue])).toEqual([[4, 14]])
   })
 
-  it('names both when title and body differ, and ignores line endings', () => {
+  it('names both when title and body differ, and ignores line endings', async () => {
     const d = draft()
-    const out = publishedIssueDrift(d, live(d, { 1: { body: 'one\r\ntwo' }, 2: { title: 'x', body: 'y' } }))
+    const out = await publishedIssueDrift(d, live(d, { 1: { body: 'one\r\ntwo' }, 2: { title: 'x', body: 'y' } }))
     expect(out.drifted).toEqual([{ task: 2, issue: 12, differs: 'both' }])
     expect(out.matching).toEqual([1, 3, 4])
   })
 
-  it('is attached to the stored review status, which stays readable when an Issue is unreadable', () => {
+  it('is attached to the stored review status, which stays readable when an Issue is unreadable', async () => {
     const d = draft()
     const dir = mkdtempSync(join(tmpdir(), 'plan-drift-'))
     writePlanDraft(dir, d)
     const deps = { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
     const none = {
-      readIssue: () => {
+      readIssue: async () => {
         throw new Error('this test reads no record')
       },
-      readComments: () => [],
+      readComments: async () => [],
       principals: () => ['maintainer'],
       questionVersion: PLAN_REVIEW_QUESTION_VERSION
     }
-    const out = readStoredPlanReviewStatusWithDrift('demo', deps, live(d, { 2: 'unreadable', 3: { body: 'x' } }), none)
+    const out = await readStoredPlanReviewStatusWithDrift(
+      'demo',
+      deps,
+      live(d, { 2: 'unreadable', 3: { body: 'x' } }),
+      none
+    )
     expect(out.ok).toBe(true)
     if (out.ok) {
       expect(out.status.drift.drifted.map((x) => x.task)).toEqual([3])
@@ -2380,7 +2441,7 @@ describe('the review status drift of published tasks', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('reports each published task’s review record as current, stale or missing against its live Issue', () => {
+  it('reports each published task’s review record as current, stale or missing against its live Issue', async () => {
     const d = draft()
     const dir = mkdtempSync(join(tmpdir(), 'plan-records-'))
     writePlanDraft(dir, d)
@@ -2405,27 +2466,26 @@ describe('the review status drift of published tasks', () => {
       14: []
     }
     const readers = (changed: Record<number, string> = {}, version = PLAN_REVIEW_QUESTION_VERSION) => ({
-      readIssue: (n: number) => {
+      readIssue: async (n: number) => {
         const t = texts.get(n) as IssueText
         return { title: t.title, body: changed[n] ?? t.body, labels: [...t.labels] }
       },
-      readComments: (n: number) => comments[n] ?? [],
+      readComments: async (n: number) => comments[n] ?? [],
       principals: () => ['maintainer'],
       questionVersion: version
     })
-    const states = (out: ReturnType<typeof readStoredPlanReviewStatusWithDrift>) =>
+    const states = (out: Awaited<ReturnType<typeof readStoredPlanReviewStatusWithDrift>>) =>
       out.ok ? out.status.records.map((r) => [r.task, r.state]) : null
-    const read = (r: ReturnType<typeof readers>) =>
-      readStoredPlanReviewStatusWithDrift('demo', deps, (n) => r.readIssue(n), r)
+    const read = (r: ReturnType<typeof readers>) => readStoredPlanReviewStatusWithDrift('demo', deps, r.readIssue, r)
 
-    expect(states(read(readers()))).toEqual([
+    expect(states(await read(readers()))).toEqual([
       [1, 'current'],
       [2, 'current'],
       [3, 'current'],
       [4, 'missing']
     ])
     // task 1 changes: its record and its relative's go stale; the unrelated task 3 stays current
-    const changed = read(readers({ 11: 'edited' }))
+    const changed = await read(readers({ 11: 'edited' }))
     expect(states(changed)).toEqual([
       [1, 'stale'],
       [2, 'stale'],
@@ -2434,16 +2494,16 @@ describe('the review status drift of published tasks', () => {
     ])
     if (changed.ok) expect(changed.status.records[1]?.changed).toEqual(['the text of related task #11'])
     // a new question version stales every record that exists
-    expect(states(read(readers({}, 'next')))).toEqual([
+    expect(states(await read(readers({}, 'next')))).toEqual([
       [1, 'stale'],
       [2, 'stale'],
       [3, 'stale'],
       [4, 'missing']
     ])
     // an unreadable Issue is unread, never current
-    const unread = read({
+    const unread = await read({
       ...readers(),
-      readComments: (n: number) => {
+      readComments: async (n: number) => {
         if (n === 13) throw new Error('gh down')
         return comments[n] ?? []
       }
@@ -2452,7 +2512,7 @@ describe('the review status drift of published tasks', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('plan review status names a Surface or edge change accepted without review', () => {
+  it('plan review status names a Surface or edge change accepted without review', async () => {
     const d = draft()
     const dir = mkdtempSync(join(tmpdir(), 'plan-accepted-'))
     writePlanDraft(dir, d)
@@ -2506,12 +2566,12 @@ describe('the review status drift of published tasks', () => {
       body: body('in: src, lib', '`Depends-on: —` `Conflicts-with: #12`')
     })
     const readers = {
-      readIssue: (n: number) => ({ ...(live.get(n) as IssueText), labels: [] }),
-      readComments: (n: number) => comments[n] ?? [],
+      readIssue: async (n: number) => ({ ...(live.get(n) as IssueText), labels: [] }),
+      readComments: async (n: number) => comments[n] ?? [],
       principals: () => ['maintainer'],
       questionVersion: PLAN_REVIEW_QUESTION_VERSION
     }
-    const out = readStoredPlanReviewStatusWithDrift('demo', deps, (n) => readers.readIssue(n), readers)
+    const out = await readStoredPlanReviewStatusWithDrift('demo', deps, (n) => readers.readIssue(n), readers)
     expect(out.ok).toBe(true)
     if (out.ok) {
       const [first, second] = out.status.records
@@ -2538,8 +2598,8 @@ describe('draftPlanFromIssues', () => {
   })
   const forgeOf = (issues: ReturnType<typeof issue>[], over: Partial<PlannerForge> = {}) =>
     stubForge({
-      listOpenIssuesWithLabel: () => issues,
-      readIssue: (n) => {
+      listOpenIssuesWithLabel: async () => issues,
+      readIssue: async (n) => {
         const found = issues.find((i) => i.number === n)
         if (found === undefined) throw new Error('not found')
         return found
@@ -2553,10 +2613,10 @@ describe('draftPlanFromIssues', () => {
   }
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
 
-  it('stores a tranche’s open task Issues as a draft with each Issue number recorded and returns its fingerprint', () => {
+  it('stores a tranche’s open task Issues as a draft with each Issue number recorded and returns its fingerprint', async () => {
     const d = fresh()
     const forge = forgeOf([issue(22, '[demo] 2 — Second'), issue(21, '[demo] 1 — First')])
-    const out = draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    const out = await draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
     const stored = readPlanDraft(d, 'demo') as PlanDraft
     expect(out).toEqual({ ok: true, tranche: 'demo', fingerprint: draftFingerprint(stored), tasks: 2 })
     expect(stored.revision).toBe(REVISION)
@@ -2569,13 +2629,13 @@ describe('draftPlanFromIssues', () => {
     cleanup()
   })
 
-  it('records a tranche’s closed tasks apart from its tasks, with the fingerprint the open tasks alone give', () => {
+  it('records a tranche’s closed tasks apart from its tasks, with the fingerprint the open tasks alone give', async () => {
     const d = fresh()
     const open = [issue(23, '[demo] 3 — Third')]
     const closed = [issue(21, '[demo] 1 — First'), issue(22, '[demo] 2 — Second'), issue(90, '[other] 1 — Elsewhere')]
-    const withClosed = draftPlanFromIssues(
+    const withClosed = await draftPlanFromIssues(
       { tranche: 'demo' },
-      forgeOf(open, { listClosedIssuesWithLabel: () => closed }),
+      forgeOf(open, { listClosedIssuesWithLabel: async () => closed }),
       d,
       () => REVISION
     )
@@ -2586,19 +2646,19 @@ describe('draftPlanFromIssues', () => {
       { number: 2, issue: 22 }
     ])
     const d2 = fresh()
-    const without = draftPlanFromIssues({ tranche: 'demo' }, forgeOf(open), d2, () => REVISION)
+    const without = await draftPlanFromIssues({ tranche: 'demo' }, forgeOf(open), d2, () => REVISION)
     expect(withClosed).toEqual(without)
     expect(readPlanDraft(d2, 'demo')?.closedTasks).toBeUndefined()
     rmSync(d2, { recursive: true, force: true })
     cleanup()
   })
 
-  it('refuses, storing nothing, when the closed Issues cannot be read', () => {
+  it('refuses, storing nothing, when the closed Issues cannot be read', async () => {
     const d = fresh()
-    const boom = () => {
+    const boom = async () => {
       throw new Error('gh: HTTP 502')
     }
-    const out = draftPlanFromIssues(
+    const out = await draftPlanFromIssues(
       { tranche: 'demo' },
       forgeOf([issue(23, '[demo] 3 — Third')], { listClosedIssuesWithLabel: boom }),
       d,
@@ -2610,53 +2670,63 @@ describe('draftPlanFromIssues', () => {
     cleanup()
   })
 
-  it('stores one Issue outside a tranche under issue-<n>, titled and labelled as the Issue is', () => {
+  it('stores one Issue outside a tranche under issue-<n>, titled and labelled as the Issue is', async () => {
     const d = fresh()
-    const out = draftPlanFromIssues({ issue: 7 }, forgeOf([issue(7, 'A backlog fix', ['bug'])]), d, () => REVISION)
+    const out = await draftPlanFromIssues(
+      { issue: 7 },
+      forgeOf([issue(7, 'A backlog fix', ['bug'])]),
+      d,
+      () => REVISION
+    )
     expect(out).toMatchObject({ ok: true, tranche: 'issue-7', tasks: 1 })
     const stored = readPlanDraft(d, 'issue-7') as PlanDraft
     expect(stored.tasks[0]).toMatchObject({ number: 1, issue: 7, title: 'A backlog fix', labels: ['bug'] })
     cleanup()
   })
 
-  it('refuses a tranche with no open task Issue and stores nothing', () => {
+  it('refuses a tranche with no open task Issue and stores nothing', async () => {
     const d = fresh()
-    const out = draftPlanFromIssues({ tranche: 'demo' }, forgeOf([]), d, () => REVISION)
+    const out = await draftPlanFromIssues({ tranche: 'demo' }, forgeOf([]), d, () => REVISION)
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.errors[0]).toContain('no open task Issue')
     expect(readPlanDraft(d, 'demo')).toBeNull()
     cleanup()
   })
 
-  it('refuses an Issue whose title is not a tranche task title, even a lone one, and stores nothing', () => {
+  it('refuses an Issue whose title is not a tranche task title, even a lone one, and stores nothing', async () => {
     const d = fresh()
-    const out = draftPlanFromIssues({ tranche: 'demo' }, forgeOf([issue(5, 'Not a task title')]), d, () => REVISION)
+    const out = await draftPlanFromIssues(
+      { tranche: 'demo' },
+      forgeOf([issue(5, 'Not a task title')]),
+      d,
+      () => REVISION
+    )
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.errors[0]).toContain('Issue #5 is titled "Not a task title"')
     expect(readPlanDraft(d, 'demo')).toBeNull()
     cleanup()
   })
 
-  it('refuses a tranche task Issue named by number alone', () => {
+  it('refuses a tranche task Issue named by number alone', async () => {
     const d = fresh()
-    const out = draftPlanFromIssues({ issue: 5 }, forgeOf([issue(5, '[demo] 1 — First')]), d, () => REVISION)
+    const out = await draftPlanFromIssues({ issue: 5 }, forgeOf([issue(5, '[demo] 1 — First')]), d, () => REVISION)
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.errors[0]).toContain('draft it by its tranche slug')
     cleanup()
   })
 
-  it('reports a read failure as a failed read, never as an empty tranche or a missing Issue', () => {
+  it('reports a read failure as a failed read, never as an empty tranche or a missing Issue', async () => {
     const d = fresh()
-    const boom = () => {
+    const boom = async () => {
       throw new Error('gh: HTTP 502')
     }
-    const listed = draftPlanFromIssues(
+    const listed = await draftPlanFromIssues(
       { tranche: 'demo' },
       forgeOf([], { listOpenIssuesWithLabel: boom }),
       d,
       () => REVISION
     )
-    const read = draftPlanFromIssues({ issue: 7 }, forgeOf([], { readIssue: boom }), d, () => REVISION)
+    const read = await draftPlanFromIssues({ issue: 7 }, forgeOf([], { readIssue: boom }), d, () => REVISION)
     for (const out of [listed, read]) {
       expect(out.ok).toBe(false)
       if (!out.ok) {
@@ -2670,12 +2740,12 @@ describe('draftPlanFromIssues', () => {
     cleanup()
   })
 
-  it('refuses when the default branch’s commit cannot be read, and when the address is neither or both', () => {
+  it('refuses when the default branch’s commit cannot be read, and when the address is neither or both', async () => {
     const d = fresh()
     const forge = forgeOf([issue(21, '[demo] 1 — First')])
-    expect(draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => null).ok).toBe(false)
-    expect(draftPlanFromIssues({}, forge, d, () => REVISION).ok).toBe(false)
-    expect(draftPlanFromIssues({ tranche: 'demo', issue: 1 }, forge, d, () => REVISION).ok).toBe(false)
+    expect((await draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => null)).ok).toBe(false)
+    expect((await draftPlanFromIssues({}, forge, d, () => REVISION)).ok).toBe(false)
+    expect((await draftPlanFromIssues({ tranche: 'demo', issue: 1 }, forge, d, () => REVISION)).ok).toBe(false)
     expect(readPlanDraft(d, 'demo')).toBeNull()
     cleanup()
   })
@@ -2683,7 +2753,7 @@ describe('draftPlanFromIssues', () => {
   it('goes through approval to publication with every task already published and nothing written', async () => {
     const d = fresh()
     const forge = forgeOf([issue(21, '[demo] 1 — First'), issue(22, '[demo] 2 — Second')])
-    draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    await draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
     const stored = readPlanDraft(d, 'demo') as PlanDraft
     const fingerprint = draftFingerprint(stored)
     writeReviewState(d, {
@@ -2778,15 +2848,15 @@ describe('draftPlanFromIssues', () => {
       principals: forge.principals,
       questionVersion: PLAN_REVIEW_QUESTION_VERSION
     }
-    const recordStates = () =>
-      publishedRecords(readPlanDraft(d, 'demo') as PlanDraft, readers).map((r) => [r.task, r.state])
+    const recordStates = async () =>
+      (await publishedRecords(readPlanDraft(d, 'demo') as PlanDraft, readers)).map((r) => [r.task, r.state])
 
     // The plan is reviewed, approved and published: every task gets its record.
-    draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    await draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
     approveRound(null)
     expect((await publishApprovedTasks({ tranche: 'demo' }, {}, forge, d, deps)).ok).toBe(true)
     expect([21, 22, 23].map((n) => recordsOn(n).length)).toEqual([1, 1, 1])
-    expect(recordStates()).toEqual([
+    expect(await recordStates()).toEqual([
       [1, 'current'],
       [2, 'current'],
       [3, 'current']
@@ -2801,20 +2871,19 @@ describe('draftPlanFromIssues', () => {
       {
         forge: {
           ...forge,
-          ghWrite: (_cmd, args) => {
-            const written = readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
-            ;(issues[0] as { body: string }).body = written
-            return { ok: true as const, url: 'https://example.test/issues/21' }
+          updateTask: async (_issue, { body }) => {
+            ;(issues[0] as { body: string }).body = body as string
+            return { url: 'https://example.test/issues/21' }
           }
         },
         requirePrincipal: () => {},
         resolvePrincipals: () => ['someone'],
-        fetchIssue: () => ({ ...issues[0]!, comments: [frozen] as never }),
+        fetchIssue: async () => ({ ...issues[0]!, comments: [frozen] as never }),
         supersede: (async (input: unknown) => {
           supersedes.push(input)
           return { commentUrl: 'https://example.test/brief-v2' }
         }) as never,
-        postComment: () => 'https://example.test/documentation-record'
+        postComment: async () => 'https://example.test/documentation-record'
       }
     )
     expect(corrected.ok).toBe(true)
@@ -2822,14 +2891,14 @@ describe('draftPlanFromIssues', () => {
     expect(supersedes).toEqual([{ tranche: 'demo', n: 1, supersede: { reason: 'the source moved' } }])
     expect(issues[0]?.body).toContain('a/new.md')
     // The Documentation section is no part the plan review judges, so every record stays current.
-    expect(recordStates()).toEqual([
+    expect(await recordStates()).toEqual([
       [1, 'current'],
       [2, 'current'],
       [3, 'current']
     ])
 
     // A draft from the Issues is reviewed on the corrected task alone.
-    draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    await draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
     const redrafted = readPlanDraft(d, 'demo') as PlanDraft
     expect(laterRoundScope(redrafted, readReviewState(d, 'demo')).tasks).toEqual([1])
     approveRound([1])
@@ -2838,7 +2907,7 @@ describe('draftPlanFromIssues', () => {
     const republished = await publishApprovedTasks({ tranche: 'demo' }, {}, forge, d, deps)
     expect(republished.ok).toBe(true)
     expect([21, 22, 23].map((n) => recordsOn(n).length)).toEqual([1, 1, 1])
-    expect(recordStates()).toEqual([
+    expect(await recordStates()).toEqual([
       [1, 'current'],
       [2, 'current'],
       [3, 'current']
@@ -2846,32 +2915,32 @@ describe('draftPlanFromIssues', () => {
     // A new run of the corrected task passes the first-brief record check, which judges this record.
     expect(
       judgePlanReviewRecord({
-        comments: forge.readComments(21),
+        comments: await forge.readComments(21),
         principals: ['maintainer'],
-        live: forge.readIssue(21),
-        related: new Map([[22, forge.readIssue(22)]]),
+        live: await forge.readIssue(21),
+        related: new Map([[22, await forge.readIssue(22)]]),
         questionVersion: PLAN_REVIEW_QUESTION_VERSION
       })
     ).toEqual({ state: 'current' })
     cleanup()
   })
 
-  it('compares each built task with its Issue’s own text, a standalone one without a tranche title or label', () => {
+  it('compares each built task with its Issue’s own text, a standalone one without a tranche title or label', async () => {
     const d = fresh()
     const standalone = issue(7, 'A backlog fix', ['bug'])
-    draftPlanFromIssues({ issue: 7 }, forgeOf([standalone]), d, () => REVISION)
+    await draftPlanFromIssues({ issue: 7 }, forgeOf([standalone]), d, () => REVISION)
     const stored = readPlanDraft(d, 'issue-7') as PlanDraft
     expect(publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])).toEqual({
       title: 'A backlog fix',
       body: standalone.body,
       labels: ['bug']
     })
-    expect(publishedIssueDrift(stored, () => standalone).matching).toEqual([1])
+    expect((await publishedIssueDrift(stored, async () => standalone)).matching).toEqual([1])
     const tranche = [issue(21, '[demo] 1 — First'), issue(22, '[demo] 2 — Second')]
-    draftPlanFromIssues({ tranche: 'demo' }, forgeOf(tranche), d, () => REVISION)
+    await draftPlanFromIssues({ tranche: 'demo' }, forgeOf(tranche), d, () => REVISION)
     const built = readPlanDraft(d, 'demo') as PlanDraft
-    const read = (n: number) => tranche.find((i) => i.number === n) as (typeof tranche)[number]
-    expect(publishedIssueDrift(built, read).matching).toEqual([1, 2])
+    const read = async (n: number) => tranche.find((i) => i.number === n) as (typeof tranche)[number]
+    expect((await publishedIssueDrift(built, read)).matching).toEqual([1, 2])
     cleanup()
   })
 })
@@ -2998,3 +3067,5 @@ process.exit(0)
     }, 60_000)
   }
 })
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'

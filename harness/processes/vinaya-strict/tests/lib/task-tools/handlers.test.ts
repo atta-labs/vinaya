@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { type TaskQuery, type Tracker, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { MAX_RETURNED_TEXT_CHARS, type TaskPrCheck } from '@harness/kernel/tools/catalog/task-tools'
 import {
   readTaskIssueFacts,
@@ -60,28 +62,28 @@ const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboo
 const NEVER_DISPATCHED_ISSUE = 900_000_001
 
 describe('taskStatusHandler', () => {
-  it('refuses malformed input with a validation error, before any read', () => {
-    const result = taskStatusHandler({ limit: -1 })
+  it('refuses malformed input with a validation error, before any read', async () => {
+    const result = await taskStatusHandler({ limit: -1 })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.kind).toBe('validation')
   })
 
-  it('refuses a limit over the catalog’s own ceiling', () => {
-    const result = taskStatusHandler({ limit: 10_000 })
+  it('refuses a limit over the catalog’s own ceiling', async () => {
+    const result = await taskStatusHandler({ limit: 10_000 })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.kind).toBe('validation')
   })
 })
 
 describe('taskEscalationReadHandler', () => {
-  it('refuses malformed input with a validation error', () => {
-    const result = taskEscalationReadHandler({ task: { tranche: '', id: '1' } })
+  it('refuses malformed input with a validation error', async () => {
+    const result = await taskEscalationReadHandler({ task: { tranche: '', id: '1' } })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.kind).toBe('validation')
   })
 
-  it('answers an empty, unknown-freshness page, never an error, for a bare Issue ref with no outbox record', () => {
-    const result = taskEscalationReadHandler({ task: { issue: NEVER_DISPATCHED_ISSUE } })
+  it('answers an empty, unknown-freshness page, never an error, for a bare Issue ref with no outbox record', async () => {
+    const result = await taskEscalationReadHandler({ task: { issue: NEVER_DISPATCHED_ISSUE } })
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.result.items).toEqual([])
@@ -147,9 +149,9 @@ exit 1
   const fixtureScript = `
 import { taskEscalationReadHandler, taskStatusHandler } from '../../../loops/dev-review/run-control/handlers.js'
 
-const status = taskStatusHandler({})
-const frozen = taskEscalationReadHandler({ task: { tranche: 'demo', id: '1' } })
-const planned = taskEscalationReadHandler({ task: { tranche: 'demo', id: '2' } })
+const status = await taskStatusHandler({})
+const frozen = await taskEscalationReadHandler({ task: { tranche: 'demo', id: '1' } })
+const planned = await taskEscalationReadHandler({ task: { tranche: 'demo', id: '2' } })
 process.stdout.write('O3_RESULT:' + JSON.stringify({ status, frozen, planned }) + '\\n')
 `
 
@@ -286,8 +288,8 @@ function fixtureForge(over: Partial<PrReadForge> = {}): PrReadForge {
 }
 
 describe('taskPrReadHandler — why the task’s pull request is red (O1, O2)', () => {
-  it('names every reported check, which of them are required, and the failed one’s summary', () => {
-    const result = taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' } }, fixtureForge())
+  it('names every reported check, which of them are required, and the failed one’s summary', async () => {
+    const result = await taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' } }, fixtureForge())
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.result.pr).toBe(750)
@@ -299,8 +301,8 @@ describe('taskPrReadHandler — why the task’s pull request is red (O1, O2)', 
     expect(failed?.failureSummary).toContain('the Evidence block predates')
   })
 
-  it('returns the principal-authored review record — verdicts, judged head, round markers, pause', () => {
-    const result = taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' } }, fixtureForge())
+  it('returns the principal-authored review record — verdicts, judged head, round markers, pause', async () => {
+    const result = await taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' } }, fixtureForge())
     expect(result.ok).toBe(true)
     if (!result.ok) return
     const review = result.result.review
@@ -316,8 +318,8 @@ describe('taskPrReadHandler — why the task’s pull request is red (O1, O2)', 
     })
   })
 
-  it('carries nothing authored outside the principal allowlist — not its verdict, its round marker, its pause, nor its body', () => {
-    const result = taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' } }, fixtureForge())
+  it('carries nothing authored outside the principal allowlist — not its verdict, its round marker, its pause, nor its body', async () => {
+    const result = await taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' } }, fixtureForge())
     expect(result.ok).toBe(true)
     if (!result.ok) return
     const review = result.result.review
@@ -334,8 +336,8 @@ describe('taskPrReadHandler — why the task’s pull request is red (O1, O2)', 
 })
 
 describe('taskPrReadHandler — read-only and task-scoped (O3)', () => {
-  it('refuses a pull request that is not the selected task’s own, naming the one it would read', () => {
-    const result = taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' }, pr: 999 }, fixtureForge())
+  it('refuses a pull request that is not the selected task’s own, naming the one it would read', async () => {
+    const result = await taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' }, pr: 999 }, fixtureForge())
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.error.kind).toBe('authority')
@@ -343,20 +345,20 @@ describe('taskPrReadHandler — read-only and task-scoped (O3)', () => {
     expect(result.error.detail).toContain('750')
   })
 
-  it('accepts a cross-check that matches the task’s own pull request', () => {
-    const result = taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' }, pr: 750 }, fixtureForge())
+  it('accepts a cross-check that matches the task’s own pull request', async () => {
+    const result = await taskPrReadHandler({ task: { tranche: 'unattended-run-v1', id: '9' }, pr: 750 }, fixtureForge())
     expect(result.ok).toBe(true)
   })
 
-  it('refuses a ref that names no open task, and a task with no open pull request', () => {
-    const noTask = taskPrReadHandler(
+  it('refuses a ref that names no open task, and a task with no open pull request', async () => {
+    const noTask = await taskPrReadHandler(
       { task: { tranche: 'unattended-run-v1', id: '9' } },
       fixtureForge({ resolveTask: () => null })
     )
     expect(noTask.ok).toBe(false)
     if (!noTask.ok) expect(noTask.error.kind).toBe('precondition')
 
-    const noPr = taskPrReadHandler(
+    const noPr = await taskPrReadHandler(
       { task: { tranche: 'unattended-run-v1', id: '9' } },
       fixtureForge({ resolveTask: () => ({ issue: 739, pr: null }) })
     )
@@ -364,7 +366,7 @@ describe('taskPrReadHandler — read-only and task-scoped (O3)', () => {
     if (!noPr.ok) expect(noPr.error.kind).toBe('precondition')
   })
 
-  it('refuses malformed input before any forge read, and rejects an unknown field', () => {
+  it('refuses malformed input before any forge read, and rejects an unknown field', async () => {
     let reads = 0
     const counting = fixtureForge({
       resolveTask: () => {
@@ -372,13 +374,13 @@ describe('taskPrReadHandler — read-only and task-scoped (O3)', () => {
         return { issue: 739, pr: 750 }
       }
     })
-    expect(taskPrReadHandler({ task: { tranche: '', id: '9' } }, counting).ok).toBe(false)
-    expect(taskPrReadHandler({ task: { tranche: 'a', id: '9' }, merge: true }, counting).ok).toBe(false)
+    expect((await taskPrReadHandler({ task: { tranche: '', id: '9' } }, counting)).ok).toBe(false)
+    expect((await taskPrReadHandler({ task: { tranche: 'a', id: '9' }, merge: true }, counting)).ok).toBe(false)
     expect(reads).toBe(0)
   })
 
-  it('turns a failed forge read into an infrastructure refusal, never an exception', () => {
-    const result = taskPrReadHandler(
+  it('turns a failed forge read into an infrastructure refusal, never an exception', async () => {
+    const result = await taskPrReadHandler(
       { task: { tranche: 'unattended-run-v1', id: '9' } },
       fixtureForge({
         fetchChecks: () => {
@@ -1051,11 +1053,11 @@ import { taskEscalationReadHandler, taskStatusHandler } from '../../../loops/dev
 import { appendFileSync } from 'node:fs'
 
 const countFile = process.env.VINAYA_TEST_COUNT_FILE as string
-const listing = taskStatusHandler({})
+const listing = await taskStatusHandler({})
 appendFileSync(countFile, 'NAMED_READ_STARTS\\n')
-const named = taskStatusHandler({ task: { tranche: 'demo', id: '7' } })
+const named = await taskStatusHandler({ task: { tranche: 'demo', id: '7' } })
 appendFileSync(countFile, 'REF_RESOLUTION_STARTS\\n')
-const escalation = taskEscalationReadHandler({ task: { tranche: 'demo', id: '7' } })
+const escalation = await taskEscalationReadHandler({ task: { tranche: 'demo', id: '7' } })
 process.stdout.write('F1_RESULT:' + JSON.stringify({ listing, named, escalation }) + '\\n')
 `
 
@@ -1164,46 +1166,80 @@ describe('pr-facts.ts stays a leaf', () => {
   })
 })
 
-describe("the start's reads of a task's Issue over a dropped connection", () => {
-  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
-    let calls = 0
-    const waits: number[] = []
-    const run = (): string => {
-      calls += 1
-      if (calls <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
-      return reply
-    }
-    return { run, waits, wait: (ms: number) => void waits.push(ms), calls: () => calls }
-  }
-  const LIST = JSON.stringify([{ number: 741, title: '[demo] 1 — a task', labels: [{ name: 'vinaya/tranche:demo' }] }])
-  const VIEW = JSON.stringify({ state: 'OPEN', labels: [] })
+describe("the start's reads of a task's Issue through the tracker", () => {
+  const dropped = 'error connecting to api.github.com\n'
   const REF = { tranche: 'demo', id: '1' }
 
-  it("the lookup of a planned task's Issue answers after a dropped connection; a fourth throws", () => {
-    const answered = gh(1, LIST)
-    expect(resolveOpenTaskIssueForRef(REF, answered.run, answered.wait)).toBe(741)
+  /** A tracker with one planned task, whose first `failures` reads fail as `gh` does. */
+  async function flaky(failures: number, stderr = dropped) {
+    const memory = createMemoryTracker({ reference: (_kind, sequence) => String(740 + sequence) })
+    await memory.createTask({ title: '[demo] 1 — a task', labels: ['vinaya/tranche:demo'] })
+    let calls = 0
+    const waits: number[] = []
+    const failing = <A, R>(read: (arg: A) => Promise<R>) => {
+      return async (arg: A): Promise<R> => {
+        calls += 1
+        if (calls <= failures) {
+          throw new TrackerError('getTask', 'Command failed: gh', {
+            cause: Object.assign(new Error('Command failed: gh'), { stderr })
+          })
+        }
+        return read(arg)
+      }
+    }
+    const tracker: Tracker = {
+      ...memory,
+      getTask: failing((ref: string) => memory.getTask(ref)),
+      listTasks: failing((query: TaskQuery | undefined) => memory.listTasks(query))
+    }
+    return {
+      source: async () => tracker,
+      waits,
+      wait: async (ms: number) => void waits.push(ms),
+      calls: () => calls
+    }
+  }
+
+  it("the lookup of a planned task's Issue answers after a dropped connection; a fourth throws", async () => {
+    const answered = await flaky(1)
+    expect(await resolveOpenTaskIssueForRef(REF, answered.source, answered.wait)).toBe(741)
     expect(answered.waits).toEqual([2000])
-    const lost = gh(4, LIST)
-    expect(() => resolveOpenTaskIssueForRef(REF, lost.run, lost.wait)).toThrow('Command failed: gh')
+    const lost = await flaky(4)
+    await expect(resolveOpenTaskIssueForRef(REF, lost.source, lost.wait)).rejects.toThrow('Command failed: gh')
     expect(lost.calls()).toBe(4)
   })
 
-  it('the read of an Issue named by its number answers after a dropped connection; a fourth is unreadable', () => {
-    const answered = gh(3, VIEW)
-    expect(readTaskIssueFacts(741, answered.run, answered.wait)).toEqual({ kind: 'issue', open: true, tranche: null })
+  it('the read of an Issue named by its number answers after a dropped connection; a fourth is unreadable', async () => {
+    const answered = await flaky(3)
+    expect(await readTaskIssueFacts(741, answered.source, answered.wait)).toEqual({
+      kind: 'issue',
+      open: true,
+      tranche: 'demo'
+    })
     expect(answered.waits).toEqual([2000, 5000, 15000])
-    const lost = gh(4, VIEW)
-    expect(readTaskIssueFacts(741, lost.run, lost.wait).kind).toBe('unreadable')
+    const lost = await flaky(4)
+    expect(await readTaskIssueFacts(741, lost.source, lost.wait)).toEqual({
+      kind: 'unreadable',
+      detail: 'getTask: Command failed: gh'
+    })
     expect(lost.calls()).toBe(4)
   })
 
-  it('a refusal and a missing Issue, unlike a dropped connection, are asked once', () => {
-    const refused = gh(9, LIST, 'gh: Forbidden (HTTP 403)')
-    expect(() => resolveOpenTaskIssueForRef(REF, refused.run, refused.wait)).toThrow()
+  it('a refusal and a missing Issue, unlike a dropped connection, are asked once', async () => {
+    const refused = await flaky(9, 'gh: Forbidden (HTTP 403)')
+    await expect(resolveOpenTaskIssueForRef(REF, refused.source, refused.wait)).rejects.toThrow()
     expect(refused.calls()).toBe(1)
-    const missing = gh(9, VIEW, 'gh: Could not resolve to an Issue with the number 741.')
-    expect(readTaskIssueFacts(741, missing.run, missing.wait)).toEqual({ kind: 'not_found' })
+    const missing = await flaky(0)
+    expect(await readTaskIssueFacts(999, missing.source, missing.wait)).toEqual({ kind: 'not_found' })
     expect(missing.calls()).toBe(1)
     expect([...refused.waits, ...missing.waits]).toEqual([])
+  })
+
+  it('finds the task on the last of 250 open Issues of one plan', async () => {
+    const tracker = createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
+    for (let n = 1; n <= 250; n++) {
+      await tracker.createTask({ title: `[demo] ${n} — a task`, labels: ['vinaya/tranche:demo'] })
+    }
+    expect(await resolveOpenTaskIssueForRef({ tranche: 'demo', id: '250' }, async () => tracker)).toBe(250)
   })
 })

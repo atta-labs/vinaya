@@ -51,6 +51,13 @@ export type TaskComment = {
   author: string | null
 }
 
+export type TaskCommentReadOptions = {
+  /** Use the login as returned by the provider when applying a legacy allowlist. */
+  author?: 'provider'
+  /** Keep the existing cancel path's fallback when a provider reports a throttle. */
+  fallbackOnThrottle?: boolean
+}
+
 export type Label = {
   name: string
   color: string | null
@@ -101,11 +108,14 @@ export type NewTask = {
  * The fields to change; a field left out stays as it is. `labels` and
  * `assignees` replace the whole list. `closeReason` applies only when `state`
  * is `closed` and is ignored otherwise.
+ * Named label changes apply after any replacement, removing before adding.
  */
 export type TaskUpdate = {
   title?: string
   body?: string | null
   labels?: string[]
+  addLabels?: string[]
+  removeLabels?: string[]
   state?: TaskState
   closeReason?: TaskCloseReason | null
   group?: string | null
@@ -160,7 +170,7 @@ export interface Tracker {
   /** Throws `TrackerError` when the task does not exist. */
   updateTask(ref: TaskRef, update: TaskUpdate): Promise<Task>
   /** Oldest first. Throws `TrackerError` when the task does not exist. */
-  listComments(ref: TaskRef): Promise<TaskComment[]>
+  listComments(ref: TaskRef, options?: TaskCommentReadOptions): Promise<TaskComment[]>
   /** Throws `TrackerError` when the task does not exist. */
   postComment(ref: TaskRef, body: string): Promise<TaskComment>
   /** Throws `TrackerError` when the task or the comment does not exist. */
