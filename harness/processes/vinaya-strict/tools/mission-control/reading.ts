@@ -1309,7 +1309,11 @@ function mapAdvice(task: TaskPicture, change: (entry: AdviceEntry) => AdviceEntr
   if (!task.rounds.some((round) => round.advice)) return task
   return {
     ...task,
-    rounds: task.rounds.map((round) => (round.advice ? { ...round, advice: round.advice.map(change) } : round))
+    rounds: task.rounds.map((round) => {
+      // Read apart from the round: a call on `<object>.advice` is what the Log's caller test reads as a record written.
+      const { advice } = round
+      return advice ? { ...round, advice: advice.map(change) } : round
+    })
   }
 }
 

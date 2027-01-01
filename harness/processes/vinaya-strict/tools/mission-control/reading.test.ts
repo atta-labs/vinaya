@@ -3158,6 +3158,30 @@ describe('the record reading — each use of the Advisor', () => {
     Bun.sleepSync(2)
   }
 
+  /**
+   * The Advisor's own writer on a run. Records are stamped to the millisecond and two writers' records of the same one
+   * have no fixed order, so each of its records is written apart from those around it.
+   */
+  function advisorOf(runId: string, task: number): Pick<LogHandle, 'advice'> {
+    const { advice } = openLog(runId, task)
+    const apart =
+      <T>(write: (record: T) => void) =>
+      (record: T) => {
+        Bun.sleepSync(2)
+        write(record)
+        Bun.sleepSync(2)
+      }
+    return {
+      advice: {
+        asked: apart(advice.asked),
+        notAsked: apart(advice.notAsked),
+        answered: apart(advice.answered),
+        checked: apart(advice.checked),
+        decided: apart(advice.decided)
+      }
+    }
+  }
+
   /** A task paused on a question it asked a person, in round one, with the Advisor's own writer on the same run. */
   function paused(key = 'question-a') {
     tasks += 1
@@ -3167,7 +3191,7 @@ describe('the record reading — each use of the Advisor', () => {
     turn(log, 'developer', 1)
     log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
     askPerson(log, key)
-    const advisor = openLog(runId, task)
+    const advisor = advisorOf(runId, task)
     const of = { issue: task, round: 1, key }
     return { task, runId, log, advisor, of, ask: { ...of, adviceId: `advice-${key}` } }
   }
