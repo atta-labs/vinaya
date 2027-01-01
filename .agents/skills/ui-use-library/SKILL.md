@@ -54,7 +54,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | A link in text, in a menu, round a card | `NextLink` | `variant` (`unstyled` round something with its own look), `active` | `packages/ui/src/lib/next-link.tsx` |
 | A link that looks like a button | `Button` round `NextLink` | `asChild` on the button, `variant='unstyled'` on the link | `packages/ui/src/components/button.tsx` |
 | On or off, a filter chip | `Toggle` | `variant` (`chip` for a filter), `pressed` | `packages/ui/src/components/toggle.tsx` |
-| The button that opens how the page looks, in a bar | `ThemeButton` inside `PopoverTrigger asChild` | `themes`, `still` | `packages/ui/src/components/theme-button.tsx` |
+| The button that opens how the page looks, in a bar | `ThemeButton` as `NavigationMenuTrigger render={<ThemeButton />}`, its window a `NavigationMenuContent` | `themes`, `still` | `packages/ui/src/components/theme-button.tsx` |
 | Views of one thing in one place | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | `variant` on the list (`steps` for exactly three steps; `text` for many or long names: one line that scrolls); `change='swap'` when panels hold text, code or tables | `packages/ui/src/components/tabs.tsx` |
 | One thing shown larger, the page waiting | `Dialog`, `DialogContent`, `DialogTitle` | — (width by class) | `packages/ui/src/components/dialog.tsx` |
 | A panel from the edge of the screen | `Sheet`, `SheetContent`, `SheetTitle` | `side` | `packages/ui/src/components/sheet.tsx` |

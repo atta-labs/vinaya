@@ -118,7 +118,7 @@ The icon's tint tells the state, the whole icon in one colour, accent included, 
 | No word back | grey, dashed |
 | Finished, no verdict recorded | grey |
 
-Only these move on the board: the working glyph and the state icons of Running, Presumed dead, Needs you and Needs a look. The light on a working round's wire, the live hexagon's breath, the three hexagons that stand in its place while the Log is being caught up, the heartbeat line of a quiet Log and the mark in the header move too. The **Motion** switch in Settings stops them all, and so does a reduced-motion preference.
+Only these move on the board: the working glyph and the state icons of Running, Presumed dead, Needs you and Needs a look. The light on a working round's wire, the live hexagon's breath, the three hexagons that stand in its place while the Log is being caught up, the heartbeat line of a quiet Log and the mark in the header move too. The **Motion** switch in Theme and look stops them all, and so does a reduced-motion preference.
 
 ## The feed
 

@@ -26,7 +26,7 @@ export type BrainAppHeaderViewProps = {
   /** Whether the board's motion is paused; absent, the look shows no motion switch. */
   paused?: boolean
   onPause?: (paused: boolean) => void
-  /** The themes Settings offers; absent, it has no theme row. */
+  /** The themes Theme and look offers; absent, it has no theme row. */
   themes?: CMSTheme[]
   /** Where this Brain is served from, for About. */
   servedFrom?: BrainAboutProps['servedFrom']
