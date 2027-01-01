@@ -1,3 +1,4 @@
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 /**
  * The Planner's Issue, surface, objectives and brief operations as a library.
  * Each operation returns an outcome — the written Issue's link, the rendered
@@ -119,8 +120,6 @@ import {
   makeCheckError,
   objectivesVersionMarkerPrefixes,
   parseIssueNumberFromRef,
-  postMarkedComment,
-  postMarkedCommentOrThrow,
   refuse,
   refuseUnlessPrincipal,
   renderSurfaceForcedSet,
@@ -193,7 +192,7 @@ export interface PlannerForge {
   /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
   readComments: (issue: number) => RecordComment[]
   /** Posts `body` under the marker line `marker` as a comment on an Issue and edits nothing else; returns the comment's link, and throws when it cannot be posted. */
-  postComment: (issue: number, marker: string, body: string) => string
+  postComment: (issue: number, marker: string, body: string) => string | Promise<string>
   /** The trusted principals' logins; throws when the list cannot be read. */
   principals: () => string[]
 }
@@ -276,7 +275,7 @@ export const realPlannerForge: PlannerForge = {
   listClosedIssuesWithLabel: listClosedLiveIssuesWithLabel,
   listOpenIssues: listAllOpenLiveIssues,
   readComments: (issue) => readIssueComments(issue).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
-  postComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
+  postComment: (issue, marker, body) => postTaskComment(String(issue), marker, body),
   principals: () => resolveTrustedPrincipals(),
   fetchLabels: fetchForgeLabelsOutcome,
   frozenSectionChange: frozenSectionChangeOutcome,
@@ -917,6 +916,7 @@ export function fetchIssueBodyAndComments(issueRef: string): {
   title: string
   labels: string[]
   comments: IssueComment[]
+  url?: string
 } {
   try {
     const parsed = readIssueFields<{
@@ -924,9 +924,11 @@ export function fetchIssueBodyAndComments(issueRef: string): {
       body?: string
       title?: string
       labels?: Array<{ name: string }>
-    }>(issueRef, 'number,body,title,labels')
+      url?: string
+    }>(issueRef, 'number,body,title,labels,url')
     return {
       number: parsed.number ?? Number.NaN,
+      url: parsed.url,
       body: parsed.body ?? '',
       title: parsed.title ?? '',
       labels: (parsed.labels ?? []).map((l) => l.name),
@@ -948,7 +950,7 @@ export function fetchIssueBodyAndComments(issueRef: string): {
     refuse([
       makeCheckError(
         'forge-fetch',
-        `Could not parse \`gh issue view ${issueRef} --json number,body,title,labels,comments\` output.`,
+        `Could not parse \`gh issue view ${issueRef} --json number,body,title,labels,url,comments\` output.`,
         `Re-run \`${RETRY}\`.`
       )
     ])
@@ -1041,7 +1043,7 @@ export interface ObjectivesDeps {
   resolvePrincipals: (check: string, retryCommand: string) => string[]
   fetchIssue: typeof fetchIssueBodyAndComments
   supersede: typeof prepareTaskOrIssue
-  postComment: typeof postMarkedComment
+  postComment: (ref: string, marker: string, body: string, number: number) => string | Promise<string>
 }
 
 export const realObjectivesDeps: ObjectivesDeps = {
@@ -1050,7 +1052,19 @@ export const realObjectivesDeps: ObjectivesDeps = {
   resolvePrincipals: resolvePrincipalsOrRefuse,
   fetchIssue: (ref) => fetchIssueBodyAndComments(ref),
   supersede: prepareTaskOrIssue,
-  postComment: postMarkedComment
+  postComment: async (ref, marker, body, number) => {
+    try {
+      return await postTaskComment(String(number), marker, body, ref)
+    } catch (error) {
+      refuse([
+        makeCheckError(
+          'forge-comment',
+          `Could not post comment on issue ${ref} (\`gh api\`): ${errorText(error)}`,
+          'Check `gh auth status` and network, then retry.'
+        )
+      ])
+    }
+  }
 }
 
 /**
@@ -1087,7 +1101,7 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
   const { issueRef, op, reason, part } = parseArgs(args)
   deps.requirePrincipal(RETRY)
 
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   // Resolved before the edit below is written, so a Principal list that does
   // not resolve refuses with nothing changed on the forge.
   const allowlist = deps.resolvePrincipals('principal-only', RETRY)
@@ -1147,6 +1161,7 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1179,6 +1194,8 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
 /** One frozen section's change, as the shared write path takes it. */
 type FrozenSectionWrite = {
   issueRef: string
+  /** The address the Issue was read at, which names the repository the record is posted to; absent, the ref stands. */
+  issueUrl?: string
   number: number
   title: string
   labels: string[]
@@ -1257,7 +1274,7 @@ async function writeFrozenSection(
     }
   }
 
-  const url = deps.postComment('issue', w.issueRef, w.recordMarker, w.recordBody)
+  const url = await deps.postComment(w.issueUrl ?? w.issueRef, w.recordMarker, w.recordBody, w.number)
   return { ok: true, url, supersedeUrl }
 }
 
@@ -1340,7 +1357,7 @@ async function editDocumentationOrRefuse(
   deps.requirePrincipal(RETRY_DOCUMENTATION)
 
   const issueRef = String(input.issue)
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   const allowlist = deps.resolvePrincipals('principal-only', RETRY_DOCUMENTATION)
   const frozen = resolveNewestFrozenBrief(comments, allowlist)
   if (frozen === null) {
@@ -1393,6 +1410,7 @@ async function editDocumentationOrRefuse(
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1538,7 +1556,7 @@ async function updateVibeIssueOrRefuse(
   deps.requirePrincipal(RETRY_VIBE_UPDATE)
 
   const issueRef = String(input.issue)
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   if (!isVibeSingleIssue(labels)) {
     refuseVibeUpdate(
       'vibe-update-not-vibe',
@@ -1668,6 +1686,7 @@ async function updateVibeIssueOrRefuse(
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1975,7 +1994,7 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * current and only the changed task's own record goes stale. A new record posted
  * where only related tasks' text had made the old one stale is added to `renewed`.
  */
-function postPlanReviewRecords(
+async function postPlanReviewRecords(
   draft: PlanDraft,
   approved: ReadonlySet<number>,
   fingerprint: string,
@@ -1984,7 +2003,7 @@ function postPlanReviewRecords(
   withoutRecord: TaskWithoutReviewRecord[],
   renewed: RenewedRecord[],
   configurationRound: number | null
-): CheckError[] | null {
+): Promise<CheckError[] | null> {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
   const tasks = [...draft.tasks]
@@ -2057,7 +2076,7 @@ function postPlanReviewRecords(
     const sameRelated = recorded !== null && recorded.related.map((r) => r.issue).join(',') === related.join(',')
     if (current.state === 'current' && sameRelated) continue
     try {
-      forge.postComment(
+      await forge.postComment(
         issue,
         PLAN_REVIEW_RECORD_MARKER,
         renderPlanReviewRecord({
@@ -2488,7 +2507,7 @@ async function publishLockedPlan(
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
   const withoutReviewRecord: TaskWithoutReviewRecord[] = []
   const renewed: RenewedRecord[] = []
-  const recordFindings = postPlanReviewRecords(
+  const recordFindings = await postPlanReviewRecords(
     draft,
     approved,
     status.fingerprint,

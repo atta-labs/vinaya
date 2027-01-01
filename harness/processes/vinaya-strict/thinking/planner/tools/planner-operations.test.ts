@@ -448,7 +448,7 @@ describe('editObjectives with a stubbed forge', () => {
       resolvePrincipals: () => ['someone'],
       fetchIssue: () => ({ number: 7, body: issueBody, title: '[demo] 1 — A task', labels: [], comments: [] }),
       supersede: (async () => ({ commentUrl: 'https://example.test/super' })) as never,
-      postComment: (_kind, _ref, marker) => {
+      postComment: (_ref, marker) => {
         posted.push(marker)
         return 'https://example.test/comment'
       },
@@ -485,6 +485,33 @@ describe('editObjectives with a stubbed forge', () => {
     expect(out).toMatchObject({ ok: true, url: 'https://example.test/comment', supersedeUrl: null })
     expect(deps.posted).toHaveLength(1)
     expect(deps.forgeStub.calls.at(-1)).toContain('gh issue edit 7')
+  })
+
+  it('writes the frozen-section record through a tracker with the same bytes and URL', async () => {
+    const tracker = createMemoryTracker({ reference: () => '7' })
+    const { ref } = await tracker.createTask({ title: 'A task', body: issueBody })
+    const deps = stubDeps({
+      postComment: (_ref, marker, body, number) => postTaskComment(String(number), marker, body, async () => tracker)
+    })
+    const out = await editObjectives(addArgs, {}, deps)
+    if (!out.ok) throw new Error('expected an objectives record')
+    const comments = await tracker.listComments(ref)
+    expect(comments.map((comment) => comment.body)).toEqual([
+      [
+        `${objectivesVersionMarkerPrefixes()[0]}1 -->`,
+        'Previous:',
+        'O1. First thing.',
+        '',
+        'Now:',
+        'O1. First thing.',
+        'O2. Second thing.',
+        '',
+        'Reason: because',
+        `Version: ${out.version}`,
+        ''
+      ].join('\n')
+    ])
+    expect(out.url).toBe(comments[0]?.url)
   })
 
   it('refuses when the Principal gate refuses, before reading the Issue', async () => {
@@ -638,7 +665,7 @@ describe('editDocumentation with a stubbed forge', () => {
         supersedes.push(input)
         return { commentUrl: 'https://example.test/brief-v2' }
       }) as never,
-      postComment: (_kind, _ref, marker, body) => {
+      postComment: (_ref, marker, body) => {
         posted.push({ marker, body })
         return 'https://example.test/record'
       },
@@ -850,7 +877,7 @@ describe('vibe update with a stubbed forge', () => {
         supersedes.push(input)
         return { commentUrl: 'https://example.test/brief-v2' }
       }) as never,
-      postComment: (_kind, _ref, marker, body) => {
+      postComment: (_ref, marker, body) => {
         posted.push({ marker, body })
         return 'https://example.test/record'
       },
@@ -2998,3 +3025,5 @@ process.exit(0)
     }, 60_000)
   }
 })
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'

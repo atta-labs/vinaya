@@ -570,7 +570,8 @@ refused start and is not counted.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = await deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:postTaskComment(String(issue), marker, body, () => repositoryTracker( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:why: 'start_refused', -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return taken.has(id) ? [] : [startOrReadEnded(task, disposition, checkoutDigest, quiet)] -->
 A refusal that needs a change is also a pause a person sees, from the tick that
@@ -586,7 +587,7 @@ the task on the first tick that reads a changed input. A loop's own pause ends
 the batch only when no live process holds its run (see the end of the batch
 below).
 
-The batch tells a person once per refusal. It posts one comment on the task's
+The batch tells a person once per refusal. It uses the tracker to post one comment on the task's
 Issue carrying the marker a loop's `escalation` pause posts, naming the refusal
 and saying the batch starts the task again by itself once the Issue, the default
 branch or the main checkout changes, and it records one question to a person in

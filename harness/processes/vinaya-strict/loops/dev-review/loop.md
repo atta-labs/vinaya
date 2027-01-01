@@ -127,6 +127,25 @@ long relative paths.
 | `turn-result.ts` | The Developer's structured turn result and its records |
 | `unpushed-work.ts` | A Developer's unpushed work |
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/handoff.ts contains:deps.writePauseState(run.runtimeDir, { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/handoff.ts contains:? await deps.postIssuePauseComment( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/handoff.ts contains:run.halt(request.reason) -->
+The handoff tries to write the pause record before posting a comment and waits
+for the comment attempt to finish before halting. When the record write fails,
+the handoff skips the comment and still halts the run.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:() => postTaskComment(String(task), marker, body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:if (wait > 0) await delay(wait) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:await tracker.listComments(ref) -->
+Before a pull request exists, the handoff posts through the task tracker and
+lets the process answer other calls during retry waits. The tracker looks for
+the posted body from a trusted author before another attempt can send it again.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:() => postPullRequestComment(String(prNumber), marker, body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/actions.ts contains:const post = task.bound?.postMarkedComment ?? postMarkedPullRequestComment -->
+With a pull request, the pause and the Engine's marked round comments use the
+GitHub pull request comment writer.
+
 ## The command
 
 The Codex publication push authorizes only the paths changed between the
@@ -346,7 +365,7 @@ uncommitted tracked changes and no open merge is not merged at all, so neither
 the open merge nor this pause happens there; the turn starts, and a conflict
 turn still orders a `git merge`, which the sandbox may be unable to run.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/git-defaults.ts contains:if (mergeInProgress(worktreePath)) return openMergeResult(worktreePath, agent, oldHead, false) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:handoff.pause({ reason: 'escalation', detail }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:await handoff.pause({ reason: 'escalation', detail }) -->
 
 On the Engine, a merge that changed a dependency input — the lockfile
 `bun.lock`, any `package.json`, `bunfig.toml` or `.npmrc`, added, changed or

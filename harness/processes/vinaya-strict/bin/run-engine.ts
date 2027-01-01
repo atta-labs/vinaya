@@ -62,11 +62,7 @@ import {
 } from '../tools/task-contract/brief-validation'
 import { boundaryPinnedFiles } from '../tools/task-contract/issue-validation'
 import { readUnchangedRenames } from '../tools/task-contract/plan-repair'
-import {
-  collectTaskIssueErrors,
-  readPinnedFileImporters,
-  postMarkedCommentOrThrow
-} from '../tools/task-contract/forge/forge-write'
+import { collectTaskIssueErrors, readPinnedFileImporters } from '../tools/task-contract/forge/forge-write'
 import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
 import {
   GRAPHQL_RESET_MAX_QUESTIONS,
@@ -178,7 +174,8 @@ import {
   servingDeveloperToolCall,
   withGitReadMemo
 } from '../loops/dev-review/v2/git-read-memo'
-import { postMarkedComment } from '../tools/task-contract/forge/forge-write'
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import { postMarkedPullRequestComment } from '../tools/task-contract/forge/forge-write'
 import {
   developerBranchAndTitleFor,
   branchLookupsAfterStart,
@@ -2833,8 +2830,8 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
     const handoff = createLegHandoff()
     return {
       ...handoff,
-      pause: (request) => {
-        const result = handoff.pause(request)
+      pause: async (request) => {
+        const result = await handoff.pause(request)
         if (!result.repeated) {
           narrateStage({
             round: stageRound(),
@@ -2903,10 +2900,10 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         .read()
         .flatMap((halt) => (halt.endedAt === undefined ? [] : [{ startedAt: halt.startedAt, endedAt: halt.endedAt }]))
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
-  const handOffError = (
+  const handOffError = async (
     thrown: unknown,
     facts: { error?: unknown; agentCrashed?: boolean; notRetried?: boolean } = {}
-  ): LegOutcome => {
+  ): Promise<LegOutcome> => {
     const message = thrown instanceof Error ? thrown.message : String(thrown)
     // The cause is read from the error's own type, which the plain error below no longer has.
     const cause = pauseCauseOf({
@@ -2935,7 +2932,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       round,
       attempts: ENGINE_FORGE_RETRY_MAX_ATTEMPTS
     })
-    handoff.pause({
+    await handoff.pause({
       reason: stop.type === 'pause' ? stop.reason : 'infrastructure',
       detail: stop.type === 'pause' ? stop.detail : uncaughtErrorDetail(round, message),
       error,
@@ -3203,12 +3200,12 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
     let identity = runIdentityOfTask(args.task, generation)
     /** Set when the leg's checkpoint was refused: the run stops at its pause, which no ruling or retry repairs. */
     let checkpointRefused = false
-    const refuseCheckpoint = (refusal: CheckpointRefusal): void => {
+    const refuseCheckpoint = async (refusal: CheckpointRefusal): Promise<void> => {
       checkpointRefused = true
       narrate(`not resuming: the checkpoint is refused (${refusal.code}): ${refusal.detail}`)
       // The host-repair pause: addressed to the Operator, never retried or watched, continued by the ordinary start
       // once the checkpoint is repaired or set aside. Its detail leads with the typed code that names the cause.
-      handoff.pause({ reason: 'sandbox_refused', detail: checkpointRefusalDetail(refusal) })
+      await handoff.pause({ reason: 'sandbox_refused', detail: checkpointRefusalDetail(refusal) })
       legOutcome = { reason: 'paused', haltReason: handoffHaltReason('sandbox_refused') }
     }
     // The vendor's usage limit, read from the agent's own output when a launch ends on it: the leg pauses for the
@@ -3218,10 +3215,10 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       usageLimit = limit
       control.halt('usage_limit')
     }
-    const usageLimitPause = (limit: UsageLimit): LegOutcome => {
+    const usageLimitPause = async (limit: UsageLimit): Promise<LegOutcome> => {
       const now = (lifecycle.now ?? (() => new Date()))().getTime()
       narrate(`${limit.agent}'s usage limit was reached; pausing for the reset`)
-      handoff.pause({
+      await handoff.pause({
         reason: 'infrastructure',
         detail: usageLimitPauseDetail(limit, now, { engine: true }),
         error: new DispatchUsageLimit(limit, 'an agent step')
@@ -3235,10 +3232,10 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       signInRefused = true
       control.halt('sign_in_refused')
     }
-    const signInPause = (): LegOutcome => {
+    const signInPause = async (): Promise<LegOutcome> => {
       const detail = signInPauseDetail(args.agent)
       narrate(detail)
-      handoff.pause({
+      await handoff.pause({
         reason: 'infrastructure',
         detail,
         error: new DispatchSignInRefused(args.agent, 'an agent step')
@@ -3248,10 +3245,10 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
     // A conflict the Developer's sandbox may not write, found as the Developer step starts: that step starts no agent,
     // and the leg pauses for a ruling rather than failing into a pause that retries by itself.
     let unwritableFiles: string[] | null = null
-    const unwritableConflictPause = (files: readonly string[]): LegOutcome => {
+    const unwritableConflictPause = async (files: readonly string[]): Promise<LegOutcome> => {
       const detail = unwritableConflictDetail(files, options.taskInput?.branch ?? '', args.agent)
       narrate(detail)
-      handoff.pause({ reason: 'escalation', detail })
+      await handoff.pause({ reason: 'escalation', detail })
       return { reason: 'paused', haltReason: handoffHaltReason('escalation') }
     }
     // Each role launch's tokens: recorded for the verdict's Tokens line, and written to the Log as the standalone does.
@@ -3454,7 +3451,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       failedStep = null
       crashedSteps.clear()
       if (refusedFile !== null) {
-        refuseCheckpoint(refusedFile)
+        await refuseCheckpoint(refusedFile)
         translator.endLeg(legOutcome as LegOutcome)
         return
       }
@@ -3502,7 +3499,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       markPauseContinued(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
       let choice = await chooseStart(saver, identity)
       if (choice.kind === 'refused') {
-        refuseCheckpoint(choice.refusal)
+        await refuseCheckpoint(choice.refusal)
         translator.endLeg(legOutcome as LegOutcome)
         return
       }
@@ -3857,18 +3854,18 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         const unwritable = unwritableFiles as string[] | null
         if (unwritable !== null) {
           error = undefined
-          legOutcome = { ...legOutcome, ...unwritableConflictPause(unwritable) }
+          legOutcome = { ...legOutcome, ...(await unwritableConflictPause(unwritable)) }
         } else if (limited !== null) {
           error = undefined
-          legOutcome = { ...legOutcome, ...usageLimitPause(limited) }
+          legOutcome = { ...legOutcome, ...(await usageLimitPause(limited)) }
         } else if (signInRefused as boolean) {
           error = undefined
-          legOutcome = { ...legOutcome, ...signInPause() }
+          legOutcome = { ...legOutcome, ...(await signInPause()) }
         } else if (outcome.reason === 'failed') {
           // A step that threw is handed off like any other pause, keeping what the checkpoint holds.
           error = outcome.error
           const agentCrashed = failedStep !== null && crashedSteps.has(failedStep)
-          legOutcome = { ...legOutcome, ...handOffError(outcome.error, { error: stepThrew, agentCrashed }) }
+          legOutcome = { ...legOutcome, ...(await handOffError(outcome.error, { error: stepThrew, agentCrashed })) }
         }
       }
       translator.endLeg(legOutcome as LegOutcome)
@@ -3879,7 +3876,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         await runLeg()
       } catch (thrown) {
         error = thrown instanceof Error ? thrown.message : String(thrown)
-        legOutcome = handOffError(thrown)
+        legOutcome = await handOffError(thrown)
         translator.endLeg(legOutcome)
       }
       if (legOutcome?.reason === 'paused' && pausedFor !== undefined) halts.open(haltClock())
@@ -3918,7 +3915,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           )
           handoff = makeHandoff()
           if (taskForHandoff) taskForHandoff.handoff = handoff
-          handoff.pause({
+          await handoff.pause({
             reason: 'repeat_failure',
             detail: reentryBoundDetail(read, published, MAX_AUTOMATIC_CONFLICT_REENTRIES)
           })
@@ -3952,7 +3949,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       // The Flow spent a decision's revision budget (the review policy's round cap): a pause like any other, made
       // durable by the handoff, so its comment asks for the ruling the watch below then picks up.
       const exhausted = legOutcome?.reason === 'exhausted' && signalled === null
-      if (exhausted) handoff.pause(exhaustedPause(options.process.flowKey))
+      if (exhausted) await handoff.pause(exhaustedPause(options.process.flowKey))
       // A refused checkpoint is repaired outside the run, so nothing the watch could read continues it.
       if (
         !lifecycle.watch ||
@@ -4043,7 +4040,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
   } catch (thrown) {
     error = thrown instanceof Error ? thrown.message : String(thrown)
     // Nothing watches a pause raised here, or one this leg already raised: the run ends, so a person is asked.
-    legOutcome = handOffError(thrown, { notRetried: true })
+    legOutcome = await handOffError(thrown, { notRetried: true })
     try {
       const held = readPauseState(options.runtimeDir, args.task)
       if (held?.escalationId !== undefined)
@@ -4704,7 +4701,7 @@ export interface EngineForge {
   rerunFailedWorkflowJobs: typeof rerunFailedWorkflowJobs
   fetchMergeableState: typeof fetchMergeableState
   fetchConflictingFiles: typeof fetchConflictingFiles
-  postMarkedComment: typeof postMarkedComment
+  postMarkedComment: typeof postMarkedPullRequestComment
   /** Writes the pull request body's Evidence block for the worktree's head; throws when nothing reached the forge. */
   refreshPrEvidence: BoundFunctions['refreshPrEvidence']
 }
@@ -4912,7 +4909,7 @@ export const liveForge: EngineForge = {
   rerunFailedWorkflowJobs,
   fetchMergeableState,
   fetchConflictingFiles,
-  postMarkedComment,
+  postMarkedComment: postMarkedPullRequestComment,
   refreshPrEvidence: defaultRefreshPrEvidence
 }
 
@@ -4985,14 +4982,13 @@ export function livePlanRepairDeps(
       if (!result.ok) throw new Error(`Repair needs a ruling: ${result.missing.join('\n')}`)
       return result.brief
     },
-    publish: (body, brief, state, reasons) => {
+    publish: async (body, brief, state, reasons) => {
       const dir = mkdtempSync(join(tmpdir(), 'vinaya-mid-run-repair-'))
       try {
         const path = join(dir, 'body.md')
         writeFileSync(path, body)
         sh('gh', ['issue', 'edit', String(task), '--body-file', path])
-        postMarkedCommentOrThrow(
-          'issue',
+        await postTaskComment(
           String(task),
           briefMarkerFor(state.version + 1),
           `Brief hash: ${briefHashOf(brief)}\nSupersedes: ${state.url} — repair_plan: ${reasons.join(' ')}\n${brief}`

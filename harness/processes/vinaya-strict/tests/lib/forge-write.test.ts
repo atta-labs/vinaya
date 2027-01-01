@@ -1,3 +1,4 @@
+import { reconcilePullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { programCommandLine } from '../../tools/programs.js'
 import { DEFERRED_FINDINGS_MARKER } from '../../tools/legacy-markers'
@@ -32,7 +33,6 @@ import {
   readPinnedFileImporters,
   renderDeferredFindingsIssueBody,
   tokenExistsInTree,
-  reconcileGhComment,
   runIssueChecks,
   type TaskIssueValidationDeps,
   upsertDeferredFindingsIssue,
@@ -1382,14 +1382,14 @@ describe('the Developer-runnable rule reads the command reference, never a typed
 })
 
 // ---------------------------------------------------------------------------
-// `reconcileGhComment` — the `gh`-backed
+// `reconcilePullRequestComment` — the `gh`-backed
 // `EffectReconciler` `harness/kernel/effects/effects.ts`'s `EffectExecutor` calls
 // on recovery. A fake `gh` answers `{issue,pr} view --json comments` with a
 // fixed comment list, and the default branch's `vinaya.config.json` with
 // `principals: ['daniboomerang']` — the Principal list the reconciler reads.
 // ---------------------------------------------------------------------------
 
-describe('reconcileGhComment (security review, round 2, HIGH: principal-authored match only)', () => {
+describe('reconcilePullRequestComment (security review, round 2, HIGH: principal-authored match only)', () => {
   let cwd: string
   let originalPath: string | undefined
   let commentsFile: string
@@ -1431,29 +1431,30 @@ exit 1
     rmSync(cwd, { recursive: true, force: true })
   })
 
+  const trustedAuthor = () => (login: string | null) => login === 'daniboomerang'
   const identity = { operation: 'pr-comment', target: 'pr:1', inputVersion: 1, payloadDigest: sha256Hex('the body') }
 
   it('confirms a digest match authored by an allowlisted principal', () => {
     writeComments([{ body: 'the body', url: 'https://example.com/c/1', author: { login: 'daniboomerang' } }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'confirmed', url: 'https://example.com/c/1' })
   })
 
   it('does NOT confirm a byte-identical body authored by a non-principal — a spoofed comment is not evidence the real post landed', () => {
     writeComments([{ body: 'the body', url: 'https://example.com/c/1', author: { login: 'some-other-commenter' } }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'absent' })
   })
 
   it('does NOT confirm a digest match with no author at all', () => {
     writeComments([{ body: 'the body', url: 'https://example.com/c/1' }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'absent' })
   })
 
   it('reports absent when a successful read carries no matching principal-authored body', () => {
     writeComments([{ body: 'a different body', author: { login: 'daniboomerang' } }])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result).toEqual({ outcome: 'absent' })
   })
 
@@ -1461,13 +1462,13 @@ exit 1
     const gh = join(cwd, 'gh')
     writeFileSync(gh, `#!/bin/sh\necho "gh: network unreachable" >&2\nexit 1\n`)
     execFileSync('chmod', ['+x', gh])
-    const result = reconcileGhComment('pr', '1')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result.outcome).toBe('ambiguous')
   })
 
   it('reports ambiguous, never absent, when the JSON does not parse', () => {
     writeFileSync(commentsFile, 'not json', 'utf8')
-    const result = reconcileGhComment('issue', '552')(identity)
+    const result = reconcilePullRequestComment('1', trustedAuthor)(identity)
     expect(result.outcome).toBe('ambiguous')
   })
 })

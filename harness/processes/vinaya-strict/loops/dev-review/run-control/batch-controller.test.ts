@@ -1854,6 +1854,24 @@ describe('a refused batch start', () => {
     })
   }
 
+  test('the tracker receives the marked Issue refusal once across a restart', async () => {
+    const tracker = createMemoryTracker({ reference: () => '101' })
+    const { ref } = await tracker.createTask({ title: 'A task' })
+    const { extra, told } = telling()
+    const observePost = extra.postIssueComment!
+    extra.postIssueComment = async (issue, marker, body) => {
+      await observePost(issue, marker, body)
+      return postTaskComment(String(issue), marker, body, async () => tracker)
+    }
+    const { controller, make } = heldBatch('claude', () => exited('write gate refused'), extra)
+    await controller.tick()
+    await make().tick()
+    expect(told.comments).toHaveLength(1)
+    const { marker, body } = told.comments[0]!
+    expect(marker).toBe(pauseMarker('escalation'))
+    expect((await tracker.listComments(ref)).map((comment) => comment.body)).toEqual([`${marker}\n${body}\n`])
+  })
+
   test('a comment that fails to post is logged, does not end the batch, and is posted on the next tick', async () => {
     const { told, extra } = telling()
     told.postFailures = 1
@@ -3576,3 +3594,5 @@ test('a running batch whose read fails for another reason reads again and then g
     rmSync(folder, { recursive: true, force: true })
   }
 })
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'

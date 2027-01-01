@@ -192,7 +192,7 @@ export function boundFunctionRecorders(
     },
     postMarkedComment: (...args) => {
       refuse('postMarkedComment', args)
-      return `shadow-refused:${String(args[2])}`
+      return `shadow-refused:${args[1]}`
     },
     refreshPrEvidence: (...args) => {
       refuse('refreshPrEvidence', args)
@@ -220,7 +220,7 @@ export function shadowHandoffDeps(deps: HandoffDeps, recorder: ShadowRecorder): 
       recorder.refuse('handoff', 'postPauseComment', args)
       return { attempts: 0, posted: false }
     },
-    postIssuePauseComment: (...args) => {
+    postIssuePauseComment: async (...args) => {
       recorder.refuse('handoff', 'postIssuePauseComment', args)
       return { attempts: 0, posted: false }
     }

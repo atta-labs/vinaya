@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { sha256Hex } from '@harness/kernel/effects/effects.js'
 import type { BatchScope } from '@harness/kernel/run-paths'
@@ -9,7 +8,11 @@ import {
   writePersonAnswered,
   writePersonAsked
 } from '@harness/kernel/log/outside-log.js'
-import { markedCommentBody, postMarkedCommentOrThrow } from '@harness/workflow/tools/task-contract/forge/forge-write'
+import {
+  postPullRequestComment,
+  readPullRequestComments
+} from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { markedCommentBody } from '@harness/kernel/effects/effects'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import type { MergeStepOutcome, RiskyTouch } from './batch-merge'
 import type { BatchTask } from './batch-record'
@@ -85,20 +88,7 @@ export function defaultMergeWaitNoticeDeps(
     acceptViewer = false
   ) => {
     try {
-      const raw = execFileSync('gh', ['pr', 'view', ref(pr), '--json', 'comments'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: process.env,
-        maxBuffer: 64 * 1024 * 1024,
-        timeout: timeoutMs
-      })
-      const { comments } = JSON.parse(raw) as {
-        comments: {
-          body: string
-          viewerDidAuthor?: boolean
-          author?: { login?: string } | null
-        }[]
-      }
+      const comments = readPullRequestComments(ref(pr), timeoutMs, 64 * 1024 * 1024)
       const trusted = [...principals]
       return comments.some(
         (comment) =>
@@ -118,7 +108,7 @@ export function defaultMergeWaitNoticeDeps(
     findRiskyComment: (pr, marker, principals = []) =>
       find(pr, principals, (body) => body.split('\n', 1)[0] === marker, true),
     postComment: (pr, marker, body) => {
-      postMarkedCommentOrThrow('pr', ref(pr), marker, body, timeoutMs)
+      postPullRequestComment(ref(pr), marker, body, timeoutMs)
     },
     askPerson: writePersonAsked,
     answerPerson: writePersonAnswered,
