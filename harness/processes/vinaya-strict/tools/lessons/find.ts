@@ -397,7 +397,13 @@ export type SearchRequest = {
   scratchParent?: string
 }
 
-export type FoundLesson = { sentence: string; about: LessonSubject; checkable: boolean; pullRequests: number[] }
+export type FoundLesson = {
+  sentence: string
+  about: LessonSubject
+  checkable: boolean
+  pullRequests: number[]
+  beforeMatches: number
+}
 
 export type SearchOutcome =
   | {
@@ -416,7 +422,7 @@ export type SearchOutcome =
   | { kind: 'held'; detail: string }
 
 type Proposed = z.infer<typeof ProposalAnswer>['answer']['lessons'][number]
-type Candidate = FoundLesson & { named: number[] }
+type Candidate = Omit<FoundLesson, 'beforeMatches'> & { named: number[] }
 
 /** The answer a finished session gave, checked against its schema, or why there is none. */
 function answerOf<T>(facts: ReadOnlySessionFacts, schema: z.ZodType<T>): { answer: T } | { detail: string } {
@@ -580,8 +586,8 @@ export async function searchLessons(
   if (mixed.some((entry) => entry.kind === 'invented' && named(entry.label).length > 0)) return { kind: 'thrown-away' }
 
   const standing = mixed.filter((entry) => entry.kind === 'standing')
-  if (standing.some(({ label }) => named(label).some((id) => !remarks.has(id)))) {
-    return { kind: 'failed', detail: 'the second session named an unknown remark for a lesson in use' }
+  if (mixed.some(({ label }) => named(label).some((id) => !remarks.has(id)))) {
+    return { kind: 'failed', detail: 'the second session named an unknown remark' }
   }
   const returns = Object.fromEntries(
     standing.map(({ label, lesson: { id, sentence, later, leftOut } }) => [
@@ -607,7 +613,9 @@ export async function searchLessons(
     const { label, candidate } = entry
     const again = pullRequestsOf(named(label), remarks)
     const both = candidate.named.filter((pr) => again.includes(pr))
-    return both.length < MIN_PULL_REQUESTS ? [] : [{ label, candidate: { ...candidate, pullRequests: both } }]
+    return both.length < MIN_PULL_REQUESTS
+      ? []
+      : [{ label, candidate: { ...candidate, pullRequests: both, beforeMatches: again.length } }]
   })
   // The one the two sessions agree on most widely stands for those that say the same.
   confirmed.sort((a, b) => b.candidate.pullRequests.length - a.candidate.pullRequests.length)

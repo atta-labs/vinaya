@@ -361,7 +361,8 @@ describe('vinaya lessons list for lessons in use', () => {
         agent: 'codex',
         commit: 'c'.repeat(40),
         date,
-        changesRead: before
+        changesRead: before,
+        beforeMatches: 3
       })
       if (provenance !== 'pending') expect(await h.decide(id, '--accept', '--reason', 'Adopt it.')).toBe(0)
     }
@@ -410,6 +411,61 @@ describe('vinaya lessons list for lessons in use', () => {
     expect(out).toContain('Before: 3 of 6 changes.')
     expect(out).toContain('Since: no count yet.')
     expect(out).not.toContain('Last look:')
+  })
+
+  test('compares the second session’s six of ten with four of ten since adoption', async () => {
+    const h = harness({
+      pulls: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+      launch: (session) =>
+        session.step === 'propose'
+          ? facts({
+              answer: {
+                lessons: [{ sentence: PRODUCT, about: 'product', checkable: false, remarks: ['r1', 'r2', 'r3'] }]
+              }
+            })
+          : facts({
+              answer: {
+                sentences: [...session.prompt.matchAll(/^(S\d+): (".*")$/gm)].map((match) => ({
+                  label: match[1],
+                  remarks: match[2] === JSON.stringify(PRODUCT) ? ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'] : [],
+                  sameAs: []
+                }))
+              }
+            })
+    })
+    expect(await h.find()).toBe(0)
+    expect(readLessons(h.runtimeDir).lessons[0]).toMatchObject({
+      pullRequests: [8, 9, 10],
+      changesRead: 10,
+      beforeMatches: 6
+    })
+    expect(await h.decide(id, '--accept', '--reason', 'Adopt it.')).toBe(0)
+    const adoption = readLessons(h.runtimeDir).lessons[0]?.decision?.adoption
+    if (adoption === undefined) throw new Error('missing adoption receipt')
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    h.deps.adoption = {
+      snapshot: async () => ({
+        current: [{ id, sentence: PRODUCT }],
+        merged: new Map(),
+        adoptions: new Map([[id, adoption]])
+      }),
+      closedTasks: async () => [],
+      issueComments: async () => []
+    }
+    keepReturnLook(h.runtimeDir, {
+      date,
+      lessons: {
+        [id]: {
+          sentence: PRODUCT,
+          since: { lookedAt: 10, returnedIn: [11, 12, 13, 14], leftOut: 0 }
+        }
+      }
+    })
+    h.out.length = 0
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Before: 6 of 10 changes.')
+    expect(h.out.join('')).toContain('Since: 4 of 10 changes.')
+    expect(h.out.join('')).not.toContain('not helping')
   })
 
   test('a later local rejection leaves both shares and the comparison intact', async () => {
@@ -613,7 +669,7 @@ describe('vinaya lessons decide', () => {
     expect(h.out.join('')).not.toContain(PRODUCT)
   })
 
-  test('a legacy adoption plan with a merged check frees a place without a receipt', async () => {
+  test('a renamed adoption document with a merged check frees a place without a receipt', async () => {
     const h = harness()
     const id = keep(h.runtimeDir, PRODUCT, { checkable: true })
     const next = keep(h.runtimeDir, 'Cover the empty case.')
@@ -622,7 +678,7 @@ describe('vinaya lessons decide', () => {
       date: '2027-01-02T00:00:00.000Z',
       reason: 'Use a check.'
     })
-    const tranche = `${id}-v1`
+    const tranche = 'resource-check-v1'
     const draft = {
       schemaVersion: 1 as const,
       tranche,
@@ -635,6 +691,7 @@ describe('vinaya lessons decide', () => {
     writePlanDraft(h.runtimeDir, { ...draft, scopeDocument: 'An unrelated build document.' })
     const merged = async (branch: string, issue: number) => branch === `task/${tranche}/1` && issue === 42
     expect(await legacyLessonCheckMerged(h.runtimeDir, lesson, merged)).toBe(false)
+    writePlanDraft(h.runtimeDir, { ...draft, tranche: `${id}-v1`, scopeDocument: 'An unrelated build document.' })
     writePlanDraft(h.runtimeDir, draft)
     expect(await legacyLessonCheckMerged(h.runtimeDir, lesson, async () => false)).toBe(false)
     h.main.content = fileOf(9)

@@ -22,7 +22,7 @@ import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
 import { extractClosesReferences } from '../checks/coherence-checks'
 import { resolveTrustedPrincipals } from './config/compose'
 import { REGION_PREFIXES } from '../tools/legacy-markers'
-import { readPlanDraft } from '../tools/plan-draft/store'
+import { readPlanDrafts } from '../tools/plan-draft/store'
 import {
   describeHostPause,
   type HostPause,
@@ -183,11 +183,13 @@ function renderStanding(
         lesson.decision?.adoption === adoption
     )
     const before = proposal?.changesRead
-    const foundBefore = new Set(proposal?.pullRequests).size
+    const foundBefore = proposal?.beforeMatches
     const since = checked?.since
     lines.push(
       `  ${id}  ${sentence}`,
-      before === undefined ? '      Before: unknown.' : `      Before: ${foundBefore} of ${before} changes.`
+      before === undefined || foundBefore === undefined
+        ? '      Before: unknown.'
+        : `      Before: ${foundBefore} of ${before} changes.`
     )
     if (checked !== undefined) lines.push(`      Last look: ${look?.date}.`)
     if (since === undefined) lines.push('      Since: no count yet.')
@@ -197,7 +199,11 @@ function renderStanding(
         `      Since: ${since.returnedIn.length} of ${since.lookedAt} changes. Left out with unknown start: ${since.leftOut}.`
       )
       if (since.lookedAt < MIN_CHANGES_SINCE) lines.push('      Too early to tell.')
-      else if (before !== undefined && since.returnedIn.length * before >= foundBefore * since.lookedAt) {
+      else if (
+        before !== undefined &&
+        foundBefore !== undefined &&
+        since.returnedIn.length * before >= foundBefore * since.lookedAt
+      ) {
         lines.push('      The lesson is not helping.')
       }
     }
@@ -220,9 +226,13 @@ async function withoutReplacedChecks(
     if (lesson.checkable && lesson.decision !== undefined) {
       try {
         if (adoption !== undefined && (await deps.adoption?.checkMerged?.(lesson.id, adoption))) continue
-        if (await deps.adoption?.legacyCheckMerged?.(runtimeDir, lesson)) continue
       } catch (error) {
         deps.stderr(`vinaya lessons: could not verify the check for ${lesson.id} — ${errorText(error)}\n`)
+      }
+      try {
+        if (await deps.adoption?.legacyCheckMerged?.(runtimeDir, lesson)) continue
+      } catch (error) {
+        deps.stderr(`vinaya lessons: could not verify the adoption plan for ${lesson.id} — ${errorText(error)}\n`)
       }
     }
     remaining.push(lesson)
@@ -384,7 +394,7 @@ async function list(args: readonly string[], deps: LessonsDeps): Promise<number>
   if (
     snapshot !== undefined &&
     lessons.some(
-      (lesson) => inUse.has(lesson.id) && lesson.changesRead !== undefined && lesson.decision?.adoption !== undefined
+      (lesson) => inUse.has(lesson.id) && lesson.beforeMatches !== undefined && lesson.decision?.adoption !== undefined
     )
   ) {
     try {
@@ -735,19 +745,25 @@ export async function legacyLessonCheckMerged(
   lesson: Lesson,
   mergedWithoutLessonFile: (branch: string, issue: number) => Promise<boolean>
 ): Promise<boolean> {
-  const tranche = `${lesson.id}-v1`
-  const draft = readPlanDraft(runtimeDir, tranche)
-  if (
-    draft === null ||
-    draft.tranche !== tranche ||
-    draft.scopeDocument?.trim() !== lessonDocument({ ...lesson, decision: undefined }).trim() ||
-    draft.scope.some(({ disposition }) => disposition.kind === 'left-out')
-  )
-    return false
-  for (const { number, issue } of draft.tasks) {
-    if (issue === null || !(await mergedWithoutLessonFile(`task/${tranche}/${number}`, issue))) return false
+  const documents = new Set([lessonDocument(lesson).trim(), lessonDocument({ ...lesson, decision: undefined }).trim()])
+  for (const draft of readPlanDrafts(runtimeDir)) {
+    if (
+      draft.scopeDocument === undefined ||
+      !documents.has(draft.scopeDocument.trim()) ||
+      draft.scope.length === 0 ||
+      draft.scope.some(({ disposition }) => disposition.kind === 'left-out')
+    )
+      continue
+    let delivered = true
+    for (const { number, issue } of draft.tasks) {
+      if (issue === null || !(await mergedWithoutLessonFile(`task/${draft.tranche}/${number}`, issue))) {
+        delivered = false
+        break
+      }
+    }
+    if (delivered) return true
   }
-  return true
+  return false
 }
 
 async function mergedTaskWithoutLessonFile(

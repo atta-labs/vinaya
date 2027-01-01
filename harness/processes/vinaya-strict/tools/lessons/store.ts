@@ -85,6 +85,8 @@ export const LessonSchema = z
     pullRequests: z.array(z.number().int().min(1)).min(1),
     /** How many merged pull requests the proposing search read. Older proposals may lack this. */
     changesRead: z.number().int().positive().optional(),
+    /** The distinct changes found by the second session, including ones the first did not name. */
+    beforeMatches: z.number().int().positive().optional(),
     agent: z.string().min(1),
     commit: z.string().min(1),
     date: z.string().min(1),
@@ -92,7 +94,15 @@ export const LessonSchema = z
     decision: DecisionSchema.optional()
   })
   .strict()
-  .refine((lesson) => lesson.changesRead === undefined || lesson.changesRead >= new Set(lesson.pullRequests).size)
+  .refine((lesson) => {
+    const confirmed = new Set(lesson.pullRequests).size
+    if (lesson.changesRead === undefined) return lesson.beforeMatches === undefined
+    return (
+      confirmed <= lesson.changesRead &&
+      (lesson.beforeMatches === undefined ||
+        (lesson.beforeMatches >= confirmed && lesson.beforeMatches <= lesson.changesRead))
+    )
+  })
 
 export type Lesson = z.infer<typeof LessonSchema>
 export type NewLesson = Omit<Lesson, 'schemaVersion' | 'id' | 'state' | 'decision'>

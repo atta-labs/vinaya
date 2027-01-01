@@ -8,8 +8,9 @@
  * reader sees the old draft or the new one, never a mix.
  */
 
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { dirname } from 'node:path'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import { type PlanDraft, parsePlanDraft } from './draft'
 
@@ -82,5 +83,19 @@ export function readPlanDraft(runtimeDir: string, tranche: string): PlanDraft | 
     return parsed.ok ? parsed.draft : null
   } catch {
     return null
+  }
+}
+
+/** Read the drafts stored on this machine, using their actual tranche names. */
+export function* readPlanDrafts(runtimeDir: string): Iterable<PlanDraft> {
+  const folder = dirname(runPath(runtimeDir, { plan: 'example' }, { area: 'task' }))
+  try {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^[a-z0-9][a-z0-9-]*$/.test(entry.name)) continue
+      const draft = readPlanDraft(runtimeDir, entry.name)
+      if (draft?.tranche === entry.name) yield draft
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
 }
