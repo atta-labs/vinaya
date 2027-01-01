@@ -18,6 +18,7 @@ import {
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
 import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
+import { classifyBranchProtectionError } from '@harness/kernel/connectors/git/detect.js'
 import { type RequiredCiPolicy, readTrustedRequiredCiPolicy } from '@harness/workflow/tools/pre-push-ready-policy'
 import {
   CHANGESET_RELEASE_BRANCH,
@@ -90,6 +91,8 @@ export type MergeCommitStatus = {
 export type MergeChecks = {
   /** The commit the rollup was read for. */
   head: string | null
+  /** The pull request's own base branch, where the read names it. */
+  baseRef?: string
   runs: MergeCheckRun[]
   statuses: MergeCommitStatus[]
   /** The newest change to ready of the pull request; absent when it never was a draft made ready. */
@@ -97,6 +100,9 @@ export type MergeChecks = {
   /** Runs set aside: of a replaced workflow run, with a current result that cannot be told. */
   untold?: MergeCheckRun[]
 }
+
+/** The checks and statuses the base branch requires, by name; `unreadable` with why they could not be told. */
+export type BranchRequiredChecks = { names: string[] } | { unreadable: string }
 
 /** What one read of a task's pull request says. */
 export type MergeReading = {
@@ -138,6 +144,8 @@ export type MergeInput = {
   expectedBranch: string
   factoryMode: boolean
   requiredCheck: RequiredCheckReading
+  /** What the pull request's base branch requires, reported on the head or not. */
+  branchChecks: BranchRequiredChecks
   /** Whether this is the changesets release pull request. */
   isReleasePr: boolean
   /** The present time, in milliseconds. */
@@ -355,6 +363,33 @@ function requiredCheckBlockers({ reading, publishedHead, requiredCheck }: MergeI
       : namedCheckState(reading.checks, reading.workflowRuns, publishedHead, requiredCheck)
   if (state === 'success') return []
   return [`the required check ${requiredCheck.check} of ${requiredCheck.workflow} is ${state}`]
+}
+
+/**
+ * The names among `required` that no check run and no commit status of the head carries. The code host's own answer
+ * marks only what was reported, so an absent check is seen from the branch's list alone. A run set aside was reported.
+ */
+export function unreportedRequiredChecks(
+  required: readonly string[],
+  { runs, statuses, untold = [] }: MergeChecks
+): string[] {
+  const reported = new Set([...[...runs, ...untold].map((run) => run.name), ...statuses.map((s) => s.context)])
+  return required.filter((name) => !reported.has(name))
+}
+
+/**
+ * Why the base branch's list does not allow a merge; empty when every name on it has reported. Like the named check's
+ * reasons it stays out of `mergeChecksBlockers`, so a missing check is never work for the run.
+ */
+function branchCheckBlockers({ reading, branchChecks }: MergeInput): string[] {
+  if ('unreadable' in branchChecks) {
+    return [
+      `the base branch's list of required checks could not be read (${branchChecks.unreadable}); read again next tick`
+    ]
+  }
+  return unreportedRequiredChecks(branchChecks.names, reading.checks).map(
+    (name) => `the base branch requires ${name}, which has not reported on the head`
+  )
 }
 
 /** How long after the newest workflow run was created a check may still be about to report. */
@@ -612,6 +647,7 @@ function mergeConditions(input: MergeInput, ambiguousChecks?: ReadonlySet<string
   if (required === null || 'unreadable' in required || !ambiguousChecks?.has(required.check)) {
     blockers.push(...requiredCheckBlockers(input))
   }
+  blockers.push(...branchCheckBlockers(input))
   blockers.push(...noCheckRequiredBlockers(input).filter((reason) => !blockers.includes(reason)))
   if (reading.facts.gate !== 'green' && !ambiguousChecks?.has(REVIEW_GATE_CHECK_RUN_NAME)) {
     blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
@@ -775,14 +811,19 @@ function cancelledRunRecovery(input: MergeInput): CancelledRunRecovery | undefin
     const passing = {
       ...input,
       reading: withPassingRun(reading, run, runs),
-      requiredCheck: ownConfiguredJobMissing ? null : configured
+      requiredCheck: ownConfiguredJobMissing ? null : configured,
+      // The rerun is often what creates a check the branch requires, and it merges nothing.
+      branchChecks: { names: [] }
     }
     if (mergeConditions(passing).length !== 1) continue
     const attempt = run.run_attempt
     const knownAttempt = typeof attempt === 'number' && Number.isInteger(attempt) && attempt >= 1
     const settled = canRerunNewest(run, runs)
     const canRerun = input.factoryMode && knownAttempt && attempt < 3 && settled
-    const notice = knownAttempt && settled ? waitFactsOf(passing, { kind: 'none' }) : undefined
+    const notice =
+      knownAttempt && settled
+        ? waitFactsOf({ ...passing, branchChecks: input.branchChecks }, { kind: 'none' })
+        : undefined
     const recovery = { id: run.id, canRerun, ...(notice ? { notice } : {}) }
     if (canRerun) return recovery
     blocked ??= recovery
@@ -858,6 +899,8 @@ function headUnfinished(input: MergeInput): boolean {
     ? waitedFor(input)
     : { checks: checks.runs, workflowRuns: latestMechanicalWorkflowRuns(workflowRuns) }
   if (checks.runs.length === 0) return true
+  const { branchChecks } = input
+  if ('names' in branchChecks && unreportedRequiredChecks(branchChecks.names, checks).length > 0) return true
   if (counted.checks.some((run) => run.status !== 'COMPLETED')) return true
   if (newestRunPerName(checks.runs).some((run) => awaitsNewRun(checks, run))) return true
   if (
@@ -882,7 +925,8 @@ function waitFactsOf(input: MergeInput, work: RunWork): MergeWaitFacts | undefin
     reading.mergeable === 'UNKNOWN' ||
     reading.mergeState === 'UNKNOWN' ||
     reading.checks.readyForReview === 'unreadable' ||
-    (input.requiredCheck !== null && 'unreadable' in input.requiredCheck)
+    (input.requiredCheck !== null && 'unreadable' in input.requiredCheck) ||
+    'unreadable' in input.branchChecks
   return { head: publishedHead, unfinished: headUnfinished(input), ...(unsettled ? { unsettled } : {}) }
 }
 
@@ -1205,6 +1249,7 @@ function readWorkflowText(repo: BatchScope['repo'], head: string, path: string):
 const CHECKS_QUERY = `query($owner: String!, $repo: String!, $pr: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $pr) {
+      baseRefName
       timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -1225,6 +1270,7 @@ type RollupPage = {
   data?: {
     repository?: {
       pullRequest?: {
+        baseRefName?: unknown
         timelineItems?: { nodes?: { createdAt?: unknown }[] }
         commits?: {
           nodes?: {
@@ -1308,7 +1354,9 @@ export function fetchMergeChecks(
       if (!commit || typeof commit.oid !== 'string') return null
       const oid = commit.oid
       const ready = readyForReviewOf(parsed.data?.repository?.pullRequest?.timelineItems)
-      const read = (): MergeChecks => ({ head: oid, runs, statuses, ...ready })
+      const baseRefName = parsed.data?.repository?.pullRequest?.baseRefName
+      const base = typeof baseRefName === 'string' && baseRefName !== '' ? { baseRef: baseRefName } : {}
+      const read = (): MergeChecks => ({ head: oid, runs, statuses, ...base, ...ready })
       const contexts = commit.statusCheckRollup?.contexts
       if (!contexts) return read()
       for (const raw of contexts.nodes ?? []) {
@@ -1365,6 +1413,68 @@ export function fetchWorkflowRuns(
   }
 }
 
+// --- what the base branch requires ---------------------------------------------------
+
+/**
+ * One answer of the code host about a branch; `null` when it says the repository's plan cannot require anything, a
+ * private repository without a paid plan. Throws on every other refusal.
+ */
+function readBranchAnswer(args: string[]): string | null {
+  try {
+    return execFileSync('gh', ['api', '--hostname', 'github.com', ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+      maxBuffer: READ_MAX_BUFFER,
+      timeout: READ_TIMEOUT_MS
+    })
+  } catch (error) {
+    const stderr = String((error as { stderr?: unknown }).stderr ?? '').trim()
+    if (classifyBranchProtectionError(stderr) === 'plan-required') return null
+    throw new Error(stderr.split('\n')[0] || (error instanceof Error ? error.message : String(error)))
+  }
+}
+
+type BranchRecord = {
+  protected?: unknown
+  protection?: { required_status_checks?: { contexts?: unknown[]; checks?: { context?: unknown }[] } }
+}
+
+/**
+ * The names `baseRef` requires, joined from both kinds of rule the code host keeps: rulesets, every page of the rules
+ * address, and classic protection, in the branch's own record. Neither read needs administrator rights.
+ */
+export function readBranchRequiredChecks(repo: BatchScope['repo'], baseRef: string | undefined): BranchRequiredChecks {
+  if (!baseRef) return { unreadable: "the pull request's base branch could not be told" }
+  const slug = `repos/${repo.owner}/${repo.repo}`
+  const branch = baseRef.split('/').map(encodeURIComponent).join('/')
+  try {
+    const rules = readBranchAnswer([
+      `${slug}/rules/branches/${branch}?per_page=100`,
+      '--paginate',
+      '--jq',
+      '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context | @json'
+    ])
+    const names: unknown[] = (rules ?? '')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line))
+    const answer = readBranchAnswer([`${slug}/branches/${branch}`])
+    if (answer !== null) {
+      const record = JSON.parse(answer) as BranchRecord
+      if (typeof record.protected !== 'boolean') throw new Error("the branch's record could not be understood")
+      const classic = record.protection?.required_status_checks
+      names.push(...(classic?.contexts ?? []), ...(classic?.checks ?? []).map((check) => check.context))
+    }
+    if (!names.every((name): name is string => typeof name === 'string')) {
+      throw new Error('a required check without a name was listed')
+    }
+    return { names: [...new Set(names)] }
+  } catch (error) {
+    return { unreadable: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 // --- the merge ---------------------------------------------------------------------
 
 const execFileAsync = promisify(execFile)
@@ -1405,6 +1515,8 @@ export type MergeStepDeps = {
   readPersonalHold?: () => string | null
   /** The required check the default branch's configuration names, or `null`. Throws when it cannot be read. */
   readRequiredCheck: () => RequiredCiPolicy | null
+  /** What the pull request's base branch requires, by name. */
+  readBranchRequiredChecks: (baseRef: string | undefined) => BranchRequiredChecks
   /** The advisory workflow files of the default branch's configuration; none when absent or when the read fails. */
   readAdvisoryWorkflows?: () => readonly string[]
   /** Read from the same default-branch configuration as the named check. */
@@ -1545,6 +1657,7 @@ export function defaultMergeStepDeps(
         return read.config
       })
     },
+    readBranchRequiredChecks: (baseRef) => readBranchRequiredChecks(repo, baseRef),
     readAdvisoryWorkflows: () => {
       held ??= readConfig()
       return 'config' in held ? (held.config?.prePush?.advisoryWorkflows ?? []) : []
@@ -1673,6 +1786,7 @@ export function inspectMerge(
     expectedBranch,
     factoryMode: factoryEnabled,
     requiredCheck,
+    branchChecks: deps.readBranchRequiredChecks(reading.baseRef),
     isReleasePr,
     now: (deps.now ?? Date.now)(),
     advisoryWorkflows
@@ -1717,6 +1831,7 @@ export function inspectMerge(
     reading.facts.head === publishedHead &&
     mergeChecksBlockers(withoutUntold(reading).checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
     requiredCheckBlockers(input).length === 0 &&
+    branchCheckBlockers({ ...input, reading: withoutUntold(reading) }).length === 0 &&
     noCheckRequiredBlockers({ ...input, reading: withoutUntold(reading) }).length === 0
     ? { ...decision, checksGreen: true }
     : decision

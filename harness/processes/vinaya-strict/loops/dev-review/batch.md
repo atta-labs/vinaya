@@ -840,6 +840,20 @@ carry the same own patch against the pull request's base branch, as when the hea
 only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
 
+The merge also waits for every check and commit status the pull request's base
+branch requires, reported or not. The step reads their names from the branch's
+rulesets and its classic protection, as "What the base branch requires is read
+by name" in the loop document says. While a listed name has no check run and no
+commit status on the head, and while the list cannot be read, nothing merges and
+nothing reads ready to merge, whatever merge state the code host reports, and
+the reason names the missing check or why the list could not be read. A missing
+check is a wait, never work for the task's run, and counts as unfinished. It
+does not stop the rerun of a cancelled workflow below, which is often what
+creates it and merges nothing. A base branch that requires nothing, or a plan
+that cannot require anything, changes nothing here.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...branchCheckBlockers(input)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branchChecks: { names: [] } -->
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return ![...runs, ...untold, ...statuses].some((item) => item.required) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const LATE_CHECK_WAIT_MS = 2 * 60_000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:held.config?.prePush?.advisoryWorkflows -->
@@ -858,7 +872,8 @@ that cannot be read is a wait. After that it waits for nothing that was never
 reported. What is unfinished in a workflow that the default branch's
 configuration lists in `prePush.advisoryWorkflows` is not waited for. None of
 these reasons is work left for the task's run. As soon as one check or status
-on the head is required, none of this applies.
+on the head is required, none of this applies. A name on the base branch's list
+that has not reported is waited for in either case.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reasons.length === 0 && blockers.length === 1) -->
