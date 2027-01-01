@@ -186,6 +186,17 @@ const ISSUE = JSON.stringify({
   labels: []
 })
 
+/** The same Issue as the REST read of it answers, which is how the tracker asks for a task. */
+const ISSUE_ROW = JSON.stringify({
+  number: 7,
+  html_url: 'https://github.com/acme/shop/issues/7',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  ...(JSON.parse(ISSUE) as { body: string; title: string }),
+  state: 'open',
+  labels: []
+})
+
 describe('the packed install is used from a repository without Vinaya source, on Node with no Bun on the PATH', () => {
   let env: Record<string, string> = {}
   let inside = ''
@@ -277,7 +288,7 @@ describe('the packed install is used from a repository without Vinaya source, on
     symlinkSync(node, join(tools, 'node'))
     writeFileSync(
       join(tools, 'gh'),
-      `#!/bin/sh\nif [ "$1 $2" = "issue view" ]; then\n  printf '%s' '${ISSUE}'\n  exit 0\nfi\ncase "$1 $2" in\n  "api "*|"pr list"|"issue list") echo "[]"; exit 0 ;;\nesac\necho "stand-in gh: not handled: $*" >&2\nexit 1\n`
+      `#!/bin/sh\nif [ "$1 $2" = "issue view" ]; then\n  printf '%s' '${ISSUE}'\n  exit 0\nfi\nif [ "$1 $2" = "api repos/acme/shop/issues/7" ]; then\n  printf '%s' '${ISSUE_ROW}'\n  exit 0\nfi\ncase "$1 $2" in\n "api "*|"pr list"|"issue list") echo "[]"; exit 0 ;;\nesac\necho "stand-in gh: not handled: $*" >&2\nexit 1\n`
     )
     chmodSync(join(tools, 'gh'), 0o755)
     env = {
