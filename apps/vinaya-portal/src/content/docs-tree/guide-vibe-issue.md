@@ -30,7 +30,7 @@ Run the `vinaya vibe ship --approve <fingerprint>` command it printed. Vinaya pu
 If a reviewer asks for changes, you see the findings and nothing is posted. Fix them with the agent, commit, and run `vinaya vibe ship --agent claude` again. It brings the open pull request up to date and reviews it.
 
 ### Merge
-Merge when the required checks are green and both verdicts are on the newest commit.
+Merge when the required checks are green and both verdicts are on the newest commit. If the repository turns `vibeAutoMerge` on, the ship waits for the checks and merges for you.
 ```
 
 ```callout-note
@@ -39,7 +39,7 @@ Review is never skipped. A vibe issue can be a hotfix, and a hotfix needs review
 
 ## What you get
 
-- One pull request, merged by you, through the same gates as everything else.
+- One pull request, merged by you (or by the ship with `vibeAutoMerge` on), through the same gates as everything else.
 - The same Log: the session is recorded, linked to its Issue and pull request, and marked as vibe work.
 
 ## What's next

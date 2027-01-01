@@ -64,6 +64,7 @@ import {
   type RoleEntry,
   resolveCollisionThreshold as sectionResolveCollisionThreshold,
   resolveFactoryMode as sectionResolveFactoryMode,
+  resolveVibeAutoMerge as sectionResolveVibeAutoMerge,
   resolvePlanAutoApprove as sectionResolvePlanAutoApprove,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
@@ -152,6 +153,7 @@ export const CONFIG_KEY_ORDER = [
   'dispatch',
   'batch',
   'factoryMode',
+  'vibeAutoMerge',
   'hardSettings',
   'riskyChanges',
   'scopeBoundary',
@@ -491,6 +493,11 @@ export function readFactoryModeSetting(config: VinayaConfig | null, folder?: str
   return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder)
 }
 
+/** `vibeAutoMerge` as it counts on this computer, read the way factory mode is. */
+export function readVibeAutoMergeSetting(config: VinayaConfig | null, folder?: string): SwitchReading {
+  return withPersonalStop('vibeAutoMerge', sectionResolveVibeAutoMerge(config), config, folder)
+}
+
 /** The one place the team's value of a setting a personal file can only make more careful meets that file. */
 function personalCare(key: LocalNarrowingKey, config: VinayaConfig | null, folder: string | undefined) {
   const team = {
@@ -599,6 +606,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 export const resolveHardSettings: (config: VinayaConfig | null) => readonly string[] = sectionResolveHardSettings
 export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
 export const resolvePlanAutoApprove: (config: VinayaConfig | null) => boolean = sectionResolvePlanAutoApprove
+export const resolveVibeAutoMerge: (config: VinayaConfig | null) => boolean = sectionResolveVibeAutoMerge
 export const resolveAgentLocalPorts: (config: VinayaConfig | null) => boolean = sectionResolveAgentLocalPorts
 export const resolveAgentPackageServers: (config: VinayaConfig | null) => string[] = sectionResolveAgentPackageServers
 export const resolveScopeBoundary: (config: VinayaConfig | null) => 'refuse' | 'record' = sectionResolveScopeBoundary

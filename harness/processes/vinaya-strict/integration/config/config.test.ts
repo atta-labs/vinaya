@@ -31,6 +31,7 @@ import {
   resolveCiTrustAnchorProbeRef,
   resolveAgentVendors,
   resolveFactoryMode,
+  resolveVibeAutoMerge,
   resolveAgentLocalPorts,
   resolveAgentPackageServers,
   resolveScopeBoundary,
@@ -237,6 +238,14 @@ describe('config', () => {
         perDay: 3
       }
     })
+  })
+
+  it('accepts a boolean vibeAutoMerge and defaults it off', () => {
+    expect(VinayaConfigSchema.safeParse({ vibeAutoMerge: true }).success).toBe(true)
+    expect(VinayaConfigSchema.safeParse({ vibeAutoMerge: 'yes' }).success).toBe(false)
+    expect(resolveVibeAutoMerge({ vibeAutoMerge: true })).toBe(true)
+    expect(resolveVibeAutoMerge({ factoryMode: true })).toBe(false)
+    expect(resolveVibeAutoMerge(null)).toBe(false)
   })
 
   it('accepts a boolean factoryMode and defaults it off', () => {

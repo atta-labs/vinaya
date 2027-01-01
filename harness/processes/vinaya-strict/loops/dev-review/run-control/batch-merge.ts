@@ -790,6 +790,9 @@ function cancelledRunRecovery(input: MergeInput): CancelledRunRecovery | undefin
   return blocked
 }
 
+/** How a run's work reads when the head's checks are red. */
+export const RED_CHECKS_WORK = 'the checks on the head are red'
+
 /**
  * Why the head's checks are red the way the runner's own watch reads it: every run on the head has completed and one
  * failed. A check of the body-checks workflow never counts, and a check the merge tolerates is not red. `null` while
@@ -840,7 +843,7 @@ export function runWorkOf({ reading, publishedHead, expectedBranch }: MergeInput
   if (reading.mergeable === 'CONFLICTING') return left('the pull request conflicts with the default branch')
   if (reading.workflowRuns === null) return { kind: 'unknown' }
   const red = redChecksReason(reading, publishedHead)
-  if (red !== null) return left(`the checks on the head are red: ${red}`)
+  if (red !== null) return left(`${RED_CHECKS_WORK}: ${red}`)
   return reading.mergeable === 'UNKNOWN' || reading.mergeState === 'UNKNOWN' ? { kind: 'unknown' } : { kind: 'none' }
 }
 
@@ -1444,7 +1447,9 @@ function listsParts(text: string | undefined): boolean {
 export function defaultMergeStepDeps(
   repo: BatchScope['repo'],
   trustAnchor?: TrustAnchorFetcher,
-  personalFolder?: string
+  personalFolder?: string,
+  /** The switch the merge step merges under; `vinaya vibe ship` passes its own. */
+  readSetting: typeof readFactoryModeSetting = readFactoryModeSetting
 ): MergeStepDeps {
   const slug = `${repo.owner}/${repo.repo}`
   const api = (path: string, query: string): string =>
@@ -1527,7 +1532,7 @@ export function defaultMergeStepDeps(
       held = readConfig()
       personalHold = null
       if (!('config' in held)) return false
-      const setting = readFactoryModeSetting(held.config, personalFolder)
+      const setting = readSetting(held.config, personalFolder)
       personalHold = setting.personal ?? null
       return setting.on
     },
