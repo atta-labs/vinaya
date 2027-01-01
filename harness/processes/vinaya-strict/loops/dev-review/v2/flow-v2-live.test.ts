@@ -81,6 +81,7 @@ import {
   stagedPullRequestStore,
   withV2DevTools
 } from './flow-v2-live'
+import { unmetPersonChecks } from './person-checks'
 import { runLocalChecks, runRoundTestsStep, type V2Functions } from './v2-actions'
 import type { TaskInput } from '@harness/workflow/executing/actions'
 import { acquireRoundTestLock, ROUND_TEST_FILE_CONCURRENCY } from './round-test-lock'
@@ -877,6 +878,25 @@ describe('a check for a person keeps the words of the task', () => {
       '- [X] **[principal]** After merge: open the page and `see 3` saved lists. (O1)'
     ])
       await taken(() => issueWith(line), bodyWith(own), [own])
+  })
+
+  test('objective ids that differ from the task’s only in backticks are taken', async () => {
+    const plain = '- [ ] **[principal]** After merge: see the lists.'
+    for (const [asked, own] of [
+      ['`O1`', 'O1'],
+      ['O1', '`O1`'],
+      ['`(O1)`', '(`O1`)'],
+      ['(O1)', '`O1`'],
+      ['`(O1, O2)`', '(`O1`, `O2`)'],
+      ['`O1`', '']
+    ])
+      await taken(() => issueWith(`${plain} ${asked}`), bodyWith(`${plain} ${own}`), [`${plain} ${own}`])
+  })
+
+  test('a line of id lists and backtick runs is read at once', () => {
+    const long = `${line} ${'```O1```'.repeat(2000)}!`
+    expect(unmetPersonChecks(issueWith(line), bodyWith(long))).toEqual([line])
+    expect(unmetPersonChecks(issueWith(long), bodyWith(exact))).toHaveLength(1)
   })
 
   test('a longer check that contains the task’s words is refused', async () => {
