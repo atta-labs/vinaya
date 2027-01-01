@@ -9,6 +9,9 @@ import type { Journal, RoundRecord, RoundRemark } from '@harness/workflow/tools/
 import { renderPublishedMarker } from '@harness/workflow/tools/dev-review-policy/render-summary'
 import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
 import { randomUUID } from 'node:crypto'
+import { reconcilePullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -35,10 +38,7 @@ import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/c
 import { redact } from '@harness/kernel/log/redact'
 import { principalBodies } from '../bin/review-post.js'
 import { controlStoreRoot, createEffectExecutor, sha256Hex } from '@harness/kernel/effects/effects.js'
-import {
-  type DeferredFindingsIssueRef,
-  reconcileGhComment
-} from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import type { DeferredFindingsIssueRef } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { sh } from './gate-reading.js'
 import { markerComments, principalAllowlist } from './developer-dispatch.js'
 import { heldVerdictPath, readIfExists } from './reviewer-dispatch.js'
@@ -145,7 +145,10 @@ function postPrCommentOnce(
       payloadDigest: judgment === undefined ? sha256Hex(body) : verdictJudgmentDigest(body, judgment)
     },
     poster: () => postPrComment(prNumber, body),
-    reconcile: reconcileGhComment('pr', String(prNumber))
+    reconcile: reconcilePullRequestComment(String(prNumber), () => {
+      const principals = resolveTrustedPrincipals()
+      return (login) => isPrincipal(login, principals)
+    })
   })
 }
 

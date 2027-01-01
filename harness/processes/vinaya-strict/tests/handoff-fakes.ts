@@ -43,7 +43,7 @@ export function recordedHandoff(): RecordedHandoff {
         calls.push(`comment:pr:${reason}`)
         return recorded.postResult ?? { attempts: 1, posted: true }
       },
-      postIssuePauseComment: (_task, _branch, _round, reason) => {
+      postIssuePauseComment: async (_task, _branch, _round, reason) => {
         calls.push(`comment:issue:${reason}`)
         return recorded.postResult ?? { attempts: 1, posted: true }
       },

@@ -1,3 +1,4 @@
+import { postTaskComment, repositoryTracker } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 /**
  * The Planner's Issue, surface, objectives and brief operations as a library.
  * Each operation returns an outcome — the written Issue's link, the rendered
@@ -119,8 +120,6 @@ import {
   makeCheckError,
   objectivesVersionMarkerPrefixes,
   parseIssueNumberFromRef,
-  postMarkedComment,
-  postMarkedCommentOrThrow,
   refuse,
   refuseUnlessPrincipal,
   renderSurfaceForcedSet,
@@ -193,7 +192,7 @@ export interface PlannerForge {
   /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
   readComments: (issue: number) => RecordComment[]
   /** Posts `body` under the marker line `marker` as a comment on an Issue and edits nothing else; returns the comment's link, and throws when it cannot be posted. */
-  postComment: (issue: number, marker: string, body: string) => string
+  postComment: (issue: number, marker: string, body: string) => string | Promise<string>
   /** The trusted principals' logins; throws when the list cannot be read. */
   principals: () => string[]
 }
@@ -276,7 +275,7 @@ export const realPlannerForge: PlannerForge = {
   listClosedIssuesWithLabel: listClosedLiveIssuesWithLabel,
   listOpenIssues: listAllOpenLiveIssues,
   readComments: (issue) => readIssueComments(issue).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
-  postComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
+  postComment: (issue, marker, body) => postTaskComment(String(issue), marker, body),
   principals: () => resolveTrustedPrincipals(),
   fetchLabels: fetchForgeLabelsOutcome,
   frozenSectionChange: frozenSectionChangeOutcome,
@@ -1041,7 +1040,7 @@ export interface ObjectivesDeps {
   resolvePrincipals: (check: string, retryCommand: string) => string[]
   fetchIssue: typeof fetchIssueBodyAndComments
   supersede: typeof prepareTaskOrIssue
-  postComment: typeof postMarkedComment
+  postComment: (ref: string, marker: string, body: string, number: number) => string | Promise<string>
 }
 
 export const realObjectivesDeps: ObjectivesDeps = {
@@ -1050,7 +1049,20 @@ export const realObjectivesDeps: ObjectivesDeps = {
   resolvePrincipals: resolvePrincipalsOrRefuse,
   fetchIssue: (ref) => fetchIssueBodyAndComments(ref),
   supersede: prepareTaskOrIssue,
-  postComment: postMarkedComment
+  postComment: async (ref, marker, body, number) => {
+    const repository = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+(?:[/?#]|$)/i.exec(ref)?.[1]
+    try {
+      return await postTaskComment(String(number), marker, body, () => repositoryTracker(repository))
+    } catch (error) {
+      refuse([
+        makeCheckError(
+          'forge-comment',
+          `Could not post comment on issue ${ref} (\`gh issue comment\`): ${errorText(error)}`,
+          'Check `gh auth status` and network, then retry.'
+        )
+      ])
+    }
+  }
 }
 
 /**
@@ -1257,7 +1269,7 @@ async function writeFrozenSection(
     }
   }
 
-  const url = deps.postComment('issue', w.issueRef, w.recordMarker, w.recordBody)
+  const url = await deps.postComment(w.issueRef, w.recordMarker, w.recordBody, w.number)
   return { ok: true, url, supersedeUrl }
 }
 
@@ -1975,7 +1987,7 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * current and only the changed task's own record goes stale. A new record posted
  * where only related tasks' text had made the old one stale is added to `renewed`.
  */
-function postPlanReviewRecords(
+async function postPlanReviewRecords(
   draft: PlanDraft,
   approved: ReadonlySet<number>,
   fingerprint: string,
@@ -1984,7 +1996,7 @@ function postPlanReviewRecords(
   withoutRecord: TaskWithoutReviewRecord[],
   renewed: RenewedRecord[],
   configurationRound: number | null
-): CheckError[] | null {
+): Promise<CheckError[] | null> {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
   const tasks = [...draft.tasks]
@@ -2057,7 +2069,7 @@ function postPlanReviewRecords(
     const sameRelated = recorded !== null && recorded.related.map((r) => r.issue).join(',') === related.join(',')
     if (current.state === 'current' && sameRelated) continue
     try {
-      forge.postComment(
+      await forge.postComment(
         issue,
         PLAN_REVIEW_RECORD_MARKER,
         renderPlanReviewRecord({
@@ -2488,7 +2500,7 @@ async function publishLockedPlan(
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
   const withoutReviewRecord: TaskWithoutReviewRecord[] = []
   const renewed: RenewedRecord[] = []
-  const recordFindings = postPlanReviewRecords(
+  const recordFindings = await postPlanReviewRecords(
     draft,
     approved,
     status.fingerprint,

@@ -1039,7 +1039,7 @@ describe('a stub run on the Engine path', () => {
     const store = defaultControlStoreDeps(() => runtimeDir)
     handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
     const comments: string[] = []
-    handoff.deps.postIssuePauseComment = (task, branch, _round, reason, detail, invocation, ordinal) => {
+    handoff.deps.postIssuePauseComment = async (task, branch, _round, reason, detail, invocation, ordinal) => {
       comments.push(renderNoPushStopComment(task, branch, reason, detail, invocation, ordinal))
       return { attempts: 1, posted: true }
     }
@@ -4908,7 +4908,7 @@ describe('the run effort on the Engine runner', () => {
     expect(resumeEffort(undefined, recordedCheckpointEffort(runtimeDir, 7))).toBe('medium')
   })
 
-  test('the pause record and the printed resume command carry the run’s effort', () => {
+  test('the pause record and the printed resume command carry the run’s effort', async () => {
     const runtimeDir = fixtureDir('effort-pause-')
     const recorded = recordedHandoff()
     const commands: string[] = []
@@ -4936,7 +4936,7 @@ describe('the run effort on the Engine runner', () => {
       'loop-1',
       deps
     )
-    handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+    await handoff.pause({ reason: 'escalation', detail: 'needs a call' })
     expect(readPauseState(runtimeDir, 7)?.effort).toBe('high')
     expect(commands).toHaveLength(1)
     expect(commands[0]).toContain('--effort high')

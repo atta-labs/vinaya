@@ -155,7 +155,7 @@ describe('the refusing recorders', () => {
     await shadow.updatePrBody?.({ prNumber: 1, body: 'b', repo: null })
     expect(shadow.writeDeferredFindingsIssue?.({ prNumber: 1, entries: [] })).toEqual({ issue: 0 })
     expect(() => shadow.rerunFailedWorkflowJobs?.(7)).toThrow('shadow mode refuses every forge effect')
-    expect(shadow.postMarkedComment?.('pr', '1', 'round-1', 'body')).toBe('shadow-refused:round-1')
+    expect(shadow.postMarkedComment?.('1', 'round-1', 'body')).toBe('shadow-refused:round-1')
     expect(shadow.refreshPrEvidence?.({ worktreePath: '/wt', prNumber: 1 })).toEqual({
       head: 'shadow-refused',
       checksPassed: true
@@ -188,7 +188,7 @@ describe('the refusing recorders', () => {
       expect(typeof shadow[name as keyof BoundFunctions]).toBe('function')
   })
 
-  test('replace the two pause posts and keep the control-store records', () => {
+  test('replace the two pause posts and keep the control-store records', async () => {
     const recorder = memoryRecorder()
     const live: HandoffDeps = {
       ...liveHandoffDeps(() => {}),
@@ -197,7 +197,7 @@ describe('the refusing recorders', () => {
     }
     const shadow = shadowHandoffDeps(live, recorder)
     expect(shadow.postPauseComment(1, 1, 'abc', 2, 'escalation')).toEqual({ attempts: 0, posted: false })
-    expect(shadow.postIssuePauseComment(1, 'task/x/1', 1, 'escalation')).toEqual({ attempts: 0, posted: false })
+    expect(await shadow.postIssuePauseComment(1, 'task/x/1', 1, 'escalation')).toEqual({ attempts: 0, posted: false })
     expect(recorder.names()).toEqual(['handoff:postPauseComment', 'handoff:postIssuePauseComment'])
     for (const [name, kind] of Object.entries(HANDOFF_DEP_CLASSES))
       if (kind !== 'effect') expect(shadow[name as keyof HandoffDeps]).toBe(live[name as keyof HandoffDeps])

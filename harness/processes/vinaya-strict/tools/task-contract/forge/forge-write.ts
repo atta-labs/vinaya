@@ -208,8 +208,7 @@ import {
 } from '@harness/workflow/integration/config/compose'
 import { printJson } from '@harness/kernel/effects/envelope'
 import { writeForgeRefused, writeForgeValidated, writeForgeWritten } from '@harness/kernel/log/outside-log.js'
-import type { EffectIdentity, EffectReconcileResult } from '@harness/kernel/effects/effects.js'
-import { sha256Hex } from '@harness/kernel/effects/effects.js'
+import { postPullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 
 // ---------------------------------------------------------------------------
 // Arg errors — a malformed `--body-file` is a refusal in the CheckError shape,
@@ -3888,135 +3887,19 @@ export function documentationEditMarkerPrefixes(): readonly string[] {
   return markerSpellings(DOCUMENTATION_EDIT_MARKER).map((m) => `<!-- ${m}:v`)
 }
 
-/** The exact bytes `postMarkedComment` posts — exported so a caller computing a payload digest for reconciliation (`EffectIdentity.payloadDigest`, `harness/kernel/effects/effects.ts`) hashes the SAME string this function actually sends, rather than a hand-reconstructed copy that could drift from it. */
-export function markedCommentBody(marker: string, body: string): string {
-  return `${marker}\n${body}\n`
-}
+export { markedCommentBody } from '@harness/kernel/effects/effects'
 
-/**
- * The throwing core: posts `body`, prefixed with `marker` on its own first
- * line, as a comment on an Issue or PR — the same buffered-temp-file shape
- * `pr.ts`'s `postBriefComment` uses, generalised over `kind`. Returns the
- * URL `gh` printed. A failed post throws the raw error — never
- * `process.exit` — so a caller that must survive a post failure and retry
- * it (O1: the dev-review-loop driver's own
- * pause-comment retry, `pause-resume.ts`) can catch it. `postMarkedComment`,
- * below, is the exit-on-failure wrapper every other caller in this repo
- * (a one-shot CLI command, where a hard refusal IS the right behavior)
- * keeps using, unchanged.
- */
-export function postMarkedCommentOrThrow(
-  kind: 'issue' | 'pr',
-  ref: string,
-  marker: string,
-  body: string,
-  timeoutMs?: number
-): string {
-  const commentBody = markedCommentBody(marker, body)
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-marked-comment-'))
-  const tmp = join(dir, 'comment.md')
-  writeFileSync(tmp, commentBody, 'utf8')
+export function postMarkedPullRequestComment(ref: string, marker: string, body: string): string {
   try {
-    const out = execFileSync('gh', [kind, 'comment', ref, '--body-file', tmp], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // A caller inside a tick bounds the wait: a `gh` that never answers throws instead of holding it. `env` is
-      // passed with it for the reason `reconcileGhComment` gives.
-      ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, env: process.env })
-    })
-    return out.trim()
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
-
-/**
- * Posts through `postMarkedCommentOrThrow`, above, and turns a failure into
- * this repo's ordinary hard refusal (emit the finding, `process.exit(1)`) —
- * unchanged behavior for every existing caller. A failed post is a hard
- * refusal: nothing durable was recorded.
- */
-export function postMarkedComment(kind: 'issue' | 'pr', ref: string, marker: string, body: string): string {
-  try {
-    return postMarkedCommentOrThrow(kind, ref, marker, body)
+    return postPullRequestComment(ref, marker, body)
   } catch (err) {
     refuse([
       makeCheckError(
         'forge-comment',
-        `Could not post comment on ${kind} ${ref} (\`gh ${kind} comment\`): ${err instanceof Error ? err.message : String(err)}`,
+        `Could not post comment on pr ${ref} (\`gh pr comment\`): ${err instanceof Error ? err.message : String(err)}`,
         'Check `gh auth status` and network, then retry.'
       )
     ])
-  }
-}
-
-/**
- * An `EffectReconciler` (`harness/kernel/effects/effects.ts`) over `gh {issue,pr}
- * view --json comments`: fetches every comment on `ref`, and reports
- * `'confirmed'` (with that comment's own url) the instant a PRINCIPAL-
- * AUTHORED one's `body` hashes to `identity.payloadDigest` — exact-body
- * matching, the same assumption `commands/review-post.ts`'s own
- * `verifyPostedEscalation` already makes (`comments.find((c) => c.body ===
- * postedBody)`) for a re-fetched comment against what this process itself
- * posted, but author-filtered first through the SAME `isPrincipal`/
- * `resolveTrustedPrincipals` machinery `principalBodies` (`review-post.ts`)
- * already uses for exactly this trust boundary: every effect this
- * reconciler is wired to reconciles a comment THIS
- * process itself posted as an allowlisted principal, so a byte-identical
- * body from anyone else is not evidence of that — without this filter, any
- * actor able to comment on `ref` could pre-post a spoofed body and have
- * `EffectExecutor` mark the effect `'verified'` against it, skipping the
- * real post entirely. A `gh` failure, or JSON this shape does not parse, is
- * reported `'ambiguous'` — never treated as "confirmed absent," since a
- * failed read proves nothing about the remote. Only a SUCCESSFUL read with
- * no matching principal-authored body is `'absent'`. A Principal list that
- * does not resolve throws `PrincipalsUnresolvedError` out of the reconciler,
- * never an outcome: no list means no body can be matched to a Principal.
- */
-export function reconcileGhComment(
-  kind: 'issue' | 'pr',
-  ref: string,
-  timeoutMs?: number
-): (identity: EffectIdentity) => EffectReconcileResult {
-  return (identity) => {
-    let raw: string
-    try {
-      // `env: process.env` passed explicitly (unlike this file's other
-      // `execFileSync('gh', …)` call sites) — proven necessary for this
-      // one during review-fix testing: a bare command's own executable
-      // resolution did not consistently pick up a live-mutated
-      // `process.env.PATH` without it, on the Bun version this repo pins,
-      // making a fake `gh` on `PATH` unreliable to test against otherwise.
-      // A no-op in production, where `process.env` is never mutated.
-      raw = execFileSync('gh', [kind, 'view', ref, '--json', 'comments'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: process.env,
-        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs })
-      })
-    } catch (err) {
-      return {
-        outcome: 'ambiguous',
-        reason: `could not fetch ${kind} ${ref}'s comments (\`gh ${kind} view --json comments\`): ${err instanceof Error ? err.message : String(err)}`
-      }
-    }
-    let parsed: { comments: { body: string; url?: string; author?: { login?: string | null } | null }[] }
-    try {
-      parsed = JSON.parse(raw) as {
-        comments: { body: string; url?: string; author?: { login?: string | null } | null }[]
-      }
-    } catch (err) {
-      return {
-        outcome: 'ambiguous',
-        reason: `could not parse ${kind} ${ref}'s comments JSON: ${err instanceof Error ? err.message : String(err)}`
-      }
-    }
-    const allowlist = resolveTrustedPrincipals()
-    const match = parsed.comments.find(
-      (c) => isPrincipal(c.author?.login ?? null, allowlist) && sha256Hex(c.body) === identity.payloadDigest
-    )
-    if (match) return { outcome: 'confirmed', url: match.url ?? '' }
-    return { outcome: 'absent' }
   }
 }
 

@@ -1,3 +1,4 @@
+import { postTaskComment, repositoryTracker } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,10 +19,7 @@ import { readIssueBody } from '@harness/kernel/adapters/code-host/github/forge-r
 import { parseRationaleFields } from '@harness/workflow/tools/task-contract/brief-render'
 import { resolveModelFromRationale } from '@harness/workflow/tools/task-contract/dispatch-task'
 import { isPlainModelName } from '@harness/workflow/tools/task-contract/agent-model'
-import {
-  postMarkedCommentOrThrow,
-  readIssueAgentAndModel
-} from '@harness/workflow/tools/task-contract/forge/forge-write'
+import { readIssueAgentAndModel } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
   type PersonAnsweredRecord,
@@ -266,7 +264,7 @@ export type BatchControllerDeps = {
   /** A digest of the main checkout's uncommitted tracked changes, read on this host. Absent: it never differs. */
   readCheckoutDigest?: () => string
   /** Posts a marked comment on a task's Issue and returns its URL; a failure throws. Absent: the batch posts no comment. */
-  postIssueComment?: (issue: number, marker: string, body: string) => string
+  postIssueComment?: (issue: number, marker: string, body: string) => string | Promise<string>
   /** The code host's creation time of an Issue comment, by its id; a failure rejects. Absent: no creation time is read. */
   readCommentCreatedAt?: (commentId: number) => Promise<string>
   /** Records one question to a person. Absent: nobody is asked. */
@@ -1550,7 +1548,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
             ? 'The batch starts the task again by itself once this Issue changes, or once a person has started the run. A new commit on the default branch does not start it again.'
             : 'The batch starts the task again by itself once this Issue, the default branch or the main checkout changes.'
         ].join('\n')
-        const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body)
+        const url = await deps.postIssueComment(task.issue, pauseMarker('escalation'), body)
         // A post that names no comment id cannot be read back: the batch's own clock stands for its creation time.
         const named = /#issuecomment-\d+/.test(url)
         refusal =
@@ -3216,7 +3214,8 @@ export function createDefaultBatchController(
     chooseLaunch,
     startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,
-    postIssueComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
+    postIssueComment: (issue, marker, body) =>
+      postTaskComment(String(issue), marker, body, () => repositoryTracker(`${base.repo.owner}/${base.repo.repo}`)),
     recordStart,
     readCommentCreatedAt: createCommentTimeReader(base.repo),
     askPerson: writePersonAsked,

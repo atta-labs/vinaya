@@ -15,6 +15,9 @@ Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `bat
 A program of the harness that runs `bun test` and reads its JUnit report back (the structure proof's `run-proof.ts`) names that report through `VINAYA_JUNIT_REPORT`: each `bunfig.toml` writes JUnit to one fixed path that the test preload links to the file this variable names, so a `--reporter-outfile` alone is never written and every case would read back as missing.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/run-proof.ts contains:[JUNIT_REPORT_ENV]: report -->
 
+The structure proof's pre-move checkpoint fixture awaits the handoff's pause before it returns a refused step, as a live step does.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/pre-move-checkpoint.test.ts contains:await run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail }) -->
+
 ## Contracts
 
 Every value crossing a port is plain data. Each has a validator returning either `{ ok: true, value }` or `{ ok: false, refusal }`, where the refusal carries a typed `code`, the dotted `path` of the offending field, and a one-line `detail`.

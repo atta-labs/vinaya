@@ -34,15 +34,20 @@ import type { RequestedAuthority } from '@harness/kernel/tools/catalog/task-tool
 import {
   controlStoreRoot,
   createEffectExecutor,
+  type AsyncEffectReconciler,
   type EffectIdentity,
+  markedCommentBody,
   type EffectReconciler,
   sha256Hex
 } from '@harness/kernel/effects/effects.js'
 import {
-  markedCommentBody,
-  postMarkedCommentOrThrow,
-  reconcileGhComment
-} from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+  postPullRequestComment,
+  reconcilePullRequestComment
+} from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { postTaskComment, reconcileTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import { loadTrustAnchorConfigRead, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
+import { setTimeout as delay } from 'node:timers/promises'
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
 import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
@@ -82,8 +87,8 @@ function sleepSyncMs(ms: number): void {
  * O1 — retries `poster` with backoff for a bounded number of attempts
  * before giving up: a `gh` write that fails once during a network drop
  * gets a bounded chance to recover in-process, rather than the whole
- * driver dying to `postMarkedComment`'s own exit-on-failure (this module
- * calls `postMarkedCommentOrThrow` instead, specifically so a failure here
+ * driver dying to the command's exit-on-failure (this module
+ * calls `postPullRequestComment` instead, specifically so a failure here
  * is catchable). `onAttempts` reports the real attempt count reached — 1
  * on an ordinary first-try success, more once a retry actually ran — so
  * the caller can log a durable `infrastructure_retry` event (O3) only for
@@ -106,11 +111,8 @@ function sleepSyncMs(ms: number): void {
  * identical, idempotent, principal-authored-comment-digest read
  * `reconcileExisting` performs on a fresh process's own retry — and
  * returns the already-landed URL rather than posting a second time when it
- * reads `'confirmed'`. `'absent'`/`'ambiguous'` fall through to an
- * ordinary retry, exactly as before: a bounded, backed-off retry loop is
- * allowed to try again on an inconclusive read, the same tolerance
- * `EffectExecutor` itself extends to a *cross-process* `'started'` retry —
- * only a *confirmed* duplicate is the one outcome this closes.
+ * reads `'confirmed'`. An absent comment permits a repost. An inconclusive
+ * read spends an attempt and waits before looking again.
  */
 export function postWithRetry(
   poster: () => string,
@@ -134,6 +136,10 @@ export function postWithRetry(
         onAttempts(attempt - 1)
         return reconciled.url
       }
+      if (reconciled.outcome === 'ambiguous') {
+        if (attempt < attempts) sleepSyncMs(backoffMs * attempt)
+        continue
+      }
     }
     try {
       const result = poster()
@@ -146,6 +152,36 @@ export function postWithRetry(
   }
   onAttempts(attempts)
   throw lastErr
+}
+
+/** After a failed post, only a successful read can establish that it is safe to post again. */
+export async function postTaskPauseWithRetry(
+  post: () => Promise<string>,
+  reconcile: () => ReturnType<AsyncEffectReconciler>,
+  attempts: number,
+  backoffMs: number,
+  onAttempts: (n: number) => void
+): Promise<string> {
+  let failure: unknown
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) {
+      const wait = backoffMs * (attempt - 1)
+      if (wait > 0) await delay(wait)
+      const reading = await reconcile()
+      if (reading.outcome === 'confirmed') return reading.url
+      if (reading.outcome === 'ambiguous') {
+        onAttempts(attempt)
+        continue
+      }
+    }
+    onAttempts(attempt)
+    try {
+      return await post()
+    } catch (error) {
+      failure = error
+    }
+  }
+  throw failure
 }
 
 /** `sanitizePublicPauseDetail` truncates to this — long enough to stay informative, short enough that a runaway stack trace or subprocess dump never balloons a public PR comment. */
@@ -568,7 +604,7 @@ export type PauseCommentPostResult = { attempts: number; posted: boolean }
  * caller's `writePauseState`/`writeEscalationRecord`, already written
  * before this is ever called) is what stays authoritative regardless.
  */
-export function postIssuePauseComment(
+export async function postIssuePauseComment(
   task: number,
   branch: string,
   round: number,
@@ -576,7 +612,7 @@ export function postIssuePauseComment(
   detail?: string,
   invocation?: PauseInvocation,
   rulingOrdinal?: number
-): PauseCommentPostResult {
+): Promise<PauseCommentPostResult> {
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
   const body = renderNoPushStopComment(task, branch, reason, publicDetail, invocation, rulingOrdinal)
@@ -587,7 +623,13 @@ export function postIssuePauseComment(
     inputVersion: round,
     payloadDigest: sha256Hex(markedCommentBody(marker, body))
   }
-  const reconcile = reconcileGhComment('issue', String(task))
+  const reconcile = reconcileTaskComment(String(task), async () => {
+    const trust = await loadTrustAnchorConfigRead()
+    if (trust.kind !== 'config' || !trust.config.principals) {
+      throw new Error('could not read trusted Principals from the default branch')
+    }
+    return trust.config.principals
+  })
   const retryAttempts = pauseRetryEnvOverride(
     'VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_ATTEMPTS',
     PAUSE_COMMENT_RETRY_ATTEMPTS
@@ -597,6 +639,7 @@ export function postIssuePauseComment(
     PAUSE_COMMENT_RETRY_BACKOFF_MS
   )
   let attempts = 0
+  let reconciliations = 0
   try {
     // `createEffectExecutor` can itself throw — a contended control-store
     // epoch, e.g. two driver processes around a stale-driver re-exec
@@ -607,16 +650,17 @@ export function postIssuePauseComment(
     // other `EffectExecutor` failure this function catches.
     const deps = defaultControlStoreDeps(controlStoreRoot)
     const executor = createEffectExecutor(deps, task, `dev-review-loop:${task}:${key}`)
-    executor.execute({
+    await executor.executeAsync({
       key,
       identity,
       poster: () =>
-        postWithRetry(
-          () => postMarkedCommentOrThrow('issue', String(task), marker, body),
-          reconcile,
-          identity,
+        postTaskPauseWithRetry(
+          () => postTaskComment(String(task), marker, body),
+          () => reconcile(identity),
+          retryAttempts,
+          retryBackoffMs,
           (n) => {
-            attempts += n
+            attempts = reconciliations + n
           }
         ),
       reconcile,
@@ -631,7 +675,8 @@ export function postIssuePauseComment(
         attempts: retryAttempts,
         backoffMs: retryBackoffMs,
         onAttempts: (n) => {
-          attempts += n
+          reconciliations = n
+          attempts = n
         }
       }
     })
@@ -696,7 +741,10 @@ export function postPauseComment(
     inputVersion: round,
     payloadDigest: sha256Hex(markedCommentBody(marker, body))
   }
-  const reconcile = reconcileGhComment('pr', String(prNumber))
+  const reconcile = reconcilePullRequestComment(String(prNumber), () => {
+    const principals = resolveTrustedPrincipals()
+    return (login) => isPrincipal(login, principals)
+  })
   const retryAttempts = pauseRetryEnvOverride(
     'VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_ATTEMPTS',
     PAUSE_COMMENT_RETRY_ATTEMPTS
@@ -716,7 +764,7 @@ export function postPauseComment(
       identity,
       poster: () =>
         postWithRetry(
-          () => postMarkedCommentOrThrow('pr', String(prNumber), marker, body),
+          () => postPullRequestComment(String(prNumber), marker, body),
           reconcile,
           identity,
           (n) => {

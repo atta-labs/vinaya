@@ -2,7 +2,9 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
-import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { type AsyncEffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/effects'
+import type { TaskRef, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { isPrincipal } from '../waiver-label'
 
 /** Share the first construction for each repository and retry rejected attempts. */
 export function createRepositoryTracker(resolve = resolveRepo, make = resolveTracker) {
@@ -45,4 +47,35 @@ export function repositoryTrackerWithToken(repository: string, token: string): T
       return stdout
     }
   })
+}
+
+/** Appends the exact marked body through the repository's tracker. */
+export async function postTaskComment(
+  ref: TaskRef,
+  marker: string,
+  body: string,
+  source: () => Promise<Tracker> = repositoryTracker
+): Promise<string> {
+  const tracker = await source()
+  return (await tracker.postComment(ref, markedCommentBody(marker, body))).url
+}
+
+export function reconcileTaskComment(
+  ref: TaskRef,
+  trustedPrincipals: () => Promise<string[]>,
+  source: () => Promise<Tracker> = repositoryTracker
+): AsyncEffectReconciler {
+  return async (identity) => {
+    try {
+      const tracker = await source()
+      const comments = await tracker.listComments(ref)
+      const principals = await trustedPrincipals()
+      const match = comments.find(
+        (comment) => isPrincipal(comment.author, principals) && sha256Hex(comment.body) === identity.payloadDigest
+      )
+      return match === undefined ? { outcome: 'absent' } : { outcome: 'confirmed', url: match.url }
+    } catch (error) {
+      return { outcome: 'ambiguous', reason: String(error) }
+    }
+  }
 }

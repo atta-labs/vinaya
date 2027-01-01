@@ -1,3 +1,4 @@
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import {
@@ -7,7 +8,7 @@ import {
 import { printJson } from '@harness/kernel/effects/envelope'
 import {
   makeCheckError,
-  postMarkedComment,
+  postMarkedPullRequestComment,
   nextRulingMarker,
   refuse,
   refuseUnlessPrincipal
@@ -229,7 +230,7 @@ function readKind(rest: string[], target: RulingTarget): RulingKind {
 }
 
 /** One post-a-ruling path for both targets: the same validation, the same grammar checks, the same marker generation. */
-function postRuling(target: RulingTarget, args: string[]): void {
+async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
   const retry = RETRY[target]
   const json = args.includes('--json')
   const rest = args.filter((a) => a !== '--json')
@@ -296,19 +297,30 @@ function postRuling(target: RulingTarget, args: string[]): void {
   // Rulings posted before the rename carry the retired spelling; counting both
   // keeps `k` strictly increasing across the rename.
   const marker = nextRulingMarker(ref, fetchCommentBodies(target, ref), kind)
-  const url = postMarkedComment(target, ref, marker, body)
+  const url =
+    target === 'pr'
+      ? postMarkedPullRequestComment(ref, marker, body)
+      : await postTaskComment(ref.replace(/^0+(?=\d)/, ''), marker, body).catch((error) =>
+          refuse([
+            makeCheckError(
+              'forge-comment',
+              `Could not post comment on issue ${ref} (\`gh issue comment\`): ${error instanceof Error ? error.message : String(error)}`,
+              'Check `gh auth status` and network, then retry.'
+            )
+          ])
+        )
 
   if (json) printJson({ posted: true, url, kind })
   else process.stdout.write(`${url}\n`)
 }
 
-export function prRuleCommand(args: string[]): void {
-  postRuling('pr', args)
+export function prRuleCommand(args: string[]): Promise<void> {
+  return postRuling('pr', args)
 }
 
 /** The same ruling for the task Issue, for the pause that has no pull request yet. */
-export function issueRuleCommand(args: string[]): void {
-  postRuling('issue', args)
+export function issueRuleCommand(args: string[]): Promise<void> {
+  return postRuling('issue', args)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'

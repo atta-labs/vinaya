@@ -59,6 +59,7 @@ import {
   PAUSE_REASON_PROFILE,
   pauseGrantsBareResume,
   postWithRetry,
+  postTaskPauseWithRetry,
   readPauseState,
   renderNoPushStopComment,
   renderPauseComment,
@@ -547,6 +548,33 @@ describe('noPushResumeCommandFor / noPushResumeArgv — the address form comes f
   })
 })
 
+describe('task pause post retries', () => {
+  it('serves a timer while backing off and finds a lost post after an inconclusive read', async () => {
+    let posts = 0
+    let reads = 0
+    const pending = postTaskPauseWithRetry(
+      async () => {
+        posts++
+        throw new Error('post accepted but response lost')
+      },
+      async () => {
+        reads++
+        return reads === 1
+          ? { outcome: 'ambiguous', reason: 'network timeout' }
+          : { outcome: 'confirmed', url: 'posted' }
+      },
+      3,
+      20,
+      () => {}
+    )
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(reads).toBe(0)
+    expect(await pending).toBe('posted')
+    expect(posts).toBe(1)
+    expect(reads).toBe(2)
+  })
+})
+
 describe('postWithRetry (round 2/round 4 review, MINOR — carried over unaddressed until this round) — a poster() call that landed remotely but threw locally is never duplicated on retry', () => {
   const identity = { operation: 'pr-comment', target: 'pr:1', inputVersion: 1, payloadDigest: 'deadbeef' }
 
@@ -583,7 +611,7 @@ describe('postWithRetry (round 2/round 4 review, MINOR — carried over unaddres
     expect(reportedAttempts).toBe(1)
   })
 
-  it('an inconclusive (ambiguous/absent) reconcile between attempts still lets an ordinary retry proceed and post again', () => {
+  it('a successful read confirming absence lets a retry post again', () => {
     process.env.VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_BACKOFF_MS = '0'
     let posts = 0
     let reconciles = 0
@@ -603,6 +631,29 @@ describe('postWithRetry (round 2/round 4 review, MINOR — carried over unaddres
     expect(url).toBe('https://example.com/comment/posted-on-retry')
     expect(posts).toBe(2)
     expect(reconciles).toBe(1)
+  })
+
+  it('spends its retries on reads when every reconciliation is inconclusive', () => {
+    process.env.VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_BACKOFF_MS = '0'
+    process.env.VINAYA_DEV_REVIEW_LOOP_PAUSE_COMMENT_RETRY_ATTEMPTS = '3'
+    let posts = 0
+    let reads = 0
+    expect(() =>
+      postWithRetry(
+        () => {
+          posts++
+          throw new Error('response lost')
+        },
+        () => {
+          reads++
+          return { outcome: 'ambiguous', reason: 'network timeout' }
+        },
+        identity,
+        () => {}
+      )
+    ).toThrow('response lost')
+    expect(posts).toBe(1)
+    expect(reads).toBe(2)
   })
 })
 
@@ -634,7 +685,7 @@ describe('round 5 review, MAJOR — createEffectExecutor is called from INSIDE t
   }
 
   it('postIssuePauseComment never calls createEffectExecutor before its own try block', () => {
-    const body = bodyOf('export function postIssuePauseComment(')
+    const body = bodyOf('export async function postIssuePauseComment(')
     const tryIndex = body.indexOf('try {')
     const executorIndex = body.indexOf('createEffectExecutor(')
     expect(tryIndex).toBeGreaterThan(-1)

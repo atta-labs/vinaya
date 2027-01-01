@@ -76,7 +76,20 @@ if [ "$2" = "view" ]; then
   cat "${commentsJsonPath}"
   exit 0
 fi
-if [ "$2" = "comment" ]; then
+if [ "$1" = "api" ] && [ "$2" = "-X" ] && [ "$3" = "POST" ]; then
+  case "$4" in
+    repos/acme/widget/issues/*/comments) ;;
+    *) exit 1 ;;
+  esac
+  issue="\${4#repos/acme/widget/issues/}"
+  body="\${6#body=}"
+  echo "issue:\${issue%/comments}" >> "${commentsLogPath}"
+  printf '%s' "$body" >> "${commentsLogPath}"
+  echo "---" >> "${commentsLogPath}"
+  echo '${JSON.stringify({ id: 1, html_url: commentUrl, body: '', user: { login }, created_at: '2026-01-01T00:00:00Z' })}'
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
   bodyFile="$5"
   echo "$1:$3" >> "${commentsLogPath}"
   cat "$bodyFile" >> "${commentsLogPath}"
@@ -88,7 +101,10 @@ exit 1
 `
   )
   chmodSync(gh, 0o755)
-  return { path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' }, commentsLogPath }
+  return {
+    path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', VINAYA_REPO: 'acme/widget' },
+    commentsLogPath
+  }
 }
 
 function writeFixture(dir: string, name: string, content: string): string {
@@ -337,9 +353,9 @@ function stubPausePlace(opts: { issue: unknown; prs: Record<number, unknown> }):
       `  if [ -f "${dir}/pr-$3.json" ]; then cat "${dir}/pr-$3.json"; exit 0; fi`,
       '  echo "boom" >&2; exit 1',
       'fi',
-      'if [ "$2" = "comment" ]; then',
-      `  echo "$1:$3" >> "${postedLog}"`,
-      '  echo "https://github.com/acme/widget/issues/7#issuecomment-1"',
+      'if [ "$1" = "api" ] && [ "$2" = "-X" ] && [ "$3" = "POST" ] && [ "$4" = "repos/acme/widget/issues/7/comments" ]; then',
+      `  echo "issue:7" >> "${postedLog}"`,
+      `  echo '{"html_url":"https://github.com/acme/widget/issues/7#issuecomment-1","body":"","created_at":"2026-01-01T00:00:00Z"}'`,
       '  exit 0',
       'fi',
       'exit 1',
@@ -347,7 +363,10 @@ function stubPausePlace(opts: { issue: unknown; prs: Record<number, unknown> }):
     ].join('\n')
   )
   chmodSync(gh, 0o755)
-  return { path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' }, postedLog }
+  return {
+    path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', VINAYA_REPO: 'acme/widget' },
+    postedLog
+  }
 }
 
 describe('vinaya task rule — the pause place', () => {
