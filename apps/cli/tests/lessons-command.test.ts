@@ -8,7 +8,7 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import { type LessonsDeps, runLessons } from '@harness/workflow/integration/lessons-command'
 import type { LessonsSession } from '@harness/workflow/tools/lessons/find'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
-import { keepLesson, lessonsFolder, readLessons } from '@harness/workflow/tools/lessons/store'
+import { keepLesson, keepReturnLook, lessonId, lessonsFolder, readLessons } from '@harness/workflow/tools/lessons/store'
 import { parseBuildArgs } from '../src/commands/build'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-command-'))
@@ -137,6 +137,7 @@ describe('vinaya lessons find', () => {
     const h = harness()
     expect(await h.find()).toBe(0)
     expect(readLessons(h.runtimeDir).lessons).toHaveLength(2)
+    expect(readLessons(h.runtimeDir).lessons.map(({ changesRead }) => changesRead)).toEqual([3, 3])
     expect(git(h.repo, 'status', '--porcelain', '--ignored')).toBe('')
     expect(readFileSync(join(h.repo, 'CLAUDE.md'), 'utf8')).toBe('rules\n')
     expect(readFileSync(join(h.repo, 'AGENTS.md'), 'utf8')).toBe('rules\n')
@@ -315,7 +316,97 @@ describe('vinaya lessons list and show, each in its own process', () => {
   })
 })
 
+describe('vinaya lessons list for lessons in use', () => {
+  const date = '2027-01-02T00:00:00.000Z'
+  const id = lessonId(PRODUCT)
+  async function listed(lookedAt: number, returned: number, before?: number) {
+    const h = harness()
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    if (before !== undefined)
+      keepLesson(h.runtimeDir, {
+        sentence: PRODUCT,
+        about: 'product',
+        checkable: false,
+        pullRequests: [1, 2, 3],
+        agent: 'codex',
+        commit: 'c'.repeat(40),
+        date,
+        changesRead: before
+      })
+    keepReturnLook(h.runtimeDir, {
+      date,
+      lessons: {
+        [id]: {
+          sentence: PRODUCT,
+          since: {
+            lookedAt,
+            returnedIn: Array.from({ length: returned }, (_, i) => i + 20),
+            leftOut: 2
+          }
+        }
+      }
+    })
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.sessions).toHaveLength(0)
+    return h.out.join('')
+  }
+
+  test('nine later changes are too early even if the share went up', async () => {
+    const out = await listed(9, 4, 6)
+    expect(out).toContain('Since: 4 of 9 changes. Left out with unknown start: 2.')
+    expect(out).toContain('Too early to tell.')
+    expect(out).not.toContain('not helping')
+  })
+
+  test('ten later changes display both shares, the date and the limits of the evidence', async () => {
+    const out = await listed(10, 5, 6)
+    expect(out).toContain('Before: 3 of 6 changes.')
+    expect(out).toContain('Since: 5 of 10 changes.')
+    expect(out).toContain(`Last look: ${date}`)
+    expect(out).toContain('count what reviewers reported and do not prove that the lesson caused the result')
+    expect(out).not.toContain('Too early')
+    expect(out).toContain('not helping')
+    expect(await listed(10, 4, 6)).not.toContain('not helping')
+  })
+
+  test('a lesson added by hand has no earlier share and is never called unhelpful', async () => {
+    const out = await listed(10, 10)
+    expect(out).toContain('Before: unknown.')
+    expect(out).not.toContain('not helping')
+  })
+
+  test('a lesson with no merge time has no later count', async () => {
+    const h = harness()
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    keepReturnLook(h.runtimeDir, { date, lessons: { [id]: { sentence: PRODUCT, since: null } } })
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('the lesson’s merge time could not be found')
+    h.out.length = 0
+    h.main.content = null
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).not.toContain(id)
+  })
+})
+
 describe('vinaya lessons decide', () => {
+  test('removal needs a reason and drafts just the requested line without touching the working tree', async () => {
+    const h = harness()
+    const id = lessonId(PRODUCT)
+    const otherId = lessonId(PAPERWORK)
+    h.main.content = `- ${id}: ${PRODUCT}\n- ${otherId}: ${PAPERWORK}\n`
+    expect(await h.decide(id, '--remove')).toBe(1)
+    expect(h.err.join('')).toContain('a decision needs --reason')
+    expect(existsSync(lessonsFolder(h.runtimeDir))).toBe(false)
+    expect(await h.decide(id, '--remove', '--reason', 'The mistake still comes back.')).toBe(0)
+    const path = join(lessonsFolder(h.runtimeDir), `remove-${id}.md`)
+    expect(h.out.join('')).toContain(`vinaya build ${JSON.stringify(path)} --agent codex`)
+    const document = readFileSync(path, 'utf8')
+    expect(document).toContain(`- ${id}: ${PRODUCT}`)
+    expect(document).toContain('The mistake still comes back.')
+    expect(document).not.toContain(otherId)
+    expect(document).not.toContain(PAPERWORK)
+    expect(git(h.repo, 'status', '--porcelain', '--ignored')).toBe('')
+  })
   const keep = (dir: string, sentence: string, over: { about?: 'product' | 'paperwork'; checkable?: boolean } = {}) =>
     keepLesson(dir, {
       sentence,

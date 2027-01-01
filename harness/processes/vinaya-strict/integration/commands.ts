@@ -532,7 +532,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'lessons list',
     needs: [],
-    description: "Print the lessons kept on this computer, those about Vinaya's paperwork apart; starts no session",
+    description: 'Print lessons in use, their latest review counts, and proposals kept on this computer',
     status: 'shipped'
   },
   {
@@ -545,12 +545,15 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'lessons decide',
     needs: ['forge'],
-    description:
-      'Accept or reject a kept lesson; an accepted one gives the document `vinaya build` turns into the change',
+    description: 'Accept or reject a kept lesson, or draft the removal of a lesson in use',
     flags: [
       { flag: '<id>', description: 'The id `vinaya lessons list` shows' },
       { flag: '--accept', description: 'Adopt the lesson; refused for one about the paperwork, or past ten lessons' },
       { flag: '--reject', description: 'Turn the lesson down; a later search does not propose it again' },
+      {
+        flag: '--remove',
+        description: 'Print a removal document and the build command for a lesson on the default branch'
+      },
       { flag: '--reason <text>', description: 'Why; required' }
     ],
     details: [

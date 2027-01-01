@@ -9,7 +9,7 @@
  * and the document an accepted lesson gives are here too.
  */
 
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -78,6 +78,8 @@ export const LessonSchema = z
     state: z.string().min(1),
     /** The pull requests both sessions named. */
     pullRequests: z.array(z.number().int().min(1)).min(1),
+    /** How many merged pull requests the proposing search read. Older proposals may lack this. */
+    changesRead: z.number().int().positive().optional(),
     agent: z.string().min(1),
     commit: z.string().min(1),
     date: z.string().min(1),
@@ -85,6 +87,7 @@ export const LessonSchema = z
     decision: DecisionSchema.optional()
   })
   .strict()
+  .refine((lesson) => lesson.changesRead === undefined || lesson.changesRead >= new Set(lesson.pullRequests).size)
 
 export type Lesson = z.infer<typeof LessonSchema>
 export type NewLesson = Omit<Lesson, 'schemaVersion' | 'id' | 'state' | 'decision'>
@@ -273,6 +276,75 @@ export type ProjectFileReads = {
   commitsSince: (since: string) => Promise<string[]>
 }
 
+/** The first commit on the default branch's first-parent history to hold each current id. */
+export function projectLessonIntroductions(
+  root: string,
+  tip: string,
+  current: readonly ProjectLesson[]
+): Map<string, string> {
+  if (!/^[0-9a-f]{40}$/.test(tip)) throw new Error('the default branch has no readable commit id')
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 })
+  if (git('rev-parse', '--is-shallow-repository').trim() !== 'false')
+    throw new Error('the checkout has shallow history')
+  const commits = git('log', '--first-parent', '--reverse', '--format=%H', tip, '--', PROJECT_LESSONS_FILE)
+  const pending = new Set(current.map(({ id }) => id))
+  const introduced = new Map<string, string>()
+  for (const commit of commits.split('\n').filter(Boolean)) {
+    if (!git('ls-tree', commit, '--', PROJECT_LESSONS_FILE)) continue
+    const { lessons } = parseProjectLessons(git('show', `${commit}:${PROJECT_LESSONS_FILE}`))
+    for (const { id } of lessons) {
+      if (pending.delete(id)) introduced.set(id, commit)
+    }
+    if (pending.size === 0) break
+  }
+  return introduced
+}
+
+const ReturnLookSchema = z.object({
+  date: z.iso.datetime(),
+  lessons: z.record(
+    z.string().regex(LESSON_ID),
+    z.object({
+      sentence: z.string(),
+      since: z
+        .object({
+          lookedAt: z.number().int().nonnegative(),
+          returnedIn: z.array(z.number().int().positive()),
+          leftOut: z.number().int().nonnegative()
+        })
+        .nullable()
+    })
+  )
+})
+
+export type ReturnLook = z.infer<typeof ReturnLookSchema>
+export const MIN_CHANGES_SINCE = 10
+
+const returnLookPath = (runtimeDir: string): string => join(runtimeDir, 'lesson-returns.json')
+
+export function readReturnLook(runtimeDir: string): ReturnLook | null {
+  try {
+    return ReturnLookSchema.parse(JSON.parse(readFileSync(returnLookPath(runtimeDir), 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** Publishes one complete look so readers never see half of a search's counts. */
+export function keepReturnLook(runtimeDir: string, look: ReturnLook): void {
+  ensureRunDir(lessonsFolder(runtimeDir), runtimeDir)
+  const file = returnLookPath(runtimeDir)
+  const staging = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
+  try {
+    writeFileSync(staging, `${JSON.stringify(ReturnLookSchema.parse(look), null, 2)}\n`, { mode: 0o600 })
+    renameSync(staging, file)
+  } finally {
+    rmSync(staging, { force: true })
+  }
+}
+
 /**
  * The lessons accepted on this computer whose change has not reached the default branch: not in the file now, and in no
  * version of it committed since the decision. One that was merged and later removed waits no longer, and neither does
@@ -334,5 +406,28 @@ export function lessonDocument(lesson: Lesson): string {
 export function writeLessonDocument(runtimeDir: string, lesson: Lesson): string {
   const path = join(lessonsFolder(runtimeDir), `${lesson.id}.md`)
   writeFileSync(path, lessonDocument(lesson), { encoding: 'utf8', mode: 0o600 })
+  return path
+}
+
+/** Drafts the requested removal outside the repository, targeting one adopted line. */
+export function writeRemovalDocument(runtimeDir: string, lesson: ProjectLesson, reason: string): string {
+  const folder = lessonsFolder(runtimeDir)
+  ensureRunDir(folder, runtimeDir)
+  const path = join(folder, `remove-${lesson.id}.md`)
+  const document = [
+    '# Remove a lesson from reviews',
+    '',
+    `Remove this lesson line from \`${PROJECT_LESSONS_FILE}\` at the root of the repository. Keep every other lesson line.`,
+    '',
+    '~~~',
+    projectLessonLine(lesson),
+    '~~~',
+    '',
+    'Reason for removal',
+    '',
+    ...reason.split(/\r?\n/).map((line) => `> ${line}`),
+    ''
+  ].join('\n')
+  writeFileSync(path, document, { encoding: 'utf8', mode: 0o600 })
   return path
 }

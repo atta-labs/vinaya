@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   decideLesson,
   developerLessons,
   keepLesson,
+  keepReturnLook,
   type Lesson,
   lessonDocument,
   lessonsFolder,
@@ -15,8 +16,10 @@ import {
   readLesson,
   readLessons,
   readProjectLessonsFile,
+  readReturnLook,
   sentenceProblem,
-  waitingLessons
+  waitingLessons,
+  writeRemovalDocument
 } from './store'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-store-'))
@@ -75,6 +78,26 @@ describe('the kept lessons', () => {
       expect(sentenceProblem(bad)).not.toBeNull()
     }
   })
+})
+
+test('a new look replaces the previous snapshot without disturbing a kept proposal', () => {
+  const dir = runtime()
+  const kept = keepLesson(dir, lesson('Close what you open.', { changesRead: 6 }))
+  if (kept === null) throw new Error('expected a new proposal')
+  const { id, sentence } = kept
+  const date = '2027-01-02T00:00:00.000Z'
+  keepReturnLook(dir, { date, lessons: { [id]: { sentence, since: null } } })
+  expect(readReturnLook(dir)?.lessons[id]?.since).toBeNull()
+  const look = {
+    date,
+    lessons: { [id]: { sentence, since: { lookedAt: 10, returnedIn: [12], leftOut: 3 } } }
+  }
+  keepReturnLook(dir, look)
+  expect(readReturnLook(dir)).toEqual(look)
+  expect(readLesson(dir, id)).toEqual(kept)
+  const removal = writeRemovalDocument(dir, { id, sentence }, 'Reviewers still saw the mistake.')
+  expect(readFileSync(removal, 'utf8')).toContain(projectLessonLine(kept))
+  expect(readLesson(dir, id)).toEqual(kept)
 })
 
 describe("the project's file", () => {

@@ -13,7 +13,7 @@ Of each pull request, only comments of the project's principals count (the list 
 - the findings of the newest verdict comment of each reviewer;
 - the entries of the newest comment that lists the remarks a later round no longer raised.
 
-Each remark gets an id, and the pull request it belongs to comes from the code host, never from an agent. When fewer than three pull requests hold a remark, no session starts. Before the first session the command says how many remarks and pull requests are read, because the sessions use the person's subscription.
+Each remark gets an id, and the pull request it belongs to comes from the code host, never from an agent. When fewer than three pull requests hold a remark, no session proposes a lesson. The search can still look for returns of the lessons in use. Before a session the command says how many remarks and pull requests were read, because the sessions use the person's subscription.
 
 ## The two sessions
 
@@ -21,7 +21,7 @@ Both run on Claude Code or Codex (`--agent`, else the `dispatch.agent` key, else
 
 The first session receives a copy of the repository at the checkout's commit (committed work only), the remarks as a file beside it, and the lessons already kept with their state. It proposes lessons, each with one sentence, the remarks it rests on, whether it is about the product's code or about Vinaya's own paperwork, and whether a program could check it.
 
-The second session receives the remarks and the proposed sentences alone, with no copy of the code. Among them stand three invented lessons, about things no software holds, chosen by the day and placed so that nothing gives them away; nothing handed to the session speaks of them. It names, for each sentence, the remarks that show it, and the sentences and kept lessons that say the same.
+The second session receives the remarks, the proposed sentences and the sentences in use, with no copy of the code. Among them stand three invented lessons about things no software holds. They are chosen by the day and placed without identifying them to the session. It names, for each sentence, the remarks that show it, and the sentences and kept lessons that say the same.
 
 A paused computer starts no session.
 
@@ -33,7 +33,7 @@ A paused computer starts no session.
 - A lesson that says what a kept lesson, or another one found, already says.
 - The whole result, when the second session finds a remark for an invented lesson.
 
-A result thrown away, a session that failed (an answer that skips a sentence included), too few reviews and an unreadable code host each keep nothing, say why and end with 1.
+A result thrown away, a failed session, too few reviews with no lesson in use, and unreadable review remarks each keep nothing, say why and end with 1.
 
 ## What is kept
 
@@ -41,11 +41,21 @@ Each lesson that stays is one file under `lessons/` in the repository's runtime 
 
 Lessons about Vinaya's own paperwork are listed apart and are never offered as a rule. `vinaya lessons list` and `vinaya lessons show <id>` print the kept lessons and start no session.
 
+## Whether the mistake came back
+
+`find` saves the size of the review sample with a new proposal. It saves a separate result for the lessons in use, even if it proposes nothing. A returned mistake counts once per pull request when the second session finds a remark reporting it. All eligible pull requests whose reviews were read count toward the sample size, including those with no remarks.
+
+A pull request qualifies as later when the earliest version-one frozen brief written by a trusted Principal on its closed task Issue was posted strictly after the lesson was merged. Branch updates and later versions of the brief do not change its start. A change with no provable start is excluded from both the later sample and its returns, and the list reports how many were excluded. The lesson's own merge time comes from the code host's pull request for the commit that first brought the lesson's id onto the default branch. When that time is unknown, the lesson has no later count.
+
+`list` reads the lessons in use from the default branch and shows their earlier and later counts with the date of the last look. A lesson with no proposing sample on this computer has an unknown earlier share. Below ten later changes it is too early to tell. Starting at ten, the list calls a lesson not helping when its later share is at least its known earlier share. These numbers count what reviewers reported and do not prove that the lesson caused the result.
+
 ## A person decides
 
 `vinaya lessons decide <id> --accept|--reject --reason <text>` keeps the decision in the lesson's file with the Git user name and the date; without a name or a reason nothing is decided. The newest decision stands. The decision stays on this computer: another person of the team may see a rejected lesson proposed by their own search. A search here does not keep a rejected lesson again. A lesson about Vinaya's paperwork can be rejected, never accepted.
 
 An accepted lesson gives one document, written under `lessons/` in the runtime folder, and the command prints its path and the `vinaya build` command that takes it, with the `dispatch.agent` key's agent, else Claude Code, as `--agent`. The command changes no file of the repository and starts no build. The document holds the sentence and the pull requests and quotes no remark. For a lesson a program can check it asks for that check, and for the sentence only if no check is possible. It asks for a pointer to `LESSONS.md` in the project's own agent instructions, outside what `vinaya upgrade` writes again.
+
+`vinaya lessons decide <id> --remove --reason <text>` prepares a removal document for a lesson in the default branch's file, including one added by hand. It prints the document's path and the build command and leaves the repository untouched. The change frees the lesson's place when it merges.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export function lessonDocument( -->
 
