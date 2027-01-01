@@ -242,16 +242,6 @@ describe('symbol-collision detection', () => {
  *   - `BodyResult`     — `{ body, source }`, byte-identical in `open-issue.ts`
  *                        and `open-pr.ts`. Harmless.
  *   - `BodySource`     — byte-identical union type, same two files. Harmless.
- *   - `createLabel`    — `check-direct-main-push.ts` shells out through an
- *                        execFileSync-array-shaped local `sh`; `dead-branch-
- *                        audit.ts` through a shell-string-shaped local `sh`.
- *                        Different call shape, unfixed.
- *   - `ensureLabelExists` — three-way. `check-direct-main-push.ts`'s wrapper
- *                        takes `(owner, repo)`; `dead-branch-audit.ts`'s takes
- *                        one `{ owner, repo }`; both wrap the real shared
- *                        4-arg `ensureLabelExists` in `src/ensure-label.ts`,
- *                        imported under an alias — so the alias's own name
- *                        collides with two locally-named shadows of itself.
  *   - `extractTitle`   — byte-identical in `open-issue.ts`/`open-pr.ts`. Harmless.
  *   - `fail`           — same shape in `open-issue.ts`/`open-pr.ts`, differs
  *                        only in the literal script-name prefix each message
@@ -270,7 +260,6 @@ describe('symbol-collision detection', () => {
  *                        different definitions of "spec file".
  *   - `LABEL`          — different label values per script
  *                        (`direct-main-push` vs `dead-branch-push`). Unfixed.
- *   - `LABEL_DESCRIPTION` — different description strings per script. Unfixed.
  *   - `locateBody`     — byte-identical in `open-issue.ts`/`open-pr.ts`. Harmless.
  *   - `main`           — nine standalone bin entrypoints. Each `main()` is
  *                        genuinely different code with a different signature
@@ -279,10 +268,6 @@ describe('symbol-collision detection', () => {
  *                        the rule, but each is called only from its own
  *                        file's own `import.meta.main`-style guard, never
  *                        referenced elsewhere. Unfixed, not renamed away.
- *   - `MARKER`         — the derivation `` `<!-- ${LABEL} -->` `` is
- *                        byte-identical text in both files; the VALUE it
- *                        produces differs only because `LABEL` (above)
- *                        differs. The declaration itself is harmless.
  *   - `parseArgs`      — completely different flag sets: `--sample`/`--json`
  *                        in `eval-agent-compliance.ts` vs `--phase`/`--role`/
  *                        `--model`/`--transcript` in `report-tokens.ts`.
@@ -358,8 +343,6 @@ const KNOWN_COLLISIONS = [
   'AssociatedPr',
   'BodyResult',
   'BodySource',
-  'createLabel',
-  'ensureLabelExists',
   'extractTitle',
   'fail',
   'fetchOtherOpenPrFiles',
@@ -367,10 +350,8 @@ const KNOWN_COLLISIONS = [
   'isEmDashOrDash',
   'isSpecFile',
   'LABEL',
-  'LABEL_DESCRIPTION',
   'locateBody',
   'main',
-  'MARKER',
   'parseArgs',
   'ParsedArgs',
   'PrListEntry',
