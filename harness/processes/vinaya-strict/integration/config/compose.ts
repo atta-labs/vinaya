@@ -75,6 +75,11 @@ import {
   type LocalChoiceKey,
   type LocalChoiceValues,
   resolveLocalChoices,
+  isLocalNarrowingKey,
+  LOCAL_NARROWING_KEYS,
+  type LocalNarrowing,
+  type LocalNarrowingKey,
+  resolveLocalNarrowing,
   type TeamList,
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
@@ -486,6 +491,40 @@ export function readFactoryModeSetting(config: VinayaConfig | null, folder?: str
   return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder)
 }
 
+/** The one place the team's value of a setting a personal file can only make more careful meets that file. */
+function personalCare(key: LocalNarrowingKey, config: VinayaConfig | null, folder: string | undefined) {
+  const team = {
+    hardSettings: sectionResolveHardSettings(config),
+    packageServers: sectionResolveAgentPackageServers(config)
+  }
+  return resolveLocalNarrowing(key, team, folder)?.held ?? null
+}
+
+// The four readers below take the default branch's `config`, never the checkout's, and answer for this computer: the
+// personal file of the repository at `folder` can only make each value more careful.
+
+export function readScopeBoundarySetting(config: VinayaConfig | null, folder?: string): 'refuse' | 'record' {
+  return personalCare('scopeBoundary', config, folder) ? 'refuse' : sectionResolveScopeBoundary(config)
+}
+
+export function readAgentLocalPortsSetting(config: VinayaConfig | null, folder?: string): boolean {
+  return personalCare('agentLocalPorts', config, folder) ? false : sectionResolveAgentLocalPorts(config)
+}
+
+export function readAgentPackageServersSetting(config: VinayaConfig | null, folder?: string): string[] {
+  return personalCare('agentPackageServers', config, folder)?.servers ?? sectionResolveAgentPackageServers(config)
+}
+
+/** Whether a run on this computer may start the council command of this setting by itself. */
+export function readCouncilStartSetting(
+  setting: 'automatic' | 'advisor',
+  config: VinayaConfig | null,
+  folder?: string
+): boolean {
+  if (config?.council?.[setting] === undefined) return false
+  return personalCare(`council.${setting}`, config, folder) === null
+}
+
 const readTeamForChoices = (): VinayaConfig | null => loadTrustAnchorConfigStrict()
 
 /** The team's list as each reader of the default branch gave it, so the code host is asked once a process. */
@@ -606,6 +645,9 @@ export {
   isLocalChoiceKey,
   LOCAL_CHOICE_KEYS,
   resolveLocalChoices,
+  isLocalNarrowingKey,
+  LOCAL_NARROWING_KEYS,
+  resolveLocalNarrowing,
   personalFileKeys,
   MANAGED_MANIFEST_VERSION,
   PRINCIPALS_FIX,
@@ -625,6 +667,8 @@ export type {
   BriefSection,
   LocalChoiceKey,
   LocalChoiceValues,
+  LocalNarrowing,
+  LocalNarrowingKey,
   LocalPacingOverride,
   TeamList,
   TeamLocks,

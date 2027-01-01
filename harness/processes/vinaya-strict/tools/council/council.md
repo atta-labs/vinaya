@@ -200,6 +200,8 @@ For a ruling that holds, the text is written to a file beside the outcome, and t
 
 ### Where a person sees it, and judges it
 
+**A person may switch off on one computer what starts by itself.** <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/compose.ts contains:export function readCouncilStartSetting( --> With `council.advisor` or `council.automatic` set to `false` in `vinaya.config.local.json` at the primary checkout's root, a run on that computer starts no prepared answer or no investigation, and says nothing is wrong, as when the team has the setting off. The file can only turn them off; `true` is not used and one line names it. A file that cannot be read or is not valid counts as `false`, with the reason, and a setting `hardSettings` locks keeps the team's value. `vinaya council advise` and `vinaya council next`, typed by a person, are not affected.
+
 A run that begins to wait on such a pause starts the command by itself (`harness/processes/vinaya-strict/loops/dev-review/loop.md`). What the Operator reads about the pause (`task_escalation_read`) then says first, among the next actions, how the Advisor stands: at work since when; a ruling that holds, with the id to read and the command that posts it; or that a person must decide, with the reason. An outcome still at work whose process is gone, or whose file does not name the process and its start time, reads as ended without an answer. Without a kept outcome, or with a file that cannot be read, the answer holds no such line. Reading it starts no session and asks the code host nothing.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/read.ts contains:...advisorLines(root, pause, processes), -->

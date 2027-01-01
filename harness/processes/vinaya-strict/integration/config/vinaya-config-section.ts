@@ -1065,6 +1065,23 @@ export const LOCAL_STOP_KEYS = ['planning.autoApprove', 'factoryMode'] as const
 export type LocalStopKey = (typeof LOCAL_STOP_KEYS)[number]
 
 /**
+ * The settings the local file may only make more careful: `scopeBoundary` only to `refuse`, the ports and the two
+ * council switches only to off, and the package servers only to fewer of the team's.
+ */
+export const LOCAL_NARROWING_KEYS = [
+  'scopeBoundary',
+  'agentLocalPorts',
+  'agentPackageServers',
+  'council.automatic',
+  'council.advisor'
+] as const
+export type LocalNarrowingKey = (typeof LOCAL_NARROWING_KEYS)[number]
+
+/** Whether a dotted key of the personal file is one of those, lies inside one, or is their group given no object. */
+export const isLocalNarrowingKey = (key: string): boolean =>
+  key === 'council' || LOCAL_NARROWING_KEYS.some((name) => key === name || key.startsWith(`${name}.`))
+
+/**
  * The settings beside the limits that a person may choose in their own file. Each is read where that person starts
  * something, so any value the team's file would accept is accepted here.
  */
@@ -1274,7 +1291,7 @@ const isLocalStopKey = (key: string): boolean => (LOCAL_STOP_KEYS as readonly st
  * parsed counts as both stops, so as some.
  */
 function heldEverywhereIn(path: string): 'none' | 'some' | 'only' {
-  const holds = (key: string) => isLocalStopKey(key) || countsEverywhere(key)
+  const holds = (key: string) => isLocalStopKey(key) || isLocalNarrowingKey(key) || countsEverywhere(key)
   try {
     const keys = personalFileKeys(path)
     if (keys.length > 0 && keys.every(holds)) return 'only'
@@ -1285,7 +1302,7 @@ function heldEverywhereIn(path: string): 'none' | 'some' | 'only' {
 }
 
 /** Every value the file gives `key`, as one dotted name or inside its group; a group that is no object is one. */
-function personalStopValues(raw: Record<string, unknown>, key: LocalStopKey): unknown[] {
+function personalStopValues(raw: Record<string, unknown>, key: LocalStopKey | LocalNarrowingKey): unknown[] {
   const values = Object.hasOwn(raw, key) ? [raw[key]] : []
   const [group, name] = key.split('.') as [string, string?]
   if (name === undefined || !Object.hasOwn(raw, group)) return values
@@ -1321,6 +1338,84 @@ export function resolveLocalStop(
     return null
   }
   return holds(`its ${key} is neither true nor false, so it counts as a stop`)
+}
+
+/** What the personal file does to one of the settings it may only make more careful. */
+export type LocalNarrowing = {
+  path: string
+  /**
+   * `null` when the team's value holds. Else the careful value counts: `because` says why the file or its value
+   * cannot be trusted, and `servers` holds, for the package servers alone, the team's servers that stay.
+   */
+  held: { because: string | null; servers: string[] } | null
+  /** What the file asks for and does not get, each with its reason. */
+  notUsed: string[]
+}
+
+const CAREFUL_VALUES: Record<LocalNarrowingKey, string> = {
+  scopeBoundary: 'refuse',
+  agentLocalPorts: 'false',
+  agentPackageServers: 'no server',
+  'council.automatic': 'false',
+  'council.advisor': 'false'
+}
+
+/**
+ * The one reader of `LOCAL_NARROWING_KEYS` in `vinaya.config.local.json`, or `null` when there is no file. Read again
+ * on every call, wherever on this computer the command runs. A locked setting keeps the team's value whatever the
+ * file is; otherwise a file or a value that cannot be trusted counts as the careful value. `team` is what the default
+ * branch holds, its package servers in lower case. One line on standard error says each value that is not used, and
+ * why a careful value counts that the file does not ask for.
+ */
+export function resolveLocalNarrowing(
+  key: LocalNarrowingKey,
+  team: { hardSettings: readonly string[]; packageServers?: readonly string[] },
+  cwd: string = process.cwd(),
+  quiet = false
+): LocalNarrowing | null {
+  const file = readStopFile(LOCAL_OVERRIDE_FILENAME, cwd)
+  if (!file) return null
+  const { path } = file
+  const values = 'raw' in file ? personalStopValues(file.raw, key) : []
+  const notUsed: string[] = []
+  const refuse = (name: string, why: string) => {
+    notUsed.push(`${name} (${why})`)
+    sayPersonalLine(`${path}: ${name} is not used: ${why}.`, quiet)
+  }
+  if (isHardSetting(key, team.hardSettings)) {
+    if (values.length > 0) refuse(key, 'the team locked it')
+    return { path, held: null, notUsed }
+  }
+  const careful = (because: string): LocalNarrowing => {
+    sayPersonalLine(`${path}: ${key} takes its careful value (${CAREFUL_VALUES[key]}): ${because}.`, quiet)
+    return { path, held: { because, servers: [] }, notUsed }
+  }
+  if ('unusable' in file) return careful(file.unusable)
+  if (values.length === 0) return { path, held: null, notUsed }
+  const narrowed = (servers: string[] = []): LocalNarrowing => ({ path, held: { because: null, servers }, notUsed })
+
+  if (key === 'agentPackageServers') {
+    const isList = (value: unknown): value is string[] =>
+      Array.isArray(value) && value.every((host) => typeof host === 'string')
+    if (!values.every(isList)) return careful(`its ${key} is not a list of server names`)
+    // The same clean-up as the team's list gets.
+    const own = values.map((list) => new Set(list.map((host) => host.toLowerCase())))
+    const listed = team.packageServers ?? []
+    for (const host of new Set(own.flatMap((list) => [...list]))) {
+      if (!listed.includes(host)) {
+        refuse(`${key} ${host}`, "the team's list does not hold it, and a personal file can only remove a server")
+      }
+    }
+    return narrowed(listed.filter((host) => own.every((list) => list.has(host))))
+  }
+
+  const [asked, looser] = key === 'scopeBoundary' ? ['refuse', 'record'] : [false, true]
+  if (values.includes(asked)) return narrowed()
+  if (values.every((value) => value === looser)) {
+    refuse(`${key} ${looser}`, 'a personal file can only make it more careful')
+    return { path, held: null, notUsed }
+  }
+  return careful(`its ${key} is neither ${asked} nor ${looser}`)
 }
 
 /**
@@ -1360,9 +1455,9 @@ export function resolveLocalPacingOverride(cwd: string = process.cwd(), team?: T
     const hardSettings = team.hardSettings ?? []
     locked = (key) => isHardSetting(key, hardSettings)
   }
-  // A caller that passes `team` applies the values; the stops and the choices have their own readers and lines.
+  // A caller that passes `team` applies the values; the other personal settings have their own readers and lines.
   const silenced = (key: string) =>
-    locked(key) || (team !== undefined && (isLocalStopKey(key) || isLocalChoiceKey(key)))
+    locked(key) || (team !== undefined && (isLocalStopKey(key) || isLocalChoiceKey(key) || isLocalNarrowingKey(key)))
   const file = readLocalOverrideFile(LOCAL_FILE_RULES, cwd, silenced, team?.quiet)
   if (!file) return null
   const { path, raw, ignoredKeys } = file
