@@ -824,6 +824,50 @@ export function proposalDecidedLine(id: string | null, decision: string | null):
   return line('information', `Proposal${id === null ? '' : ` ${id}`} was ${decision ?? 'decided'}.`)
 }
 
+export function adviceAskedLine(): NarrationLine {
+  return line('working', 'The Advisor was asked about a pause.')
+}
+
+export function adviceNotAskedLine(reason: string | null): NarrationLine {
+  return line('information', `The Advisor was not asked about a pause${reason === null ? '' : ` (${reason})`}.`)
+}
+
+const ADVICE_ANSWER_WORDS: Record<string, string> = {
+  ruling: 'The Advisor proposed a ruling',
+  person: 'The Advisor left the pause to a person',
+  refused: 'The Advisor refused to answer',
+  no_answer: 'The Advisor gave no answer'
+}
+
+export function adviceAnsweredLine(outcome: string | null, reason: string | null): NarrationLine {
+  const words = ADVICE_ANSWER_WORDS[outcome ?? ''] ?? 'The Advisor answered'
+  return line('information', `${words}${reason === null ? '' : ` (${reason})`}.`)
+}
+
+const ADVICE_CHECK_WORDS: Record<string, string> = {
+  holds: "The Advisor's answer was checked and holds",
+  wrong: "The Advisor's answer was checked and is wrong",
+  not_proven: "The Advisor's answer was checked and is not proven",
+  unchecked: "The Advisor's answer was left unchecked"
+}
+
+export function adviceCheckedLine(outcome: string | null, reason: string | null): NarrationLine {
+  const words = ADVICE_CHECK_WORDS[outcome ?? ''] ?? "The Advisor's answer went to its check"
+  return line('information', `${words}${reason === null ? '' : ` (${reason})`}.`)
+}
+
+const ADVICE_DECISION_WORDS: Record<string, string> = {
+  posted: "The Advisor's advice was posted as the ruling",
+  posted_changed: "The Advisor's advice was changed and posted as the ruling",
+  other_ruling: "Another ruling was posted instead of the Advisor's advice",
+  accepted: "The Advisor's advice was accepted",
+  dismissed: "The Advisor's advice was dismissed"
+}
+
+export function adviceDecidedLine(decision: string | null): NarrationLine {
+  return line('information', `${ADVICE_DECISION_WORDS[decision ?? ''] ?? "The Advisor's advice was decided"}.`)
+}
+
 export function batchTransitionLine(
   kind: NarrationKind,
   transition: string,

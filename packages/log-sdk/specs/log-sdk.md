@@ -97,9 +97,25 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.finding.judged` | event `vinaya.finding.judged` | A person's judgement of a finding: its kind and key, what was judged (`valid` or `state`), the value, the linked task's Issue number and the proposal's id when given, who judged and why |
 | `log.proposal.stored` | event `vinaya.proposal.stored` | A stored proposal: its id and the whole proposal as JSON text, without its decisions |
 | `log.proposal.decided` | event `vinaya.proposal.decided` | A decision on a proposal: the proposal's id, the decision, who decided, why and the date |
+| `log.advice.asked` | event `vinaya.advice.asked` | The Advisor was asked about a pause: the task's Issue (`vinaya.advice.issue`), the round (`vinaya.round.number`), the key of the pause's question (`vinaya.person.key`) and the id of the advice (`vinaya.advice.id`) |
+| `log.advice.notAsked` | event `vinaya.advice.not_asked` | The Advisor was not asked about a pause: the task's Issue, the round, the question's key and, when known, a reason code; there is no advice, so no id |
+| `log.advice.answered` | event `vinaya.advice.answered` | The task's Issue, the round, the question's key, the advice's id, and, each when known, the agent, the model, the outcome (`ruling`, `person`, `refused`, `no_answer`), a reason code, the duration and the tokens |
+| `log.advice.checked` | event `vinaya.advice.checked` | The same fields as the answered record, with the outcome of the check (`holds`, `wrong`, `not_proven`, `unchecked`) |
+| `log.advice.decided` | event `vinaya.advice.decided` | The task's Issue, the round, the question's key, the advice's id, the decision (`posted`, `posted_changed`, `other_ruling`, `accepted`, `dismissed`), who decided and, for a posted ruling, its kind |
 | `log.custom.recorded` | event `<namespace>.<name>` | A declared event and its fields; the record is marked reported whatever the handle's provenance. A refused event writes no such record: it writes one `vinaya.command.completed` record, action `log.emit`, result `refused`, the refusal's reason as its error type, and the event's name as target only when it is shaped like a declared name |
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/agent.ts contains:[A.agentEffort]: options.effort, -->
+
+**The Advisor.** Five events hold each use of the Advisor and the decision on its advice. They are events on the run's span: no agent turn of the run is opened. No record has a field for the words of a question, an answer, a check or a person's reason, and a field a caller adds is not written.
+
+- A missing task (`issue`), round, question key or advice id, an outcome or a decision outside its list, a reason that is not a code (lower-case words joined by `_`, 64 characters at most) and a decision with no one who decided write no record and go to `onError`.
+- The agent is `vinaya.agent.coding_agent`, the model `gen_ai.request.model`, the reason code `vinaya.reason`, who decided `vinaya.actor` and the ruling's kind `vinaya.ruling.kind`, kept only for `posted`, `posted_changed` and `other_ruling` and only when it is one of the Log's ruling kinds.
+- The outcome is `vinaya.advice.outcome`, the decision `vinaya.advice.decision` and the duration `vinaya.advice.duration_ms`.
+- The tokens are not the run's. They stand under `vinaya.advice.input_tokens`, `vinaya.advice.output_tokens` and `vinaya.advice.cache_read_input_tokens`, never under `gen_ai.usage.*`, so no reader adds them to the tokens of the run's own agents.
+- A value that is not known is left out, never written as zero.
+- Readers take none of these records as work of the run's own processes.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/outside.ts contains:[A.adviceInputTokens]: knownFigure(d.inputTokens), -->
 
 **Progress moments.** A `vinaya.change.push_progress` record names its moment in `vinaya.change.push_moment` and carries only the fields that moment knows.
 

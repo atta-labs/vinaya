@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 
 /**
  * The sink's callers, checked against the real source tree — a passing
@@ -1071,6 +1073,8 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // An outside action's final outcome: the effect executor's one `log.action.verified` per write, through the
   // outside-log writer; the earlier `effect` `verified` line is never written for it.
   action: [OUTSIDE_LOG_PATH, EFFECTS_PATH],
+  // Each use of the Advisor and the decision on its advice, written through the outside-log writer's five functions.
+  advice: [OUTSIDE_LOG_PATH],
   // A command that finished: the dispatch sandbox probes (the handle, directly), the broker's authentication and
   // effects, the task tools' resume and cancel, a start of a task or batch (refused or gone on, written by one
   // function every start goes through), and the one record per CLI invocation (its exit handler and the
@@ -1109,6 +1113,11 @@ const OUTSIDE_WRITERS: ReadonlyMap<string, string> = new Map(
   Object.entries({
     writeAction: 'action',
     writeCommand: 'command',
+    writeAdviceAsked: 'advice',
+    writeAdviceNotAsked: 'advice',
+    writeAdviceAnswered: 'advice',
+    writeAdviceChecked: 'advice',
+    writeAdviceDecided: 'advice',
     writeForgeValidated: 'forge',
     writeForgeRefused: 'forge',
     writeForgeWritten: 'forge',
@@ -1220,6 +1229,8 @@ function subjectWritesOf(rel: string, source: string): SubjectWrite[] {
           object.name.text === 'forge'
         )
           found.add('forge')
+        // `<handle>.advice.<function>(...)`.
+        if (ts.isPropertyAccessExpression(object) && object.name.text === 'advice') found.add('advice')
         // `<handle>.custom.recorded(...)`.
         if (callee.name.text === 'recorded' && ts.isPropertyAccessExpression(object) && object.name.text === 'custom')
           found.add('custom')
@@ -1551,5 +1562,81 @@ describe('a red required-CI read in the Log', () => {
     writeRunLifecycleEvent(read('green', []), where, { recorder, runtimeDir: () => world.runtimeDir })
     await recorder.drain()
     expect(world.events().filter((e) => eventNameOf(e) === 'vinaya.checks.not_passed')).toEqual([])
+  })
+})
+
+describe("the harness's writers of the Advisor's records", () => {
+  /**
+   * Calls the five functions in a process of its own, whose home is a folder of its own: its local copy lands there.
+   * `block` may put a file where that copy's folder belongs. `copies` are the copy files found afterwards.
+   */
+  const write = async (block: boolean) => {
+    const root = mkdtempSync(join(tmpdir(), 'advice-writers-'))
+    const script = join(root, 'write.ts')
+    const writers = JSON.stringify(join(REPO_ROOT, OUTSIDE_LOG_PATH))
+    const recorder = JSON.stringify(join(REPO_ROOT, 'harness/kernel/log/run-recorder.ts'))
+    writeFileSync(
+      script,
+      `
+        import * as log from ${writers}
+        import { runRecorder } from ${recorder}
+        const scope = { task: 42, runId: 'advice-run' }
+        const pause = { round: 2, key: 'pause:usage-limit' }
+        const advice = { ...pause, adviceId: 'a-1' }
+        log.writeAdviceAsked(advice, scope)
+        log.writeAdviceNotAsked(pause, scope)
+        log.writeAdviceAnswered({ ...advice, outcome: 'person' }, scope)
+        log.writeAdviceChecked({ ...advice, outcome: 'holds' }, scope)
+        log.writeAdviceDecided({ ...advice, decision: 'accepted', by: 'Ada' }, scope)
+        await runRecorder().drain()
+        process.stdout.write('returned')
+      `
+    )
+    // A file where the folder belongs: nothing can be written under it.
+    if (block) writeFileSync(join(root, '.vinaya'), '')
+    const result = await spawnBudgetedAsync([process.execPath, script], {
+      cwd: root,
+      env: { ...stripVinayaEnv(), HOME: root, VINAYA_REPO: 'example/test' }
+    })
+    const copies = (readdirSync(root, { recursive: true }) as string[])
+      .filter((file) => file.endsWith('.logs.jsonl') && file.includes('advice-run~'))
+      .map((file) => join(root, file))
+    return { root, copies, result }
+  }
+
+  it('each writes its record under the run and the task it is given', async () => {
+    const { root, copies, result } = await write(false)
+    try {
+      expect(result.status, result.stderr).toBe(0)
+      const records = copies
+        .flatMap((file) => readFileSync(file, 'utf8').trim().split('\n'))
+        .flatMap((line) => JSON.parse(line).resourceLogs)
+        .flatMap((resource) => resource.scopeLogs)
+        .flatMap((scope) => scope.logRecords)
+      const attribute = (record: any, key: string) => {
+        const value = record.attributes.find((a: { key: string }) => a.key === key)?.value
+        return value?.stringValue ?? Number(value?.intValue)
+      }
+      expect(records.map((r) => r.eventName)).toEqual(
+        ['asked', 'not_asked', 'answered', 'checked', 'decided'].map((what) => `vinaya.advice.${what}`)
+      )
+      for (const record of records) {
+        expect(attribute(record, 'vinaya.advice.issue')).toBe(42)
+        expect(attribute(record, 'vinaya.work.ref')).toBe('42')
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('with a folder that cannot be written each returns without throwing', async () => {
+    const { root, copies, result } = await write(true)
+    try {
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toContain('returned')
+      expect(copies).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

@@ -842,9 +842,22 @@ export function forgeFact(record: OtelRecord): boolean {
   )
 }
 
-/** The writers of a run's own processes: every writer that wrote something other than a forge fact. */
+/**
+ * A record of a use of the Advisor or of the decision on its advice. It is no work of the run: it may be written long
+ * after the run's last record, by the run's own writer or by another, and its tokens are not the run's.
+ */
+export function adviceRecord(record: OtelRecord): boolean {
+  return record.name.startsWith('vinaya.advice.')
+}
+
+/** What a process of the run wrote in doing the run's work: neither a forge fact nor a record of the Advisor. */
+export function runWork(record: OtelRecord): boolean {
+  return !forgeFact(record) && !adviceRecord(record)
+}
+
+/** The writers of a run's own processes: every writer that wrote some of the run's work. */
 function runWritersOf(records: readonly OtelRecord[]): Set<string | null> {
-  return new Set(records.filter((r) => !forgeFact(r)).map((r) => r.writerId))
+  return new Set(records.filter(runWork).map((r) => r.writerId))
 }
 
 /** The shortest silence of a run's own processes that is kept as a stretch. */
@@ -858,7 +871,7 @@ export const STRETCH_MS = 10 * 60 * 1000
  */
 export function stretchesOf(records: readonly OtelRecord[]): Figure<readonly Interval[]> {
   const writers = runWritersOf(records)
-  const own = records.filter((r) => writers.has(r.writerId) && !forgeFact(r))
+  const own = records.filter((r) => writers.has(r.writerId) && runWork(r))
   let end: bigint | null = null
   for (const r of records) {
     if (!isSpan(r, S.run) || r.parentSpanId !== null) continue
@@ -1193,7 +1206,9 @@ function checkJudgedOf(
  * (neither the run's started event nor its run span). The records are one
  * run's; a run is never keyed by its work reference.
  */
-export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null {
+export function summarizeRun(all: readonly OtelRecord[]): RunSummary | null {
+  // No figure reads a record of the Advisor: not a time, a round, a writer, nor what its resource or stamps name.
+  const records = all.filter((r) => !adviceRecord(r))
   const runSpan = records.find(
     (r) => r.kind === 'span' && r.name !== '' && hasName(r, S.run) && r.parentSpanId === null
   )

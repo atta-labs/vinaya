@@ -63,6 +63,7 @@ export const subjects = {
   command: { completed: true },
   finding: { judged: true },
   proposal: { stored: true, decided: true },
+  advice: { asked: true, notAsked: true, answered: true, checked: true, decided: true },
   custom: { recorded: true }
 } satisfies Table
 

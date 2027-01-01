@@ -104,6 +104,13 @@ export {
 export { writeWholeSpan } from './writer/whole-span.js'
 export type {
   ActionVerified,
+  AdviceAnswered,
+  AdviceAsked,
+  AdviceChecked,
+  AdviceDecided,
+  AdviceNotAsked,
+  AdvicePause,
+  AdviceTurn,
   CommandCompleted,
   FindingJudged,
   ForgeRefusal,

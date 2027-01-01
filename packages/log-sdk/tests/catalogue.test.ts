@@ -117,6 +117,12 @@ test('every name a handle function writes is in the catalogue', () => {
   })
   handle.proposal.stored({ proposal: { id: 'p' } })
   handle.proposal.decided({ proposalId: 'p', decision: 'accepted', date: '2026-12-29', ...person })
+  const advice = { issue: 12, round: 1, key: 'k', adviceId: 'a-1' }
+  handle.advice.asked(advice)
+  handle.advice.notAsked({ issue: 12, round: 1, key: 'k' })
+  handle.advice.answered(advice)
+  handle.advice.checked(advice)
+  handle.advice.decided({ ...advice, decision: 'dismissed', by: 'Ada' })
   handle.run.ended()
   handle.usage.recorded({ agent: { traceId: handle.traceId, spanId: '1111111111111111' }, spanStart: '1000000' })
   expect(errors).toEqual([])

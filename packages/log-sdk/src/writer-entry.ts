@@ -41,6 +41,13 @@ export {
 } from './writer/connect.js'
 export type {
   ActionVerified,
+  AdviceAnswered,
+  AdviceAsked,
+  AdviceChecked,
+  AdviceDecided,
+  AdviceNotAsked,
+  AdvicePause,
+  AdviceTurn,
   CommandCompleted,
   FindingJudged,
   ForgeRefusal,

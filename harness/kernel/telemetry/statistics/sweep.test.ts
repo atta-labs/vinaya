@@ -1,10 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
-import { collectSummaries } from './collect'
+import { collectSummaries, readRunRecords } from './collect'
 import { createStatisticsStore } from './store'
 import type { RunSummary } from './summary'
 import {
@@ -341,4 +341,56 @@ describe('the open run its records describe', () => {
     expect(ticks).toBeGreaterThan(3)
     expect(await asyncGh(process.execPath, ['-e', 'process.exit(1)'])(['pr', 'view'])).toBeUndefined()
   })
+})
+
+describe('a record of the Advisor on a dead run', () => {
+  test.each(['another writer', "the run's own writer"])(
+    'written two days later by %s, it moves neither the last record nor the end the sweep writes',
+    async (who) => {
+      const runtimeDir = mkdtempSync(join(root, 'runtime-'))
+      const open = (runId: string) =>
+        connect({ runId, repository: 'acme/widgets', repoRoot: '/nonexistent-sweep-root', runtimeDir })
+      const folder = () => {
+        const logs = join(runtimeDir, 'logs')
+        return join(logs, readdirSync(logs)[0] as string)
+      }
+      const storeDir = join(runtimeDir, 'statistics')
+      const dead = open('dead-run')
+      dead.run.started({ process: 'vinaya', work: { ref: '7' } })
+      dead.run.exited({ kind: 'paused' })
+      await dead.flush()
+      const diedAt = Date.now()
+
+      await collectSummaries({ folder: folder(), storeDir })
+      const summary = await createStatisticsStore(storeDir).get(traceIdFor('dead-run'))
+      const before = await readRunRecords({ folder: folder() }, 'dead-run')
+      const lastAt = openRunOf(before, summary as RunSummary)?.lastAt as number
+
+      // The record is stamped with the clock: move the clock two days on for its write.
+      setSystemTime(new Date(diedAt + 2 * DAY))
+      try {
+        const late = who === 'another writer' ? open('dead-run') : dead
+        late.advice.decided({ issue: 7, round: 1, key: 'k', adviceId: 'a-1', decision: 'accepted', by: 'Ada' })
+        await late.flush()
+      } finally {
+        setSystemTime()
+      }
+      const after = await readRunRecords({ folder: folder() }, 'dead-run')
+      expect(after.length).toBe(before.length + 1)
+      expect(openRunOf(after, summary as RunSummary)?.lastAt).toBe(lastAt)
+
+      // Half an hour after the late record, the run is not active, and it closes where it died.
+      const report = await sweepOpenRuns({
+        storeDir,
+        folder: folder(),
+        forge: forge({}, { 7: 'closed' }),
+        open: (runId: string) => open(runId),
+        now: () => diedAt + 2 * DAY + ACTIVE_MS / 2
+      })
+      expect(report.closed).toEqual([{ runId: 'dead-run', workRef: '7', outcome: 'stopped', rule: 'issue closed' }])
+      await collectSummaries({ folder: folder(), storeDir })
+      const closed = await createStatisticsStore(storeDir).get(traceIdFor('dead-run'))
+      expect(closed?.endedAt).toEqual({ known: true, value: new Date(lastAt).toISOString() })
+    }
+  )
 })

@@ -1613,3 +1613,60 @@ describe('a long Log is read in stretches', () => {
     })
   })
 })
+
+describe('a run with records of the Advisor', () => {
+  test('gives the same summary, every field, as the run without them, tokens included', async () => {
+    const record = (eventName: string, seconds: number, writerId: string) => ({
+      eventName,
+      traceId: traceIdFor('run-a'),
+      spanId: 'a'.repeat(16),
+      timeUnixNano: at(seconds),
+      attributes: [
+        num(A.adviceIssue, 12),
+        num(A.roundNumber, 9),
+        num(A.round, 9),
+        str(A.adviceId, 'a-1'),
+        str(A.codingAgent, 'claude'),
+        str(A.requestModel, 'opus'),
+        num(A.adviceInputTokens, 1000),
+        num(A.adviceOutputTokens, 100),
+        num(A.adviceCacheReadInputTokens, 10),
+        num(A.adviceDurationMs, 5000),
+        str(A.workFolder, 'elsewhere'),
+        str(A.workflowName, 'other'),
+        ...stamp(writerId)
+      ]
+    })
+    const advice = {
+      resourceLogs: [
+        {
+          resource: { attributes: [str(A.hostId, 'other-host'), str(A.flowId, 'other-flow')] },
+          scopeLogs: [
+            {
+              logRecords: [E.adviceAsked, E.adviceNotAsked, E.adviceAnswered, E.adviceChecked, E.adviceDecided].map(
+                (name, i) => record(name, 5000 + i * 100_000, i % 2 === 0 ? 'w-run' : 'w-command')
+              )
+            }
+          ]
+        }
+      ]
+    }
+    const summaryOf = async (withAdvice: boolean): Promise<RunSummary | null> => {
+      const { folder, storeDir } = dirs()
+      const write = (kind: 'logs' | 'traces', name: string, documents: unknown[]) =>
+        writeFileSync(
+          join(folder, `run-a~${name}~000000000000.${kind}.jsonl`),
+          documents.map((d) => `${JSON.stringify(d)}\n`).join('')
+        )
+      write('logs', 'w-run', [startedDocument('run-a', 'w-run'), noiseDocument('run-a', 'w-run')])
+      write('traces', 'w-run', [runSpanDocument('run-a', 'w-run'), agentSpanDocument('run-a', 'w-run')])
+      if (withAdvice) write('logs', 'w-command', [advice])
+      await collectSummaries({ folder, storeDir })
+      return createStatisticsStore(storeDir).get(traceIdFor('run-a'))
+    }
+    const without = await summaryOf(false)
+    const withThem = await summaryOf(true)
+    expect(without).not.toBeNull()
+    expect(withThem).toEqual(without as RunSummary)
+  })
+})

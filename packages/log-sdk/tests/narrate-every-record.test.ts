@@ -8,6 +8,7 @@ import {
   type SeatNames,
   SPAN_NAMES as S
 } from '../src/index.js'
+import { fixture } from './bin-fixture.js'
 
 function record(name: string, attributes: OtelRecord['attributes'], overrides: Partial<OtelRecord> = {}): OtelRecord {
   return {
@@ -160,6 +161,11 @@ const cases: Case[] = [
     record: record(E.proposalDecided, { [A.proposalId]: 'p-1', [A.proposalDecision]: 'accepted' }),
     kind: 'information'
   },
+  { type: E.adviceAsked, record: record(E.adviceAsked, {}), kind: 'working' },
+  { type: E.adviceNotAsked, record: record(E.adviceNotAsked, { [A.reason]: 'switched_off' }), kind: 'information' },
+  { type: E.adviceAnswered, record: record(E.adviceAnswered, { [A.adviceOutcome]: 'ruling' }), kind: 'information' },
+  { type: E.adviceChecked, record: record(E.adviceChecked, { [A.adviceOutcome]: 'wrong' }), kind: 'information' },
+  { type: E.adviceDecided, record: record(E.adviceDecided, { [A.adviceDecision]: 'posted' }), kind: 'information' },
   { type: 'a declared custom event', record: record('acme.deployed', { region: 'eu' }), kind: 'information' }
 ]
 
@@ -281,4 +287,34 @@ test('a record with no name, an unknown name or a malformed shape gives no line 
   expect(narrate(null)).toBeNull()
   expect(narrate({ name: 'vinaya.change.opened' })).toBeNull()
   expect(narrate(record(E.stepStarted, {}), names, [null, 3, 'x'])).not.toBeNull()
+})
+
+test('the command line writes each record of the Advisor from its JSON, and each reads as one line', async () => {
+  const bin = fixture()
+  try {
+    const advice = { issue: 12, round: 2, key: 'pause:usage-limit', adviceId: 'a-1' }
+    const calls: [string, Record<string, unknown>][] = [
+      ['asked', advice],
+      ['not-asked', { issue: 12, round: 2, key: 'pause:usage-limit', reason: 'switched_off' }],
+      ['answered', { ...advice, outcome: 'person', inputTokens: 7 }],
+      ['checked', { ...advice, outcome: 'not_proven' }],
+      ['decided', { ...advice, decision: 'dismissed', by: 'Ada' }]
+    ]
+    for (const [method, fields] of calls) {
+      const result = bin.call(['advice', method, '--run', 'test-run', '--json', JSON.stringify(fields)])
+      expect(result.exitCode, result.stderr.toString()).toBe(0)
+    }
+    const { records } = await bin.read()
+    expect(records.map((r) => narrate(r)?.text).sort()).toEqual(
+      [
+        'The Advisor was asked about a pause.',
+        'The Advisor was not asked about a pause (switched_off).',
+        'The Advisor left the pause to a person.',
+        "The Advisor's answer was checked and is not proven.",
+        "The Advisor's advice was dismissed."
+      ].sort()
+    )
+  } finally {
+    bin.clean()
+  }
 })

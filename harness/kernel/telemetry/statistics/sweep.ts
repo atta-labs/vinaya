@@ -23,7 +23,7 @@ import { latestOpenStart, type OtelRecord } from '@attalabs/vinaya-log-sdk/reade
 import type { SweptRun } from '@attalabs/vinaya-log-sdk/writer'
 import { type CollectServer, readRunRecords } from './collect'
 import { createStatisticsStore } from './store'
-import { forgeFact, type RunSummary } from './summary'
+import { adviceRecord, runWork, type RunSummary } from './summary'
 
 /** How long a run that exited stays quiet before the sweep closes it. */
 export const QUIET_MS = 7 * 24 * 60 * 60 * 1000
@@ -91,17 +91,19 @@ export async function decideSweep(
 
 /**
  * The open run its records describe, or `null` when they hold no open run start. Its last record is the last one a
- * process of the run wrote: a writer that wrote only forge facts is left out, so a sync just run is not activity.
+ * process of the run wrote: a writer that wrote only forge facts is left out, so a sync just run is not activity, and
+ * no record of the Advisor counts, whoever wrote it.
  */
 export function openRunOf(records: readonly OtelRecord[], summary: RunSummary): OpenRun | null {
   if (!summary.runId.known) return null
   const start = latestOpenStart(records, E.runStarted, summary.traceId)
   if (start === undefined) return null
   const own = records.filter((r) => r.traceId === summary.traceId)
-  const runWriters = new Set(own.filter((r) => !forgeFact(r)).map((r) => r.writerId))
+  const runWriters = new Set(own.filter(runWork).map((r) => r.writerId))
   let last = 0n
   for (const record of own)
-    if (runWriters.has(record.writerId) && BigInt(record.time) > last) last = BigInt(record.time)
+    if (runWriters.has(record.writerId) && !adviceRecord(record) && BigInt(record.time) > last)
+      last = BigInt(record.time)
   return {
     runId: summary.runId.value,
     workRef: summary.workRef.known ? summary.workRef.value : null,
