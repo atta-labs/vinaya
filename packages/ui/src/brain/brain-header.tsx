@@ -81,19 +81,19 @@ function pulseWord(pulse: Pulse): string {
 }
 
 /** Every panel opens from the same place, flush under the bar at its far right end, not under its own button. */
-function toBarEnd(button: Element | null | undefined) {
+function toBarEnd(button: Element | null | undefined, side: 'start' | 'end') {
   const bar = button?.closest('[data-slot=chrome-frame]')?.getBoundingClientRect()
-  return bar ? { x: bar.right, y: bar.bottom, width: 0, height: 0 } : null
+  return bar ? { x: side === 'start' ? bar.left : bar.right, y: bar.bottom, width: 0, height: 0 } : null
 }
 
-/** A panel of controls hanging from the bar's right end: a dialog to a screen reader, not a list of links. */
-function BarPanel({ label, children }: { label: string; children: ReactNode }) {
+/** A panel of controls hanging from one end of the bar: a dialog to a screen reader, not a list of links. */
+function BarPanel({ label, side = 'end', children }: { label: string; side?: 'start' | 'end'; children: ReactNode }) {
   return (
     <NavigationMenuContent
       role='dialog'
       aria-label={label}
-      placement='bottom-end'
-      getAnchorRect={(anchor) => toBarEnd(anchor)}
+      placement={`bottom-${side}`}
+      getAnchorRect={(anchor) => toBarEnd(anchor, side)}
       // no room kept between it and the window's edge
       overflowPadding={0}
     >
@@ -123,8 +123,8 @@ function BarPanelsBackdrop() {
 /**
  * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon, the look and About. The look
  * holds the theme, the surface, the colour scheme and the motion switch; About the repository, the workflow, what ran and
- * the way to the site. On a phone the screens keep their place in the bar, by shorter names, and About is a mark alone
- * with the hexagon on its corner; no menu hides them. A screen that is not there yet is dimmed there, with no room to say
+ * the way to the site. On a phone the screens keep their place in the bar, by shorter names, and the live hexagon sits on the
+ * mark's corner; no menu hides them. A screen that is not there yet is dimmed there, with no room to say
  * "Soon".
  */
 export function BrainHeader({
@@ -214,16 +214,37 @@ export function BrainHeader({
             textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
           )}
         >
-          <NextLink
-            href={homeHref}
-            variant='unstyled'
-            aria-label='Vinaya Brain'
-            title='Vinaya Brain'
-            className='flex shrink-0'
-            data-header-field='logo'
-          >
-            <VinayaBrainIcon size='heading' still={about.paused} />
-          </NextLink>
+          <div className='flex shrink-0 items-center gap-2 max-sm:gap-0.5'>
+            <NextLink
+              href={homeHref}
+              variant='unstyled'
+              aria-label='Vinaya Brain'
+              title='Vinaya Brain'
+              className='flex shrink-0'
+              data-header-field='logo'
+            >
+              <VinayaBrainIcon size='heading' still={about.paused} />
+            </NextLink>
+            <NavigationMenu>
+              <NavigationMenuTrigger
+                aria-haspopup='dialog'
+                render={<Button variant='ghost' size='icon-sm' />}
+                className='w-8 text-muted-foreground max-sm:size-7'
+                aria-label='About this Brain'
+                data-header-control='about'
+              >
+                <Info aria-hidden />
+              </NavigationMenuTrigger>
+              <BarPanel label='About this Brain' side='start'>
+                <FrameSurface
+                  data-unlit=''
+                  className={cn('w-84 max-w-[calc(var(--popover-available-width)-1rem)] rounded-xl', WINDOW_SURFACE)}
+                >
+                  <BrainAbout {...facts} />
+                </FrameSurface>
+              </BarPanel>
+            </NavigationMenu>
+          </div>
           <div className='absolute inset-y-0 left-1/2 hidden -translate-x-1/2 items-center md:flex'>{words}</div>
           <div className='flex min-w-0 flex-1 justify-center md:hidden'>{shortWords}</div>
           <div className='ml-auto flex items-center gap-3 max-sm:gap-0.5'>
@@ -273,25 +294,6 @@ export function BrainHeader({
                       />
                     </div>
                   ) : null}
-                </FrameSurface>
-              </BarPanel>
-            </NavigationMenu>
-            <NavigationMenu>
-              <NavigationMenuTrigger
-                aria-haspopup='dialog'
-                render={<Button variant='ghost' size='icon-sm' />}
-                className='w-8 text-muted-foreground max-sm:size-7'
-                aria-label='About this Brain'
-                data-header-control='about'
-              >
-                <Info aria-hidden />
-              </NavigationMenuTrigger>
-              <BarPanel label='About this Brain'>
-                <FrameSurface
-                  data-unlit=''
-                  className={cn('w-84 max-w-[calc(var(--popover-available-width)-1rem)] rounded-xl', WINDOW_SURFACE)}
-                >
-                  <BrainAbout {...facts} />
                 </FrameSurface>
               </BarPanel>
             </NavigationMenu>
