@@ -80,6 +80,16 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'o/r'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
+
 describe('the async gh runner', () => {
   it('kills a real child when its request times out', async () => {
     // Long enough for the fake `gh` to start and write its pid on a loaded machine.

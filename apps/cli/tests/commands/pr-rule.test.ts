@@ -102,7 +102,12 @@ exit 1
   )
   chmodSync(gh, 0o755)
   return {
-    path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', VINAYA_REPO: 'acme/widget' },
+    path: {
+      PATH: `${dir}:${process.env.PATH ?? ''}`,
+      GITHUB_REPOSITORY: 'acme/widget',
+      VINAYA_REPO: 'acme/widget',
+      GH_REPO: 'acme/widget'
+    },
     commentsLogPath
   }
 }
@@ -378,7 +383,12 @@ function stubPausePlace(opts: { issue: unknown; prs: Record<number, unknown> }):
   )
   chmodSync(gh, 0o755)
   return {
-    path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', VINAYA_REPO: 'acme/widget' },
+    path: {
+      PATH: `${dir}:${process.env.PATH ?? ''}`,
+      GITHUB_REPOSITORY: 'acme/widget',
+      VINAYA_REPO: 'acme/widget',
+      GH_REPO: 'acme/widget'
+    },
     postedLog
   }
 }

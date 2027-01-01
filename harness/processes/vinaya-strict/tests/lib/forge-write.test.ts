@@ -1,5 +1,5 @@
 import { reconcilePullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, beforeAll, afterAll } from 'bun:test'
 import { programCommandLine } from '../../tools/programs.js'
 import { DEFERRED_FINDINGS_MARKER } from '../../tools/legacy-markers'
 import { execFileSync } from 'node:child_process'
@@ -40,8 +40,15 @@ import {
   validateRenderedBriefForIssue,
   fetchForgeTitleBestEffort,
   readIssueMilestoneFromForge,
-  readLiveIssueBody
+  readLiveIssueBody,
+  captureRefusal,
+  currentGhLogin,
+  fetchForgeLabelsOutcome,
+  readGateTask,
+  refuseUnlessPrincipal,
+  resolveMilestoneAttachOutcome
 } from '../../tools/task-contract/forge/forge-write'
+import { createGhRepository } from '../../tools/task-contract/forge/task-tracker'
 import { readFileSync } from 'node:fs'
 import { createGitHubTracker } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import { createMemoryTracker, type MemoryTrackerOptions } from '@harness/kernel/adapters/tracker/memory-tracker'
@@ -108,6 +115,16 @@ function servePrincipalsConfig(): () => void {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'test-owner/test-repo'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
 
 describe('collectTaskIssueErrors — one gate sequence, every group, one refusal (O1)', () => {
   let cwd: string
@@ -368,17 +385,17 @@ describe('a gh fetch failure inside the content group folds into the union inste
     execFileSync('git', ['add', 'src/a.ts'], { cwd })
     execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
 
-    // A fake `gh` that fails `issue list` (the collision-peer query) but
-    // answers nothing else — the point is this ONE lookup failing, not a
-    // general forge outage.
+    // A fake `gh` that fails the tracker's list of open Issues (the
+    // collision-peer query) and records that it was asked.
     const gh = join(cwd, 'gh')
     writeFileSync(
       gh,
       `#!/bin/sh
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  echo "gh: network unreachable" >&2
-  exit 1
-fi
+case "$2" in repos/test-owner/test-repo/issues\\?state=open*)
+  echo "$2" >> '${join(cwd, 'listed')}'
+  echo "gh: Server Error (HTTP 500)" >&2
+  exit 1 ;;
+esac
 exit 1
 `
     )
@@ -418,6 +435,7 @@ exit 1
     expect(checks.filter((c) => c === 'forge-fetch')).toHaveLength(1)
     expect(checks).toContain('forge-title')
     expect(errors.find((e) => e.check === 'forge-fetch')?.message).toContain('pinned-file collisions')
+    expect(readFileSync(join(cwd, 'listed'), 'utf8')).toContain('issues?state=open')
   })
 })
 
@@ -2922,5 +2940,106 @@ describe("the write gate's reads of its own Issue over a dropped connection", ()
       expect(refused.calls()).toBe(1)
       expect(refused.waits).toEqual([])
     }
+  })
+})
+
+describe('a rejected tracker read is never taken for an absence', () => {
+  const RETRY = 'vinaya issue edit 7'
+
+  it('a failed lookup of the milestone to attach leaves the arguments as they are and says so', async () => {
+    const forge = recordingTracker({ faults: { listGroups: 'gh: Server Error (HTTP 500)' } })
+    const out = await resolveMilestoneAttachOutcome(['--title', 't'], ['vinaya/tranche:demo-v1'], forge.source)
+    expect(out.args).toEqual(['--title', 't'])
+    expect(out.notice).toContain('demo-v1')
+    expect(out.notice).toContain('creating without --milestone')
+  })
+
+  it('a failed label read refuses the write', async () => {
+    const forge = recordingTracker({ faults: { getTask: 'gh: Server Error (HTTP 500)' } })
+    const out = await fetchForgeLabelsOutcome('7', RETRY, forge.source)
+    expect('errors' in out && out.errors.map((e) => e.check)).toEqual(['forge-fetch'])
+    expect('errors' in out && out.errors[0]?.message).toContain("Could not fetch Issue 7's labels")
+  })
+
+  it('a login that cannot be read is nobody, and a principal-only write is refused', async () => {
+    const forge = recordingTracker({ faults: { authenticatedUser: 'gh: Server Error (HTTP 500)' } })
+    expect(await currentGhLogin(forge.source)).toBeNull()
+    const out = await captureRefusal(() => refuseUnlessPrincipal(RETRY, forge.source))
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.errors[0]?.agent_recovery_prompt).toContain(RETRY)
+  })
+})
+
+describe('an Issue command that names a pull request', () => {
+  const noTask = async () => ({ getTask: async () => null }) as unknown as Tracker
+
+  it('is judged on the pull request the code host holds under that number', async () => {
+    const asked: string[] = []
+    const task = await readGateTask('12', noTask, (number) => {
+      asked.push(number)
+      return { title: 't', body: 'b', labels: ['bug'], milestone: 'm' }
+    })
+    expect(task).toEqual({ title: 't', body: 'b', labels: ['bug'], group: 'm' })
+    expect(asked).toEqual(['12'])
+  })
+
+  it('is refused when neither holds it, or the second read fails', async () => {
+    await expect(readGateTask('12', noTask, () => null)).rejects.toThrow('there is no Issue 12')
+    await expect(
+      readGateTask('12', noTask, () => {
+        throw new Error('gh: Server Error (HTTP 500)')
+      })
+    ).rejects.toThrow('HTTP 500')
+  })
+})
+
+describe('the repository the gate reads', () => {
+  const restore = (name: 'GH_REPO' | 'VINAYA_REPO', value: string | undefined) => {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  let ghRepo: string | undefined
+  let vinayaRepo: string | undefined
+
+  beforeEach(() => {
+    ghRepo = process.env.GH_REPO
+    vinayaRepo = process.env.VINAYA_REPO
+    process.env.VINAYA_REPO = 'other/elsewhere'
+    delete process.env.GH_REPO
+  })
+
+  afterEach(() => {
+    restore('GH_REPO', ghRepo)
+    restore('VINAYA_REPO', vinayaRepo)
+  })
+
+  it('is the one `gh` writes to, whatever `VINAYA_REPO` names, and is asked for once', async () => {
+    const calls: string[][] = []
+    const repository = createGhRepository(async (args) => {
+      calls.push(args)
+      return 'upstream/project\n'
+    })
+    expect(await repository()).toEqual({ owner: 'upstream', repo: 'project' })
+    expect(await repository()).toEqual({ owner: 'upstream', repo: 'project' })
+    expect(calls).toEqual([['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']])
+  })
+
+  it('is `GH_REPO` when it is set, with or without a host, and `gh` is not asked', async () => {
+    const repository = createGhRepository(async () => {
+      throw new Error('not asked')
+    })
+    process.env.GH_REPO = 'github.com/named/repo'
+    expect(await repository()).toEqual({ owner: 'named', repo: 'repo' })
+  })
+
+  it('a failed question is thrown and asked again', async () => {
+    let calls = 0
+    const repository = createGhRepository(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('error connecting to api.github.com')
+      return 'o/r'
+    })
+    await expect(repository()).rejects.toThrow('error connecting')
+    expect(await repository()).toEqual({ owner: 'o', repo: 'r' })
   })
 })

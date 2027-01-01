@@ -34,12 +34,37 @@ export const repositoryTracker = createRepositoryTracker()
 export type TrackerSource = (repository?: string) => Promise<Tracker>
 
 /**
- * `repositoryTracker` for a caller whose standard error is read as one finding
- * per line: a repository lookup that fails prints nothing of its own.
+ * The repository `gh` itself acts on: `GH_REPO`, else what `gh` picks from this
+ * checkout's remotes. Throws `gh`'s own failure, so a read that got no answer
+ * is recognised as one. An answer is kept for each directory.
  */
-export const quietRepositoryTracker: TrackerSource = createRepositoryTracker(() =>
-  resolveRepo(undefined, { quiet: true })
-)
+export function createGhRepository(run: (args: string[]) => Promise<string> = runGh) {
+  const known = new Map<string, { owner: string; repo: string }>()
+  return async (): Promise<{ owner: string; repo: string }> => {
+    const named = process.env.GH_REPO?.trim()
+    const directory = process.cwd()
+    const cached = named ? undefined : known.get(directory)
+    if (cached !== undefined) return cached
+    const text = named || (await run(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])).trim()
+    // `GH_REPO` may carry a host before the owner.
+    const [owner, repo] = text.split('/').slice(-2)
+    if (!owner || !repo) throw new Error(`\`${text}\` names no repository (\`owner/name\`).`)
+    if (!named) known.set(directory, { owner, repo })
+    return { owner, repo }
+  }
+}
+
+async function runGh(args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('gh', args, { encoding: 'utf8' })
+  return stdout
+}
+
+/**
+ * The tracker of the repository `gh` acts on, for a read or write that sits
+ * beside a `gh` command: the Issue the gate judges is then the one the command
+ * writes. A repository lookup that fails prints nothing of its own.
+ */
+export const quietRepositoryTracker: TrackerSource = createRepositoryTracker(createGhRepository())
 
 const ISSUE_REF = /^#?(\d+)$/
 const ISSUE_URL_REF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i

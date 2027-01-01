@@ -9,7 +9,7 @@
  * real forge, the network or an agent.
  */
 
-import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout, beforeAll, afterAll } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -491,6 +491,16 @@ async function previewAfterPublication(ctx: Ctx, tranche: string, task: number, 
 
 // Each step stages a clone of the fixture, so a whole flow takes longer than the default.
 setDefaultTimeout(120_000)
+
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'test-owner/test-repo'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
 
 describe('a plan from a draft to a started task', () => {
   let fx: Fixture

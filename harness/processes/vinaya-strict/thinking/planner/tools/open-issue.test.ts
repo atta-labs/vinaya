@@ -28,6 +28,16 @@ import { makeCheckError } from '@harness/workflow/tools/task-contract/forge/forg
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { createIssue, editIssue } from './planner-operations'
 
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'test-owner/test-repo'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
+
 describe('appliesTaskIssueGate (task-run-v1 21, #541, round 2 review SECURITY HIGH)', () => {
   it('applies on a vinaya/tranche:* label alone, even with a body carrying no task-shaped content', () => {
     expect(appliesTaskIssueGate(['vinaya/tranche:fixture'], 'just an ordinary body')).toBe(true)

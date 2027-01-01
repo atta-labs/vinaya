@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, beforeAll, afterAll } from 'bun:test'
 import { resetResolveRepoCache } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -186,6 +186,16 @@ const OFFLINE: DraftCheckDeps = {
 }
 
 const checksOf = (xs: readonly { check: string }[]) => xs.map((x) => x.check)
+
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'o/r'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
 
 describe('the draft check', () => {
   let root = ''

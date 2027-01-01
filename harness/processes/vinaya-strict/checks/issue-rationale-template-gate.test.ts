@@ -303,7 +303,7 @@ describe('the Issue write resolves a tranche label among more than a hundred Mil
       const child = spawnSyncBudgeted('bun', [join(dir, 'write.ts')], {
         cwd: REPO_ROOT,
         encoding: 'utf8',
-        env: { ...stripVinayaEnv(), PATH: `${dir}:${process.env.PATH ?? ''}`, VINAYA_REPO: 'o/r' },
+        env: { ...stripVinayaEnv(), PATH: `${dir}:${process.env.PATH ?? ''}`, GH_REPO: 'o/r' },
         stdio: ['ignore', 'pipe', 'pipe']
       })
       if (child.status !== 0) throw new Error(`the write failed: ${child.stderr}`)

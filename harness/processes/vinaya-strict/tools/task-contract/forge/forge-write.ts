@@ -33,7 +33,11 @@ import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { isForgeReadOversize } from '@harness/kernel/adapters/code-host/github/forge-read'
-import { listOpenPullRequests, type OpenPullRow } from '@harness/kernel/adapters/code-host/github/open-pull-requests'
+import {
+  listOpenPullRequests,
+  type OpenPullRow,
+  readPullRequest
+} from '@harness/kernel/adapters/code-host/github/open-pull-requests'
 import type { Task, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { quietRepositoryTracker, repositoryTracker, rootCause, taskAddressOf, type TrackerSource } from './task-tracker'
@@ -2383,12 +2387,26 @@ export function runGhWrite(
   else if (url) process.stdout.write(`${url}\n`)
 }
 
-/** The tracker's task for the Issue a command names; throws when it cannot be read or there is none. */
-export async function readGateTask(issueRef: string, source: TrackerSource = quietRepositoryTracker): Promise<Task> {
+/** What the gate asks about the Issue a command names. */
+export type GateTask = Pick<Task, 'title' | 'body' | 'labels' | 'group'>
+
+/**
+ * The tracker's task for the Issue a command names. A pull request is no task,
+ * yet `gh issue edit` writes one by its number, so the tracker's answer of no
+ * task is followed by the code host's read of a pull request of that number.
+ * Throws when either read fails or there is neither.
+ */
+export async function readGateTask(
+  issueRef: string,
+  source: TrackerSource = quietRepositoryTracker,
+  pullRequest: typeof readPullRequest = readPullRequest
+): Promise<GateTask> {
   const { ref, repository } = taskAddressOf(issueRef)
   const task = await (await source(repository)).getTask(ref)
-  if (task === null) throw new Error(`there is no Issue ${issueRef}`)
-  return task
+  if (task !== null) return task
+  const pull = pullRequest(ref, repository)
+  if (pull === null) throw new Error(`there is no Issue ${issueRef}`)
+  return { title: pull.title, body: pull.body, labels: pull.labels, group: pull.milestone }
 }
 
 /**
@@ -2448,8 +2466,7 @@ export async function fetchForgeIssueContext(
   try {
     const { ref, repository } = taskAddressOf(issueRef)
     const tracker = await source(repository)
-    const task = await tracker.getTask(ref)
-    if (task === null) throw new Error(`there is no Issue ${issueRef}`)
+    const task = await readGateTask(issueRef, source)
     const comments = await tracker.listComments(ref)
     return {
       body: task.body ?? '',
@@ -3802,7 +3819,7 @@ export function renderDeferredFindingsIssueBody(prNumber: number, entries: Defer
  */
 export async function upsertDeferredFindingsIssue(
   input: { prNumber: number; entries: DeferredFindingEntry[] },
-  source: TrackerSource = repositoryTracker
+  source: TrackerSource = quietRepositoryTracker
 ): Promise<DeferredFindingsIssueRef> {
   const { prNumber, entries } = input
   const body = renderDeferredFindingsIssueBody(prNumber, entries)
