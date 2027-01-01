@@ -3,7 +3,6 @@
  * durable pause state for a task's resume, and the one-driver-per-task pid lock.
  */
 
-import { BROKEN_SETTINGS_PHRASE } from '../../../integration/config/compose'
 import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
 import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
 import { DEFAULT_DISPATCH_EFFORT, type DispatchEffort, isDispatchEffort } from '../dispatch/dispatch.js'
@@ -46,7 +45,11 @@ import {
   reconcilePullRequestComment
 } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { postTaskComment, reconcileTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
-import { loadTrustAnchorConfigRead, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import {
+  BROKEN_SETTINGS_PHRASE,
+  loadTrustAnchorConfigRead,
+  resolveTrustedPrincipals
+} from '@harness/workflow/integration/config/compose'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
