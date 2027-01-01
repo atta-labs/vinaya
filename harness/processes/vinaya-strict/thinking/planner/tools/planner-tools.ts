@@ -930,7 +930,7 @@ export type PlannerOperations = {
   editDocumentation: (input: DocumentationEditInput) => Promise<DocumentationOutcome>
   printIssueSurface: (args: string[]) => SurfaceOutcome
   renderBrief: (input: BriefAddress) => Promise<BriefOutcome>
-  submitPlanDraft: (input: unknown, expectedFingerprint?: string) => DraftSubmitOutcome
+  submitPlanDraft: (input: unknown, expectedFingerprint?: string) => Promise<DraftSubmitOutcome>
   draftPlanFromIssues: (input: { tranche?: string; issue?: number }) => Promise<DraftSubmitOutcome>
   readPlanDraft: (tranche: string) => DraftReadOutcome
   checkPlanDraft: (tranche: string) => Promise<DraftCheckOutcome>
@@ -938,7 +938,7 @@ export type PlannerOperations = {
   startPlanReview: (tranche: string) => Promise<StartOutcome>
   planReviewStatus: (tranche: string) => Promise<StatusOutcome>
   decidePlanReview: (input: { tranche: string; fingerprint: string; choice: DecisionChoice }) => DecideOutcome
-  approvePlanReview: (input: { tranche: string; fingerprint: string; by?: 'configuration' }) => ApproveOutcome
+  approvePlanReview: (input: { tranche: string; fingerprint: string; by?: 'configuration' }) => Promise<ApproveOutcome>
   publishPlan: (input: { tranche: string; tasks?: readonly number[]; fingerprint?: string }) => Promise<PublishOutcome>
 }
 
@@ -1095,13 +1095,13 @@ export function plannerToolHandlers(
       }
       return succeeded({ brief: outcome.brief, waiting: outcome.waiting })
     }),
-    plan_draft_submit: guarded(DraftSubmitInput, ({ draft, expectedFingerprint }) => {
+    plan_draft_submit: guarded(DraftSubmitInput, async ({ draft, expectedFingerprint }) => {
       if (correction && draft.tranche !== correction.tranche) {
         return refused([
           finding('plan-draft', 'This correction belongs to another tranche.', `Submit only ${correction.tranche}.`)
         ])
       }
-      const outcome = ops.submitPlanDraft(draft, correction?.fingerprint ?? expectedFingerprint)
+      const outcome = await ops.submitPlanDraft(draft, correction?.fingerprint ?? expectedFingerprint)
       if (!outcome.ok) {
         return refused(
           outcome.errors.map((e) => ({
@@ -1191,8 +1191,8 @@ export function plannerToolHandlers(
       if (!outcome.ok) return refused(outcome.findings)
       return succeeded({ decision: outcome.decision, status: outcome.status })
     }),
-    plan_approve: guarded(ReviewApproveInput, (v) => {
-      const outcome = ops.approvePlanReview(v)
+    plan_approve: guarded(ReviewApproveInput, async (v) => {
+      const outcome = await ops.approvePlanReview(v)
       if (!outcome.ok) return refused(outcome.findings)
       return succeeded({ approval: outcome.approval, status: outcome.status })
     }),

@@ -59,7 +59,7 @@ function stubOps(
       calls.push({ op: 'brief', arg: input })
       return { ok: true, brief: '# brief', waiting: [] }
     },
-    submitPlanDraft: (input) => {
+    submitPlanDraft: async (input) => {
       calls.push({ op: 'draft-submit', arg: input })
       return { ok: true, tranche: 'sample-plan', fingerprint: 'sha256:abc', tasks: 1 }
     },
@@ -101,7 +101,7 @@ function stubOps(
         findings: [{ check: 'plan-review', message: 'the round limit is not reached', recovery: 'Start a round.' }]
       }
     },
-    approvePlanReview: (input) => {
+    approvePlanReview: async (input) => {
       calls.push({ op: 'review-approve', arg: input })
       return {
         ok: false,
@@ -159,7 +159,7 @@ describe('the plan draft tools', () => {
   it('binds each correction submission to the last draft the correcting seat wrote', async () => {
     const fingerprints: (string | undefined)[] = []
     const ops = stubOps({
-      submitPlanDraft: (_draft, expected) => {
+      submitPlanDraft: async (_draft, expected) => {
         fingerprints.push(expected)
         return { ok: true, tranche: DRAFT.tranche, fingerprint: 'sha256:next', tasks: 1 }
       }
@@ -184,7 +184,7 @@ describe('the plan draft tools', () => {
   it('plan_draft_submit accepts a one-task draft marked as a single Issue and refuses the mark on two tasks', async () => {
     const single = { ...DRAFT, singleIssue: true, tasks: [{ ...DRAFT.tasks[0], labels: [] }] }
     const ops = stubOps({
-      submitPlanDraft: (input) => {
+      submitPlanDraft: async (input) => {
         const parsed = parsePlanDraft(input)
         return parsed.ok
           ? { ok: true, tranche: parsed.draft.tranche, fingerprint: 'sha256:abc', tasks: parsed.draft.tasks.length }
@@ -668,7 +668,7 @@ describe('the plan review tools', () => {
     expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_approve')
     const ok = await call(
       stubOps({
-        approvePlanReview: (input) => ({
+        approvePlanReview: async (input) => ({
           ok: true,
           status: STATUS as never,
           approval: { fingerprint: input.fingerprint, afterRounds: 1 }
@@ -731,7 +731,7 @@ describe('plan_approve by the configuration', () => {
     expect(Object.keys(ops.calls[0]?.arg as object)).toEqual(['tranche', 'fingerprint'])
     const ok = await call(
       stubOps({
-        approvePlanReview: () => ({
+        approvePlanReview: async () => ({
           ok: true,
           status: { configurationApproved: true, principalApproved: false } as never,
           approval: { ...input, afterRounds: 1 } as never

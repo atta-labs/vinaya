@@ -1208,7 +1208,7 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
-  it('refuses approval while a draft write holds the tranche and permits a retry', () => {
+  it('refuses approval while a draft write holds the tranche and permits a retry', async () => {
     const draft = plan()
     const deps = setup([1, 2, 3], draft, null)
     const input = { tranche: TRANCHE, fingerprint: draftFingerprint(draft) }
@@ -1216,28 +1216,28 @@ describe('publishApprovedTasks', () => {
       const release = takePlanLock(dir, TRANCHE, 'write')
       if (!release) throw new Error('the test could not take the write lock')
       try {
-        expect(approveStoredPlanReview(input, deps)).toMatchObject({
+        expect(await approveStoredPlanReview(input, deps)).toMatchObject({
           ok: false,
           findings: [{ recovery: 'Retry approval once the active operation ends.', busy: true }]
         })
       } finally {
         release()
       }
-      expect(approveStoredPlanReview(input, deps).ok).toBe(true)
+      expect((await approveStoredPlanReview(input, deps)).ok).toBe(true)
     } finally {
       cleanup()
     }
   })
 
   for (const change of ['principal approval', 'recorded Issue', 'forge-only Issue', 'different fingerprint'] as const) {
-    it(`refuses a correction submission after ${change} arrived`, () => {
+    it(`refuses a correction submission after ${change} arrived`, async () => {
       const original = plan()
       const deps = setup([1, 2, 3], original, null)
       const expected = draftFingerprint(original)
       const changed = { ...original, scopeDocument: 'A different scope.' }
       const revision = { ...original, scopeDocument: 'The Planner correction.' }
       if (change === 'principal approval') {
-        expect(approveStoredPlanReview({ tranche: TRANCHE, fingerprint: expected }, deps).ok).toBe(true)
+        expect((await approveStoredPlanReview({ tranche: TRANCHE, fingerprint: expected }, deps)).ok).toBe(true)
       } else if (change === 'recorded Issue') {
         writePlanDraft(dir, {
           ...original,
@@ -1248,7 +1248,9 @@ describe('publishApprovedTasks', () => {
       }
       const protectedDraft = readPlanDraft(dir, TRANCHE)
       try {
-        expect(submitPlanDraft(revision, dir, expected, () => change === 'forge-only Issue').ok).toBe(false)
+        expect((await submitPlanDraft(revision, dir, expected, async () => change === 'forge-only Issue')).ok).toBe(
+          false
+        )
         expect(readPlanDraft(dir, TRANCHE)).toEqual(protectedDraft)
       } finally {
         cleanup()
@@ -1972,7 +1974,7 @@ describe('publishApprovedTasks', () => {
       over: Partial<ConfigurationGate> = {}
     ): ConfigurationGate => ({
       loadTrustAnchor: () => config as ReturnType<ConfigurationGate['loadTrustAnchor']>,
-      readActor: () => 'maintainer',
+      readActor: async () => 'maintainer',
       principals: () => ['maintainer'],
       env: {},
       // In no repository, so that no case reads this checkout's own personal file.
@@ -1993,7 +1995,7 @@ describe('publishApprovedTasks', () => {
     it('stores the approval and publishes, and the record on each Issue carries the line', async () => {
       const deps = setup(undefined, plan(), null)
       const { forge, written } = recordingForge()
-      expect(approve(deps, gate()).ok).toBe(true)
+      expect((await approve(deps, gate())).ok).toBe(true)
       expect((await publish(deps, forge, gate())).ok).toBe(true)
       expect(written).toHaveLength(3)
       expect(forge.posted).toHaveLength(3)
@@ -2010,14 +2012,14 @@ describe('publishApprovedTasks', () => {
         execFileSync('git', ['init', '-q', folder])
         const held = gate(undefined, { personalFolder: folder })
         // An approval the configuration gave before the line was added no longer publishes.
-        expect(approve(deps, gate()).ok).toBe(true)
+        expect((await approve(deps, gate())).ok).toBe(true)
         writeFileSync(join(folder, 'vinaya.config.local.json'), '{"planning":{"autoApprove":false}}')
-        const refused = approve(deps, held)
+        const refused = await approve(deps, held)
         expect(refused.ok).toBe(false)
         if (!refused.ok) expect(refused.findings[0]?.message).toContain('vinaya.config.local.json holds it')
         expect((await publish(deps, forge, held)).ok).toBe(false)
         expect(written).toEqual([])
-        expect(approveStoredPlanReview({ tranche: TRANCHE, fingerprint }, deps, held).ok).toBe(true)
+        expect((await approveStoredPlanReview({ tranche: TRANCHE, fingerprint }, deps, held)).ok).toBe(true)
         expect((await publish(deps, forge, held)).ok).toBe(true)
         expect(written).toHaveLength(3)
       } finally {
@@ -2026,15 +2028,15 @@ describe('publishApprovedTasks', () => {
       }
     })
 
-    it('is refused with the key off, absent or unreadable, storing nothing', () => {
+    it('is refused with the key off, absent or unreadable, storing nothing', async () => {
       const deps = setup(undefined, plan(), null)
       for (const g of [gate({ planning: { autoApprove: false } }), gate({}), gate({}, unreadable)])
-        expect(approve(deps, g).ok).toBe(false)
+        expect((await approve(deps, g)).ok).toBe(false)
       expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
       cleanup()
     })
 
-    it("is refused when only the checkout's own configuration sets the key", () => {
+    it("is refused when only the checkout's own configuration sets the key", async () => {
       const deps = setup(undefined, plan(), null)
       const checkout = mkdtempSync(join(tmpdir(), 'plan-checkout-'))
       writeFileSync(join(checkout, 'vinaya.config.json'), '{"planning":{"autoApprove":true}}')
@@ -2044,7 +2046,7 @@ describe('publishApprovedTasks', () => {
         // The tools' own gate, with only the code host's answer and who asks replaced.
         const real = configurationGate(() => Buffer.from('{}').toString('base64'))
         const { readActor, principals, env } = gate()
-        const out = approve(deps, { ...real, readActor, principals, env })
+        const out = await approve(deps, { ...real, readActor, principals, env })
         expect(out.ok).toBe(false)
         if (!out.ok) expect(out.findings[0]?.message).toContain('is not on in')
       } finally {
@@ -2056,13 +2058,13 @@ describe('publishApprovedTasks', () => {
     })
 
     const barred: Array<[string, Partial<ConfigurationGate>]> = [
-      ['a login that is not on the Principal list', { readActor: () => 'someone' }],
+      ['a login that is not on the Principal list', { readActor: async () => 'someone' }],
       ['a dispatched session', { env: { VINAYA_ROLE: 'planner' } }]
     ]
     for (const [who, over] of barred) {
-      it(`is refused to ${who}, storing nothing`, () => {
+      it(`is refused to ${who}, storing nothing`, async () => {
         const deps = setup(undefined, plan(), null)
-        expect(approve(deps, gate(undefined, over)).ok).toBe(false)
+        expect((await approve(deps, gate(undefined, over))).ok).toBe(false)
         expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
         cleanup()
       })
@@ -2070,7 +2072,7 @@ describe('publishApprovedTasks', () => {
       it(`refuses ${who} a publication that has only the configuration's approval, writing no Issue`, async () => {
         const deps = setup(undefined, plan(), null)
         const { forge, written } = recordingForge()
-        approve(deps, gate())
+        await approve(deps, gate())
         const out = await publish(deps, forge, gate(undefined, over))
         expect(out.ok).toBe(false)
         expect(written).toEqual([])
@@ -2081,7 +2083,7 @@ describe('publishApprovedTasks', () => {
     it('writes no Issue once the key is off, and goes on once the Principal approved too', async () => {
       const deps = setup(undefined, plan(), null)
       const { forge, written } = recordingForge()
-      approve(deps, gate())
+      await approve(deps, gate())
       for (const g of [gate({}), gate({}, unreadable)]) {
         const out = await publish(deps, forge, g)
         expect(out.ok).toBe(false)
@@ -3019,7 +3021,7 @@ writeReviewState(dir, { ...emptyReviewState('demo'), rounds: [round(1), round(2)
 const deps = realCoordinatorDeps()
 const status = readStoredPlanReviewStatus('demo')
 const fingerprint = status.status.fingerprint
-const approved = approveStoredPlanReview({ tranche: 'demo', fingerprint })
+const approved = await approveStoredPlanReview({ tranche: 'demo', fingerprint })
 const decided = decideStoredPlanReview({ tranche: 'demo', fingerprint, choice: 'allow_one_more' })
 console.log(JSON.stringify({
   model: deps.model, limit: deps.roundLimit,

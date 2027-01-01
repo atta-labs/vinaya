@@ -9,11 +9,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { stripCode } from '@harness/kernel/adapters/code-host/github/strip-code.js'
 import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels.js'
+import { quietRepositoryTracker, type TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker.js'
 import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
 import type { dispatchRole, PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import type { BuildStopKind } from './start-refusal.js'
@@ -274,22 +274,23 @@ export const dispatchedPlannerSeat = (): PlannerSeatRegistration => ({
   allowedShellCommands: [plannerDoctrineCommand()]
 })
 
-/** The login the forge credential of this machine belongs to, or `null` when it cannot be read. */
-export function readForgeLogin(): string | null {
+/** The login the tracker knows this machine's credential by, or `null` when it cannot be read. */
+export async function readForgeLogin(source: TrackerSource = quietRepositoryTracker): Promise<string | null> {
   try {
-    return ghApiGet<{ login: string }>('user').login
+    return await (await source()).authenticatedUser()
   } catch {
     return null
   }
 }
 
-/** Whether the publishing repository already holds an open or closed Issue of this tranche. */
-export function planTrancheHasIssues(tranche: string): boolean {
-  return (
-    ghApiGet<unknown[]>(
-      `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
-    ).length > 0
-  )
+/** Whether the tracker already holds an open or closed Issue of this tranche; rejects when it cannot be read. */
+export async function planTrancheHasIssues(
+  tranche: string,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<boolean> {
+  const tracker = await source()
+  const held = await tracker.listTasks({ state: 'all', labels: [trancheLabel(tranche)], omitBody: true, limit: 1 })
+  return held.length > 0
 }
 
 /** What to do about a failed Planner, from the agent's own error: sign in again when that is what it says. */
@@ -356,11 +357,11 @@ export function refuseDispatchedSession(env: NodeJS.ProcessEnv): void {
 }
 
 /** Refuses unless the forge identity is on the Principal allowlist; `what` names what it would approve and publish. */
-export function refuseUnlessPrincipal(
-  deps: { readActor: () => string | null; principals: () => string[] },
+export async function refuseUnlessPrincipal(
+  deps: { readActor: () => Promise<string | null>; principals: () => string[] },
   what: string
-): void {
-  const actor = deps.readActor()
+): Promise<void> {
+  const actor = await deps.readActor()
   if (!isPrincipal(actor, deps.principals())) {
     refuse(`Only a configured Principal can approve and publish ${what} (${actor ?? 'no forge identity'}).`)
   }

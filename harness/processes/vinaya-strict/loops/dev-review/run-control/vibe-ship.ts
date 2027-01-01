@@ -79,6 +79,7 @@ import {
   correctedCommitMessage
 } from '@harness/workflow/tools/task-contract/brief-validation.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
+import { quietRepositoryTracker, type TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker.js'
 import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
@@ -229,7 +230,7 @@ export type VibeShipDeps = {
   plannerSeat: () => PlannerSeatRegistration
   /** The command line that prints the Planner's doctrine, for the Planner's prompt. */
   doctrineCommand: () => string
-  readActor: () => string | null
+  readActor: () => Promise<string | null>
   principals: () => string[]
   /** Installs the dependencies, from the lockfile as it stands, in a throwaway worktree the push and evidence run in. */
   install: (checkout: string) => ProgramRun
@@ -255,7 +256,7 @@ export type VibeShipDeps = {
   requiredChecks: (pr: number, head: string) => Promise<RequiredChecksState>
   /** This process's identity (pid and start time) for the ship marker, or `null` when it cannot be read. */
   processIdentity: () => ProcessIdentity | null
-  /** The Issue's title and body as the code host shows them, or `null` when it cannot be read. */
+  /** The Issue's title and body as the tracker holds them, or `null` when it cannot be read. */
   readIssue: (issue: number) => Promise<{ title: string; body: string } | null>
   /** The newest pull request whose head is `branch`, read from the code host, or `null` when it has none. */
   pullRequestOf: (branch: string) => Promise<HostPullRequest | null>
@@ -520,7 +521,7 @@ const LIVE: VibeShipDeps = {
   dispatch: dispatchRole,
   plannerSeat: dispatchedPlannerSeat,
   doctrineCommand: plannerDoctrineCommand,
-  readActor: readForgeLogin,
+  readActor: () => readForgeLogin(),
   principals: () => resolveTrustedPrincipals(),
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
   install: (checkout) => installShipDependencies(checkout),
@@ -548,18 +549,9 @@ const LIVE: VibeShipDeps = {
   vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }),
   requiredChecks: (pr, head) => liveRequiredChecks(pr, head),
   processIdentity: () => identityOf(process.pid),
-  readIssue: async (issue) => {
-    const repository = LIVE.readRepository()
-    if (repository === undefined) return null
-    try {
-      const read = ghApiGet<{ title?: string; body?: string | null }>(`repos/${repository}/issues/${issue}`)
-      return { title: read.title ?? '', body: read.body ?? '' }
-    } catch {
-      return null
-    }
-  },
+  readIssue: (issue) => readShippedIssue(issue),
   pullRequestOf: async (branch) => livePullRequestOf(branch),
-  reviewCovers: async (pr, issue, head) => liveReviewCovers(pr, issue, head),
+  reviewCovers: (pr, issue, head) => readReviewCovers(pr, issue, head),
   autoMergeSetting: () => readVibeAutoMergeSetting(loadTrustAnchorConfigStrict(), LIVE.cwd),
   mergeStepDeps: () => {
     const [owner, repo] = LIVE.readRepository()?.split('/') ?? []
@@ -597,29 +589,64 @@ async function livePullRequestOf(branch: string): Promise<HostPullRequest | null
   }
 }
 
+/** The Issue's title and body as the tracker holds them, or `null` when it cannot be read. */
+export async function readShippedIssue(
+  issue: number,
+  source: TrackerSource = quietRepositoryTracker
+): Promise<{ title: string; body: string } | null> {
+  try {
+    const task = await (await source()).getTask(String(issue))
+    return task === null ? null : { title: task.title, body: task.body ?? '' }
+  } catch {
+    return null
+  }
+}
+
 type GhComment = { body?: string | null; created_at: string; user?: { login?: string } | null }
 
 /** The opening line of a frozen brief comment, under the current or an earlier marker prefix. */
 const FROZEN_BRIEF_LINE = /^<!--\s*[\w-]+:brief:v\d+\s*-->/
 
+/** What `readReviewCovers` reads: the Issue from the tracker, the pull request from the code host. */
+export type ReviewCoverReaders = {
+  source: TrackerSource
+  pullRequestComments: (pr: number) => Promise<GhComment[]>
+  principals: () => string[]
+}
+
+const LIVE_REVIEW_COVER_READERS: ReviewCoverReaders = {
+  source: quietRepositoryTracker,
+  pullRequestComments: async (pr) => {
+    const repository = LIVE.readRepository()
+    if (repository === undefined) throw new Error('the repository could not be read')
+    return ghApiGetAllPagesAsync<GhComment>(`repos/${repository}/issues/${pr}/comments`)
+  },
+  principals: () => resolveTrustedPrincipals()
+}
+
 /**
  * Whether the newest code-review and security verdicts a configured Principal posted on pull request `pr`, after the
  * newest frozen brief on Issue `issue`, both name `head`: then the review of this commit under this brief is done.
+ * Rejects when either list of comments cannot be read, which the caller takes as not done.
  */
-async function liveReviewCovers(pr: number, issue: number, head: string): Promise<boolean> {
-  const repository = LIVE.readRepository()
-  if (repository === undefined) return false
-  const issueComments = await ghApiGetAllPagesAsync<GhComment>(`repos/${repository}/issues/${issue}/comments`)
+export async function readReviewCovers(
+  pr: number,
+  issue: number,
+  head: string,
+  readers: ReviewCoverReaders = LIVE_REVIEW_COVER_READERS
+): Promise<boolean> {
+  const issueComments = await (await readers.source()).listComments(String(issue))
+  // Times are compared as times: the tracker and the code host may write them in different forms.
   const briefAt = issueComments
-    .filter((c) => FROZEN_BRIEF_LINE.test((c.body ?? '').trimStart()))
-    .map((c) => c.created_at)
-    .sort()
+    .filter((c) => FROZEN_BRIEF_LINE.test(c.body.trimStart()))
+    .map((c) => Date.parse(c.createdAt))
+    .sort((a, b) => a - b)
     .at(-1)
-  const prComments = await ghApiGetAllPagesAsync<GhComment>(`repos/${repository}/issues/${pr}/comments`)
+  const prComments = await readers.pullRequestComments(pr)
   const after = prComments
-    .filter((c) => briefAt === undefined || c.created_at > briefAt)
+    .filter((c) => briefAt === undefined || Date.parse(c.created_at) > briefAt)
     .map((c) => ({ author: c.user?.login ?? '', body: c.body ?? '' }))
-  const verdicts = newestVerdictBodies(after, resolveTrustedPrincipals())
+  const verdicts = newestVerdictBodies(after, readers.principals())
   return verdicts.reviewer?.includes(head) === true && verdicts.security?.includes(head) === true
 }
 
@@ -1340,7 +1367,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const { head: shippedHead, onHost, kept } = settle()
   if (kept !== undefined) deps.out(kept)
   const shipFit: Fit = { ...fit, head: shippedHead }
-  refuseUnlessPrincipal(deps, 'a vibe Issue')
+  await refuseUnlessPrincipal(deps, 'a vibe Issue')
   const changed = changedBy(deps.cwd, fit.remoteSha, shippedHead)
   const project =
     record.pullRequest === undefined ? projectLine(shipProjects(deps, shipFit, changed), changed) : undefined
@@ -2087,7 +2114,7 @@ async function updateShippedBranch(
       `Updating a shipped pull request is the Principal's own step and refuses inside a dispatched agent session (${marker} is set): run it from your own terminal.`
     )
   }
-  const actor = deps.readActor()
+  const actor = await deps.readActor()
   if (!isPrincipal(actor, deps.principals())) {
     refuse(
       `Only a configured Principal can update a shipped vibe pull request (${actor ?? 'no forge identity'}): run the command signed in to the code host as one.`

@@ -30,6 +30,8 @@ import {
   installShipDependencies,
   liveMarkCommand,
   readRegisteredProjects,
+  readReviewCovers,
+  readShippedIssue,
   readShortRecord,
   readRequiredChecks,
   requiredChecksMessage,
@@ -43,6 +45,7 @@ import {
 import type { MergeStepDeps } from './batch-merge.js'
 import type { MergeNoticeSeen } from './merge-wait-notice.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import { createMemoryTracker, type MemoryTrackerOptions } from '@harness/kernel/adapters/tracker/memory-tracker.js'
 import type { MergeCheckRun, MergeCommitStatus } from './batch-merge.js'
 import type { RestWorkflowRun } from '../driver/gate-reading.js'
 import {
@@ -288,7 +291,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     },
     plannerSeat: () => ({ command: 'serve', args: ['--seat', 'planner'], withheldTools: WITHHELD_PLANNER_TOOLS }),
     doctrineCommand: () => 'vinaya doctrine --role planner --print',
-    readActor: () => opts.actor ?? 'principal-login',
+    readActor: async () => opts.actor ?? 'principal-login',
     principals: () => ['principal-login'],
     install: (checkout) => {
       calls.push('install')
@@ -1676,6 +1679,67 @@ describe('vibe ship again on a branch whose pull request is open', () => {
     })
   }
 
+  /** The live review check over an in-memory tracker holding the Issue, its comments written at `at`. */
+  async function coversFromTracker(
+    w: World,
+    options: { brief?: string; verdictsAt: string; verdictHead: string; faults?: MemoryTrackerOptions['faults'] }
+  ): Promise<void> {
+    const tracker = createMemoryTracker({
+      reference: () => String(ISSUE),
+      now: () => options.brief ?? '2026-12-01T00:00:00Z',
+      faults: options.faults
+    })
+    await tracker.createTask({ title: 'The Issue' })
+    if (options.brief !== undefined) await tracker.postComment(String(ISSUE), '<!-- vinaya:brief:v1 -->\nThe brief.')
+    w.deps.reviewCovers = (pr, issue, head) =>
+      readReviewCovers(pr, issue, head, {
+        source: async () => tracker,
+        pullRequestComments: async () =>
+          ['APPROVE', 'PASS'].map((verdict) => ({
+            body: `VERDICT: ${verdict}\n\nJudged head: ${options.verdictHead}`,
+            created_at: options.verdictsAt,
+            user: { login: 'principal-login' }
+          })),
+        principals: () => ['principal-login']
+      })
+  }
+
+  const LATER = '2026-12-02T00:00:00Z'
+  const coverage: [string, Omit<Parameters<typeof coversFromTracker>[1], 'verdictHead'>, boolean, boolean][] = [
+    ['newer than the brief', { brief: '2026-12-01T00:00:00Z', verdictsAt: LATER }, false, false],
+    // The same instant a second apart in another written form: compared as times, not as text.
+    ['older than the brief', { brief: '2026-12-02T00:00:00.500Z', verdictsAt: LATER }, false, true],
+    ['for another commit', { brief: '2026-12-01T00:00:00Z', verdictsAt: LATER }, true, true],
+    ['on an Issue without a frozen brief', { verdictsAt: LATER }, false, false],
+    [
+      'on an Issue whose comments cannot be read',
+      { verdictsAt: LATER, faults: { listComments: 'no answer' } },
+      false,
+      true
+    ]
+  ]
+  for (const [name, options, otherCommit, reviews] of coverage) {
+    it(`${reviews ? 'starts a new review' : 'starts no review'} with verdicts ${name}`, async () => {
+      const w = world()
+      await shipFirst(w, 'claude')
+      const head = commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+      await coversFromTracker(w, { ...options, verdictHead: otherCommit ? 'f'.repeat(40) : head })
+      const before = w.reviews.length
+      const result = await runVibeShip({ agent: 'claude' }, w.deps)
+      expect(result.kind, result.message).toBe('updated')
+      expect(w.reviews).toHaveLength(before + (reviews ? 1 : 0))
+    })
+  }
+
+  it('reads the title and text of the Issue from the tracker, and answers nothing for one it cannot read', async () => {
+    const tracker = createMemoryTracker({ reference: () => String(ISSUE) })
+    await tracker.createTask({ title: 'The Issue', body: 'Its text.' })
+    expect(await readShippedIssue(ISSUE, async () => tracker)).toEqual({ title: 'The Issue', body: 'Its text.' })
+    expect(await readShippedIssue(ISSUE + 1, async () => tracker)).toBeNull()
+    const down = createMemoryTracker({ faults: { getTask: 'no answer' } })
+    expect(await readShippedIssue(ISSUE, async () => down)).toBeNull()
+  })
+
   it('ship again without --adds keeps the outcomes as published', async () => {
     const w = world()
     await shipFirst(w, 'claude')
@@ -1912,7 +1976,7 @@ describe('vibe ship again on a branch whose pull request is open', () => {
       'a stranger',
       (w) => {
         commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
-        return { ...w.deps, readActor: () => 'someone-else' }
+        return { ...w.deps, readActor: async () => 'someone-else' }
       },
       'someone-else'
     ],
