@@ -9,6 +9,7 @@
  *
  * The outcome of one question is one file of this computer, created before the first session starts, so a second ask,
  * or one after a killed command, starts no session. Its words are private to this computer: no Log event carries them.
+ * Each use, and each ask that gets no session, is recorded in the Log with codes and figures alone (`advice-log.ts`).
  */
 
 import { createHash } from 'node:crypto'
@@ -31,9 +32,21 @@ import { readProcessStart } from '../../loops/dev-review/run-control/process-sta
 import {
   type ReadOnlySessionAgent,
   type ReadOnlySessionFacts,
+  type SessionUsage,
   startReadOnlySession
 } from '../read-only-session/session'
 import { type ExtraReadOnlyFile, type StagedRevision, stageRevision } from '../read-only-session/stage'
+import {
+  type AdviceLog,
+  type AnsweredFields,
+  type CheckedFields,
+  liveAdviceLog,
+  type NotAskedCode,
+  recordAdviceAnswered,
+  recordAdviceAsked,
+  recordAdviceChecked,
+  recordAdviceNotAsked
+} from './advice-log'
 import { type Citation, citationErrors, CitationSchema, type InvestigationBinding } from './answer'
 import {
   codeHolds,
@@ -685,6 +698,8 @@ export interface AdviseRequest {
   timeoutMs: number
   /** The parent of the scratch folders; the system's temporary folder when absent. */
   scratchParent?: string
+  /** Where the records of this use go; the process's own Log when absent. */
+  log?: AdviceLog
 }
 
 export type AdviceResult =
@@ -719,30 +734,45 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
     running: adviceAtWork(record, request.processes)
   })
   if (existing !== null) return kept(existing)
+  const log = request.log ?? liveAdviceLog
+  /** A question that gets no session: the person reads `why`, the Log takes the code alone. */
+  const unasked = (code: NotAskedCode, why: string, failed = false): AdviceResult => {
+    recordAdviceNotAsked(log, pause, code)
+    return not(why, failed)
+  }
 
   let setting: AdvisorSetting | undefined
   try {
     setting = request.setting()
   } catch (error) {
-    return not(`\`council.advisor\` cannot be read from the default branch's configuration — ${errorText(error)}`, true)
+    return unasked(
+      'setting_unreadable',
+      `\`council.advisor\` cannot be read from the default branch's configuration — ${errorText(error)}`,
+      true
+    )
   }
-  if (setting === undefined) return not("`council.advisor` is not set in the default branch's configuration")
+  if (setting === undefined)
+    return unasked('not_set', "`council.advisor` is not set in the default branch's configuration")
   if (offersWidenSurface(accepted.decisions))
-    return not('the question offers `widen_surface`, which only a person answers')
+    return unasked('person_only', 'the question offers `widen_surface`, which only a person answers')
   const paused = request.hostPaused()
-  if (paused !== null) return not(paused)
+  if (paused !== null) return unasked('computer_paused', paused)
   ensureRunDir(folder, runtimeDir)
   const limit = `the limit of ${setting.perDay} question(s) in 24 hours is reached`
-  if (startedSince(folder, request.now()) >= setting.perDay) return not(limit)
+  if (startedSince(folder, request.now()) >= setting.perDay) return unasked('limit', limit)
 
   const repoRoot = request.repoRoot()
   if (!isCommit(repoRoot, pause.head))
-    return not(`the pause's head ${pause.head} is no commit of this repository`, true)
+    return unasked('facts_unreadable', `the pause's head ${pause.head} is no commit of this repository`, true)
   let facts: TaskFacts
   try {
     facts = await request.taskFacts(pause)
   } catch (error) {
-    return not(`the task's brief, rulings or Surface could not be read — ${errorText(error)}`, true)
+    return unasked(
+      'facts_unreadable',
+      `the task's brief, rulings or Surface could not be read — ${errorText(error)}`,
+      true
+    )
   }
 
   let record: AdviceRecord = {
@@ -761,22 +791,42 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
   // Counted again with this file in it: two commands that both saw room do not both pass it.
   if (startedSince(folder, request.now()) > setting.perDay) {
     rmSync(file, { force: true })
-    return not(limit)
+    return unasked('limit', limit)
   }
+  recordAdviceAsked(log, pause, id)
   const keep = (state: AdviceRecord['state'], outcome: AdviceOutcome | null): void => {
     record = { ...record, state, outcome }
     replaceRecord(file, record)
   }
+  const recorded = { answered: false, checked: false }
+  const advisor = { agent: AGENT_OF[setting.agent], model: setting.model }
+  const checker = { agent: OTHER_AGENT[advisor.agent], model: setting.checkerModel }
+  const answered: Ended<NonNullable<AnsweredFields['outcome']>> = (result, spent) => {
+    recorded.answered = true
+    recordAdviceAnswered(log, pause, id, { ...advisor, ...spent, ...result })
+  }
+  const checked: Ended<NonNullable<CheckedFields['outcome']>> = (result, spent) => {
+    recorded.checked = true
+    recordAdviceChecked(log, pause, id, { ...checker, ...spent, ...result })
+  }
   let outcome: AdviceOutcome
   try {
-    outcome = await sessions(request, setting, facts, questionText(accepted), launch, (ruling) =>
-      keep('checking', { kind: 'unchecked', reason: 'interrupted', detail: 'the check did not finish', ruling })
-    )
+    outcome = await sessions(request, setting, facts, questionText(accepted), launch, {
+      checking: (ruling) =>
+        keep('checking', { kind: 'unchecked', reason: 'interrupted', detail: 'the check did not finish', ruling }),
+      answered,
+      checked
+    })
   } catch (error) {
     outcome =
       record.outcome?.kind === 'unchecked'
         ? { ...record.outcome, reason: 'provider_error', detail: errorText(error) }
         : { kind: 'no_answer', reason: 'provider_error', detail: errorText(error) }
+    // The record of the session that met the error is still to be written, and says what is kept.
+    if (outcome.kind === 'no_answer' && !recorded.answered)
+      answered({ outcome: 'no_answer', reason: 'provider_error' }, {})
+    else if (outcome.kind === 'unchecked' && !recorded.checked)
+      checked({ outcome: 'unchecked', reason: 'provider_error' }, {})
   }
   // Written before the outcome says it is done, so that whoever reads it finds the file to post.
   if (outcome.kind === 'ruling') {
@@ -790,6 +840,24 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
   return { kind: 'asked', id, record }
 }
 
+/** What one session took, as far as it is known. */
+type Spent = { durationMs?: number } & SessionUsage
+
+const spentBy = ({ durationMs, usage }: ReadOnlySessionFacts): Spent => ({
+  ...(durationMs === undefined ? {} : { durationMs }),
+  ...usage
+})
+
+/** How one session ended, for its record: a code for why only, never an agent's words. */
+type Ended<O extends string> = (result: { outcome: O; reason?: string }, spent: Spent) => void
+
+interface Progress {
+  /** A ruling passed the checks and its check is about to start. */
+  checking: (ruling: string) => void
+  answered: Ended<NonNullable<AnsweredFields['outcome']>>
+  checked: Ended<NonNullable<CheckedFields['outcome']>>
+}
+
 /** The Advisor's session and, for a ruling that passes the checks, the checker's. */
 async function sessions(
   request: AdviseRequest,
@@ -797,7 +865,7 @@ async function sessions(
   facts: TaskFacts,
   question: string,
   launch: AdviseLauncher,
-  checking: (ruling: string) => void
+  progress: Progress
 ): Promise<AdviceOutcome> {
   const head = (request.pause as PauseState).head
   const handed = await handOver(request, facts, question)
@@ -814,12 +882,13 @@ async function sessions(
     prompt: string,
     schema: z.ZodType,
     check: (answer: unknown, staged: StagedRevision, binding: InvestigationBinding) => T
-  ): Promise<{ checked: T } | { reason: SessionFailure; detail: string }> => {
+  ): Promise<({ checked: T } | { reason: SessionFailure; detail: string }) & { spent: Spent }> => {
     const staged = stageRevision(request.repoRoot(), head, request.scratchParent, handed.extras)
     try {
       const scratch = join(staged.root, 'run')
       mkdirSync(scratch)
       let shown: ReadOnlySessionFacts
+      const begun = Date.now()
       try {
         shown = await launch({
           role,
@@ -833,11 +902,13 @@ async function sessions(
         })
       } catch (error) {
         const failed = failureOf(errorText(error), 'provider_error')
-        return { ...failed, detail: withheld(failed.detail) }
+        return { ...failed, detail: withheld(failed.detail), spent: { durationMs: Date.now() - begun } }
       }
+      const spent = spentBy(shown)
       const answered = sessionAnswer(shown)
-      if (!('answer' in answered)) return { reason: answered.reason, detail: withheld(answered.detail) }
+      if (!('answer' in answered)) return { reason: answered.reason, detail: withheld(answered.detail), spent }
       return {
+        spent,
         checked: check(answered.answer, staged, {
           handed: handed.records,
           handedFolders: UNCITABLE_FOLDERS,
@@ -865,13 +936,20 @@ async function sessions(
       return checkAdvice(answer, binding, facts.surface)
     }
   )
-  if (!('checked' in advised)) return { kind: 'no_answer', reason: advised.reason, detail: advised.detail }
+  if (!('checked' in advised)) {
+    progress.answered({ outcome: 'no_answer', reason: advised.reason }, advised.spent)
+    return { kind: 'no_answer', reason: advised.reason, detail: advised.detail }
+  }
   const answer = advised.checked
-  if (!answer.ok) return { kind: 'refused', reason: answer.reason, detail: withheld(answer.detail) }
+  if (!answer.ok) {
+    progress.answered({ outcome: 'refused', reason: answer.reason }, advised.spent)
+    return { kind: 'refused', reason: answer.reason, detail: withheld(answer.detail) }
+  }
+  progress.answered({ outcome: answer.kind }, advised.spent)
   if (answer.kind === 'person') return { kind: 'person', reason: answer.reason, citations: answer.citations }
 
   const { ruling, changedFiles, citations } = answer
-  checking(ruling)
+  progress.checking(ruling)
   const checker = OTHER_AGENT[agent]
   const judged = await session(
     CHECKER_ROLE,
@@ -888,11 +966,16 @@ async function sessions(
       return { verdict, reason: withheld(judgement.reason) }
     }
   )
-  if (!('checked' in judged)) return { kind: 'unchecked', reason: judged.reason, detail: judged.detail, ruling }
+  if (!('checked' in judged)) {
+    progress.checked({ outcome: 'unchecked', reason: judged.reason }, judged.spent)
+    return { kind: 'unchecked', reason: judged.reason, detail: judged.detail, ruling }
+  }
   if (judged.checked === null) {
+    progress.checked({ outcome: 'unchecked', reason: 'unusable' }, judged.spent)
     return { kind: 'unchecked', reason: 'unusable', detail: 'the checking agent gave no usable judgement', ruling }
   }
   const { verdict, reason } = judged.checked
+  progress.checked({ outcome: verdict }, judged.spent)
   if (verdict !== 'holds') return { kind: 'rejected', verdict, ruling, reason }
   return {
     kind: 'ruling',

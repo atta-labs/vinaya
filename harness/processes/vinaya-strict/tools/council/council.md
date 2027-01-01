@@ -183,7 +183,7 @@ A ruling that passes is judged by one more fresh read-only session on the other 
 
 ### What is kept
 
-One file for each question, under `advisor/` in the repository's runtime folder, named by the escalation's id (without an escalation record, by the task, round and head; another question at that same head gets its own file). It is created before the first session starts, exclusively, and replaced whole for each later state, so neither two commands nor a killed one ask twice. It names the process that asks and its start time. Asked again, the command prints what is kept: the outcome, that the command still works, or that it was stopped before it had an outcome. The words are private to this computer and no Log event is added.
+One file for each question, under `advisor/` in the repository's runtime folder, named by the escalation's id (without an escalation record, by the task, round and head; another question at that same head gets its own file). It is created before the first session starts, exclusively, and replaced whole for each later state, so neither two commands nor a killed one ask twice. It names the process that asks and its start time. Asked again, the command prints what is kept: the outcome, that the command still works, or that it was stopped before it had an outcome. The words are private to this computer: no Log record holds them.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export const ADVICE_FOLDER = 'advisor' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:linkSync(staging, file) -->
@@ -191,6 +191,37 @@ One file for each question, under `advisor/` in the repository's runtime folder,
 For a ruling that holds, the text is written to a file beside the outcome, and the command prints it with the command a person can run: `vinaya task rule <issue> --kind answer --file <file>`, or `vinaya pr rule` when the pause reads its ruling from a pull request. Every other outcome prints no such command.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:--kind answer --file -->
+
+### What the Log holds
+
+Each use of the Advisor, and each time it was not asked, is in the Log. The records stand under the paused run, which the pause's stored escalation record names, and under its task; without that record they are given the task alone. All name the round and the key of the pause's question.
+
+| Record | When it is written | What it adds |
+| --- | --- | --- |
+| `vinaya.advice.asked` | the command starts on a question, once its file is made and the limit counted again | the id of the kept outcome |
+| `vinaya.advice.answered` | the first session has ended and code has checked its answer | the id; the session's agent, model, time and tokens; the outcome: `ruling`, `person`, `refused` or `no_answer` |
+| `vinaya.advice.checked` | the second session has ended | the id; that session's agent, model, time and tokens; the outcome: `holds`, `wrong`, `not_proven` or `unchecked` |
+| `vinaya.advice.not_asked` | a question gets no session | why, as one of the codes below |
+
+A reason is written only for a refused answer, a question without an answer and a check that gave no verdict, and is the code the kept outcome holds. Every other kept reason is an agent's prose and is left out. No record holds a word of the question, the ruling or the check, a path or an error message. Tokens the session did not report are left out. The codes of `not_asked` are:
+
+| Code | Why |
+| --- | --- |
+| `limit` | the daily limit is reached |
+| `not_set` | `council.advisor` is not set, or a run's computer switched it off |
+| `setting_unreadable` | the setting cannot be read from the default branch |
+| `person_only` | the question offers `widen_surface` |
+| `computer_paused` | this computer is paused |
+| `facts_unreadable` | the head is no commit, or the brief, rulings or Surface cannot be read |
+| `not_started` | the run could not start the command |
+
+A question whose outcome is kept already writes nothing, and neither does a pause without an accepted question. A run that starts the command writes nothing itself; one that does not, because the setting is off or cannot be read or the start fails, writes that one record. A later ask of a question that got no session, or a run restarted while it waits, writes `not_asked` again.
+
+Writing a record starts no sign of life for the run, and a Log that cannot be written changes nothing the command prints, keeps or returns.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advice-log.ts contains:export type NotAskedCode = -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:recordAdviceAsked(log, pause, id) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:recordAdviceNotAsked( -->
 
 ### The setting and the limit
 

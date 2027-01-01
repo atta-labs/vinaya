@@ -31,7 +31,13 @@ import {
   startProcessRun
 } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import { detectUsageLimit, type UsageLimit } from '../../loops/dev-review/dispatch/dispatch'
+import {
+  detectUsageLimit,
+  parseClaudeCacheUsage,
+  parseClaudeUsageUnits,
+  parseCodexUsageUnits,
+  type UsageLimit
+} from '../../loops/dev-review/dispatch/dispatch'
 import { readClaudeTurnOutput, readCodexTurnOutput } from '../../loops/dev-review/driver/turn-result'
 
 export const READ_ONLY_SESSION_AGENTS = ['claude-code', 'codex'] as const
@@ -89,6 +95,30 @@ export interface ReadOnlySessionFacts {
   sessionId: string | null
   /** Set when the session ended without an answer because its agent's usage limit was reached. */
   usageLimit?: UsageLimit
+  /** How long the session ran. */
+  durationMs?: number
+  /** The tokens the agent's own output reported; a figure it did not report is absent, never zero. */
+  usage?: SessionUsage
+}
+
+export interface SessionUsage {
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadInputTokens?: number
+}
+
+/** The tokens of a session, from the output the agent printed; `undefined` when it reports none. */
+function sessionUsage(agent: ReadOnlySessionAgent, stdout: string): SessionUsage | undefined {
+  const claude = agent === 'claude-code'
+  const { units } = (claude ? parseClaudeUsageUnits : parseCodexUsageUnits)(stdout)
+  if (units.input === null || units.output === null) return undefined
+  // Codex's cache parser reads an unreported figure as zero, so its own reported one is taken.
+  const cacheRead = claude ? parseClaudeCacheUsage(stdout)?.read : (units.cache ?? undefined)
+  return {
+    inputTokens: units.input,
+    outputTokens: units.output,
+    ...(cacheRead === undefined ? {} : { cacheReadInputTokens: cacheRead })
+  }
 }
 
 /** The one-step flow: the agent step alone, no step before or after it, and no `resume`. */
@@ -229,6 +259,7 @@ export async function startReadOnlySession(
   } finally {
     checkpointer.close()
   }
+  const durationMs = Date.now() - started
   const stdout = transcript.join('\n')
   const read = request.agent === 'claude-code' ? readClaudeTurnOutput(stdout) : readCodexTurnOutput(stdout)
   const completed = outcome.reason === 'completed'
@@ -240,8 +271,11 @@ export async function startReadOnlySession(
     hasResult && read.raw !== null && read.raw !== undefined
       ? null
       : detectUsageLimit(request.agent === 'claude-code' ? 'claude' : 'codex', stdout, exitCode, Date.now())
+  const usage = sessionUsage(request.agent, stdout)
   return {
     ...(usageLimit === null ? {} : { usageLimit }),
+    durationMs,
+    ...(usage === undefined ? {} : { usage }),
     cancelled: outcome.reason === 'paused' && !timedOut,
     timedOut,
     resumed: false,
