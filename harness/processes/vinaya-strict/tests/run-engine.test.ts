@@ -7632,6 +7632,7 @@ describe('a waiting run asks the Advisor', () => {
       notAsked: write('not_asked'),
       answered: write('answered'),
       checked: write('checked'),
+      decided: write('decided'),
       runOf: () => 'the-paused-run'
     }
     run.options.advisor = liveAdvisor({

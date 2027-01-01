@@ -10,8 +10,8 @@ import {
   postMarkedPullRequestComment,
   postTaskComment,
   nextRulingMarker,
-  refuse,
-  refuseUnlessPrincipal
+  principalLogin,
+  refuse
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   isRulingKind,
@@ -19,6 +19,15 @@ import {
   RULING_KINDS,
   type RulingKind
 } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
+import { liveAdviceLog } from '@harness/workflow/tools/council/advice-log'
+import {
+  type PendingRulingDecision,
+  pendingRulingDecision,
+  recordRulingDecided,
+  type RulingPost
+} from '@harness/workflow/tools/council/ruling-decision'
 
 /** Where a ruling is posted: a pull request, or the task Issue before any pull request exists. */
 type RulingTarget = 'pr' | 'issue'
@@ -232,6 +241,16 @@ function readKind(rest: string[], target: RulingTarget): RulingKind {
   return value as RulingKind
 }
 
+/** What the Log will say of this post when it answers a question the Advisor kept an outcome for; `null` otherwise. */
+async function adviceDecisionOf(post: RulingPost): Promise<PendingRulingDecision | null> {
+  try {
+    return pendingRulingDecision(await runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })), post)
+  } catch {
+    // A record is never a reason to refuse or change a ruling.
+    return null
+  }
+}
+
 /** One post-a-ruling path for both targets: the same validation, the same grammar checks, the same marker generation. */
 async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
   const retry = RETRY[target]
@@ -277,7 +296,7 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
     ])
   }
 
-  await refuseUnlessPrincipal(retry)
+  const login = await principalLogin(retry)
 
   let body: string
   try {
@@ -301,6 +320,8 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
   // keeps `k` strictly increasing across the rename.
   const read = fetchCommentBodies(target, ref)
   const marker = nextRulingMarker(ref, read.bodies, kind)
+  // Read before the post: a waiting run takes the ruling within seconds and clears its pause.
+  const decision = await adviceDecisionOf({ target, number: Number(ref), file: filePath, text: body })
   const url =
     target === 'pr'
       ? postMarkedPullRequestComment(ref, marker, body)
@@ -316,6 +337,7 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
 
   if (json) printJson({ posted: true, url, kind })
   else process.stdout.write(`${url}\n`)
+  if (decision !== null) recordRulingDecided(liveAdviceLog, decision, { rulingKind: kind, by: login })
 }
 
 export function prRuleCommand(args: string[]): Promise<void> {

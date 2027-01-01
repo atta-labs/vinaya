@@ -1434,7 +1434,7 @@ describe('a person judges what the Advisor kept', () => {
     expect(text).toContain('Judgement: not judged')
   })
 
-  test('decide keeps the judgement in the outcome’s file and writes no Log record', async () => {
+  test('decide keeps the judgement in the outcome’s file, not among the proposal records', async () => {
     const h = await adviseHarness()
     const [id] = (await asked(h, 1)) as [string]
     expect(await runCouncil('decide', [id, '--accept', '--reason', 'right'], h.deps)).toBe(0)
@@ -1450,6 +1450,60 @@ describe('a person judges what the Advisor kept', () => {
     expect(await runCouncil('show', [id], h.deps)).toBe(0)
     expect(h.out.join('')).toContain('Judgement: dismissed by Ada Lovelace')
     expect(h.out.join('')).toContain('accepted by Ada Lovelace')
+  })
+
+  test('accepting and dismissing an outcome each leave one record with the name, also after the pause is gone', async () => {
+    const h = await adviseHarness()
+    const logs = join(root, `decided-${counter++}`)
+    mkdirSync(logs, { recursive: true })
+    const recorder = createRunRecorder({
+      runId: () => 'council-decide-own',
+      workRef: () => undefined,
+      repository: () => 'o/r',
+      place: (repository) => ({ folder: logs, repository }),
+      processIdentity: () => undefined,
+      sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
+      environment: () => ({}),
+      home: () => root,
+      cwd: () => mkdtempSync(join(root, 'decided-cwd-')),
+      onError: (error) => {
+        throw error
+      }
+    })
+    const at = (scope: { task: number; runId?: string }) =>
+      recorder.handle(scope.runId, undefined, String(scope.task))?.advice
+    const [first, second] = (await asked(h, 2)) as [string, string]
+    h.deps.adviceLog = {
+      asked: () => {},
+      notAsked: () => {},
+      answered: () => {},
+      checked: () => {},
+      decided: (record, scope) => at(scope)?.decided({ ...record, issue: scope.task }),
+      runOf: () => 'the-paused-run'
+    }
+    rmSync(pauseStatePath(h.runtimeDir, 7))
+    expect(await runCouncil('decide', [first, '--accept', '--reason', 'unsaid words'], h.deps)).toBe(0)
+    expect(await runCouncil('decide', [second, '--dismiss', '--reason', 'unsaid words'], h.deps)).toBe(0)
+    await recorder.drain()
+    const lines = (readdirSync(logs, { recursive: true }) as string[])
+      .map((name) => join(logs, name))
+      .filter((path) => statSync(path).isFile())
+      .map((path) => readFileSync(path, 'utf8'))
+      .join('\n')
+    expect(lines).not.toContain('unsaid words')
+    const records = await readRunRecords({ folder: join(logs, 'o-r') }, 'the-paused-run')
+    const said = records
+      .filter((record) => record.name === 'vinaya.advice.decided')
+      .map((record) => JSON.stringify(record))
+    expect(said).toHaveLength(2)
+    for (const [i, [id, decision]] of [
+      [first, 'accepted'],
+      [second, 'dismissed']
+    ].entries()) {
+      expect(said[i]).toContain(id as string)
+      expect(said[i]).toContain(decision as string)
+      expect(said[i]).toContain('Ada Lovelace')
+    }
   })
 
   test('a decision without a reason is refused', async () => {
@@ -1572,6 +1626,7 @@ async function loggedAdvise(
     notAsked: (record, scope) => at(scope)?.notAsked({ ...record, issue: scope.task }),
     answered: (record, scope) => at(scope)?.answered({ ...record, issue: scope.task }),
     checked: (record, scope) => at(scope)?.checked({ ...record, issue: scope.task }),
+    decided: (record, scope) => at(scope)?.decided({ ...record, issue: scope.task }),
     runOf: () => 'the-paused-run'
   }
   const read = async (runId = 'the-paused-run') => {

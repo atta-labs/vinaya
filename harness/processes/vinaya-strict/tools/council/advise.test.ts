@@ -167,6 +167,7 @@ function setup(
       notAsked: write('not_asked'),
       answered: write('answered'),
       checked: write('checked'),
+      decided: write('decided'),
       runOf: () => undefined
     },
     pause: pauseOf(),
