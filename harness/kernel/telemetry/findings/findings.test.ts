@@ -15,6 +15,7 @@ import {
   type FindingsExposure,
   type FindingsThresholds
 } from './findings'
+import { askedQuestion, notAskedQuestion } from './advice.fixture'
 import type { StartFact } from '../statistics/store'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
@@ -1272,6 +1273,92 @@ describe('refused starts', () => {
     const starts = [build(0, 'approval_held'), build(15, null)]
     expect(read(starts, { since: at(0), until: at(10) })[0]?.loss).toEqual({ knownMinutes: 15, missingTimes: 0 })
     expect(read(starts, { model: 'm' })).toEqual([])
+  })
+})
+
+describe('when the Advisor does not help', () => {
+  const advised = (id: string, ...advice: ReturnType<typeof askedQuestion>[]) => run(id, { advice })
+  const times = <T>(n: number, of: () => T): T[] => Array.from({ length: n }, of)
+  const about = (runs: RunSummary[]) =>
+    computeFindings(runs, {}, thresholds).findings.filter((f) => f.kind.startsWith('advice-'))
+  const figures = (runs: RunSummary[]) =>
+    Object.fromEntries(about(runs).map((f) => [f.key, [f.count, f.denominator.known ? f.denominator.value : null]]))
+
+  test('each of the four kinds has its key, count, denominator and tasks', () => {
+    const questions = () => [
+      askedQuestion('ruling', 'wrong'),
+      askedQuestion('ruling', 'holds', 'dismissed'),
+      notAskedQuestion('host_paused'),
+      askedQuestion('no_answer'),
+      askedQuestion('ruling', 'unchecked')
+    ]
+    const found = about([advised('a', ...questions()), advised('b', ...questions()), advised('c', ...questions())])
+    expect(found.map((f) => [f.key, f.count, f.denominator, f.per, f.tasks.length])).toEqual([
+      ['advice-held-back:unchecked', 3, known(9), 'checked answer', 3],
+      ['advice-held-back:wrong', 3, known(9), 'checked answer', 3],
+      ['advice-not-followed:dismissed', 3, known(3), 'ready answer with a recorded decision', 3],
+      ['advice-not-asked:host_paused', 3, known(15), 'question', 3],
+      ['advice-no-answer:advisor', 3, known(12), 'session of that kind', 3],
+      ['advice-no-answer:checker', 3, known(9), 'session of that kind', 3]
+    ])
+    expect(found[0]).toMatchObject({ threshold: { name: 'advice', value: 3 }, rate: 1 / 3 })
+    expect(found[0]?.cost.minutes.known).toBe(false)
+    expect(found[0]?.loss).toBeUndefined()
+    expect(found[0]?.causes).toBeUndefined()
+  })
+
+  test('two cases, and three in one task, give no finding', () => {
+    const held = () => askedQuestion('ruling', 'wrong')
+    expect(about([advised('a', held()), advised('b', held()), advised('c')])).toEqual([])
+    expect(about([advised('a', held(), held(), held()), advised('b')])).toEqual([])
+    const one = { workRef: known('41'), advice: [held()] }
+    expect(about([run('a', one), run('b', one), run('c', one)])).toEqual([])
+  })
+
+  test('a summary without the part is outside the denominator', () => {
+    const held = () => askedQuestion('ruling', 'wrong')
+    const [found] = about([advised('a', held(), held()), advised('b', held()), run('old')])
+    expect([found?.count, found?.denominator, found?.runsOutsideRate]).toEqual([3, known(3), 0])
+    const exposure: FindingsExposure = new Map()
+    computeFindings(
+      [advised('a', held(), held()), advised('b', held()), run('old')],
+      {},
+      thresholds,
+      false,
+      [],
+      exposure
+    )
+    expect(exposure.get('advice-held-back:wrong')?.couldShow.map((r) => r.traceId)).toEqual(['trace-a', 'trace-b'])
+  })
+
+  test('a changed, replaced or dismissed decision is not followed, and no decision counts on neither side', () => {
+    const ready = (decision: string | null) => askedQuestion('ruling', 'holds', decision)
+    const all = () =>
+      ['posted', 'accepted', 'posted_changed', 'other_ruling', 'dismissed', null].map((decision) => ready(decision))
+    // A held-back answer is not ready, whatever was decided on it.
+    const notReady = () => askedQuestion('ruling', 'wrong', 'dismissed')
+    const found = figures([advised('a', ...all(), notReady()), advised('b', ...all()), advised('c', ...all())])
+    expect(Object.entries(found).filter(([key]) => key.startsWith('advice-not-followed'))).toEqual([
+      ['advice-not-followed:dismissed', [3, 15]],
+      ['advice-not-followed:other_ruling', [3, 15]],
+      ['advice-not-followed:posted_changed', [3, 15]]
+    ])
+  })
+
+  test('the newest decision of a question changed later is the one counted', () => {
+    // A summary holds one entry for a question, with its newest decision.
+    const runs = (decision: string) =>
+      ['a', 'b', 'c'].map((id) => advised(id, askedQuestion('ruling', 'holds', decision)))
+    expect(figures(runs('dismissed'))).toEqual({ 'advice-not-followed:dismissed': [3, 3] })
+    expect(figures(runs('accepted'))).toEqual({})
+  })
+
+  test('ten questions with the Advisor not set and ten that only a person may decide give no finding', () => {
+    const chosen = ['not_set', 'person_only', 'switched_off', 'daily_limit', null]
+    const runs = ['a', 'b'].map((id) =>
+      advised(id, ...chosen.flatMap((reason) => times(5, () => notAskedQuestion(reason))))
+    )
+    expect(about(runs)).toEqual([])
   })
 })
 
