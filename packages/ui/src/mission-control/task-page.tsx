@@ -29,7 +29,6 @@ import { durationText, elapsedBetween, UNKNOWN_WORD as UNKNOWN, updateTimeText }
 import { NextLink } from '../lib/next-link'
 import { KeepPlace } from '../lib/keep-place'
 import { ScrollBox } from '../lib/scroll-box'
-import { WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import { type BoardStatus, ConnectionNotice, taskSentence } from './live-list'
 import { useMotion } from './motion'
@@ -247,7 +246,7 @@ function TaskDetails({ repository, task, now }: { repository: string; task: Task
           Details
         </Button>
       </DialogTrigger>
-      <DialogContent data-unlit='' className={cn('max-w-212', WINDOW_SURFACE)}>
+      <DialogContent data-unlit='' className='max-w-212'>
         <DialogTitle>Task details</DialogTitle>
         <DialogBody className='grid pt-2 content-start gap-x-12 gap-y-7 md:grid-cols-2'>
           <div className='flex min-w-0 flex-col gap-7'>

@@ -28,7 +28,7 @@ export const CARD_TONE: TextureTone = 'card'
  * hexagons are cut from it.
  */
 export const PLATE_TONE: TextureTone = 'secondary'
-/** The tone of the popups that wear the material: where the visitor picks it (`ThemeSwitch`), and the Brain's windows. */
+/** The tone of the popups that wear the material: where the visitor picks it (`ThemeSwitch`), and every window. */
 export const PANEL_TONE: TextureTone = 'popover'
 
 const TEXTURE_CLASS: Record<Texture, string> = {
@@ -60,5 +60,5 @@ export function textureClass(texture?: Texture, tone?: TextureTone): string | un
   return tone ? `${TONE_FILL[tone]} ${TONED_CLASS[texture]}` : TEXTURE_CLASS[texture]
 }
 
-/** The surface of a window over a Brain screen, Settings or a task's details: it wears the picked material too. */
+/** The surface of every window that does not fill the screen: `DialogContent` wears it, so a call site never adds it. */
 export const WINDOW_SURFACE = textureClass(CONTAINER_MATERIAL, PANEL_TONE)
