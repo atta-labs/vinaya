@@ -9,7 +9,7 @@
  * and the document an accepted lesson gives are here too.
  */
 
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -59,6 +59,11 @@ const DecisionSchema = z
     name: z.string().min(1),
     date: z.string().min(1),
     reason: z.string().min(1),
+    /** Adoption provenance survives changes to the local decision. */
+    adoption: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .optional(),
     /** The default branch's file already held the lesson when it was accepted, so it waits for no merge. */
     stood: z.boolean().optional()
   })
@@ -78,6 +83,10 @@ export const LessonSchema = z
     state: z.string().min(1),
     /** The pull requests both sessions named. */
     pullRequests: z.array(z.number().int().min(1)).min(1),
+    /** How many merged pull requests the proposing search read. Older proposals may lack this. */
+    changesRead: z.number().int().positive().optional(),
+    /** The distinct changes found by the second session, including ones the first did not name. */
+    beforeMatches: z.number().int().positive().optional(),
     agent: z.string().min(1),
     commit: z.string().min(1),
     date: z.string().min(1),
@@ -85,6 +94,15 @@ export const LessonSchema = z
     decision: DecisionSchema.optional()
   })
   .strict()
+  .refine((lesson) => {
+    const confirmed = new Set(lesson.pullRequests).size
+    if (lesson.changesRead === undefined) return lesson.beforeMatches === undefined
+    return (
+      confirmed <= lesson.changesRead &&
+      (lesson.beforeMatches === undefined ||
+        (lesson.beforeMatches >= confirmed && lesson.beforeMatches <= lesson.changesRead))
+    )
+  })
 
 export type Lesson = z.infer<typeof LessonSchema>
 export type NewLesson = Omit<Lesson, 'schemaVersion' | 'id' | 'state' | 'decision'>
@@ -172,7 +190,13 @@ export function decideLesson(
   state: 'accepted' | 'rejected',
   decision: LessonDecision
 ): Lesson {
-  const lesson = LessonSchema.parse({ ...readLesson(runtimeDir, id), state, decision })
+  const previous = readLesson(runtimeDir, id)
+  const adoption = previous.decision?.adoption
+  const lesson = LessonSchema.parse({
+    ...previous,
+    state,
+    decision: { ...(adoption === undefined ? {} : { adoption }), ...decision }
+  })
   const file = lessonPath(runtimeDir, id)
   const staging = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
   writeFileSync(staging, `${JSON.stringify(lesson, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
@@ -273,6 +297,89 @@ export type ProjectFileReads = {
   commitsSince: (since: string) => Promise<string[]>
 }
 
+/** The first commit on the default branch's first-parent history to hold each current id. */
+export function projectLessonIntroductions(
+  root: string,
+  tip: string,
+  current: readonly ProjectLesson[]
+): Map<string, string> {
+  if (!/^[0-9a-f]{40}$/.test(tip)) throw new Error('the default branch has no readable commit id')
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 })
+  if (git('rev-parse', '--is-shallow-repository').trim() !== 'false')
+    throw new Error('the checkout has shallow history')
+  const commits = git('log', '--first-parent', '--reverse', '--format=%H', tip, '--', PROJECT_LESSONS_FILE)
+  const pending = new Set(current.map(({ id }) => id))
+  const introduced = new Map<string, string>()
+  for (const commit of commits.split('\n').filter(Boolean)) {
+    if (!git('ls-tree', commit, '--', PROJECT_LESSONS_FILE)) continue
+    const { lessons } = parseProjectLessons(git('show', `${commit}:${PROJECT_LESSONS_FILE}`))
+    for (const { id } of lessons) {
+      if (pending.delete(id)) introduced.set(id, commit)
+    }
+    if (pending.size === 0) break
+  }
+  return introduced
+}
+
+const ReturnLookSchema = z.object({
+  date: z.iso.datetime(),
+  lessons: z.record(
+    z.string().regex(LESSON_ID),
+    z.object({
+      sentence: z.string(),
+      since: z
+        .object({
+          lookedAt: z.number().int().nonnegative(),
+          returnedIn: z.array(z.number().int().positive()),
+          leftOut: z.number().int().nonnegative()
+        })
+        .nullable()
+    })
+  )
+})
+
+export type ReturnLook = z.infer<typeof ReturnLookSchema>
+export const MIN_CHANGES_SINCE = 10
+
+export const newLessonAdoption = (): string => randomBytes(16).toString('hex')
+
+/** A searchable receipt that the generated adoption document asks the merged PR report to carry. */
+function lessonAdoptionReceipt(id: string, adoption: string): string {
+  return `VinayaLesson${adoption} ${id} line`
+}
+
+export function readLineAdoption(body: string, id: string): string | undefined {
+  const matches = [...body.matchAll(/^- `VinayaLesson([0-9a-f]{32}) ([0-9a-f]{12}) line`\r?$/gm)].filter(
+    (match) => match[2] === id
+  )
+  return matches.length === 1 ? matches[0]?.[1] : undefined
+}
+
+const returnLookPath = (runtimeDir: string): string => join(runtimeDir, 'lesson-returns.json')
+
+export function readReturnLook(runtimeDir: string): ReturnLook | null {
+  try {
+    return ReturnLookSchema.parse(JSON.parse(readFileSync(returnLookPath(runtimeDir), 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** Publishes one complete look so readers never see half of a search's counts. */
+export function keepReturnLook(runtimeDir: string, look: ReturnLook): void {
+  ensureRunDir(lessonsFolder(runtimeDir), runtimeDir)
+  const file = returnLookPath(runtimeDir)
+  const staging = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
+  try {
+    writeFileSync(staging, `${JSON.stringify(ReturnLookSchema.parse(look), null, 2)}\n`, { mode: 0o600 })
+    renameSync(staging, file)
+  } finally {
+    rmSync(staging, { force: true })
+  }
+}
+
 /**
  * The lessons accepted on this computer whose change has not reached the default branch: not in the file now, and in no
  * version of it committed since the decision. One that was merged and later removed waits no longer, and neither does
@@ -324,6 +431,14 @@ export function lessonDocument(lesson: Lesson): string {
     '## The change',
     '',
     ...change,
+    ...(lesson.decision?.adoption === undefined
+      ? []
+      : [
+          '',
+          'If the change adds a lesson line, put this receipt in a list item as inline code under Decisions in the pull request report. It links the merged line to this adoption document.',
+          '',
+          `Use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption)}\`.`
+        ]),
     '',
     `Where the line is added, make sure the project's own agent instructions (\`AGENTS.md\`, \`CLAUDE.md\` or the like) point to \`${PROJECT_LESSONS_FILE}\`. Put the pointer outside any block Vinaya manages, which an upgrade writes again; where Vinaya manages the whole file, leave the pointer out.`,
     ''
@@ -332,7 +447,42 @@ export function lessonDocument(lesson: Lesson): string {
 
 /** Writes the lesson's document in the runtime folder and returns its path. */
 export function writeLessonDocument(runtimeDir: string, lesson: Lesson): string {
+  ensureRunDir(lessonsFolder(runtimeDir), runtimeDir)
   const path = join(lessonsFolder(runtimeDir), `${lesson.id}.md`)
-  writeFileSync(path, lessonDocument(lesson), { encoding: 'utf8', mode: 0o600 })
+  writeDraft(path, lessonDocument(lesson))
+  return path
+}
+
+/** Atomically replace the draft entry, including any symlink, without opening its destination. */
+function writeDraft(path: string, content: string): void {
+  const staging = `${path}.${process.pid}-${randomBytes(16).toString('hex')}.tmp`
+  writeFileSync(staging, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+  try {
+    renameSync(staging, path)
+  } finally {
+    rmSync(staging, { force: true })
+  }
+}
+
+/** Drafts the requested removal outside the repository, targeting one adopted line. */
+export function writeRemovalDocument(runtimeDir: string, lesson: ProjectLesson, reason: string): string {
+  const folder = lessonsFolder(runtimeDir)
+  ensureRunDir(folder, runtimeDir)
+  const path = join(folder, `remove-${lesson.id}.md`)
+  const document = [
+    '# Remove a lesson from reviews',
+    '',
+    `Remove this lesson line from \`${PROJECT_LESSONS_FILE}\` at the root of the repository. Keep every other lesson line.`,
+    '',
+    '~~~',
+    projectLessonLine(lesson),
+    '~~~',
+    '',
+    'Reason for removal',
+    '',
+    ...reason.split(/\r?\n/).map((line) => `> ${line}`),
+    ''
+  ].join('\n')
+  writeDraft(path, document)
   return path
 }

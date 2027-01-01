@@ -22,9 +22,18 @@ import {
 } from '../read-only-session/session'
 import { type ExtraReadOnlyFile, stageRevision } from '../read-only-session/stage'
 import { newestVerdictBodies, type ReviewGateComment } from '../review-gate'
+import { parseBriefMarkerVersion } from '../task-contract/brief-validation'
 import { isPrincipal } from '../task-contract/waiver-label'
 import { extractFindingRemarks } from '../task-contract/verdict-extraction'
-import { comparableSentence, LESSON_SUBJECTS, type Lesson, type LessonSubject, sentenceProblem } from './store'
+import {
+  comparableSentence,
+  LESSON_SUBJECTS,
+  type Lesson,
+  type LessonSubject,
+  type ProjectLesson,
+  type ReturnLook,
+  sentenceProblem
+} from './store'
 
 /** How many merged pull requests are read when `--changes` says nothing. */
 export const DEFAULT_CHANGES = 100
@@ -104,6 +113,63 @@ export interface LessonsForge {
   comments: (pullRequest: number) => Promise<readonly ReviewGateComment[]>
 }
 
+type BriefComment = ReviewGateComment & { createdAt?: string }
+
+export type ChangeStartReads = {
+  closedTasks: (pullRequest: number) => Promise<{ issues: readonly number[]; mergedAt: string | null }>
+  issueComments: (issue: number) => Promise<readonly BriefComment[]>
+}
+
+/** A later brief or the pull request's branch history cannot establish when the task first started. */
+async function changeStart(pullRequest: number, reads: ChangeStartReads, principals: string[]): Promise<number | null> {
+  try {
+    const { issues, mergedAt } = await reads.closedTasks(pullRequest)
+    const merged = Date.parse(mergedAt ?? '')
+    if (!Number.isFinite(merged)) return null
+    let start: number | null = null
+    for (const issue of issues) {
+      let earliest: number | null = null
+      for (const { author, body, createdAt } of await reads.issueComments(issue)) {
+        if (!isPrincipal(author, principals) || parseBriefMarkerVersion(body.split('\n', 1)[0] ?? '') !== 1) continue
+        const time = Date.parse(createdAt ?? '')
+        if (!Number.isFinite(time)) return null
+        earliest = earliest === null ? time : Math.min(earliest, time)
+      }
+      if (earliest === null) continue
+      if (earliest >= merged) return null
+      if (start !== null) return null
+      start = earliest
+    }
+    return start
+  } catch {
+    return null
+  }
+}
+
+type LessonWindow = ProjectLesson & { later: ReadonlySet<number> | null; leftOut: number }
+
+export async function lessonWindows(
+  current: readonly ProjectLesson[],
+  merged: ReadonlyMap<string, number>,
+  pullRequests: readonly number[],
+  principals: string[],
+  reads: ChangeStartReads
+): Promise<LessonWindow[]> {
+  const starts = new Map<number, number>()
+  if (merged.size > 0) {
+    for (const pullRequest of pullRequests) {
+      const start = await changeStart(pullRequest, reads, principals)
+      if (start !== null) starts.set(pullRequest, start)
+    }
+  }
+  return current.map((lesson) => {
+    const since = merged.get(lesson.id)
+    const later =
+      since === undefined ? null : new Set([...starts].filter(([, start]) => start > since).map(([pr]) => pr))
+    return { ...lesson, later, leftOut: pullRequests.length - starts.size }
+  })
+}
+
 /** One review remark with the id the sessions name it by. */
 export type Remark = {
   id: string
@@ -162,9 +228,9 @@ function remarksOf(comments: readonly ReviewGateComment[], principals: readonly 
 export async function readRemarks(
   forge: LessonsForge,
   changes: number
-): Promise<{ remarks: Remark[]; pullRequests: number }> {
+): Promise<{ remarks: Remark[]; pullRequests: number; numbers: number[]; principals: string[] }> {
   // Asked first: without the list no comment can be trusted, and nothing else needs reading.
-  const principals = forge.principals()
+  const principals = [...forge.principals()]
   const numbers = await newestMerged(forge, changes)
   const remarks: Remark[] = []
   for (const pullRequest of numbers) {
@@ -173,7 +239,7 @@ export async function readRemarks(
       remarks.push({ id: `r${remarks.length + 1}`, pullRequest, ...found, words })
     }
   }
-  return { remarks, pullRequests: numbers.length }
+  return { remarks, pullRequests: numbers.length, numbers, principals }
 }
 
 /** The distinct pull requests of the named remarks, ascending; an id that is no remark's counts for none. */
@@ -322,6 +388,7 @@ export const engineLessonsLauncher: LessonsLauncher = (session) =>
 export type SearchRequest = {
   remarks: readonly Remark[]
   kept: readonly Lesson[]
+  standing: readonly LessonWindow[]
   repoRoot: string
   commit: string
   agent: ReadOnlySessionAgent
@@ -334,7 +401,13 @@ export type SearchRequest = {
   scratchParent?: string
 }
 
-export type FoundLesson = { sentence: string; about: LessonSubject; checkable: boolean; pullRequests: number[] }
+export type FoundLesson = {
+  sentence: string
+  about: LessonSubject
+  checkable: boolean
+  pullRequests: number[]
+  beforeMatches: number
+}
 
 export type SearchOutcome =
   | {
@@ -346,13 +419,14 @@ export type SearchOutcome =
       unconfirmed: number
       /** Lessons that say the same as a kept or another found one. */
       repeated: number
+      returns: ReturnLook['lessons']
     }
   | { kind: 'thrown-away' }
   | { kind: 'failed'; detail: string }
   | { kind: 'held'; detail: string }
 
 type Proposed = z.infer<typeof ProposalAnswer>['answer']['lessons'][number]
-type Candidate = FoundLesson & { named: number[] }
+type Candidate = Omit<FoundLesson, 'beforeMatches'> & { named: number[] }
 
 /** The answer a finished session gave, checked against its schema, or why there is none. */
 function answerOf<T>(facts: ReadOnlySessionFacts, schema: z.ZodType<T>): { answer: T } | { detail: string } {
@@ -460,34 +534,41 @@ export async function searchLessons(
   const remarks = new Map(request.remarks.map((remark) => [remark.id, remark]))
   const remarksExtra: ExtraReadOnlyFile = { path: REMARKS_PATH, text: jsonLines(request.remarks) }
   const keptRows = request.kept.map(({ sentence, state }) => ({ sentence, state }))
-  let staged: ReturnType<typeof stageRevision>
-  try {
-    staged = stageRevision(request.repoRoot, request.commit, parent, [
-      remarksExtra,
-      ...(keptRows.length === 0 ? [] : [{ path: KEPT_PATH, text: jsonLines(keptRows) }])
-    ])
-  } catch (error) {
-    return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) }
+  let proposals: Proposed[] = []
+  if (new Set(request.remarks.map((remark) => remark.pullRequest)).size >= MIN_PULL_REQUESTS) {
+    let staged: ReturnType<typeof stageRevision>
+    try {
+      staged = stageRevision(request.repoRoot, request.commit, parent, [
+        remarksExtra,
+        ...(keptRows.length === 0 ? [] : [{ path: KEPT_PATH, text: jsonLines(keptRows) }])
+      ])
+    } catch (error) {
+      return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) }
+    }
+    const first = await session(
+      request,
+      launch,
+      'propose',
+      staged,
+      proposalPrompt(request.remarks.length, keptRows.length),
+      ProposalAnswer
+    )
+    if (!('answer' in first)) return first
+    proposals = first.answer.answer.lessons
   }
-  const first = await session(
-    request,
-    launch,
-    'propose',
-    staged,
-    proposalPrompt(request.remarks.length, keptRows.length),
-    ProposalAnswer
-  )
-  if (!('answer' in first)) return first
-  const { candidates, refused } = checkProposals(first.answer.answer.lessons, remarks)
-  if (candidates.length === 0) return { kind: 'found', lessons: [], refused, unconfirmed: 0, repeated: 0 }
+  const { candidates, refused } = checkProposals(proposals, remarks)
+  if (candidates.length === 0 && request.standing.length === 0) {
+    return { kind: 'found', lessons: [], refused, unconfirmed: 0, repeated: 0, returns: {} }
+  }
 
   // The invented sentences stand among the proposed ones, in an order and under labels that give nothing away.
   const mixed = byDay(
     request.day,
     'place',
     [
-      ...candidates.map((candidate) => ({ sentence: candidate.sentence, candidate })),
-      ...inventedOfTheDay(request.day).map((sentence) => ({ sentence, candidate: null }))
+      ...candidates.map((candidate) => ({ kind: 'candidate' as const, sentence: candidate.sentence, candidate })),
+      ...request.standing.map((lesson) => ({ kind: 'standing' as const, sentence: lesson.sentence, lesson })),
+      ...inventedOfTheDay(request.day).map((sentence) => ({ kind: 'invented' as const, sentence }))
     ],
     (entry) => entry.sentence
   ).map((entry, i) => ({ ...entry, label: `S${i + 1}` }))
@@ -502,28 +583,53 @@ export async function searchLessons(
   )
   if (!('answer' in second)) return second
   const entries = second.answer.answer.sentences
-  if (mixed.some(({ label }) => !entries.some((entry) => entry.label === label))) {
-    return { kind: 'failed', detail: 'the second session failed: it did not answer for every sentence' }
+  if (entries.length !== mixed.length || mixed.some(({ label }) => !entries.some((entry) => entry.label === label))) {
+    return { kind: 'failed', detail: 'the second session failed: it did not answer for every sentence exactly once' }
   }
   const named = (label: string): string[] => entries.filter((e) => e.label === label).flatMap((e) => e.remarks)
-  if (mixed.some((entry) => entry.candidate === null && named(entry.label).length > 0)) return { kind: 'thrown-away' }
+  if (mixed.some((entry) => entry.kind === 'invented' && named(entry.label).length > 0)) return { kind: 'thrown-away' }
+
+  const standing = mixed.filter((entry) => entry.kind === 'standing')
+  // A lesson in use would be counted too low; on a proposal an unknown id only counts for nothing.
+  if (standing.some(({ label }) => named(label).some((id) => !remarks.has(id)))) {
+    return { kind: 'failed', detail: 'the second session named an unknown remark' }
+  }
+  const returns = Object.fromEntries(
+    standing.map(({ label, lesson: { id, sentence, later, leftOut } }) => [
+      id,
+      {
+        sentence,
+        since:
+          later === null
+            ? null
+            : {
+                lookedAt: later.size,
+                returnedIn: pullRequestsOf(named(label), remarks).filter((pr) => later.has(pr)),
+                leftOut
+              }
+      }
+    ])
+  )
 
   const same = (a: string, b: string): boolean =>
     entries.some((e) => (e.label === a && e.sameAs.includes(b)) || (e.label === b && e.sameAs.includes(a)))
-  const confirmed = mixed.flatMap(({ label, candidate }) => {
-    if (candidate === null) return []
+  const confirmed = mixed.flatMap((entry) => {
+    if (entry.kind !== 'candidate') return []
+    const { label, candidate } = entry
     const again = pullRequestsOf(named(label), remarks)
     const both = candidate.named.filter((pr) => again.includes(pr))
-    return both.length < MIN_PULL_REQUESTS ? [] : [{ label, candidate: { ...candidate, pullRequests: both } }]
+    return both.length < MIN_PULL_REQUESTS
+      ? []
+      : [{ label, candidate: { ...candidate, pullRequests: both, beforeMatches: again.length } }]
   })
   // The one the two sessions agree on most widely stands for those that say the same.
   confirmed.sort((a, b) => b.candidate.pullRequests.length - a.candidate.pullRequests.length)
-  const taken = new Set(request.kept.map((lesson) => comparableSentence(lesson.sentence)))
+  const taken = new Set([...request.kept, ...request.standing].map((lesson) => comparableSentence(lesson.sentence)))
   const chosen: typeof confirmed = []
   for (const entry of confirmed) {
     const sentence = comparableSentence(entry.candidate.sentence)
     if (taken.has(sentence)) continue
-    if ([...kept, ...chosen].some((other) => same(entry.label, other.label))) continue
+    if ([...kept, ...standing, ...chosen].some((other) => same(entry.label, other.label))) continue
     taken.add(sentence)
     chosen.push(entry)
   }
@@ -532,6 +638,7 @@ export async function searchLessons(
     lessons: chosen.map(({ candidate: { named: _named, ...lesson } }) => lesson),
     refused,
     unconfirmed: candidates.length - confirmed.length,
-    repeated: confirmed.length - chosen.length
+    repeated: confirmed.length - chosen.length,
+    returns
   }
 }

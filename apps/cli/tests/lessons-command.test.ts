@@ -5,10 +5,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
-import { type LessonsDeps, runLessons } from '@harness/workflow/integration/lessons-command'
+import {
+  closedTaskReferences,
+  lessonCheckMerged,
+  pullAddsCheck,
+  replacementCheckPaths,
+  type LessonsDeps,
+  runLessons
+} from '@harness/workflow/integration/lessons-command'
 import type { LessonsSession } from '@harness/workflow/tools/lessons/find'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
-import { keepLesson, lessonsFolder, readLessons } from '@harness/workflow/tools/lessons/store'
+import {
+  decideLesson,
+  keepLesson,
+  keepReturnLook,
+  lessonDocument,
+  lessonId,
+  lessonsFolder,
+  readLessons
+} from '@harness/workflow/tools/lessons/store'
+import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import { parseBuildArgs } from '../src/commands/build'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-command-'))
@@ -50,6 +66,17 @@ const facts = (raw: unknown, over: Partial<ReadOnlySessionFacts> = {}): ReadOnly
 
 const PRODUCT = 'Close every file you open.'
 const PAPERWORK = 'Name each check in the report.'
+
+function buildArgs(output: string) {
+  const args = /^ {2}vinaya build (.*)$/m.exec(output)?.[1]
+  if (args === undefined) throw new Error('missing build command')
+  const result = spawnSyncBudgeted('/bin/sh', ['-c', `printf '%s\\0' ${args}`], {
+    encoding: 'utf8',
+    env: stripVinayaEnv()
+  })
+  expect(result.status, result.stderr).toBe(0)
+  return parseBuildArgs(result.stdout.split('\0').slice(0, -1))
+}
 
 /** Both sessions agreeing on a lesson of each kind; the second finds nothing else. */
 const agreeing = (session: LessonsSession): ReadOnlySessionFacts => {
@@ -137,6 +164,7 @@ describe('vinaya lessons find', () => {
     const h = harness()
     expect(await h.find()).toBe(0)
     expect(readLessons(h.runtimeDir).lessons).toHaveLength(2)
+    expect(readLessons(h.runtimeDir).lessons.map(({ changesRead }) => changesRead)).toEqual([3, 3])
     expect(git(h.repo, 'status', '--porcelain', '--ignored')).toBe('')
     expect(readFileSync(join(h.repo, 'CLAUDE.md'), 'utf8')).toBe('rules\n')
     expect(readFileSync(join(h.repo, 'AGENTS.md'), 'utf8')).toBe('rules\n')
@@ -315,7 +343,331 @@ describe('vinaya lessons list and show, each in its own process', () => {
   })
 })
 
+describe('vinaya lessons list for lessons in use', () => {
+  const date = '2027-01-02T00:00:00.000Z'
+  const id = lessonId(PRODUCT)
+  async function listed(
+    lookedAt: number | undefined,
+    returned: number,
+    before?: number,
+    provenance: 'linked' | 'pending' | 'unrelated' | 'planned' | 'other-branch' = 'linked',
+    reject = false
+  ) {
+    const h = harness()
+    if (before !== undefined) {
+      keepLesson(h.runtimeDir, {
+        sentence: PRODUCT,
+        about: 'product',
+        checkable: false,
+        pullRequests: [1, 2, 3],
+        agent: 'codex',
+        commit: 'c'.repeat(40),
+        date,
+        changesRead: before,
+        beforeMatches: 3
+      })
+      if (provenance !== 'pending') expect(await h.decide(id, '--accept', '--reason', 'Adopt it.')).toBe(0)
+    }
+    const adoption = provenance === 'linked' ? readLessons(h.runtimeDir).lessons[0]?.decision?.adoption : undefined
+    const branched = provenance === 'planned' || provenance === 'other-branch'
+    if (branched) {
+      const lesson = readLessons(h.runtimeDir).lessons[0]
+      if (lesson === undefined) throw new Error('missing lesson')
+      writePlanDraft(h.runtimeDir, {
+        schemaVersion: 1,
+        tranche: 'resource-lesson-v1',
+        revision: 'c'.repeat(40),
+        reviewQuestionVersion: 'fixture',
+        tasks: [{ number: 1, issue: 42, title: 'Add the line', body: 'Add it.', labels: [] }],
+        scope: [{ item: PRODUCT, disposition: { kind: 'delivered', task: 1 } }],
+        scopeDocument: lessonDocument(lesson)
+      })
+    }
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    if (provenance === 'linked') expect(await h.decide(id, '--accept', '--reason', 'Already in use.')).toBe(0)
+    if (reject) expect(await h.decide(id, '--reject', '--reason', 'Reject the local proposal.')).toBe(0)
+    h.deps.adoption = {
+      snapshot: async () => ({
+        current: [{ id, sentence: PRODUCT }],
+        merged: new Map(),
+        adoptions: new Map(adoption === undefined ? [] : [[id, adoption]]),
+        branches: new Map(branched ? [[id, `task/resource-lesson-v1/${provenance === 'planned' ? 1 : 2}`]] : [])
+      }),
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
+      issueComments: async () => []
+    }
+    if (lookedAt !== undefined) {
+      keepReturnLook(h.runtimeDir, {
+        date,
+        lessons: {
+          [id]: {
+            sentence: PRODUCT,
+            since: {
+              lookedAt,
+              returnedIn: Array.from({ length: returned }, (_, i) => i + 20),
+              leftOut: 2
+            }
+          }
+        }
+      })
+    }
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.sessions).toHaveLength(0)
+    return h.out.join('')
+  }
+
+  test('nine later changes are too early even if the share went up', async () => {
+    const out = await listed(9, 4, 6)
+    expect(out).toContain('Since: 4 of 9 changes. Left out with unknown start: 2.')
+    expect(out).toContain('Too early to tell.')
+    expect(out).not.toContain('not helping')
+  })
+
+  test('the merged adoption establishes the earlier share before any later search', async () => {
+    const out = await listed(undefined, 0, 6)
+    expect(out).toContain('Before: 3 of 6 changes.')
+    expect(out).toContain('Since: no count yet.')
+    expect(out).not.toContain('Last look:')
+  })
+
+  test('compares the second session’s six of ten with four of ten since adoption', async () => {
+    const h = harness({
+      pulls: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+      launch: (session) =>
+        session.step === 'propose'
+          ? facts({
+              answer: {
+                lessons: [{ sentence: PRODUCT, about: 'product', checkable: false, remarks: ['r1', 'r2', 'r3'] }]
+              }
+            })
+          : facts({
+              answer: {
+                sentences: [...session.prompt.matchAll(/^(S\d+): (".*")$/gm)].map((match) => ({
+                  label: match[1],
+                  remarks: match[2] === JSON.stringify(PRODUCT) ? ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'] : [],
+                  sameAs: []
+                }))
+              }
+            })
+    })
+    expect(await h.find()).toBe(0)
+    expect(readLessons(h.runtimeDir).lessons[0]).toMatchObject({
+      pullRequests: [8, 9, 10],
+      changesRead: 10,
+      beforeMatches: 6
+    })
+    expect(await h.decide(id, '--accept', '--reason', 'Adopt it.')).toBe(0)
+    const adoption = readLessons(h.runtimeDir).lessons[0]?.decision?.adoption
+    if (adoption === undefined) throw new Error('missing adoption receipt')
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    h.deps.adoption = {
+      snapshot: async () => ({
+        current: [{ id, sentence: PRODUCT }],
+        merged: new Map(),
+        adoptions: new Map([[id, adoption]])
+      }),
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
+      issueComments: async () => []
+    }
+    keepReturnLook(h.runtimeDir, {
+      date,
+      lessons: {
+        [id]: {
+          sentence: PRODUCT,
+          since: { lookedAt: 10, returnedIn: [11, 12, 13, 14], leftOut: 0 }
+        }
+      }
+    })
+    h.out.length = 0
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Before: 6 of 10 changes.')
+    expect(h.out.join('')).toContain('Since: 4 of 10 changes.')
+    expect(h.out.join('')).not.toContain('not helping')
+  })
+
+  test('a later local rejection leaves both shares and the comparison intact', async () => {
+    const out = await listed(10, 5, 6, 'linked', true)
+    expect(out).toContain('Before: 3 of 6 changes.')
+    expect(out).toContain('Since: 5 of 10 changes.')
+    expect(out).toContain('not helping')
+  })
+
+  test('ten later changes display both shares, the date and the limits of the evidence', async () => {
+    const out = await listed(10, 5, 6)
+    expect(out).toContain('Before: 3 of 6 changes.')
+    expect(out).toContain('Since: 5 of 10 changes.')
+    expect(out).toContain(`Last look: ${date}`)
+    expect(out).toContain('count what reviewers reported and do not prove that the lesson caused the result')
+    expect(out).not.toContain('Too early')
+    expect(out).toContain('not helping')
+    expect(await listed(10, 4, 6)).not.toContain('not helping')
+  })
+
+  test('without a receipt, the task branch of the built plan still establishes the earlier share', async () => {
+    expect(await listed(10, 5, 6, 'planned')).toContain('Before: 3 of 6 changes.')
+    expect(await listed(10, 5, 6, 'other-branch')).toContain('Before: unknown.')
+  })
+
+  test('a lesson added by hand has no earlier share and is never called unhelpful', async () => {
+    for (const provenance of ['pending', 'unrelated'] as const) {
+      const out = await listed(10, 10, 6, provenance)
+      expect(out).toContain('Before: unknown.')
+      expect(out).not.toContain('not helping')
+    }
+  })
+
+  test('a lesson with no merge time has no later count', async () => {
+    const h = harness()
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    keepReturnLook(h.runtimeDir, { date, lessons: { [id]: { sentence: PRODUCT, since: null } } })
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('the lesson’s merge time could not be found')
+    h.out.length = 0
+    h.main.content = null
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).not.toContain(id)
+  })
+})
+
+const closedIssue = (number: number, closer: object | null, nameWithOwner = 'Owner/Repo') => ({
+  number,
+  closed: true,
+  repository: { nameWithOwner },
+  timelineItems: { nodes: [{ closer }] }
+})
+const byPull = (number: number) => ({ number, repository: { nameWithOwner: 'Owner/Repo' } })
+
+test('the closing block identifies the task even when the PR also closes an ordinary issue', () => {
+  const closing = {
+    pageInfo: { hasNextPage: false },
+    nodes: [closedIssue(9, byPull(5)), closedIssue(10, byPull(5)), closedIssue(11, byPull(5), 'Other/Repo')]
+  }
+  const body = '<!-- VINAYA:CLOSES:START -->\nCloses #10\n<!-- VINAYA:CLOSES:END -->\nAlso closes #9.'
+  expect(closedTaskReferences('owner/repo', { number: 5, body }, closing)).toEqual([10])
+  expect(closedTaskReferences('owner/repo', { number: 5, body: 'Closes #9 and #10' }, closing)).toEqual([9, 10])
+})
+
+test('a linked Issue counts only when this pull request or its merge commit closed it', () => {
+  const sha = 'a'.repeat(40)
+  const closing = {
+    pageInfo: { hasNextPage: false },
+    nodes: [
+      closedIssue(1, byPull(5)),
+      closedIssue(2, { oid: sha }),
+      closedIssue(3, null),
+      closedIssue(4, byPull(6)),
+      closedIssue(6, { oid: 'b'.repeat(40) }),
+      closedIssue(7, { number: 5, repository: { nameWithOwner: 'Other/Repo' } })
+    ]
+  }
+  const pull = { number: 5, mergeCommit: { oid: sha }, body: 'Closes #1, #2, #3, #4, #6 and #7' }
+  expect(closedTaskReferences('owner/repo', pull, closing)).toEqual([1, 2])
+})
+
+test('replacement evidence must be a trusted post-merge comment for the exact lesson and merge', () => {
+  const id = lessonId(PRODUCT)
+  const merge = { sha: 'a'.repeat(40), date: '2027-01-02T12:00:00Z' }
+  const path = 'tests/resource.test.ts'
+  const trusted = {
+    author: 'boss',
+    body: `Verified lesson replacement ${id} at ${merge.sha}: ${path}`,
+    createdAt: '2027-01-02T13:00:00Z'
+  }
+  expect([
+    ...replacementCheckPaths(
+      id,
+      merge,
+      [
+        { ...trusted, author: 'stranger' },
+        { ...trusted, createdAt: '2027-01-02T11:00:00Z' },
+        { ...trusted, body: trusted.body.replace(merge.sha, 'b'.repeat(40)) },
+        { ...trusted, body: '- `VinayaLesson receipt check`' }
+      ],
+      ['boss']
+    )
+  ]).toEqual([])
+  expect([...replacementCheckPaths(id, merge, [trusted], ['boss'])]).toEqual([path])
+})
+
+test('a later correction of a wrongly named check file still confirms the replacement', () => {
+  const id = lessonId(PRODUCT)
+  const merge = { sha: 'a'.repeat(40), date: '2027-01-02T12:00:00Z' }
+  const confirm = (path: string, createdAt: string) => ({
+    author: 'boss',
+    body: `Verified lesson replacement ${id} at ${merge.sha}: ${path}`,
+    createdAt
+  })
+  const paths = replacementCheckPaths(
+    id,
+    merge,
+    [confirm('tests/wrong.test.ts', '2027-01-02T13:00:00Z'), confirm('tests/right.test.ts', '2027-01-02T14:00:00Z')],
+    ['boss']
+  )
+  expect(pullAddsCheck(paths, [{ filename: 'tests/right.test.ts', status: 'added', additions: 3 }])).toBe(true)
+  expect(pullAddsCheck(paths, [{ filename: 'tests/right.test.ts', status: 'removed', additions: 0 }])).toBe(false)
+  expect(pullAddsCheck(paths, [{ filename: 'tests/other.test.ts', status: 'added', additions: 3 }])).toBe(false)
+})
+
+test('without a remote on the code host, the kept lessons are still listed and shown', () => {
+  const repo = project()
+  const runtimeDir = join(root, `runtime-${counter++}`)
+  const id = keepLesson(runtimeDir, {
+    sentence: PRODUCT,
+    about: 'product',
+    checkable: false,
+    pullRequests: [1, 2, 3],
+    agent: 'codex',
+    commit: 'c'.repeat(40),
+    date: '2027-01-02T00:00:00.000Z'
+  })?.id as string
+  const cli = fileURLToPath(new URL('../src/index.ts', import.meta.url))
+  const run = (...args: string[]) =>
+    spawnSyncBudgeted(process.execPath, [cli, 'lessons', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...stripVinayaEnv(process.env), HOME: root, VINAYA_RUNTIME_DIR: runtimeDir }
+    })
+  const listed = run('list')
+  expect(listed.status, String(listed.stderr)).toBe(0)
+  expect(String(listed.stdout)).toContain(PRODUCT)
+  expect(String(listed.stderr)).toContain('no remote on the code host')
+  const shown = run('show', id)
+  expect(shown.status, String(shown.stderr)).toBe(0)
+  expect(String(shown.stdout)).toContain(PRODUCT)
+})
+
 describe('vinaya lessons decide', () => {
+  test('removal needs a reason and drafts just the requested line without touching the working tree', async () => {
+    const h = harness()
+    const id = lessonId(PRODUCT)
+    const otherId = lessonId(PAPERWORK)
+    h.main.content = `- ${id}: ${PRODUCT}\n- ${otherId}: ${PAPERWORK}\n`
+    expect(await h.decide(id, '--remove')).toBe(1)
+    expect(h.err.join('')).toContain('a decision needs --reason')
+    expect(existsSync(lessonsFolder(h.runtimeDir))).toBe(false)
+    expect(await h.decide(id, '--remove', '--reason', 'The mistake still comes back.')).toBe(0)
+    const path = join(lessonsFolder(h.runtimeDir), `remove-${id}.md`)
+    expect(buildArgs(h.out.join(''))).toEqual({ document: path, agent: 'codex' })
+    const document = readFileSync(path, 'utf8')
+    expect(document).toContain(`- ${id}: ${PRODUCT}`)
+    expect(document).toContain('The mistake still comes back.')
+    expect(document).not.toContain(otherId)
+    expect(document).not.toContain(PAPERWORK)
+    expect(git(h.repo, 'status', '--porcelain', '--ignored')).toBe('')
+  })
+
+  test('the shell receives a removal path with literal spaces, quotes, dollars and backticks', async () => {
+    const h = harness()
+    const runtimeDir = join(h.runtimeDir, "team's $reviews `draft")
+    h.deps.runtimeDir = async () => runtimeDir
+    const id = lessonId(PRODUCT)
+    h.main.content = `- ${id}: ${PRODUCT}\n`
+    expect(await h.decide(id, '--remove', '--reason', 'Remove it.')).toBe(0)
+    expect(buildArgs(h.out.join(''))).toEqual({
+      document: join(lessonsFolder(runtimeDir), `remove-${id}.md`),
+      agent: 'codex'
+    })
+  })
   const keep = (dir: string, sentence: string, over: { about?: 'product' | 'paperwork'; checkable?: boolean } = {}) =>
     keepLesson(dir, {
       sentence,
@@ -394,9 +746,7 @@ describe('vinaya lessons decide', () => {
       expect(await h.decide(id, '--accept', '--reason', 'yes')).toBe(0)
       const path = join(lessonsFolder(h.runtimeDir), `${id}.md`)
       expect(h.out.join('')).toContain(path)
-      const printed = /vinaya build ("[^\n]*") --agent (\S+)\n/.exec(h.out.join(''))!
-      // What the printed command hands `vinaya build` is what it accepts.
-      expect(parseBuildArgs([JSON.parse(printed[1]!), '--agent', printed[2]!])).toEqual({
+      expect(buildArgs(h.out.join(''))).toEqual({
         document: path,
         agent: 'codex'
       })
@@ -405,6 +755,97 @@ describe('vinaya lessons decide', () => {
       expect(state(h, id)).toBe('accepted')
     })
   }
+
+  test('a verified merged replacement check is no longer listed or counted against capacity', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT, { checkable: true })
+    const next = keep(h.runtimeDir, 'Cover the empty case.')
+    h.main.content = fileOf(9)
+    expect(await h.decide(id, '--accept', '--reason', 'Use a check.')).toBe(0)
+    const adoption = readLessons(h.runtimeDir).lessons.find((lesson) => lesson.id === id)?.decision?.adoption
+    let merged = false
+    h.deps.adoption = {
+      snapshot: async () => ({ current: [], merged: new Map() }),
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
+      issueComments: async () => [],
+      checkReplacement: async (_runtimeDir, lesson) =>
+        merged && lesson.id === id && lesson.decision?.adoption === adoption
+    }
+    h.out.length = 0
+    await runLessons('list', [], h.deps)
+    expect(h.out.join('')).toContain(PRODUCT)
+    expect(h.err.join('')).toContain(`replacement unverified for ${id}`)
+    expect(await h.decide(next, '--accept', '--reason', 'Adopt this lesson.')).toBe(1)
+    merged = true
+    h.out.length = 0
+    await runLessons('list', [], h.deps)
+    expect(h.out.join('')).not.toContain(PRODUCT)
+    expect(await h.decide(next, '--accept', '--reason', 'Adopt this lesson.')).toBe(0)
+    expect(await h.decide(id, '--reject', '--reason', 'Local decision only.')).toBe(0)
+    h.out.length = 0
+    await runLessons('list', [], h.deps)
+    expect(h.out.join('')).not.toContain(PRODUCT)
+  })
+
+  test('a renamed adoption document with a merged check frees a place without a receipt', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT, { checkable: true })
+    const next = keep(h.runtimeDir, 'Cover the empty case.')
+    const lesson = decideLesson(h.runtimeDir, id, 'accepted', {
+      name: 'Ada',
+      date: '2027-01-02T00:00:00.000Z',
+      reason: 'Use a check.'
+    })
+    const tranche = 'resource-check-v1'
+    const draft = {
+      schemaVersion: 1 as const,
+      tranche,
+      revision: 'c'.repeat(40),
+      reviewQuestionVersion: 'fixture',
+      tasks: [{ number: 1, issue: 42, title: 'Add the check', body: 'Add a check.', labels: [] }],
+      scope: [
+        { item: PRODUCT, disposition: { kind: 'delivered' as const, task: 1 } },
+        {
+          item: 'Only if no such check is possible, add this line',
+          disposition: { kind: 'left-out' as const, reason: 'A check is possible.' }
+        }
+      ],
+      scopeDocument: lessonDocument(lesson)
+    }
+    writePlanDraft(h.runtimeDir, { ...draft, scopeDocument: 'An unrelated build document.' })
+    let replaced = false
+    const merged = async (branch: string, issue: number) =>
+      branch === `task/${tranche}/1` && issue === 42 ? { replaced } : null
+    expect(await lessonCheckMerged(h.runtimeDir, lesson, merged)).toBe(false)
+    writePlanDraft(h.runtimeDir, { ...draft, tranche: `${id}-v1`, scopeDocument: 'An unrelated build document.' })
+    writePlanDraft(h.runtimeDir, draft)
+    expect(await lessonCheckMerged(h.runtimeDir, lesson, async () => null)).toBe(false)
+    h.main.content = fileOf(9)
+    h.deps.adoption = {
+      snapshot: async () => ({ current: [], merged: new Map() }),
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
+      issueComments: async () => [],
+      checkReplacement: (runtimeDir, candidate) => lessonCheckMerged(runtimeDir, candidate, merged)
+    }
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain(PRODUCT)
+    expect(h.err.join('')).toContain(`replacement unverified for ${id}`)
+    expect(h.err.join('')).toContain(`Verified lesson replacement ${id} at <merge-commit-sha>: <check-file>`)
+    expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(1)
+    h.out.length = 0
+    replaced = true
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).not.toContain(PRODUCT)
+    expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(0)
+  })
+
+  test('a checkable lesson rejected without an acceptance is not reported as unverified', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT, { checkable: true })
+    expect(await h.decide(id, '--reject', '--reason', 'Not ours.')).toBe(0)
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.err.join('')).not.toContain('replacement unverified')
+  })
 
   test('nine lessons allow one more; ten, or nine and one waiting, allow none', async () => {
     const h = harness()

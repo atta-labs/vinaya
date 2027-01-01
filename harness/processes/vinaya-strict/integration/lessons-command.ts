@@ -2,19 +2,27 @@
  * `vinaya lessons` — searches the reviews of merged pull requests for the mistakes that keep coming back, and prints the
  * lessons this computer keeps, and records a person's decision on one (`harness/processes/vinaya-strict/tools/lessons/lessons.md`).
  *
- * `find` reads the remarks, runs the two read-only sessions of `tools/lessons/find.ts` and keeps what stands. `list` and
- * `show` read the kept files and start no session; `decide` writes the decision into a kept file and, for an accepted
- * lesson, the document `vinaya build` takes. None of them writes to the forge or to the project, and none writes a
- * review's words to the Log. The code host, the folders, the sessions and the clock come in through `LessonsDeps`.
+ * `find` reads the remarks, runs read-only sessions and keeps proposals and the latest counts. `list` and `show`
+ * start no session. `decide` records acceptance or rejection and can draft an adoption or removal for `vinaya build`.
+ * None of these commands writes to the forge or the project. The code host, folders, sessions and clock come in
+ * through `LessonsDeps`.
  */
-
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
 import { repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { ghApiGetAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
-import { ghRunner, readIssueCommentsAsync } from '@harness/kernel/adapters/code-host/github/forge-read'
-import { principalAllowlist } from '../loops/dev-review/driver/developer-dispatch'
+import { ghRunner, readIssueCommentsAsync, timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
+import { extractClosesReferences } from '../checks/coherence-checks'
+import { resolveTrustedPrincipals } from './config/compose'
+import { REGION_PREFIXES } from '../tools/legacy-markers'
+import type { PlanDraft } from '../tools/plan-draft/draft'
+import { readPlanDrafts } from '../tools/plan-draft/store'
 import {
   describeHostPause,
   type HostPause,
@@ -22,11 +30,13 @@ import {
   readHostPause
 } from '../loops/dev-review/run-control/host-pause'
 import {
+  type ChangeStartReads,
   DEFAULT_CHANGES,
   engineLessonsLauncher,
   type LessonsForge,
   type LessonsLauncher,
   LESSONS_TIMEOUT_MS,
+  lessonWindows,
   MIN_PULL_REQUESTS,
   readRemarks,
   type SearchOutcome,
@@ -34,19 +44,31 @@ import {
 } from '../tools/lessons/find'
 import {
   decideLesson,
+  comparableSentence,
   keepLesson,
+  keepReturnLook,
+  lessonDocument,
   type Lesson,
   MAX_PROJECT_LESSONS,
+  MIN_CHANGES_SINCE,
+  newLessonAdoption,
   parseProjectLessons,
   PROJECT_LESSONS_FILE,
   type ProjectFileReads,
+  type ProjectLesson,
+  projectLessonIntroductions,
   readLesson,
+  readLineAdoption,
   readLessons,
   readProjectLessonsCommits,
   readProjectLessonsFile,
+  readReturnLook,
+  type ReturnLook,
   waitingLessons,
-  writeLessonDocument
+  writeLessonDocument,
+  writeRemovalDocument
 } from '../tools/lessons/store'
+import { isPrincipal } from '../tools/task-contract/waiver-label'
 
 export type LessonsDeps = {
   forge: LessonsForge
@@ -65,23 +87,37 @@ export type LessonsDeps = {
   scratchParent?: string
   /** `LESSONS.md` and its history on the default branch. */
   projectFile: ProjectFileReads
+  /** The default branch snapshot and the code host records that date the changes. */
+  adoption?: ChangeStartReads & {
+    snapshot: (repoRoot: string) => Promise<AdoptionSnapshot>
+    checkReplacement?: (runtimeDir: string, lesson: Lesson) => Promise<boolean>
+  }
   /** The repository's Git user name, or `undefined` when none is set. */
   gitUserName: (repoRoot: string) => string | undefined
   stdout: (text: string) => void
   stderr: (text: string) => void
 }
 
+type AdoptionSnapshot = {
+  current: ProjectLesson[]
+  merged: Map<string, number>
+  adoptions?: Map<string, string>
+  /** The head branch, in this repository, of the pull request that brought each line. */
+  branches?: Map<string, string>
+}
+
 const USAGE = {
   find: 'usage: vinaya lessons find [--changes <number>] [--agent <claude|codex>]',
   list: 'usage: vinaya lessons list',
   show: 'usage: vinaya lessons show <id>',
-  decide: 'usage: vinaya lessons decide <id> --accept|--reject --reason <text>'
+  decide: 'usage: vinaya lessons decide <id> --accept|--reject|--remove --reason <text>'
 } as const
 
 const AGENT_OF = { claude: 'claude-code', codex: 'codex' } as const
 type AgentFlag = keyof typeof AGENT_OF
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const shellPath = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 
 // ── Printing ────────────────────────────────────────────────────────────────
@@ -125,6 +161,82 @@ function renderLesson(lesson: Lesson): string {
     `Found by ${lesson.agent} at commit ${lesson.commit} on ${lesson.date}`,
     ''
   ].join('\n')
+}
+
+function renderStanding(
+  current: readonly ProjectLesson[],
+  kept: readonly Lesson[],
+  look: ReturnLook | null,
+  adopted: (lesson: Lesson) => boolean
+): string {
+  if (current.length === 0) return ''
+  const lines = ['Lessons in use on the default branch', '']
+  for (const { id, sentence } of current) {
+    const entry = look?.lessons[id]
+    const checked = entry?.sentence === sentence ? entry : undefined
+    const proposal = kept.find(
+      (lesson) =>
+        lesson.id === id &&
+        lesson.about === 'product' &&
+        comparableSentence(lesson.sentence) === comparableSentence(sentence) &&
+        adopted(lesson)
+    )
+    const before = proposal?.changesRead
+    const foundBefore = proposal?.beforeMatches
+    const since = checked?.since
+    lines.push(
+      `  ${id}  ${sentence}`,
+      before === undefined || foundBefore === undefined
+        ? '      Before: unknown.'
+        : `      Before: ${foundBefore} of ${before} changes.`
+    )
+    if (checked !== undefined) lines.push(`      Last look: ${look?.date}.`)
+    if (since === undefined) lines.push('      Since: no count yet.')
+    else if (since === null) lines.push('      Since: unknown because the lesson’s merge time could not be found.')
+    else {
+      lines.push(
+        `      Since: ${since.returnedIn.length} of ${since.lookedAt} changes. Left out with unknown start: ${since.leftOut}.`
+      )
+      if (since.lookedAt < MIN_CHANGES_SINCE) lines.push('      Too early to tell.')
+      else if (
+        before !== undefined &&
+        foundBefore !== undefined &&
+        since.returnedIn.length * before >= foundBefore * since.lookedAt
+      ) {
+        lines.push('      The lesson is not helping.')
+      }
+    }
+  }
+  lines.push('', 'These numbers count what reviewers reported and do not prove that the lesson caused the result.', '')
+  return lines.join('\n')
+}
+
+const lessonsInUse = (content: string | null): ProjectLesson[] =>
+  parseProjectLessons(content ?? '').lessons.slice(0, MAX_PROJECT_LESSONS)
+
+async function withoutReplacedChecks(
+  lessons: readonly Lesson[],
+  runtimeDir: string,
+  deps: LessonsDeps
+): Promise<Lesson[]> {
+  const remaining: Lesson[] = []
+  for (const lesson of lessons) {
+    // A lesson never accepted has no adoption document, so no check can have replaced it.
+    if (lesson.checkable && (lesson.state === 'accepted' || lesson.decision?.adoption !== undefined)) {
+      try {
+        if (await deps.adoption?.checkReplacement?.(runtimeDir, lesson)) continue
+      } catch (error) {
+        deps.stderr(`vinaya lessons: replacement unverified for ${lesson.id} — ${errorText(error)}\n`)
+        remaining.push(lesson)
+        continue
+      }
+      deps.stderr(
+        `vinaya lessons: replacement unverified for ${lesson.id}. The available records do not confirm a merged check. The check must come from the \`vinaya build\` of this lesson’s document, confirmed by a Principal’s comment on its merged pull request whose first line is \`Verified lesson replacement ${lesson.id} at <merge-commit-sha>: <check-file>\`.\n`
+      )
+    }
+    remaining.push(lesson)
+  }
+  return remaining
 }
 
 function nameUnreadable(paths: readonly string[], deps: LessonsDeps): void {
@@ -182,13 +294,23 @@ async function find(args: readonly string[], deps: LessonsDeps): Promise<number>
     return nothing(`the reviews could not be read from the code host — ${errorText(error)}`)
   }
   const reviewed = new Set(read.remarks.map((remark) => remark.pullRequest)).size
-  if (reviewed < MIN_PULL_REQUESTS) {
+  const repoRoot = deps.repoRoot()
+  const adoption = deps.adoption
+  let standing: Awaited<ReturnType<typeof lessonWindows>> = []
+  if (adoption !== undefined) {
+    try {
+      const { current, merged } = await adoption.snapshot(repoRoot)
+      standing = await lessonWindows(current, merged, read.numbers, read.principals, adoption)
+    } catch (error) {
+      return nothing(`the lessons in use could not be read — ${errorText(error)}`)
+    }
+  }
+  if (reviewed < MIN_PULL_REQUESTS && standing.length === 0) {
     return nothing(
       `too few reviews: ${counted(read.pullRequests, 'merged pull request')} read, and ${reviewed} of them ${reviewed === 1 ? 'holds' : 'hold'} a review remark. A lesson needs remarks from at least ${MIN_PULL_REQUESTS}. No session was started.`
     )
   }
 
-  const repoRoot = deps.repoRoot()
   const agent = AGENT_OF[flags.agent ?? deps.configuredAgent() ?? 'claude']
   const commit = deps.commit(repoRoot)
   deps.stdout(
@@ -199,6 +321,7 @@ async function find(args: readonly string[], deps: LessonsDeps): Promise<number>
     {
       remarks: read.remarks,
       kept: kept.lessons,
+      standing,
       repoRoot,
       commit,
       agent,
@@ -216,12 +339,16 @@ async function find(args: readonly string[], deps: LessonsDeps): Promise<number>
   }
   if (outcome.kind === 'failed') return nothing(outcome.detail)
   if (outcome.kind === 'held') return nothing(`no further session was started: ${outcome.detail}.`)
-  return keep(outcome, { agent, commit, date, runtimeDir }, deps)
+  if (standing.length > 0) {
+    keepReturnLook(runtimeDir, { date: deps.now().toISOString(), lessons: outcome.returns })
+    deps.stdout(`Recorded the latest look for ${counted(standing.length, 'lesson')} in use.\n`)
+  }
+  return keep(outcome, { agent, commit, date, runtimeDir, changesRead: read.pullRequests }, deps)
 }
 
 function keep(
   outcome: Extract<SearchOutcome, { kind: 'found' }>,
-  found: { agent: string; commit: string; date: string; runtimeDir: string },
+  found: { agent: string; commit: string; date: string; runtimeDir: string; changesRead: number },
   deps: LessonsDeps
 ): number {
   const { runtimeDir, ...stamp } = found
@@ -250,9 +377,60 @@ async function list(args: readonly string[], deps: LessonsDeps): Promise<number>
     deps.stderr(`vinaya lessons: unexpected argument ${JSON.stringify(args[0])}; ${USAGE.list}\n`)
     return 1
   }
-  const { lessons, unreadable } = readLessons(await deps.runtimeDir())
+  const runtimeDir = await deps.runtimeDir()
+  const { lessons, unreadable } = readLessons(runtimeDir)
   nameUnreadable(unreadable, deps)
-  deps.stdout(lessons.length === 0 ? 'No lessons are kept.\n' : renderLessons(lessons))
+  let current: ProjectLesson[] = []
+  let adoptions: ReadonlyMap<string, string> = new Map()
+  let branches: ReadonlyMap<string, string> = new Map()
+  let look: ReturnLook | null = null
+  try {
+    current = lessonsInUse(await deps.projectFile.file())
+  } catch (error) {
+    deps.stderr(`vinaya lessons: lessons in use could not be read from the default branch — ${errorText(error)}\n`)
+  }
+  const snapshot = deps.adoption?.snapshot
+  const inUse = new Set(current.map(({ id }) => id))
+  if (
+    snapshot !== undefined &&
+    lessons.some(
+      (lesson) => inUse.has(lesson.id) && lesson.beforeMatches !== undefined && lesson.decision?.adoption !== undefined
+    )
+  ) {
+    try {
+      const facts = await snapshot(deps.repoRoot())
+      current = facts.current
+      adoptions = facts.adoptions ?? adoptions
+      branches = facts.branches ?? branches
+    } catch (error) {
+      deps.stderr(`vinaya lessons: adoption provenance could not be read — ${errorText(error)}\n`)
+    }
+  }
+  try {
+    look = readReturnLook(runtimeDir)
+  } catch (error) {
+    deps.stderr(`vinaya lessons: the latest look could not be read — ${errorText(error)}\n`)
+  }
+  // Either the pull request carries the receipt, or its branch is a task of the plan built from the document.
+  const adopted = (lesson: Lesson): boolean => {
+    const adoption = lesson.decision?.adoption
+    if (adoption === undefined) return false
+    if (adoptions.get(lesson.id) === adoption) return true
+    const branch = branches.get(lesson.id)
+    return (
+      branch !== undefined &&
+      lessonPlans(runtimeDir, lesson).some(({ tranche, tasks }) =>
+        tasks.some(({ number, issue }) => issue !== null && branch === `task/${tranche}/${number}`)
+      )
+    )
+  }
+  deps.stdout(renderStanding(current, lessons, look, adopted))
+  const other = await withoutReplacedChecks(
+    lessons.filter((lesson) => !current.some(({ id }) => id === lesson.id)),
+    runtimeDir,
+    deps
+  )
+  deps.stdout(other.length === 0 && current.length === 0 ? 'No lessons are kept.\n' : renderLessons(other))
   return 0
 }
 
@@ -273,15 +451,16 @@ async function show(args: readonly string[], deps: LessonsDeps): Promise<number>
   }
 }
 
-type DecideFlags = { id: string; accept: boolean; reason: string } | { error: string }
+type Choice = '--accept' | '--reject' | '--remove'
+type DecideFlags = { id: string; choice: Choice; reason: string } | { error: string }
 
 function parseDecide(args: readonly string[]): DecideFlags {
   let id: string | undefined
   let reason: string | undefined
-  const choices = new Set<string>()
+  const choices = new Set<Choice>()
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string
-    if (arg === '--accept' || arg === '--reject') choices.add(arg)
+    if (arg === '--accept' || arg === '--reject' || arg === '--remove') choices.add(arg)
     else if (arg === '--reason') {
       i += 1
       const value = args[i]
@@ -292,9 +471,12 @@ function parseDecide(args: readonly string[]): DecideFlags {
     else id = arg
   }
   if (id === undefined) return { error: USAGE.decide }
-  if (choices.size !== 1) return { error: `give one of --accept and --reject; ${USAGE.decide}` }
+  const [choice] = choices
+  if (choices.size !== 1 || choice === undefined) {
+    return { error: `give one of --accept, --reject and --remove; ${USAGE.decide}` }
+  }
   if (!reason) return { error: `a decision needs --reason; ${USAGE.decide}` }
-  return { id, accept: choices.has('--accept'), reason }
+  return { id, choice, reason }
 }
 
 /** Why the project cannot take this lesson, or whether it already stands on the default branch. */
@@ -308,7 +490,7 @@ async function roomFor(
   const kept = readLessons(runtimeDir)
   nameUnreadable(kept.unreadable, deps)
   const others = kept.lessons.filter((other) => other.id !== lesson.id)
-  const waiting = await waitingLessons(others, lessons, deps.projectFile)
+  const waiting = await withoutReplacedChecks(await waitingLessons(others, lessons, deps.projectFile), runtimeDir, deps)
   if (lessons.length + waiting.length < MAX_PROJECT_LESSONS) return { standing: false }
   const named = waiting.length === 0 ? '' : ` (${waiting.map((w) => w.id).join(', ')})`
   return {
@@ -324,6 +506,17 @@ async function decide(args: readonly string[], deps: LessonsDeps): Promise<numbe
   const flags = parseDecide(args)
   if ('error' in flags) return refuse(flags.error)
   const runtimeDir = await deps.runtimeDir()
+  if (flags.choice === '--remove') {
+    const { lessons } = parseProjectLessons((await deps.projectFile.file()) ?? '')
+    const standing = lessons.find(({ id }) => id === flags.id)
+    if (standing === undefined) return refuse(`${JSON.stringify(flags.id)} does not stand in ${PROJECT_LESSONS_FILE}.`)
+    const path = writeRemovalDocument(runtimeDir, standing, flags.reason)
+    const agent = deps.configuredAgent() ?? 'claude'
+    deps.stdout(
+      `Removal document for ${standing.id}: ${JSON.stringify(path)}\nTo make the change, run:\n  vinaya build ${shellPath(path)} --agent ${agent}\n`
+    )
+    return 0
+  }
   let lesson: Lesson
   try {
     lesson = readLesson(runtimeDir, flags.id)
@@ -337,7 +530,7 @@ async function decide(args: readonly string[], deps: LessonsDeps): Promise<numbe
   }
   const decision = { name, date: deps.now().toISOString(), reason: flags.reason }
 
-  if (!flags.accept) {
+  if (flags.choice === '--reject') {
     decideLesson(runtimeDir, lesson.id, 'rejected', decision)
     deps.stdout(
       `Rejected ${lesson.id}. A search on this computer does not propose it again. No line of ${PROJECT_LESSONS_FILE} is removed by this.\n`
@@ -355,9 +548,11 @@ async function decide(args: readonly string[], deps: LessonsDeps): Promise<numbe
     return refuse(`${PROJECT_LESSONS_FILE} could not be read from the default branch — ${errorText(error)}`)
   }
   if ('refused' in room) return refuse(room.refused)
+  const adoption = lesson.decision?.adoption ?? (room.standing ? undefined : newLessonAdoption())
   const accepted = decideLesson(runtimeDir, lesson.id, 'accepted', {
     ...decision,
-    ...(room.standing ? { stood: true } : {})
+    ...(room.standing ? { stood: true } : {}),
+    ...(adoption ? { adoption } : {})
   })
   if (room.standing) {
     deps.stdout(`Accepted ${lesson.id}. It already stands in ${PROJECT_LESSONS_FILE} on the default branch.\n`)
@@ -367,7 +562,7 @@ async function decide(args: readonly string[], deps: LessonsDeps): Promise<numbe
   // `vinaya build` refuses a document without an agent.
   const agent = deps.configuredAgent() ?? 'claude'
   deps.stdout(
-    `Accepted ${lesson.id}. Nothing in the repository was changed. The document: ${path}\nTo make the change, run:\n  vinaya build ${JSON.stringify(path)} --agent ${agent}\n`
+    `Accepted ${lesson.id}. Nothing in the repository was changed. The document: ${JSON.stringify(path)}\nTo make the change, run:\n  vinaya build ${shellPath(path)} --agent ${agent}\n`
   )
   return 0
 }
@@ -389,15 +584,339 @@ export async function runLessons(subcommand: string, args: readonly string[], de
 }
 
 /** The reads of GitHub a search makes, through `gh` in the current repository. */
-export const liveLessonsForge: LessonsForge = {
-  principals: principalAllowlist,
-  // One page at a time: the shared list reader would read every closed pull request.
-  closedPage: (page) =>
-    ghApiGetAsync(`repos/{owner}/{repo}/pulls?state=closed&sort=created&direction=desc&per_page=100&page=${page}`),
-  comments: async (pullRequest) => {
-    const comments = await readIssueCommentsAsync(pullRequest, `PR ${pullRequest}`, ghRunner, {}, (rest) => rest())
-    return comments.map((comment) => ({ body: comment.body, author: comment.author?.login ?? null }))
+function liveLessonsForge(repository: string): LessonsForge {
+  return {
+    principals: () =>
+      resolveTrustedPrincipals(() =>
+        ghRunner(['api', `repos/${repository}/contents/vinaya.config.json`, '--jq', '.content'], 4 * 1024 * 1024)
+      ),
+    // One page at a time: the shared list reader would read every closed pull request.
+    closedPage: (page) =>
+      ghApiGetAsync(`repos/${repository}/pulls?state=closed&sort=created&direction=desc&per_page=100&page=${page}`),
+    comments: async (pullRequest) => {
+      const comments = await readIssueCommentsAsync(
+        pullRequest,
+        `PR ${pullRequest}`,
+        readTaskEvidence,
+        { repository },
+        (rest) => rest()
+      )
+      return comments.map((comment) => ({ body: comment.body, author: comment.author?.login ?? null }))
+    }
   }
+}
+
+const CLOSED_TASK_QUERY = `query($owner: String!, $repo: String!, $pull: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $pull) {
+      body
+      mergedAt
+      mergeCommit { oid }
+      closingIssuesReferences(first: 100, includeClosed: true) {
+        pageInfo { hasNextPage }
+        nodes {
+          number closed repository { nameWithOwner }
+          timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+            nodes {
+              ... on ClosedEvent {
+                closer {
+                  ... on PullRequest { number repository { nameWithOwner } }
+                  ... on Commit { oid }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
+
+const readTaskEvidence = timedGhRunner(10_000)
+
+type ClosingIssues = {
+  pageInfo: { hasNextPage: boolean }
+  nodes: {
+    number: number
+    closed: boolean
+    repository: { nameWithOwner: string }
+    timelineItems?: {
+      nodes: {
+        closer?: {
+          number?: number
+          repository?: { nameWithOwner: string }
+          oid?: string
+        } | null
+      }[]
+    }
+  }[]
+}
+
+/** Restrict a governed PR to its closing block, then let trusted briefs identify an unanchored task. */
+export function closedTaskReferences(
+  repository: string,
+  pull: { number: number; mergeCommit?: { oid: string } | null; body: string },
+  closing: ClosingIssues
+): number[] {
+  if (closing.pageInfo.hasNextPage) return []
+  const references =
+    anchoredRegion(pull.body, 'CLOSES', REGION_PREFIXES) === null ? null : extractClosesReferences(pull.body)
+  return closing.nodes
+    .filter((issue) => {
+      if (!issue.closed || issue.repository.nameWithOwner.toLowerCase() !== repository.toLowerCase()) return false
+      const closer = issue.timelineItems?.nodes[0]?.closer
+      if (!closer) return false
+      return (
+        (closer.number === pull.number &&
+          closer.repository?.nameWithOwner.toLowerCase() === repository.toLowerCase()) ||
+        (pull.mergeCommit?.oid !== undefined && closer.oid === pull.mergeCommit.oid)
+      )
+    })
+    .map(({ number }) => number)
+    .filter((number) => references?.has(number) ?? true)
+}
+
+async function closedTasks(
+  owner: string,
+  repo: string,
+  pull: number
+): Promise<{ issues: number[]; mergedAt: string | null }> {
+  const response = await readTaskEvidence(
+    [
+      'api',
+      'graphql',
+      '-f',
+      `query=${CLOSED_TASK_QUERY}`,
+      '-f',
+      `owner=${owner}`,
+      '-f',
+      `repo=${repo}`,
+      '-F',
+      `pull=${pull}`
+    ],
+    4 * 1024 * 1024
+  )
+  const { data } = JSON.parse(response) as {
+    data?: {
+      repository?: {
+        pullRequest?: {
+          body: string
+          mergedAt: string | null
+          mergeCommit?: { oid: string } | null
+          closingIssuesReferences?: ClosingIssues
+        }
+      }
+    }
+  }
+  const pr = data?.repository?.pullRequest
+  if (pr?.closingIssuesReferences === undefined || !pr.mergedAt) return { issues: [], mergedAt: null }
+  return {
+    issues: closedTaskReferences(`${owner}/${repo}`, { ...pr, number: pull }, pr.closingIssuesReferences),
+    mergedAt: pr.mergedAt
+  }
+}
+
+async function introductions(root: string, repo: string, sha: string, current: ProjectLesson[]) {
+  try {
+    return projectLessonIntroductions(root, sha, current)
+  } catch {
+    // A stale or shallow checkout cannot prove which commit introduced a lesson.
+  }
+  const scratch = await mkdtemp(join(tmpdir(), 'vinaya-lesson-history-'))
+  try {
+    const history = join(scratch, 'history')
+    await promisify(execFile)(
+      'gh',
+      ['repo', 'clone', repo, history, '--', '--bare', '--filter=blob:none', '--single-branch', '--no-tags'],
+      { cwd: scratch, timeout: 90_000, killSignal: 'SIGKILL' }
+    )
+    return projectLessonIntroductions(history, sha, current)
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+async function adoptionSnapshot(root: string, repo: string): Promise<AdoptionSnapshot> {
+  const { default_branch: branch } = await ghApiGetAsync<{ default_branch: string }>(`repos/${repo}`)
+  const {
+    commit: { sha }
+  } = await ghApiGetAsync<{ commit: { sha: string } }>(`repos/${repo}/branches/${encodeURIComponent(branch)}`)
+  const current = lessonsInUse(await readProjectLessonsFile(repo, sha))
+  const merged = new Map<string, number>()
+  if (current.length === 0) return { current, merged }
+  let introduced: Map<string, string>
+  try {
+    introduced = await introductions(root, repo, sha, current)
+  } catch {
+    return { current, merged }
+  }
+  const mergeFacts = new Map<string, { time: number; body: string; branch?: string }>()
+  const adoptions = new Map<string, string>()
+  const branches = new Map<string, string>()
+  for (const [id, commit] of introduced) {
+    if (!mergeFacts.has(commit)) {
+      let time = Number.NaN
+      let body = ''
+      let branch: string | undefined
+      try {
+        const prs = await ghApiGetAsync<
+          {
+            merged_at: string | null
+            body: string | null
+            merge_commit_sha: string | null
+            base: { ref: string; repo: { full_name: string } }
+            head: { ref: string; repo: { full_name: string } | null }
+          }[]
+        >(`repos/${repo}/commits/${commit}/pulls?per_page=100`)
+        const matches = prs.filter(
+          (pr) => pr.merged_at && pr.base.ref === branch && pr.base.repo.full_name.toLowerCase() === repo.toLowerCase()
+        )
+        const exact = matches.filter((pr) => pr.merge_commit_sha === commit)
+        const candidates = exact.length > 0 ? exact : matches
+        if (candidates.length === 1) {
+          time = Date.parse(candidates[0]?.merged_at ?? '')
+          body = candidates[0]?.body ?? ''
+          const head = candidates[0]?.head
+          if (head?.repo?.full_name.toLowerCase() === repo.toLowerCase()) branch = head.ref
+        }
+      } catch {
+        // The other lessons can still be dated.
+      }
+      mergeFacts.set(commit, { time, body, ...(branch === undefined ? {} : { branch }) })
+    }
+    const fact = mergeFacts.get(commit)
+    if (fact !== undefined && Number.isFinite(fact.time)) {
+      merged.set(id, fact.time)
+      const adoption = readLineAdoption(fact.body, id)
+      if (adoption !== undefined) adoptions.set(id, adoption)
+      if (fact.branch !== undefined) branches.set(id, fact.branch)
+    }
+  }
+  return { current, merged, adoptions, branches }
+}
+
+/** The stored tranche plans built from this lesson's adoption document, whatever the file was named. */
+function lessonPlans(runtimeDir: string, lesson: Lesson): PlanDraft[] {
+  const documents = new Set([lessonDocument(lesson).trim(), lessonDocument({ ...lesson, decision: undefined }).trim()])
+  return [...readPlanDrafts(runtimeDir)].filter(
+    ({ singleIssue, scopeDocument }) =>
+      !singleIssue && scopeDocument !== undefined && documents.has(scopeDocument.trim())
+  )
+}
+
+/** Resolve replacement evidence from the published tasks of the matching adoption document. */
+export async function lessonCheckMerged(
+  runtimeDir: string,
+  lesson: Lesson,
+  readTask: (branch: string, issue: number) => Promise<{ replaced: boolean } | null>
+): Promise<boolean> {
+  // The document holds conditional items, so a plan may leave some out and still have installed the check.
+  for (const draft of lessonPlans(runtimeDir, lesson)) {
+    let complete = true
+    let replaced = false
+    for (const { number, issue } of draft.tasks) {
+      const task = issue === null ? null : await readTask(`task/${draft.tranche}/${number}`, issue)
+      if (task === null) {
+        complete = false
+        break
+      }
+      replaced ||= task.replaced
+    }
+    if (complete && replaced) return true
+  }
+  return false
+}
+
+/** A Principal attests to the installed check on the linked PR after its exact merge. */
+export function replacementCheckPaths(
+  lessonId: string,
+  merge: { sha: string; date: string },
+  comments: readonly { body: string; author: string | null; createdAt?: string }[],
+  principals: string[]
+): ReadonlySet<string> {
+  const paths = new Set<string>()
+  const mergedAt = Date.parse(merge.date)
+  if (!/^[0-9a-f]{40}$/.test(merge.sha) || !Number.isFinite(mergedAt)) return paths
+  const prefix = `Verified lesson replacement ${lessonId} at ${merge.sha}: `
+  for (const { body, author, createdAt } of comments) {
+    if (!isPrincipal(author, principals) || !(Date.parse(createdAt ?? '') > mergedAt)) continue
+    const first = body.split(/\r?\n/, 1)[0]
+    if (!first?.startsWith(prefix)) continue
+    const path = first.slice(prefix.length)
+    if (path && path === path.trim() && path !== PROJECT_LESSONS_FILE) paths.add(path)
+  }
+  return paths
+}
+
+export function pullAddsCheck(
+  paths: ReadonlySet<string>,
+  files: readonly { filename: string; status: string; additions: number }[]
+): boolean {
+  return files.some((file) => paths.has(file.filename) && file.status !== 'removed' && file.additions > 0)
+}
+
+async function readMergedAdoptionTask(
+  owner: string,
+  repo: string,
+  branch: string,
+  head: string,
+  issue: number,
+  lessonId: string,
+  principals: () => string[]
+): Promise<{ replaced: boolean } | null> {
+  const repository = `${owner}/${repo}`
+  const matches = await ghApiGetAsync<
+    {
+      number: number
+      merged_at: string | null
+      merge_commit_sha: string | null
+      base: { ref: string }
+    }[]
+  >(`repos/${repository}/pulls?state=closed&head=${encodeURIComponent(`${owner}:${head}`)}&per_page=100`)
+  const merged = matches.filter((pr) => pr.merged_at !== null && pr.base.ref === branch)
+  const pr = merged[0]
+  if (
+    matches.length >= 100 ||
+    merged.length !== 1 ||
+    pr?.merged_at == null ||
+    pr.merge_commit_sha === null ||
+    !(await closedTasks(owner, repo, pr.number)).issues.includes(issue)
+  )
+    return null
+
+  const comments = await readIssueCommentsAsync(
+    pr.number,
+    `PR ${pr.number}`,
+    readTaskEvidence,
+    { repository },
+    (rest) => rest()
+  )
+  const paths = replacementCheckPaths(
+    lessonId,
+    { sha: pr.merge_commit_sha, date: pr.merged_at },
+    comments.map(({ body, author, createdAt }) => ({
+      body,
+      author: author?.login ?? null,
+      ...(createdAt ? { createdAt } : {})
+    })),
+    principals()
+  )
+  if (paths.size === 0) return { replaced: false }
+
+  const { changed_files: fileCount } = await ghApiGetAsync<{ changed_files: number }>(
+    `repos/${repository}/pulls/${pr.number}`
+  )
+  if (!Number.isSafeInteger(fileCount) || fileCount < 1 || fileCount > 3000) return { replaced: false }
+  for (let page = 1; (page - 1) * 100 < fileCount; page++) {
+    const files = await ghApiGetAsync<{ filename: string; status: string; additions: number }[]>(
+      `repos/${repository}/pulls/${pr.number}/files?per_page=100&page=${page}`
+    )
+    if (pullAddsCheck(paths, files)) {
+      return { replaced: true }
+    }
+    if (files.length < 100) break
+  }
+  return { replaced: false }
 }
 
 function gitUserName(repoRoot: string): string | undefined {
@@ -405,18 +924,26 @@ function gitUserName(repoRoot: string): string | undefined {
   return result.status === 0 ? result.stdout.trim() : undefined
 }
 
-async function repositorySlug(): Promise<string> {
-  const found = await resolveRepo(undefined, { quiet: true })
-  if (found === null) throw new Error('this repository has no remote on the code host')
-  return `${found.owner}/${found.repo}`
-}
-
 /** Runs one `vinaya lessons` subcommand against this repository and sets the process exit code. */
 export async function runLessonsLive(subcommand: string, args: string[]): Promise<void> {
+  const found = await resolveRepo(undefined, { quiet: true })
+  const repository = found === null ? null : `${found.owner}/${found.repo}`
+  const missingRepository = (): never => {
+    throw new Error('this repository has no remote on the code host')
+  }
+  let defaultBranch: Promise<string> | undefined
+  const readDefaultBranch = () =>
+    (defaultBranch ??= ghApiGetAsync<{ default_branch: string }>(`repos/${repository}`).then(
+      ({ default_branch }) => default_branch
+    ))
+  const forge =
+    repository === null
+      ? { principals: missingRepository, closedPage: missingRepository, comments: missingRepository }
+      : liveLessonsForge(repository)
   process.exitCode = await runLessons(subcommand, args, {
-    forge: liveLessonsForge,
+    forge,
     repoRoot: () => repoRootSync() ?? process.cwd(),
-    runtimeDir: async () => runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })),
+    runtimeDir: async () => runtimeDirForRepoAsync(found),
     commit: (repoRoot) => {
       const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' })
       if (head.status !== 0) throw new Error('the repository has no commit to read')
@@ -426,9 +953,40 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
     pause: (runtimeDir) => readHostPause(hostPauseFolder(runtimeDir)),
     now: () => new Date(),
     projectFile: {
-      file: async (ref) => readProjectLessonsFile(await repositorySlug(), ref),
-      commitsSince: async (since) => readProjectLessonsCommits(await repositorySlug(), since)
+      // Without a remote this rejects, and `list` says the lessons in use could not be read and prints the kept ones.
+      file: async (ref) => readProjectLessonsFile(repository ?? missingRepository(), ref),
+      commitsSince: (since) => readProjectLessonsCommits(repository ?? missingRepository(), since)
     },
+    ...(found === null || repository === null
+      ? {}
+      : {
+          adoption: {
+            snapshot: (root) => adoptionSnapshot(root, repository),
+            closedTasks: (pull) => closedTasks(found.owner, found.repo, pull),
+            checkReplacement: (runtimeDir, lesson) =>
+              lessonCheckMerged(runtimeDir, lesson, async (head, issue) =>
+                readMergedAdoptionTask(
+                  found.owner,
+                  found.repo,
+                  await readDefaultBranch(),
+                  head,
+                  issue,
+                  lesson.id,
+                  () => [...forge.principals()]
+                )
+              ),
+            issueComments: async (issue) =>
+              (
+                await readIssueCommentsAsync(issue, `Issue ${issue}`, readTaskEvidence, { repository }, (rest) =>
+                  rest()
+                )
+              ).map(({ author, body, createdAt }) => ({
+                author: author?.login ?? null,
+                body,
+                ...(createdAt ? { createdAt } : {})
+              }))
+          }
+        }),
     gitUserName,
     stdout: (text) => {
       process.stdout.write(text)
