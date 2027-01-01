@@ -73,10 +73,9 @@
  * separately from this module's directory.
  */
 
-import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import {
   AmbiguousBareEdgeError,
   parseRationaleDeps,
@@ -90,13 +89,17 @@ import { resolvePriorTrancheArchival } from '../../tools/prior-tranche-archival'
 import { tranchesAttachedToMilestone } from '../../tools/task-contract/forge/fetch-milestone'
 import { resolveGithubToken } from '@harness/kernel/adapters/code-host/github/github-token'
 import { resolveRepo, type RepoRef } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import {
+  queryBacklogPullRequests,
+  queryIssueStates
+} from '@harness/kernel/adapters/code-host/github/task-state-queries'
 import { checkIssueRationale } from '../../tools/task-contract/issue-validation'
 import { checkPremises, parsePremiseBlock } from '../../tools/task-contract/premise-check'
 import { deriveSection7 } from '../../tools/task-contract/derive-section7'
 import { issueBranchName } from '../../tools/task-contract/task-branch-identity'
 import { resolveNewestFrozenBrief } from '../../tools/task-contract/brief-validation'
 import { type BaselineEntry, captureBaseline, compareToBaseline } from '../baseline-capture'
-import { readTaskIssue, type TaskIssueRead } from '../../tools/task-issue-read'
+import { readTaskIssue, type TaskIssue, type TaskIssueRead } from '../../tools/task-issue-read'
 import {
   checkDispatchReadiness,
   issueReadFailedMessage,
@@ -176,47 +179,19 @@ function shJson<T>(cmd: string, args: string[]): T | null {
   }
 }
 
-const execFileAsync = promisify(execFile)
-
-/**
- * Async, larger-buffer sibling of `sh()` — for a bounded request whose
- * payload can still exceed `execFileSync`'s 1 MB default (an ENOBUFS there
- * silently returned nothing). 16 MB matches the forge-state modules' own
- * `gh.ts` precedent. Returns `null` on any failure; callers that must tell a
- * failed read from an empty answer treat `null` as the former.
- */
-async function shJsonAsync<T>(cmd: string, args: string[]): Promise<T | null> {
-  try {
-    const { stdout } = await execFileAsync(cmd, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
-    return JSON.parse(stdout) as T
-  } catch {
-    return null
-  }
-}
-
-type IssueJson = {
-  number: number
-  state: 'OPEN' | 'CLOSED'
-  body: string
-  labels: Array<{ name: string }>
-  milestone: { number: number; title: string } | null
-}
-
 /**
  * The task's Issue with its three outcomes (read, missing, failed), a retry of
  * a connection failure, and a cache of successful reads only — all in
- * `task-issue-read.ts`. A failed read keeps `gh`'s standard error.
+ * `task-issue-read.ts`, which asks the tracker. A failed read keeps `gh`'s
+ * standard error.
  */
-function ghIssueRead(num: number, repo: RepoRef, retry = true): TaskIssueRead<IssueJson> {
-  return readTaskIssue<IssueJson>(
-    ['issue', 'view', String(num), '-R', `${repo.owner}/${repo.repo}`, '--json', 'number,state,body,labels,milestone'],
-    { retry }
-  )
+function ghIssueRead(num: number, repo: RepoRef, retry = true): Promise<TaskIssueRead> {
+  return readTaskIssue(num, `${repo.owner}/${repo.repo}`, { retry })
 }
 
 /** The Issue when read, else `null` — for a caller that does not tell a missing Issue from a failed read. */
-function ghIssueView(num: number, repo: RepoRef, retry = true): IssueJson | null {
-  const read = ghIssueRead(num, repo, retry)
+async function ghIssueView(num: number, repo: RepoRef, retry = true): Promise<TaskIssue | null> {
+  const read = await ghIssueRead(num, repo, retry)
   return read.outcome === 'read' ? read.issue : null
 }
 
@@ -351,16 +326,10 @@ export class BacklogReadError extends Error {
 }
 
 async function readBacklogPrs(numbers: number[], repo: RepoRef): Promise<Map<number, PrListEntry> | null> {
-  const parsed = await shJsonAsync<{ data?: { repository?: Record<string, BacklogPrRead | null> } }>('gh', [
-    'api',
-    'graphql',
-    '-f',
-    `query=${buildBacklogPrQuery(numbers)}`,
-    '-F',
-    `owner=${repo.owner}`,
-    '-F',
-    `repo=${repo.repo}`
-  ])
+  const parsed = await queryBacklogPullRequests<{ data?: { repository?: Record<string, BacklogPrRead | null> } }>(
+    numbers.map((number) => ({ number, branch: issueBranchName(number) })),
+    repo
+  )
   const repository = parsed?.data?.repository
   if (!repository) return null
   const result = new Map<number, PrListEntry>()
@@ -371,18 +340,6 @@ async function readBacklogPrs(numbers: number[], repo: RepoRef): Promise<Map<num
     if (found) result.set(n, found)
   }
   return result
-}
-
-function buildBacklogPrQuery(numbers: number[]): string {
-  const fields = 'number headRefName state mergedAt'
-  const perIssue = numbers
-    .map(
-      (n) =>
-        `b_${n}: pullRequests(headRefName: "${issueBranchName(n)}", first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${fields} } }\n    ` +
-        `c_${n}: issue(number: ${n}) { closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { ${fields} } } }`
-    )
-    .join('\n    ')
-  return `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {\n    ${perIssue}\n  } }`
 }
 
 // ---- tranche / task resolution ---------------------------------------------
@@ -454,16 +411,7 @@ export function fetchIssueStatesBatch(numbers: number[], repo: RepoRef): Map<num
   const result = new Map<number, 'OPEN' | 'CLOSED'>()
   const unique = [...new Set(numbers)]
   if (unique.length === 0) return result
-  const raw = sh('gh', [
-    'api',
-    'graphql',
-    '-f',
-    `query=${buildBatchIssueStateQuery(unique)}`,
-    '-F',
-    `owner=${repo.owner}`,
-    '-F',
-    `repo=${repo.repo}`
-  ])
+  const raw = queryIssueStates(unique, repo)
   if (!raw) return result
   const parsed = shJsonParse<{ data?: { repository?: Record<string, { state?: string } | null> } }>(raw)
   const repository = parsed?.data?.repository
@@ -473,11 +421,6 @@ export function fetchIssueStatesBatch(numbers: number[], repo: RepoRef): Map<num
     if (state === 'OPEN' || state === 'CLOSED') result.set(n, state)
   }
   return result
-}
-
-function buildBatchIssueStateQuery(numbers: number[]): string {
-  const perIssue = numbers.map((n) => `i_${n}: issue(number: ${n}) { state }`).join('\n    ')
-  return `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {\n    ${perIssue}\n  } }`
 }
 
 function shJsonParse<T>(text: string): T | null {
@@ -668,19 +611,19 @@ export async function resolveConflictsWith(
  * rather than stripped to avoid a second, non-required removal pass across
  * every caller of this function.
  */
-function resolvePriorTask(
+async function resolvePriorTask(
   tranche: Tranche,
   taskId: string,
   branchPrs: Map<string, PrListEntry>,
   provenanceByIssue: Map<number, boolean>,
   repo: RepoRef
-): DispatchPriorTaskFact | null {
+): Promise<DispatchPriorTaskFact | null> {
   const idx = tranche.tasks.findIndex((t) => t.id === taskId)
   if (idx <= 0) return null
   const prior = tranche.tasks[idx - 1] as Task
   const pr = branchPrs.get(prior.id)
   // Fills a dormant field only, so one attempt is enough: no wait for it.
-  const issueJson = prior.issue !== null ? ghIssueView(prior.issue, repo, false) : null
+  const issueJson = prior.issue !== null ? await ghIssueView(prior.issue, repo, false) : null
   return {
     id: prior.id,
     issue: prior.issue,
@@ -1254,7 +1197,7 @@ async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
     process.exit(1)
   }
 
-  const issueRead = task.issue !== null ? ghIssueRead(task.issue, repo) : null
+  const issueRead = task.issue !== null ? await ghIssueRead(task.issue, repo) : null
   const issueJson = issueRead?.outcome === 'read' ? issueRead.issue : null
   const issueReadFailed = issueRead?.outcome === 'failed' ? issueRead.error : undefined
   const issueRationalePass = issueJson ? checkIssueRationale(issueJson.body).status === 'pass' : true
@@ -1268,7 +1211,7 @@ async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
   if (priorTaskRaw?.issue !== null && priorTaskRaw !== null) {
     provenanceByIssue = await fetchProvenance([priorTaskRaw.issue as number], repo.owner, repo.repo, token)
   }
-  const priorTask = resolvePriorTask(tranche as Tranche, taskId, branchPrs, provenanceByIssue, repo)
+  const priorTask = await resolvePriorTask(tranche as Tranche, taskId, branchPrs, provenanceByIssue, repo)
 
   const archival = await resolvePriorTrancheArchival(task.projects, trancheSlug, repo)
 
@@ -1353,7 +1296,7 @@ async function runGateModeForIssue(issueNumber: number): Promise<void> {
     process.exit(1)
   }
 
-  const issueRead = ghIssueRead(issueNumber, repo)
+  const issueRead = await ghIssueRead(issueNumber, repo)
   if (issueRead.outcome === 'failed') {
     console.error(issueReadFailedMessage('verify-dispatch', issueNumber, issueRead.error))
     process.exit(1)

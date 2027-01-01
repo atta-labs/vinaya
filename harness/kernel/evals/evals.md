@@ -642,7 +642,7 @@ It reads the role from the settings path in its arguments, the prompt from its i
 - **Reviewers.** Each approves only the known change: the diff touches exactly the task's files, and takes each from a known start to a known content. The task's own solution starts from the base file, and the resolved file starts from the other task's solution, so a repair that drops landed work, or a change that adds another task's, gets one blocking finding.
 - **Anything else.** An argument, role or branch it does not recognise ends it with an error and no result, as does a review prompt that names no one task of the case, head and digest. A Developer takes its task from the branch, so its prompt's wording does not matter.
 
-`batch-case.test.ts` proves the answer in both directions, the task texts against the Issue checks, and the program in a throwaway repository with a made-up tool server, reading each result with the product's own readers. It runs no batch.
+`batch-case.test.ts` proves the answer in both directions, the task texts against the Issue checks, and the program in a throwaway repository with a made-up tool server, reading each result with the product's own readers. The made-up server answers the task read as the host's REST Issue row, and each comment with its address and time, as the tracker requires. It runs no batch.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-case.ts contains:export function loadBatchCase(dir: string = BATCH_CASE_DIR): BatchCase { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-case.ts contains:export function installStandInAgent(binDir: string, caseDir: string = BATCH_CASE_DIR): string { -->

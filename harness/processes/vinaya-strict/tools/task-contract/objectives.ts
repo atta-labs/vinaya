@@ -239,6 +239,9 @@ export function renderObjectives(objectives: Objective[]): string {
  * discipline `harness/processes/vinaya-strict/integration/config/compose.ts`'s `isMissingFileError` uses.
  */
 export function isIssueNotFoundError(err: unknown): boolean {
+  // A "not found" from a repository the token cannot read says nothing about the task. Known by name:
+  // this module is part of the published types, which the code host's read is not.
+  if ((err as Error | null)?.name === 'TaskRepositoryUnreadableError') return false
   const stderr = (err as { stderr?: Buffer | string })?.stderr
   const haystack = [
     (err as Error)?.message ?? '',

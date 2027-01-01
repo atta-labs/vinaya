@@ -157,7 +157,7 @@ function productProgram(script: string, data: unknown): unknown {
   const principals = Buffer.from(JSON.stringify({ principals: ['someone'] })).toString('base64')
   program(
     join(dir, 'gh'),
-    `#!/bin/sh\ncase "$*" in\n  *contents*) echo '${principals}' ;;\n  'api user'*) echo someone ;;\n  *'/comments?'*) cat '${dir}/comments.json' 2>/dev/null || echo '[]' ;;\n  *'--json body'*) cat '${dir}/body.json' 2>/dev/null || echo '[]' ;;\n  *) echo '[]' ;;\nesac\n`
+    `#!/bin/sh\ncase "$*" in\n  *contents*) echo '${principals}' ;;\n  'api user'*) echo someone ;;\n  *'/comments?'*) cat '${dir}/comments.json' 2>/dev/null || echo '[]' ;;\n  'api repos/'*'/issues/'*' --include') cat '${dir}/body.json' 2>/dev/null || echo '[]' ;;\n  *) echo '[]' ;;\nesac\n`
   )
   writeFileSync(join(dir, 'data.json'), JSON.stringify(data))
   writeFileSync(join(dir, 'check.ts'), script)
@@ -438,9 +438,9 @@ const rendered = await assembleAndRenderBriefForIssue(
 )
 if (!rendered.ok) throw new Error(rendered.missing.join('; '))
 const dir = dirname(process.argv[2])
-const comment = { body: [FROZEN_BRIEF_V1_MARKER, 'Brief hash: made-up', rendered.brief].join(String.fromCharCode(10)), user: { login: 'someone' } }
+const comment = { body: [FROZEN_BRIEF_V1_MARKER, 'Brief hash: made-up', rendered.brief].join(String.fromCharCode(10)), user: { login: 'someone' }, html_url: 'https://github.com/made-up/repo/issues/' + issue + '#issuecomment-1', created_at: '2026-01-01T00:00:00Z' }
 writeFileSync(join(dir, 'comments.json'), JSON.stringify([comment]))
-writeFileSync(join(dir, 'body.json'), JSON.stringify({ body: task.text }))
+writeFileSync(join(dir, 'body.json'), JSON.stringify({ number: issue, title: task.title, body: task.text, state: 'open', labels: [], milestone: null, assignees: [], html_url: 'https://github.com/made-up/repo/issues/' + issue, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }))
 writeFileSync(process.argv[3], JSON.stringify(await validatePrBodyForCreate(pullRequest)))
 process.exit(0)
 `

@@ -379,13 +379,8 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
       expect(src).toContain(needle)
     }
     // The task Issue's read goes through the shared three-outcome read, which
-    // keeps `gh`'s standard error; the same arguments as before, in one call.
-    const issueRead = src.match(/readTaskIssue<IssueJson>\(\s*\[([\s\S]*?)\],/)
-    expect(issueRead).not.toBeNull()
-    const issueReadArgs = issueRead?.[1] ?? ''
-    expect(issueReadArgs.replace(/\s+/g, ' ')).toContain("'issue', 'view', String(num), '-R'")
-    expect(issueReadArgs).toContain("'--json'")
-    expect(issueReadArgs).toContain("'number,state,body,labels,milestone'")
+    // keeps `gh`'s standard error, for the repository it was given.
+    expect(src).toContain('readTaskIssue(num, `${repo.owner}/${repo.repo}`, { retry })')
     // No cache of results is kept here: a failed read must not be remembered.
     expect(src).not.toContain('issueCache')
     // The capture helper is scoped to currentFindingCounts's two tool
@@ -453,12 +448,10 @@ describe('(e) every gh invocation carries an explicit repo target (Part 1, task 
     // the sixth. Back to 5: the open-Issues read of the prior-tranche archival
     // resolution moved to the forge-state modules, which read through the
     // async Issue list.
-    // 4, not 5: the task Issue's read moved to `readTaskIssue`, which is scanned below.
-    expect(ghCommands.length).toBe(4)
-    const taskIssueRead = src.match(/readTaskIssue<IssueJson>\(\s*\[([\s\S]*?)\],/)
-    expect(taskIssueRead).not.toBeNull()
-    expect(taskIssueRead?.[1]).toContain("'-R'")
-    expect(taskIssueRead?.[1]).toMatch(/`\$\{repo\.owner\}\/\$\{repo\.repo\}`/)
+    // 4, not 5: the task Issue's read moved to `readTaskIssue`, which is scanned
+    // below. 2, not 4: both batched reads are made in the code host's folder.
+    expect(ghCommands.length).toBe(2)
+    expect(src).toContain('readTaskIssue(num, `${repo.owner}/${repo.repo}`, { retry })')
     for (const argsText of ghCommands) {
       if (argsText.includes("'graphql'")) {
         // `gh api` accepts no `-R`; the repo target is the `owner`/`repo` GraphQL variables.
@@ -1027,10 +1020,18 @@ describe('backlog dependency reads (issue-1147)', () => {
  * `bun` records every program the gate starts, which is how the two counting
  * programs would be run.
  */
+const ISSUE_RUN_REQUESTS = 1
+const TRANCHE_RUN_REQUESTS = 4
+
 describe('existing work skips the finding count', () => {
   const script = join(import.meta.dirname, 'verify-dispatch.ts')
 
-  function runGate(args: string[]): { output: string; started: string } {
+  const NOT_FOUND = 'gh: Not Found (HTTP 404)'
+
+  function runGate(
+    args: string[],
+    over: { issue?: Record<string, unknown>; issueFailure?: string } = {}
+  ): { output: string; started: string; requests: string[] } {
     const root = mkdtempSync(join(tmpdir(), 'verify-dispatch-gate-'))
     tempDirs.push(root)
     actualChildProcess.execFileSync('git', ['init', '--quiet', root])
@@ -1050,11 +1051,18 @@ describe('existing work skips the finding count', () => {
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z'
     }
+    const requests = join(root, 'requests.log')
+    writeFileSync(requests, '')
+    const row = { ...listed, title: 'Task', labels: [], milestone: null, ...over.issue }
+    writeFileSync(join(root, 'row.json'), JSON.stringify(row))
+    const taskRead = over.issueFailure ? `echo '${over.issueFailure}' >&2; exit 1` : `cat '${join(root, 'row.json')}'`
     writeFileSync(join(root, 'issue.json'), JSON.stringify(issue))
     writeFileSync(join(root, 'issues.json'), JSON.stringify([listed]))
     const gh = [
       '#!/bin/sh',
+      `echo "$1 $2" >> '${requests}'`,
       'case "$1 $2" in',
+      `'api repos/acme/widgets/issues/7') ${taskRead} ;;`,
       `'issue view') cat '${join(root, 'issue.json')}' ;;`,
       `'api repos/acme/widgets/issues?'*) cat '${join(root, 'issues.json')}' ;;`,
       "*) echo '[]' ;;",
@@ -1069,7 +1077,11 @@ describe('existing work skips the finding count', () => {
       encoding: 'utf8',
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_TOKEN: 'x', VINAYA_REPO: 'acme/widgets' }
     })
-    return { output: `${result.stdout}${result.stderr}`, started: readFileSync(log, 'utf8') }
+    return {
+      output: `${result.stdout}${result.stderr}`,
+      started: readFileSync(log, 'utf8'),
+      requests: readFileSync(requests, 'utf8').split('\n').filter(Boolean)
+    }
   }
 
   const verdict = (output: string) => output.match(/^verify-dispatch: (READY TO DISPATCH|NOT READY)$/m)?.[0]
@@ -1091,6 +1103,36 @@ describe('existing work skips the finding count', () => {
       expect(verdict(skipped.output)).toBe(verdict(counted.output) as string)
     })
   }
+
+  it('makes as many requests in one run as before the read moved to the tracker', () => {
+    // Counted on the gate as it read the Issue with `gh issue view`.
+    const count = (args: string[]) => runGate(args).requests.length
+    expect([count(['--issue', '7', '--existing-work']), count(['gate-v1', '1', '--existing-work'])]).toEqual([
+      ISSUE_RUN_REQUESTS,
+      TRANCHE_RUN_REQUESTS
+    ])
+  })
+
+  it('refuses a missing task, word for word', () => {
+    const { output } = runGate(['--issue', '7', '--existing-work'], { issueFailure: NOT_FOUND })
+    expect(output).toContain('verify-dispatch issue-existence: Issue #7 does not resolve on the forge.')
+  })
+
+  it('refuses a failed read as a failed read, carrying what gh printed', () => {
+    const { output } = runGate(['--issue', '7', '--existing-work'], { issueFailure: 'gh: Bad credentials (HTTP 401)' })
+    expect(output).toContain('verify-dispatch issue-read-failed: ')
+    expect(output).toContain('gh: Bad credentials (HTTP 401)')
+    expect(output).not.toContain('does not resolve')
+  })
+
+  it('refuses a tranche task given as a single Issue, word for word, also for a pull request number', () => {
+    const labels = [{ name: 'vinaya/tranche:gate-v1' }]
+    const refusal =
+      'verify-dispatch: Issue #7 carries a vinaya/tranche:* label — it belongs to a tranche; use `verify-dispatch <tranche> <n>` instead of --issue.'
+    for (const issue of [{ labels }, { labels, pull_request: {} }]) {
+      expect(runGate(['--issue', '7', '--existing-work'], { issue }).output).toContain(refusal)
+    }
+  })
 
   it('without the option the count is printed', () => {
     const { output } = runGate(['gate-v1', '1'])

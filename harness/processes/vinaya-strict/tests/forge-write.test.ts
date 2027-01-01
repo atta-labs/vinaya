@@ -869,7 +869,12 @@ describe('runBodyChecks — the ONE registry-runner call every forge-write path 
     const originalPath = process.env.PATH
     const config = Buffer.from(JSON.stringify({ principals: ['fixture-principal'] })).toString('base64')
     const comments = [
-      { body: `<!-- vinaya:brief:v1 -->\nBrief hash: fixture\n${validPr}`, user: { login: 'fixture-principal' } }
+      {
+        body: `<!-- vinaya:brief:v1 -->\nBrief hash: fixture\n${validPr}`,
+        user: { login: 'fixture-principal' },
+        html_url: 'https://github.com/atta-labs/vinaya/issues/385#issuecomment-1',
+        created_at: '2026-01-01T00:00:00Z'
+      }
     ]
     writeFileSync(
       join(dir, 'gh'),

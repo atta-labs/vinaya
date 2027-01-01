@@ -157,7 +157,8 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       // pull request and its task Issue from the run's forge snapshot
       // (`lib/forge-snapshot.ts`), honoured only when GITHUB_ACTIONS is
       // `true`; undeclared, the runner strips both and every read goes to
-      // `gh` again.
+      // `gh` again. GITHUB_REPOSITORY names the repository the snapshot was
+      // taken from: the tracker serves a saved comment read only for it.
       env: {
         PR_BODY: { optional: true },
         BRANCH: { optional: true },
@@ -165,7 +166,8 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
         GITHUB_TOKEN: { optional: true },
         GH_TOKEN: { optional: true },
         VINAYA_FORGE_SNAPSHOT_DIR: { optional: true },
-        GITHUB_ACTIONS: { optional: true }
+        GITHUB_ACTIONS: { optional: true },
+        GITHUB_REPOSITORY: { optional: true }
       }
     },
     0
@@ -560,10 +562,14 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       // string-form shell-outs authenticate on CI runners (without them
       // `ghReachable()` reports false there and the forge-number
       // resolution degrades, exactly like the execFileSync siblings).
+      // VINAYA_FORGE_SNAPSHOT_DIR/GITHUB_ACTIONS: in CI a cited number the
+      // run's forge snapshot holds is answered from it.
       env: {
         VINAYA_REPO: { optional: true },
         GITHUB_TOKEN: { optional: true },
-        GH_TOKEN: { optional: true }
+        GH_TOKEN: { optional: true },
+        VINAYA_FORGE_SNAPSHOT_DIR: { optional: true },
+        GITHUB_ACTIONS: { optional: true }
       }
     },
     0

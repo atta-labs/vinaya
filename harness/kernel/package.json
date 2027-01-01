@@ -8,6 +8,7 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
+    "@octokit/graphql": "^8.1.1",
     "@attalabs/test-selection": "workspace:*",
     "@attalabs/vinaya-engine": "workspace:*",
     "@attalabs/vinaya-log-sdk": "workspace:*",
