@@ -12,7 +12,8 @@ set -euo pipefail
 workspace="${1:?usage: vercel-ignore-build.sh <workspace-package-name>}"
 
 # A branch under preview/ is pushed only when a preview is wanted (scripts/ci/site-preview.ts),
-# and its one commit may change nothing against its parent, so it always builds.
+# so it always builds. Vercel skips a commit that changes nothing of the site before it asks this
+# script, which is why that program adds a file of its own in the site's folder to each one.
 case "${VERCEL_GIT_COMMIT_REF:-}" in
   preview/*) exit 1 ;;
 esac

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'bun:test'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { DRAWN_PACKAGES, run } from './site-preview.js'
+import { DRAWN_PACKAGES, PREVIEW_FILE, run, visibleChanges } from './site-preview.js'
 
 const ROOT = join(import.meta.dir, '../..')
 const REPO = 'owner/site'
@@ -21,6 +21,7 @@ function file(filename: string, sha = 'b1', status = 'modified', previous?: stri
 
 type Pull = { state: string; draft: boolean; head: string; repo: string | null; files: File[] }
 type Commit = { tree: string; parents: string[]; author: Record<string, string>; message: string }
+type TreeEntry = { path: string; mode: string; type: string; content: string }
 type Vercel = 'online' | 'failed' | 'silent' | 'refused' | 'stranger' | 'elsewhere'
 
 class FakeGitHub {
@@ -30,6 +31,9 @@ class FakeGitHub {
   comments: { id: number; issue: number; body: string; user: { login: string } }[] = []
   deployments: { id: number; sha: string; environment: string; creator: { login: string }; statuses: unknown[] }[] = []
   commitStatuses = new Map<string, unknown[]>()
+  trees = new Map<string, { base_tree: string; tree: TreeEntry[] }>()
+  onSleep: (() => void) | null = null
+  onRef: ((sha: string) => void) | null = null
   writes: string[] = []
   vercel: Vercel = 'online'
   refuse: ((method: string, path: string) => [number, string] | undefined) | null = null
@@ -82,6 +86,7 @@ class FakeGitHub {
       },
       sleep: async (ms) => {
         this.time += ms
+        this.onSleep?.()
       },
       now: () => this.time,
       log: (line) => lines.push(line)
@@ -127,6 +132,11 @@ class FakeGitHub {
       const sha = this.refs.get(part(1))
       return sha ? [200, { object: { sha } }] : [404, { message: 'Not Found' }]
     }
+    if (method === 'POST' && path === 'git/trees') {
+      const sha = `7ee${++this.ids}`
+      this.trees.set(sha, body)
+      return [201, { sha }]
+    }
     if (method === 'POST' && path === 'git/commits') {
       const sha = `feed${++this.ids}`
       this.commits.set(sha, body)
@@ -169,8 +179,9 @@ class FakeGitHub {
   }
 
   /** What Vercel does when a branch it may build moves. */
-  private deploy(ref: string, sha: string): void {
+  deploy(ref: string, sha: string): void {
     this.refs.set(ref, sha)
+    this.onRef?.(sha)
     if (this.vercel === 'silent') return
     if (this.vercel === 'refused') {
       this.commitStatuses.set(sha, [
@@ -204,6 +215,17 @@ class FakeGitHub {
   /** How many previews were pushed. */
   pushed(): number {
     return this.writes.filter((write) => write === 'POST git/commits').length
+  }
+
+  /** What the preview's tree changes against the tree it builds on. */
+  added(commit: Commit): { base_tree: string; tree: TreeEntry[] } {
+    return this.trees.get(commit.tree) as { base_tree: string; tree: TreeEntry[] }
+  }
+
+  /** The preview's commit gets this status of Vercel, as the newest one. */
+  says(sha: string, state: string, description: string): void {
+    const status = { context: 'Vercel', state, description, creator: { login: 'vercel[bot]' } }
+    this.commitStatuses.set(sha, [status, ...(this.commitStatuses.get(sha) ?? [])])
   }
 }
 
@@ -271,7 +293,11 @@ describe('which pull request gets a preview', () => {
       expect(github.pushed()).toBe(1)
       expect([...github.refs.keys()]).toEqual(['heads/preview/12'])
       expect(github.refs.get('heads/preview/12')).not.toBe(head)
-      expect(commit.tree).toBe((github.commits.get(head) as Commit).tree as string)
+      expect(github.added(commit).base_tree).toBe((github.commits.get(head) as Commit).tree)
+      expect(github.added(commit).tree).toEqual([
+        { path: PREVIEW_FILE, mode: '100644', type: 'blob', content: expect.any(String) }
+      ])
+      expect(PREVIEW_FILE).toStartWith('apps/vinaya-portal/src/')
       expect(commit.parents).toEqual([head])
       expect(commit.author).toEqual({ name: 'Ada', email: 'ada@example.com' })
       expect(commit.message).toContain('Vinaya-Preview-Pull-Request: 12')
@@ -325,6 +351,18 @@ describe('which pull request gets a preview', () => {
     }
     await github.run(12)
     expect(github.preview(12)?.parents).toEqual([newer])
+  })
+
+  it('does not track the file a preview adds', () => {
+    const { stdout, exitCode } = Bun.spawnSync(['git', 'ls-files', '--', PREVIEW_FILE], { cwd: ROOT })
+    expect(exitCode).toBe(0)
+    expect(stdout.toString()).toBe('')
+  })
+
+  it('lists the same visible changes with and without the file a preview adds', () => {
+    const files = [file(PAGE_FILE)]
+    expect(visibleChanges([...files, file(PREVIEW_FILE, 'b9', 'added')])).toEqual(visibleChanges(files))
+    expect(visibleChanges([file(PREVIEW_FILE, 'b9', 'added')])).toEqual([])
   })
 
   it('draws the same packages as the site depends on', () => {
@@ -412,6 +450,8 @@ describe('a start by hand', () => {
     expect(github.pushed()).toBe(2)
     expect(second.parents).toEqual(first.parents)
     expect(second.message).not.toBe(first.message)
+    expect(github.added(second).base_tree).toBe(github.added(first).base_tree)
+    expect(github.added(second).tree[0]?.content).not.toBe(github.added(first).tree[0]?.content)
   })
 })
 
@@ -466,6 +506,44 @@ describe('the comment with the address', () => {
     })
   }
 
+  for (const words of ['Skipped - Not affected', 'Canceled by Ignored Build Step']) {
+    it(`ends the wait at once when Vercel says "${words}" with the state success`, async () => {
+      const github = new FakeGitHub()
+      github.vercel = 'silent'
+      github.open(12, [file(PAGE_FILE)])
+      github.onRef = (sha) => github.says(sha, 'success', words)
+      const said = warnings(await github.run(12))
+      expect(said).toHaveLength(1)
+      expect(said[0]).toContain(`Vercel says: ${words}`)
+      expect(github.comments).toEqual([])
+      expect(github.time).toBe(0)
+    })
+  }
+
+  for (const [state, words] of [
+    ['success', 'Deployment has completed'],
+    ['pending', 'Vercel is deploying your app']
+  ] as const) {
+    it(`waits for the address while Vercel says "${words}"`, async () => {
+      const github = new FakeGitHub()
+      github.vercel = 'silent'
+      github.open(12, [file(PAGE_FILE)])
+      let pushed = ''
+      github.onRef = (sha) => {
+        pushed = sha
+        github.says(sha, state, words)
+      }
+      github.onSleep = () => {
+        if (github.time !== 30_000) return
+        github.vercel = 'online'
+        github.deploy('heads/preview/12', pushed)
+      }
+      expect(warnings(await github.run(12))).toEqual([])
+      expect(github.time).toBe(30_000)
+      expect(github.comments[0]?.body).toContain(`https://site-${pushed}-team.vercel.app`)
+    })
+  }
+
   it('asks again after a read of the deployments that got no answer', async () => {
     const github = new FakeGitHub()
     github.open(12, [file(PAGE_FILE)])
@@ -507,6 +585,65 @@ describe('the limits of the job', () => {
     expect(said[0]).toContain('refs/heads/preview/12')
   })
 
+  it("the warning's command pushes one commit with only the added file, and leaves the person's work", async () => {
+    const github = new FakeGitHub()
+    github.open(12, [file(PAGE_FILE)])
+    github.refuse = (method, path) =>
+      method === 'POST' && path === 'git/refs' ? [422, 'refusing to create or update workflow'] : undefined
+    const said = warnings(await github.run(12))[0] as string
+    const command = /A person can push it: (.*) \(POST git\/refs answered/.exec(said)?.[1] as string
+
+    const folder = mkdtempSync(join(tmpdir(), 'preview-by-hand-'))
+    const work = join(folder, 'work')
+    const env = {
+      PATH: process.env.PATH,
+      HOME: folder,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Ada',
+      GIT_AUTHOR_EMAIL: 'ada@example.com',
+      GIT_COMMITTER_NAME: 'Ada',
+      GIT_COMMITTER_EMAIL: 'ada@example.com'
+    }
+    const git = (cwd: string, ...args: string[]) => {
+      const done = Bun.spawnSync(['git', ...args], { cwd, env })
+      expect(done.stderr.toString()).not.toContain('fatal')
+      expect(done.exitCode).toBe(0)
+      return done.stdout.toString()
+    }
+    try {
+      git(folder, 'init', '--quiet', '--bare', 'remote.git')
+      git(folder, 'init', '--quiet', 'work')
+      writeFileSync(join(work, 'page'), 'theirs')
+      git(work, 'add', 'page')
+      git(work, 'commit', '--quiet', '-m', 'work')
+      git(work, 'remote', 'add', 'origin', join(folder, 'remote.git'))
+      git(work, 'push', '--quiet', 'origin', 'HEAD:refs/pull/12/head')
+      const head = git(work, 'rev-parse', 'HEAD').trim()
+      writeFileSync(join(work, 'page'), 'staged')
+      git(work, 'add', 'page')
+      writeFileSync(join(work, 'page'), 'unstaged')
+      const before = [git(work, 'status', '--porcelain'), git(work, 'ls-files', '--stage')]
+
+      const pushed: string[] = []
+      for (const shell of ['bash', ...(Bun.which('zsh') ? ['zsh'] : [])]) {
+        const done = Bun.spawnSync([shell, '-c', command], { cwd: work, env })
+        // Both together, so a failure shows what the shell said.
+        expect({ code: done.exitCode, said: done.stderr.toString() }).toMatchObject({ code: 0 })
+        const sha = git(join(folder, 'remote.git'), 'rev-parse', 'refs/heads/preview/12').trim()
+        const remote = (...args: string[]) => git(join(folder, 'remote.git'), ...args).trim()
+        expect(remote('rev-parse', `${sha}^@`)).toBe(head)
+        expect(remote('diff-tree', '-r', '--no-commit-id', '--name-status', sha)).toBe(`A\t${PREVIEW_FILE}`)
+        expect(remote('log', '-1', '--format=%s', sha)).toBe('Preview of pull request 12')
+        pushed.push(remote('show', `${sha}:${PREVIEW_FILE}`))
+      }
+      expect(new Set(pushed).size).toBe(pushed.length)
+      expect([git(work, 'status', '--porcelain'), git(work, 'ls-files', '--stage')]).toEqual(before)
+      expect(readFileSync(join(work, 'page'), 'utf8')).toBe('unstaged')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it('warns with the cause when the list of files cannot be read, and takes it for no answer', async () => {
     const github = new FakeGitHub()
     github.open(12, [file(PAGE_FILE)])
@@ -543,10 +680,15 @@ describe('the limits of the job', () => {
       expect(checkouts.map((step) => step.with)).toEqual([{ ref: 'main', 'persist-credentials': false }])
     })
 
-    it("names no secret but GitHub's token, and holds exactly the three rights", () => {
+    it("names no secret but GitHub's token, and holds exactly the four rights", () => {
       expect([...new Set(text.match(/secrets\b[.[]?\w*/g))]).toEqual(['secrets.GITHUB_TOKEN'])
       expect(workflow.permissions).toEqual({})
-      expect(job.permissions).toEqual({ contents: 'write', 'pull-requests': 'write', deployments: 'read' })
+      expect(job.permissions).toEqual({
+        contents: 'write',
+        'pull-requests': 'write',
+        deployments: 'read',
+        statuses: 'read'
+      })
       expect(steps.filter((step) => step.env).map((step) => step.run)).toEqual(['bun scripts/ci/site-preview.ts'])
     })
 

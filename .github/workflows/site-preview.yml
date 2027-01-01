@@ -35,6 +35,8 @@ jobs:
       contents: write
       pull-requests: write
       deployments: read
+      # Vercel says on the commit's status that it skipped or cancelled a deployment.
+      statuses: read
     steps:
       - uses: actions/checkout@v4
         continue-on-error: true
