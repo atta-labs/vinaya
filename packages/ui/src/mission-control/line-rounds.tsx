@@ -26,7 +26,7 @@ const HALOS: Partial<Record<StationAt, string>> = {
   waiting: 'outline-4 outline-solid outline-warning/16'
 }
 
-function Station({ seats, animated, tight }: { seats: Seat[]; animated: boolean; tight: boolean }) {
+function Station({ seats, animated }: { seats: Seat[]; animated: boolean }) {
   const at = stationOf(seats)
   return (
     <StationTile
@@ -34,7 +34,7 @@ function Station({ seats, animated, tight }: { seats: Seat[]; animated: boolean;
       size='md'
       double={seats.length > 1}
       pulse={false}
-      className={cn(HALOS[at], tight && seats.length === 2 && 'min-w-20 px-0.5')}
+      className={cn(HALOS[at], seats.length === 2 && 'min-w-20 px-0.5')}
     >
       {seats.map((seat) => (
         <ActivityGlyph
@@ -51,9 +51,9 @@ function Station({ seats, animated, tight }: { seats: Seat[]; animated: boolean;
 }
 
 /** The wire from the Developer to the reviewers. While a seat of the round works, a light runs along it. */
-function RoundWire({ done, lit, tight }: { done: boolean; lit: boolean; tight: boolean }) {
+function RoundWire({ done, lit }: { done: boolean; lit: boolean }) {
   return (
-    <Wire done={done} className={cn('shrink-0', tight ? 'w-3' : 'w-7')}>
+    <Wire done={done} className='w-3 shrink-0'>
       {lit ? <RunningLight /> : null}
     </Wire>
   )
@@ -66,21 +66,21 @@ function RoundDuration({ task, round }: { task: TaskView; round: RoundView }) {
   return lasted === null ? null : durationText(lasted)
 }
 
-/** One round: the Developer, the wire, the reviewers, and its number, time and outcome. */
+/**
+ * One round: the Developer, the wire, the reviewers, and its number, time and outcome. Side by side every round is a
+ * column of one width, whatever its row holds, so round N stands at the same place in every row.
+ */
 function Round({
   task,
   round,
   latest,
   animated,
-  tight,
   tailDone
 }: {
   task: TaskView
   round: RoundView
   latest: boolean
   animated: boolean
-  /** Three rounds or more: the wires are shorter. */
-  tight: boolean
   /** Whether the wire leaving the round is lit as done. */
   tailDone: boolean
 }) {
@@ -89,21 +89,20 @@ function Round({
   const status = roundStatus(task, round, latest)
   return (
     <div
-      className='flex shrink-0 items-center gap-3 @min-[700px]/board:flex-col @min-[700px]/board:items-stretch @min-[700px]/board:gap-2.5'
+      className='flex shrink-0 items-center gap-3 @min-[700px]/board:w-40 @min-[700px]/board:flex-col @min-[700px]/board:items-stretch @min-[700px]/board:gap-2.5'
       data-round-cell={round.seats.length > 0 ? round.n : ''}
     >
       <div className='flex items-center'>
-        {developers.length > 0 ? <Station seats={developers} animated={animated} tight={tight} /> : null}
+        {developers.length > 0 ? <Station seats={developers} animated={animated} /> : null}
         {developers.length > 0 && reviewers.length > 0 ? (
           <RoundWire
-            tight={tight}
             done={developers.every((seat) => seat.state === 'done')}
             lit={animated && round.seats.some((seat) => seat.state === 'working')}
           />
         ) : null}
         {reviewers.length > 0 ? (
           <span className='flex' data-round-reviewers=''>
-            <Station seats={reviewers} animated={animated} tight={tight} />
+            <Station seats={reviewers} animated={animated} />
           </span>
         ) : null}
         {/* a round with no seat recorded: an empty station, dashed */}
@@ -111,10 +110,7 @@ function Round({
         {/* the wire to the next round; after the last, to the pull request on a wide board */}
         <Wire
           done={tailDone}
-          className={cn(
-            'hidden flex-1',
-            latest ? '@min-[1100px]/board:block' : cn('@min-[700px]/board:block', tight ? 'min-w-3' : 'min-w-8')
-          )}
+          className={cn('hidden flex-1', latest ? '@min-[1100px]/board:block' : '@min-[700px]/board:block')}
         />
       </div>
       {/* side by side, a round no wider than its words still keeps them clear of the next round's */}
@@ -178,7 +174,6 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         </Text>
       </div>
     )
-  const tight = count > 2
   // both arrows stand while there is anywhere to go, so a step never changes the strip's width under the reader
   const scrolls = edges.earlier || edges.later
   return (
@@ -211,7 +206,6 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
               round={round}
               latest={latest}
               animated={animated}
-              tight={tight}
               tailDone={latest ? prLanded(task) : round.seats.every((seat) => seat.state === 'done')}
             />
           )
