@@ -96,7 +96,7 @@ export function thresholdsOf(config: FindingsConfig | undefined): FindingsThresh
     ...(config.minRuns === undefined ? {} : { minRuns: config.minRuns }),
     ...(count === undefined
       ? {}
-      : { refusals: count, pauses: count, rulings: count, notPassed: count, categoryFindings: count }),
+      : { refusals: count, pauses: count, rulings: count, notPassed: count, categoryFindings: count, advice: count }),
     ...(config.rounds === undefined ? {} : { taskRounds: config.rounds }),
     ...(config.minutes === undefined ? {} : { taskMinutes: config.minutes })
   }

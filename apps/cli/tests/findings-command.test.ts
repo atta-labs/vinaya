@@ -12,6 +12,7 @@ import { decideProposal, storeProposal } from '@harness/workflow/tools/council/s
 import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { type JudgeDeps, runFindingsJudge } from '@harness/workflow/integration/findings-judge-command'
 import { judgementsOf } from '@harness/kernel/telemetry/findings/judgements'
+import { askedQuestion, notAskedQuestion } from '@harness/kernel/telemetry/findings/advice.fixture'
 import { collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
 import { createRunRecorder } from '@harness/kernel/log/run-recorder'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
@@ -264,6 +265,46 @@ describe('vinaya findings', () => {
       expect(h.err.join('')).toContain('usage: vinaya findings')
       expect(h.out).toEqual([])
     }
+  })
+})
+
+describe('the findings about the Advisor', () => {
+  test('the list, --all and --json show a finding of each new kind, with no cause named', async () => {
+    const advised = (id: string) =>
+      run(id, {
+        advice: [
+          askedQuestion('ruling', 'wrong'),
+          askedQuestion('ruling', 'holds', 'dismissed'),
+          notAskedQuestion('host_paused'),
+          askedQuestion('no_answer')
+        ]
+      })
+    const keys = [
+      'advice-held-back:wrong',
+      'advice-not-followed:dismissed',
+      'advice-not-asked:host_paused',
+      'advice-no-answer:advisor'
+    ]
+    const h = await harness(['a', 'b', 'c'].map(advised), { server: false, config: () => ({ minRuns: 2 }) })
+    const runtimeDir = join(h.base, 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    h.deps.runtimeDir = async () => runtimeDir
+    const listed = async (args: string[]) => {
+      h.out.length = 0
+      expect(await runFindings(args, h.deps)).toBe(0)
+      return h.out.join('')
+    }
+    // The short list names only measured losses and counts the other findings, these four among them.
+    expect(await listed([])).toContain('4 more findings. --all prints every one.')
+
+    const all = await listed(['--all'])
+    for (const key of keys) expect(all).toContain(`${key.split(':')[0]}  ${key}\n`)
+    expect(all.match(/Never looked/g)).toHaveLength(4)
+
+    const json = JSON.parse(await listed(['--json'])) as { findings: (Finding & { cause: { state: string } })[] }
+    expect(json.findings.map((f) => [f.key, f.cause.state, f.causes])).toEqual(
+      keys.map((key) => [key, 'never looked', undefined])
+    )
   })
 })
 
@@ -962,6 +1003,8 @@ describe('the findings thresholds', () => {
       rulings: 7,
       notPassed: 7,
       categoryFindings: 7,
+      advice: 7,
+      adviceTasks: DEFAULT_THRESHOLDS.adviceTasks,
       taskRounds: 9,
       taskMinutes: 30,
       rulingTasks: DEFAULT_THRESHOLDS.rulingTasks
