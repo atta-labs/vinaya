@@ -238,10 +238,22 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
 
 describe('the Issue write resolves a tranche label among more than a hundred Milestones', () => {
   const FORGE_WRITE = join(import.meta.dir, '..', 'tools', 'task-contract', 'forge', 'forge-write.ts')
-  const milestone = (number: number) => ({ number, title: `Sprint ${number}`, description: '', state: 'closed' })
+  const milestone = (number: number) => ({
+    number,
+    title: `Sprint ${number}`,
+    description: '',
+    state: 'closed',
+    html_url: `https://github.com/o/r/milestone/${number}`
+  })
   const FIRST_PAGE = Array.from({ length: 100 }, (_, i) => milestone(i + 1))
   const SECOND_PAGE = [
-    { number: 101, title: 'Product', description: '### Tranche intents\n- demo-v1: Greet.', state: 'open' }
+    {
+      number: 101,
+      title: 'Product',
+      description: '### Tranche intents\n- demo-v1: Greet.',
+      state: 'open',
+      html_url: 'https://github.com/o/r/milestone/101'
+    }
   ]
 
   /**
@@ -258,7 +270,7 @@ describe('the Issue write resolves a tranche label among more than a hundred Mil
         [
           '#!/bin/sh',
           'case "$*" in',
-          `  *"issue view"*milestone*) echo '{"milestone":{"title":"Elsewhere"}}' ;;`,
+          `  *repos/o/r/issues/7*) echo '{"number":7,"title":"t","body":"","state":"open","labels":[],"milestone":{"number":1,"title":"Elsewhere"},"html_url":"https://github.com/o/r/issues/7","created_at":"2026-10-18T09:00:00Z","updated_at":"2026-10-18T09:00:00Z"}' ;;`,
           `  *milestones*"&page=1") echo "$2" >> '${dir}/requests'; cat '${dir}/page-1.json' ;;`,
           `  *milestones*"&page=2") echo "$2" >> '${dir}/requests'; cat '${dir}/page-2.json' ;;`,
           '  *) exit 1 ;;',
@@ -291,7 +303,7 @@ describe('the Issue write resolves a tranche label among more than a hundred Mil
       const child = spawnSyncBudgeted('bun', [join(dir, 'write.ts')], {
         cwd: REPO_ROOT,
         encoding: 'utf8',
-        env: { ...stripVinayaEnv(), PATH: `${dir}:${process.env.PATH ?? ''}` },
+        env: { ...stripVinayaEnv(), PATH: `${dir}:${process.env.PATH ?? ''}`, GH_REPO: 'o/r' },
         stdio: ['ignore', 'pipe', 'pipe']
       })
       if (child.status !== 0) throw new Error(`the write failed: ${child.stderr}`)
@@ -302,7 +314,7 @@ describe('the Issue write resolves a tranche label among more than a hundred Mil
     }
   }
 
-  const PAGES = [1, 2].map((page) => `repos/{owner}/{repo}/milestones?state=all&per_page=100&page=${page}`)
+  const PAGES = [1, 2].map((page) => `repos/o/r/milestones?state=all&per_page=100&page=${page}`)
 
   it('finds the title on the second page', () => {
     expect(resolvedTitle(SECOND_PAGE)).toEqual({ title: 'Product', requests: PAGES })

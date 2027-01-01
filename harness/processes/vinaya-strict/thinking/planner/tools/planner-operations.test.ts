@@ -84,14 +84,14 @@ function stubForge(
       return `https://example.test/issues/${issue}#comment`
     },
     principals: () => ['maintainer'],
-    fetchLabels: () => ({ labels: ['vinaya/tranche:demo'] }),
-    frozenSectionChange: () => [],
+    fetchLabels: async () => ({ labels: ['vinaya/tranche:demo'] }),
+    frozenSectionChange: async () => [],
     validate: async () => ({ errors: [], blocking: false, renderSkipped: null }),
-    ensureTrancheLabel: (slug) => {
+    ensureTrancheLabel: async (slug) => {
       calls.push(`label:${slug}`)
       return []
     },
-    milestoneArgs: (args) => ({ args: [...args, '--milestone', 'M'], notice: null }),
+    milestoneArgs: async (args) => ({ args: [...args, '--milestone', 'M'], notice: null }),
     ghWrite: (cmd, args) => {
       calls.push(`gh ${cmd.join(' ')} ${args.join(' ')}`)
       return { ok: true, url: 'https://example.test/issues/7' }
@@ -223,14 +223,14 @@ describe('editIssue', () => {
   })
 
   it('refuses a change to a frozen section before validating', async () => {
-    const forge = stubForge({ frozenSectionChange: () => [finding('issue-frozen-brief')] })
+    const forge = stubForge({ frozenSectionChange: async () => [finding('issue-frozen-brief')] })
     const out = await withBody('body', (f) => editIssue({ args: edit(f) }, {}, forge))
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings[0]?.check).toBe('issue-frozen-brief')
   })
 
   it('refuses when the label fetch fails', async () => {
-    const forge = stubForge({ fetchLabels: () => ({ errors: [finding('forge-fetch')] }) })
+    const forge = stubForge({ fetchLabels: async () => ({ errors: [finding('forge-fetch')] }) })
     const out = await withBody('body', (f) => editIssue({ args: edit(f) }, {}, forge))
     expect(out.ok).toBe(false)
     expect(forge.calls).toEqual([])
@@ -348,7 +348,7 @@ describe('editIssue and the review record', () => {
   })
 
   it('gives no such warning for an Issue that is not a task Issue', async () => {
-    const out = await run('plain prose', true, recordForge({ fetchLabels: () => ({ labels: [] }) }))
+    const out = await run('plain prose', true, recordForge({ fetchLabels: async () => ({ labels: [] }) }))
     expect(staleWarnings(out)).toEqual([])
   })
 
@@ -469,7 +469,7 @@ describe('editObjectives with a stubbed forge', () => {
     const deps = stubDeps({
       fetchIssue: () => ({ number: 7, body: issueBody, title: '[demo] 1 — A task', labels: [], comments: [prior] })
     })
-    deps.forgeStub.frozenSectionChange = (_ref, _body, _retry, skip) => {
+    deps.forgeStub.frozenSectionChange = async (_ref, _body, _retry, skip) => {
       skips.push(skip === true)
       return skip === true ? [] : [finding('issue-objectives-edit')]
     }
@@ -530,7 +530,7 @@ describe('editObjectives with a stubbed forge', () => {
   })
 
   it('refuses with the label-fetch failure and posts nothing', async () => {
-    const deps = stubDeps({ forge: stubForge({ fetchLabels: () => ({ errors: [finding('forge-fetch')] }) }) })
+    const deps = stubDeps({ forge: stubForge({ fetchLabels: async () => ({ errors: [finding('forge-fetch')] }) }) })
     const out = await editObjectives(addArgs, {}, deps)
     expect(out.ok).toBe(false)
     expect(deps.posted).toEqual([])
@@ -856,7 +856,7 @@ describe('vibe update with a stubbed forge', () => {
     const posted: { marker: string; body: string }[] = []
     const labels = over.labels ?? ['vinaya/vibe']
     const forge = stubForge({
-      fetchLabels: () => ({ labels }),
+      fetchLabels: async () => ({ labels }),
       ghWrite: (_cmd, args) => {
         bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
         return { ok: true as const, url: 'https://example.test/issues/9' }

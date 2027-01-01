@@ -70,8 +70,12 @@ import {
 } from '@harness/workflow/tools/task-contract/blast-radius-domains'
 import {
   ensureTrancheLabelExistsOutcome,
+  fetchForgeTitleBestEffort,
+  listOpenTaskRows,
+  readGateTask,
   validateTaskIssueOutcome
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
+import { quietRepositoryTracker, rootCause } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import {
   checkConflictCompleteness,
   isTaskIssueBodyShaped,
@@ -195,31 +199,24 @@ function extractLabels(args: string[]): string[] {
 }
 
 /**
- * Fetches the target Issue's actual current labels from the forge. Edit
- * invocations don't normally re-pass `--label` flags, so argv says nothing
- * about whether the target is a task Issue — the forge is the only truthful
- * source (#417). Fails loud/closed: a failed fetch is never treated as "no
- * tranche label", which would silently re-open the exact bypass this
- * function exists to close.
+ * Fetches the target Issue's actual current labels through the gate's read.
+ * Edit invocations don't normally re-pass `--label` flags, so argv says nothing
+ * about whether the target is a task Issue — the tracker is the only truthful
+ * source. Fails loud/closed: a failed fetch is never treated as "no tranche
+ * label", which would silently re-open the exact bypass this function exists
+ * to close.
  */
-function fetchForgeLabels(issueRef: string): string[] {
-  let out: string
+async function fetchForgeLabels(issueRef: string): Promise<string[]> {
   try {
-    out = execFileSync('gh', ['issue', 'view', issueRef, '--json', 'labels'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-  } catch {
+    return (await readGateTask(issueRef)).labels
+  } catch (err) {
+    if (rootCause(err) instanceof SyntaxError) {
+      fail(
+        `could not parse \`gh issue view ${issueRef} --json labels\` output — refusing to pass the edit through unvalidated.`
+      )
+    }
     fail(
       `could not fetch Issue ${issueRef}'s labels from the forge (\`gh issue view\`) — the rationale gate cannot decide whether it applies. Check gh auth/network and retry; refusing to pass the edit through unvalidated.`
-    )
-  }
-  try {
-    const parsed = JSON.parse(out) as { labels: Array<{ name: string }> }
-    return parsed.labels.map((l) => l.name)
-  } catch {
-    fail(
-      `could not parse \`gh issue view ${issueRef} --json labels\` output — refusing to pass the edit through unvalidated.`
     )
   }
 }
@@ -244,18 +241,9 @@ export function taskIdFromTitle(title: string): string | null {
   return m ? (m[1] as string) : null
 }
 
-/** Soft-fail title fetch — unlike `fetchForgeLabels`/`fetchForgeBody`, this only feeds an informational print, never a blocking gate, so an unreachable forge yields `null` rather than refusing the whole command. Untested directly, by the same established convention as its siblings `fetchForgeLabels`/`fetchForgeBody`/`ghEditBody` — a real `gh` shim, not logic. `resolveTitleForLeftoverCheck` below is what actually carries the decision logic, and that IS tested, via injection. */
-function fetchForgeTitle(issueRef: string): string | null {
-  try {
-    const out = execFileSync('gh', ['issue', 'view', issueRef, '--json', 'title'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore']
-    })
-    const parsed = JSON.parse(out) as { title: string }
-    return parsed.title
-  } catch {
-    return null
-  }
+/** Soft-fail title fetch — unlike `fetchForgeLabels`/`fetchForgeBody`, this only feeds an informational print, never a blocking gate, so an unreadable Issue yields `null` rather than refusing the whole command. */
+async function fetchForgeTitle(issueRef: string): Promise<string | null> {
+  return (await fetchForgeTitleBestEffort(issueRef)) || null
 }
 
 /**
@@ -269,13 +257,13 @@ function fetchForgeTitle(issueRef: string): string | null {
  * and this file's own `resolveMilestoneToAttach`/`lookupAttachTarget`) so
  * this branching is unit-tested without a real `gh` call.
  */
-export function resolveTitleForLeftoverCheck(
+export async function resolveTitleForLeftoverCheck(
   bodyArgs: string[],
   isEdit: boolean,
   issueRef: string | null,
-  fetchTitle: (issueRef: string) => string | null = fetchForgeTitle
-): string | null {
-  return extractTitle(bodyArgs) ?? (isEdit && issueRef ? fetchTitle(issueRef) : null)
+  fetchTitle: (issueRef: string) => string | null | Promise<string | null> = fetchForgeTitle
+): Promise<string | null> {
+  return extractTitle(bodyArgs) ?? (isEdit && issueRef ? await fetchTitle(issueRef) : null)
 }
 
 /** The three raw facts `classifyLeftover` needs, already fetched — the injectable boundary `printLeftoverStatus` tests against. */
@@ -382,18 +370,18 @@ export function printLeftoverStatus(
  * brand-new tranche's very first Issue necessarily precedes its own
  * Milestone in some workflows).
  */
-export function resolveMilestoneToAttach(
+export async function resolveMilestoneToAttach(
   labels: string[],
   args: string[],
   isEdit: boolean,
-  lookupAttachTarget: (slug: string) => MilestoneAttachTarget | null
-): string | null {
+  lookupAttachTarget: (slug: string) => MilestoneAttachTarget | null | Promise<MilestoneAttachTarget | null>
+): Promise<string | null> {
   if (isEdit) return null
   if (!isTaskIssueLabelSet(labels)) return null
   if (hasExplicitMilestoneFlag(args)) return null
   const slug = trancheSlugFromLabels(labels)
   if (!slug) return null
-  const target = lookupAttachTarget(slug)
+  const target = await lookupAttachTarget(slug)
   return target ? target.title : null
 }
 
@@ -502,8 +490,8 @@ export async function runIssueGate(
 
 /** IO seams for {@link runAmendDeps}, injected so the orchestrator is testable without a real `gh`. */
 export type AmendDepsDeps = {
-  fetchLabels: (issue: string) => string[]
-  fetchBody: (issue: string) => string
+  fetchLabels: (issue: string) => string[] | Promise<string[]>
+  fetchBody: (issue: string) => string | Promise<string>
   editBody: (issue: string, newBody: string) => void
   today: () => string
   log: (msg: string) => void
@@ -524,12 +512,12 @@ export async function runAmendDeps(flags: AmendDepsFlags, deps: AmendDepsDeps): 
   if (err) deps.fail(err)
   const issue = flags.issue as string
 
-  const labels = deps.fetchLabels(issue)
+  const labels = await deps.fetchLabels(issue)
   if (!isTaskIssueLabelSet(labels)) {
     deps.fail(`amend-deps targets task Issues only — Issue ${issue} carries no \`vinaya/tranche:*\` label.`)
   }
 
-  const body = deps.fetchBody(issue)
+  const body = await deps.fetchBody(issue)
   const before = parseRationaleDeps(body)
 
   const input = {
@@ -678,28 +666,19 @@ export function readSharedPackages(repoRoot: string = REPO_ROOT): string[] {
  * refusal — the opposite of `fetchForgeLabels`, which fails closed because a
  * missing label there would silently skip a *blocking* gate.
  */
-function fetchSiblingTaskIssues(slug: string, selfRef: string | null): TaskIssueFacts[] {
+async function fetchSiblingTaskIssues(slug: string, selfRef: string | null): Promise<TaskIssueFacts[]> {
   try {
-    // Labels are filtered CLIENT-side, deliberately. `gh issue list --label
-    // vinaya/tranche:<slug>` returns an empty set against this repo's live labels
-    // even though the label exists and Issues carry it (reproduced on
-    // `vinaya/tranche:vinaya-pages-v2`: 11 matching open Issues, `--label` yields
-    // 0). Server-side filtering would have shipped C permanently silent and
-    // indistinguishable from "no overlap" — the exact false-green shape this
-    // whole change exists to remove. Listing open Issues and matching here is
-    // one request either way.
-    const out = execFileSync(
-      'gh',
-      ['issue', 'list', '--state', 'open', '--limit', '200', '--json', 'number,body,labels'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 }
-    )
-    return (JSON.parse(out) as Array<{ number: number; body: string; labels: Array<{ name: string }> }>)
+    // Labels are filtered CLIENT-side, deliberately: a server-side label
+    // filter has returned an empty set for a label open Issues carry, which
+    // reads as "no overlap". Listing open Issues and matching here is one
+    // read either way.
+    return (await listOpenTaskRows(quietRepositoryTracker, 200))
       .filter((i) => i.labels.some((l) => l.name === trancheLabel(slug)))
       .filter((i) => String(i.number) !== String(selfRef ?? '').replace(/^#/, ''))
       .map((i) => ({
         ref: `#${i.number}`,
-        body: i.body ?? '',
-        conflictsWith: parseRationaleDeps(i.body ?? '').conflictsWith
+        body: i.body,
+        conflictsWith: parseRationaleDeps(i.body).conflictsWith
       }))
   } catch {
     console.warn('[open-issue] could not list sibling task Issues — skipping the conflict-completeness warning (C).')
@@ -707,23 +686,17 @@ function fetchSiblingTaskIssues(slug: string, selfRef: string | null): TaskIssue
   }
 }
 
-/** Fetches an Issue's current body from the forge — hard refusal on fetch/parse failure (#417 pattern). */
-function fetchForgeBody(issueRef: string): string {
-  let out: string
+/** Fetches an Issue's current body through the gate's read — hard refusal on fetch/parse failure. */
+async function fetchForgeBody(issueRef: string): Promise<string> {
   try {
-    out = execFileSync('gh', ['issue', 'view', issueRef, '--json', 'body'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-  } catch {
+    return (await readGateTask(issueRef)).body ?? ''
+  } catch (err) {
+    if (rootCause(err) instanceof SyntaxError) {
+      fail(`could not parse \`gh issue view ${issueRef} --json body\` output — refusing to amend blind.`)
+    }
     fail(
       `could not fetch Issue ${issueRef}'s body from the forge (\`gh issue view\`). Check gh auth/network and retry; refusing to amend blind.`
     )
-  }
-  try {
-    return (JSON.parse(out) as { body: string }).body
-  } catch {
-    fail(`could not parse \`gh issue view ${issueRef} --json body\` output — refusing to amend blind.`)
   }
 }
 
@@ -786,7 +759,7 @@ export async function main(): Promise<void> {
     if (!issueRef || issueRef.startsWith('-')) {
       fail('edit mode requires the target Issue number/URL as the first argument after `edit`.')
     }
-    const forgeLabels = fetchForgeLabels(issueRef)
+    const forgeLabels = await fetchForgeLabels(issueRef)
     console.log(`[open-issue] edit — Issue ${issueRef} carries ${forgeLabels.length} label(s) on the forge.`)
     labels = [...new Set([...forgeLabels, ...labels])]
   }
@@ -816,7 +789,7 @@ export async function main(): Promise<void> {
     // Unconditional on every create/edit — see printLeftoverStatus's own doc
     // comment for why create must be covered too, not just edit.
     if (labelSlug !== null) {
-      const titleForLeftoverCheck = resolveTitleForLeftoverCheck(
+      const titleForLeftoverCheck = await resolveTitleForLeftoverCheck(
         bodyArgs,
         isEdit,
         isEdit ? (ghArgs[0] as string) : null
@@ -864,7 +837,7 @@ export async function main(): Promise<void> {
           body,
           conflictsWith: parseRationaleDeps(body).conflictsWith
         },
-        fetchSiblingTaskIssues(slug, selfRef),
+        await fetchSiblingTaskIssues(slug, selfRef),
         sharedPackages
       )
       for (const w of conflictWarnings) console.warn(`[open-issue] WARNING — ${w}`)
@@ -888,13 +861,13 @@ export async function main(): Promise<void> {
   // outright at `gh` with `not found`, far from its actual cause.
   const labelSlugToEnsure = trancheSlugFromLabels(labels)
   if (labelSlugToEnsure) {
-    const labelErrors = ensureTrancheLabelExistsOutcome(labelSlugToEnsure)
+    const labelErrors = await ensureTrancheLabelExistsOutcome(labelSlugToEnsure)
     if (labelErrors.length > 0) fail(labelErrors.map((e) => e.message).join(' '))
   }
 
-  const milestoneTitle = resolveMilestoneToAttach(labels, bodyArgs, isEdit, (slug) => {
+  const milestoneTitle = await resolveMilestoneToAttach(labels, bodyArgs, isEdit, async (slug) => {
     try {
-      return findMilestoneAttachTargetForSlug('{owner}', '{repo}', slug)
+      return await findMilestoneAttachTargetForSlug(slug, quietRepositoryTracker)
     } catch {
       console.warn(`[open-issue] milestone lookup for "${slug}" failed (gh api) — creating without --milestone.`)
       return null

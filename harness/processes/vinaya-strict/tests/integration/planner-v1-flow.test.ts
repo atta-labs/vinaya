@@ -9,7 +9,7 @@
  * real forge, the network or an agent.
  */
 
-import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout, beforeAll, afterAll } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -68,6 +68,8 @@ function serveEmptyForge(): () => void {
       '#!/bin/sh',
       `if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${config}'; exit 0; fi`,
       `if [ "$2" = "list" ]; then echo '[]'; exit 0; fi`,
+      // The open Issues, as the tracker lists them.
+      `case "$2" in repos/*/issues\\?*) echo '[]'; exit 0 ;; esac`,
       'exit 1',
       ''
     ].join('\n')
@@ -240,11 +242,11 @@ function makeStubForge() {
       return `${issueUrl(n)}#comment-${read(n).comments.length}`
     },
     principals: () => [PRINCIPAL],
-    fetchLabels: () => ({ labels: [] }),
-    frozenSectionChange: () => [],
+    fetchLabels: async () => ({ labels: [] }),
+    frozenSectionChange: async () => [],
     validate: async () => ({ errors: [], blocking: false, renderSkipped: null }),
-    ensureTrancheLabel: () => [],
-    milestoneArgs: (args) => ({ args, notice: null }),
+    ensureTrancheLabel: async () => [],
+    milestoneArgs: async (args) => ({ args, notice: null }),
     ghWrite: (_cmd, args) => {
       const at = (flag: string) => args.indexOf(flag)
       const number = add({
@@ -490,6 +492,16 @@ async function previewAfterPublication(ctx: Ctx, tranche: string, task: number, 
 // Each step stages a clone of the fixture, so a whole flow takes longer than the default.
 setDefaultTimeout(120_000)
 
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'test-owner/test-repo'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
+
 describe('a plan from a draft to a started task', () => {
   let fx: Fixture
   let stub: StubForge
@@ -567,7 +579,7 @@ describe('a plan from a draft to a started task', () => {
     ])
     // Every task carries a current review record, so each can start.
     for (const issue of [101, 102, 103])
-      expect(readReviewRecord(issue, recordReaders(stub))).toEqual({ state: 'current' })
+      expect(await readReviewRecord(issue, recordReaders(stub))).toEqual({ state: 'current' })
   })
 
   it('starts an Issue written without a draft only after it is reviewed, approved and published, and never edits it', async () => {
@@ -611,7 +623,7 @@ describe('a plan from a draft to a started task', () => {
     for (const issue of [101, 102]) {
       const live = stub.read(issue)
       live.body = live.body.replace('is told what it holds', 'is told what it holds, and where')
-      expect(readReviewRecord(issue, recordReaders(stub)).state).toBe('stale')
+      expect((await readReviewRecord(issue, recordReaders(stub))).state).toBe('stale')
     }
 
     // The task not started is refused for it, and nothing is posted.

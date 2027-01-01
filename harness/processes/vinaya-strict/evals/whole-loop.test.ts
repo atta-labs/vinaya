@@ -1279,6 +1279,11 @@ else if (argv[0] === 'api' && path === 'repos/' + state.repo + '/contents/vinaya
     }
   } else if (jq === '.body') print(issue.body)
   else print(restIssue)
+} else if (argv[0] === 'api' && path?.startsWith('repos/' + state.repo + '/issues?')) {
+  // The open Issues as the tracker lists them: this sandbox has none to collide with.
+  print([])
+} else if (argv[0] === 'api' && path?.startsWith('repos/' + state.repo + '/milestones?')) {
+  print([])
 } else if (argv[0] === 'issue' && argv[1] === 'view') {
   const found = {
     number: issue.number,
