@@ -376,10 +376,11 @@ import {
   loadTrustAnchorConfigOrThrow,
   loadTrustAnchorConfigStrict,
   readRepoCommitFormat,
-  resolveAgentLocalPorts,
-  resolveAgentPackageServers,
+  readAgentLocalPortsSetting,
+  readAgentPackageServersSetting,
+  readCouncilStartSetting,
   resolveRoundTests,
-  resolveScopeBoundary,
+  readScopeBoundarySetting,
   type VinayaConfig
 } from '../integration/config/compose'
 import { recordTaskRunner, removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
@@ -2154,8 +2155,9 @@ interface CouncilStartInput {
 
 /**
  * The live start of `vinaya council next`: the default branch's `council.automatic` is asked first, and only when it
- * is set is the command started, detached and never waited for. A setting that cannot be read starts nothing. Whether
- * an investigation is due is the command's own decision.
+ * is set, and the personal file of this computer does not turn it off, is the command started, detached and never
+ * waited for. A setting that cannot be read starts nothing. Whether an investigation is due is the command's own
+ * decision.
  */
 export function liveNextInvestigation(input: CouncilStartInput): () => NextInvestigationStart {
   return liveCouncilStart(input, { setting: 'automatic', args: ['next'], output: NEXT_INVESTIGATION_OUTPUT })
@@ -2186,7 +2188,8 @@ function liveCouncilStart(
     })
   return () => {
     try {
-      if (loadTrustAnchorConfigStrict(fetchConfig)?.council?.[command.setting] === undefined) return { kind: 'off' }
+      const config = loadTrustAnchorConfigStrict(fetchConfig)
+      if (!readCouncilStartSetting(command.setting, config, input.repoRoot)) return { kind: 'off' }
     } catch {
       return { kind: 'off' }
     }
@@ -4181,11 +4184,12 @@ function refusal<T>(check: string, output: string): DevToolResult<T> {
 
 /**
  * The `scopeBoundary` mode from the default branch's configuration — never the checkout's, so a pull request cannot
- * switch its own guard to `record`. A configuration that cannot be read answers `refuse`.
+ * switch its own guard to `record`. A configuration that cannot be read answers `refuse`, and the personal file of
+ * this computer can make `record` into `refuse`, never the other way.
  */
 export function readTrustedScopeBoundary(): 'refuse' | 'record' {
   try {
-    return resolveScopeBoundary(loadTrustAnchorConfigOrThrow())
+    return readScopeBoundarySetting(loadTrustAnchorConfigOrThrow())
   } catch {
     return 'refuse'
   }
@@ -4193,11 +4197,12 @@ export function readTrustedScopeBoundary(): 'refuse' | 'record' {
 
 /**
  * The `agentLocalPorts` opt-in from the default branch's configuration — never the checkout's, so a pull request
- * cannot turn it on for itself. A configuration that cannot be read leaves it off.
+ * cannot turn it on for itself. A configuration that cannot be read leaves it off, and the personal file of this
+ * computer can turn it off.
  */
 export function readTrustedAgentLocalPorts(): boolean {
   try {
-    return resolveAgentLocalPorts(loadTrustAnchorConfigOrThrow())
+    return readAgentLocalPortsSetting(loadTrustAnchorConfigOrThrow())
   } catch {
     return false
   }
@@ -4205,11 +4210,12 @@ export function readTrustedAgentLocalPorts(): boolean {
 
 /**
  * The `agentPackageServers` hosts from the default branch's configuration — never the checkout's, so a pull request
- * cannot add a server for itself. A configuration that cannot be read adds none.
+ * cannot add a server for itself. A configuration that cannot be read adds none, and the personal file of this
+ * computer can remove servers.
  */
 export function readTrustedAgentPackageServers(): string[] {
   try {
-    return resolveAgentPackageServers(loadTrustAnchorConfigOrThrow())
+    return readAgentPackageServersSetting(loadTrustAnchorConfigOrThrow())
   } catch {
     return []
   }

@@ -25,6 +25,7 @@ import {
   readResumeRulingKind,
   readTrustedAgentLocalPorts,
   readTrustedAgentPackageServers,
+  readTrustedScopeBoundary,
   recordDeveloperOutcome,
   recordGuardCounts,
   refusalReceiptOf,
@@ -8140,6 +8141,96 @@ describe("the agents' times of a run as it is put together", () => {
 
     test(`a ${kind} run's starters carry the team's times without a personal file`, async () => {
       expect(await startersOf(kind, null)).toEqual([1_000_000, 200_000, 200_000])
+    })
+  }
+})
+
+describe('a personal file makes a run more careful', () => {
+  /** A repository whose primary checkout holds `personal`, or no file for `null`. */
+  const checkoutWith = (personal: object | null): string => {
+    const checkout = repositoryWithEntry('')
+    execFileSync('git', ['init', '-q'], { cwd: checkout })
+    if (personal !== null) writeFileSync(join(checkout, 'vinaya.config.local.json'), JSON.stringify(personal))
+    return checkout
+  }
+
+  /** The runner's own reads in `checkout`, with a `gh` that answers `config` for the default branch. */
+  const readsIn = <T>(checkout: string, config: object, read: () => T): T => {
+    const bin = fixtureDir('engine-personal-gh-')
+    const content = Buffer.from(JSON.stringify(config)).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${content}'\n`, { mode: 0o755 })
+    const set = { PATH: `${bin}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'owner/name', GITHUB_ACTIONS: 'false' }
+    const saved = Object.keys(set).map((name) => [name, process.env[name]] as const)
+    const cwd = process.cwd()
+    Object.assign(process.env, set)
+    process.chdir(checkout)
+    try {
+      return read()
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  }
+
+  const WIDE = { scopeBoundary: 'record', agentLocalPorts: true }
+
+  for (const [agent, file, key] of [
+    ['claude', 'role-settings.json', 'allowLocalBinding'],
+    ['codex', 'config.toml', 'allow_local_binding']
+  ] as const) {
+    test(`a personal refuse and a personal false win over the team's wider values on ${agent}`, async () => {
+      const checkout = checkoutWith({ scopeBoundary: 'refuse', agentLocalPorts: false })
+      const read = () => [readTrustedScopeBoundary(), readTrustedAgentLocalPorts()] as const
+      expect(readsIn(checkoutWith(null), WIDE, read)).toEqual(['record', true])
+      const [boundary, allowLocalPorts] = readsIn(checkout, WIDE, read)
+      expect(boundary).toBe('refuse')
+      expect(allowLocalPorts).toBe(false)
+      const { options } = stubRun()
+      await runEngine({ ...options, args: { ...options.args, agent }, allowLocalPorts })
+      const launch = join(options.runtimeDir, 'engine-runs', '7', 'generated', 'developer', file)
+      expect(readFileSync(launch, 'utf8')).not.toContain(key)
+    })
+  }
+
+  test('of the team’s two servers one stays, the third is named as not used, and an empty list leaves none', () => {
+    const config = { agentPackageServers: ['pypi.org', 'files.pythonhosted.org'] }
+    const said = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const own = checkoutWith({ agentPackageServers: ['pypi.org', 'third.example.org'] })
+      expect(readsIn(own, config, readTrustedAgentPackageServers)).toEqual(['pypi.org'])
+      expect(said.mock.calls.map((call) => String(call[0]))).toEqual([
+        expect.stringContaining('agentPackageServers third.example.org is not used')
+      ])
+      expect(readsIn(checkoutWith({ agentPackageServers: [] }), config, readTrustedAgentPackageServers)).toEqual([])
+    } finally {
+      said.mockRestore()
+    }
+  })
+
+  for (const [setting, start] of [
+    ['automatic', (input: Parameters<typeof liveNextInvestigation>[0]) => liveNextInvestigation(input)],
+    ['advisor', (input: Parameters<typeof liveNextInvestigation>[0]) => liveAdvisor({ ...input, task: 7 })]
+  ] as const) {
+    test(`a personal false for council.${setting} starts no process`, () => {
+      const run = (personal: object | null) => {
+        let spawned = 0
+        const answer = start({
+          repoRoot: checkoutWith(personal),
+          runtimeDir: fixtureDir('council-personal-runtime-'),
+          repository: 'owner/repo',
+          fetchConfig: configFile({ council: { automatic: AUTOMATIC, advisor: ADVISOR } }),
+          spawn: (() => {
+            spawned += 1
+            return { pid: 1, on: () => {}, unref: () => {} }
+          }) as never
+        })()
+        return { answer, spawned }
+      }
+      expect(run(null)).toEqual({ answer: { kind: 'started' }, spawned: 1 })
+      expect(run({ council: { [setting]: false } })).toEqual({ answer: { kind: 'off' }, spawned: 0 })
     })
   }
 })
