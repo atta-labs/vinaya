@@ -1,7 +1,7 @@
 import type { AgentVendor } from '../dispatch/dispatch.js'
 import { fetchPrBody } from './developer-dispatch.js'
 import { taskFromPrBody } from './developer-dispatch.js'
-import { readPauseState } from './pause-resume.js'
+import { type PauseState, readPauseState } from './pause-resume.js'
 import { fetchRulings } from './developer-dispatch.js'
 import { fetchNewestRulingOrdinal } from './developer-dispatch.js'
 import { fetchNewestRulingAuthor } from './developer-dispatch.js'
@@ -48,7 +48,11 @@ import { waitForOwnLoopLine } from './round-assess.js'
  * and authenticated through its own Issue. Passing the absent pull request as
  * a `-1` sentinel is what made such a pause uncancellable.
  */
-export type CancelInput = { agent: AgentVendor } & ({ cancelPr: number } | { cancelTask: number })
+export type CancelInput = {
+  agent: AgentVendor
+  /** Moves a pause whose escalation decision is already spent onto a fresh one, and names it; `null` when it needs no move. Called only after every ruling read has answered, so a refused read changes nothing. */
+  moveSpentEscalation?: (held: PauseState, escalationId: string) => string | null
+} & ({ cancelPr: number } | { cancelTask: number })
 
 export type CancelResult = { task: number; escalationId: string; fencedEffectKeys: string[] }
 
@@ -197,7 +201,7 @@ export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelD
     )
   }
   // The same escalation id a resume derives for this pause.
-  const escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
+  let escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
   // The caller-supplied `agent` never decides on its own what gets
   // terminated, since nothing typed is checked against anything persisted.
   // The escalation record carries the agent the run was ACTUALLY
@@ -227,6 +231,7 @@ export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelD
     escalationPr === null
       ? `issue-${task}-${await d.fetchNewestIssueRulingOrdinal(task)}`
       : `${escalationPr}-${d.fetchNewestRulingOrdinal(escalationPr)}`
+  escalationId = input.moveSpentEscalation?.(held, escalationId) ?? escalationId
   let resolved: ResolveEscalationResult
   try {
     resolved = await (d.resolveEscalation ?? resolveEscalation)(

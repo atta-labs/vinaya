@@ -743,7 +743,7 @@ describe('a retried pause asks nobody', () => {
         const paused = await pauseOf(world, failed)
         expect(paused.infrastructureRetries).toBe(spent)
         expect(askedIn(world)).toHaveLength(0)
-        resumedByTheRun(world, paused)
+        await resumedByTheRun(world, paused)
       }
       expect((await pauseOf(world, failed)).retryBudgetSpent).toBe(true)
       expect(askedIn(world)).toHaveLength(1)
@@ -756,7 +756,7 @@ describe('a retried pause asks nobody', () => {
       const paused = await pauseOf(world, unreached)
       expect(paused.infrastructureRetries).toBe(0)
       expect(askedIn(world)).toHaveLength(0)
-      resumedByTheRun(world, paused)
+      await resumedByTheRun(world, paused)
       await pauseOf(world, unreached, MAX_INFRASTRUCTURE_RETRIES)
       expect(askedIn(world)).toHaveLength(1)
     })
@@ -770,7 +770,7 @@ describe('a retried pause asks nobody', () => {
       expect(fifth.escalationId).toBe(fourth.escalationId!)
       expect(fifth.retryBudgetSpent).toBe(true)
       expect(askedIn(world)).toHaveLength(1)
-      ruled(world, fifth)
+      await ruled(world, fifth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })
@@ -779,7 +779,7 @@ describe('a retried pause asks nobody', () => {
     const world = makeWorld()
     await withWorldEnv(world, async () => {
       runRecorder().bind({})
-      for (let spent = 1; spent < 3; spent++) resumedByTheRun(world, await pauseOf(world, failed))
+      for (let spent = 1; spent < 3; spent++) await resumedByTheRun(world, await pauseOf(world, failed))
       const fourth = await pauseOf(world, failed, 3)
       expect(askedIn(world)).toHaveLength(0)
       const stop = new AbortController()
@@ -802,7 +802,7 @@ describe('a retried pause asks nobody', () => {
       )
       expect(waited.kind).toBe('stopped')
       expect(askedIn(world)).toHaveLength(1)
-      ruled(world, fourth)
+      await ruled(world, fourth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })
@@ -811,7 +811,7 @@ describe('a retried pause asks nobody', () => {
     const world = makeWorld()
     await withWorldEnv(world, async () => {
       runRecorder().bind({})
-      resumedByTheRun(world, await pauseOf(world, failed))
+      await resumedByTheRun(world, await pauseOf(world, failed))
       // A pause raised while the code host was down holds no escalation id of its own.
       const { escalationId: _none, ...held } = readPauseState(world.runtimeDir, world.task)!
       writePauseState(world.runtimeDir, { ...held, infrastructureRetries: MAX_INFRASTRUCTURE_RETRIES })
@@ -886,12 +886,12 @@ describe('a retried pause asks nobody', () => {
 
   test('a retried pause asks nobody: the repeat of a later pause at one head records its question and answer', async () => {
     await inWorld(async (world) => {
-      for (let spent = 1; spent < 4; spent++) resumedByTheRun(world, await pauseOf(world, failed))
+      for (let spent = 1; spent < 4; spent++) await resumedByTheRun(world, await pauseOf(world, failed))
       const fourth = await pauseOf(world, failed)
       const fifth = await pauseOf(world, failed)
       expect(fifth.escalationId).toBe(fourth.escalationId!)
       expect(askedIn(world)).toHaveLength(1)
-      ruled(world, fifth)
+      await ruled(world, fifth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })

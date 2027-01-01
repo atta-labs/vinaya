@@ -1229,6 +1229,12 @@ describe('reads through whichever GitHub budget is not spent', () => {
     binDir = mkdtempSync(join(tmpdir(), 'vinaya-fake-gh-'))
     const script = `#!/bin/sh
 case "$*" in
+  "repo view "*)
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo 'acme/widgets' ;;
+  "api repos/{owner}/{repo} --jq .full_name")
+    if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
+    echo 'acme/widgets' ;;
   "pr view "*"--json body")
     if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
     echo '{"body":"Closes #7 via graphql"}' ;;
@@ -1328,6 +1334,44 @@ esac
     expect((await fetchTaskComments(7, 'test'))[0]?.body).toBe('rest comment')
     process.env.FAKE_GH_REST = REFUSE_REST
     await expect(fetchIssueRulings(7)).rejects.toThrow(CodeHostBudgetsSpentError)
+  })
+
+  /** With `GH_REPO` unset the repository is looked up; a directory of its own, so no earlier answer is kept. */
+  async function lookingUpTheRepository(read: () => Promise<void>): Promise<void> {
+    const cwd = process.cwd()
+    delete process.env.GH_REPO
+    process.chdir(binDir)
+    try {
+      await read()
+    } finally {
+      process.chdir(cwd)
+    }
+  }
+
+  it('names the repository through REST when the lookup is refused on the GraphQL budget', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    await lookingUpTheRepository(async () => {
+      expect((await fetchTaskComments(7, 'test'))[0]?.body).toBe('rest comment')
+    })
+  })
+
+  it('refuses naming both resets when both budgets refuse the repository lookup', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    await lookingUpTheRepository(async () => {
+      await expect(fetchIssueRulings(7)).rejects.toThrow(CodeHostBudgetsSpentError)
+      await expect(fetchIssueRulings(7)).rejects.toThrow(
+        /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+      )
+    })
+  })
+
+  it('asks the budget for its reset when the refused task comment reads carry none', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    await expect(fetchIssueRulings(7)).rejects.toThrow(
+      /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+    )
   })
 
   it('reads the creation time of each comment from REST and from GraphQL, and of none when the read carries none', async () => {

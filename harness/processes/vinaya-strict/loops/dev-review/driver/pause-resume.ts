@@ -1582,6 +1582,14 @@ export function reraiseSpentEscalation(
   const resolution = readResolution(deps, held.task, escalationId)
   if (escalation.status !== 'ok' || resolution.status !== 'ok') return null
   if (!resolutionPredatesPause(escalation.value, resolution.value)) return null
+  // Claimed before the pause is read, so the read and the replacement stand under one claim: a caller that claimed
+  // earlier can no longer write under its own, and one that claims later refuses the write below.
+  const acquired = acquireOwnership(deps, held.task, `dev-review-loop:${held.task}:escalation:${escalationId}`)
+  if (!acquired.acquired) {
+    throw new Error(
+      `reraiseSpentEscalation: could not acquire a control-store epoch for task ${held.task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
+    )
+  }
   const current = readPauseState(root, held.task)
   if (
     current === null ||
@@ -1593,12 +1601,6 @@ export function reraiseSpentEscalation(
   }
   // Another caller may have moved this pause while the ruling read was in flight. Claim that same new record.
   if (current.escalationId !== undefined && current.escalationId !== escalationId) return current.escalationId
-  const acquired = acquireOwnership(deps, held.task, `dev-review-loop:${held.task}:escalation:${escalationId}`)
-  if (!acquired.acquired) {
-    throw new Error(
-      `reraiseSpentEscalation: could not acquire a control-store epoch for task ${held.task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
-    )
-  }
   const { version: _version, kind: _kind, task: _task, ...facts } = escalation.value
   const record = writeEscalation(deps, held.task, acquired.epoch, {
     ...facts,

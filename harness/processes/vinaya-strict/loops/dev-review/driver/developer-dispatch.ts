@@ -478,11 +478,12 @@ export async function fetchTaskComments(
     // The tracker has already tried both routes. Keep the cancel's existing refusal and reset wording.
     for (let failure = err; options !== undefined && failure instanceof Error; failure = failure.cause) {
       if (failure instanceof GitHubTrackerBudgetsSpentError) {
-        const reset = (error: unknown, resource: 'core' | 'graphql') => () => {
+        // The refused response's own reset header; without one, the budget is asked as every other refusal asks it.
+        const reset = (error: unknown, resource: 'core' | 'graphql'): RateLimitReader | undefined => {
           const stdout = (error as { stdout?: unknown }).stdout
           const headers = typeof stdout === 'string' ? stdout.split(/\r?\n\r?\n/, 1)[0] : undefined
-          const reset = Number(/^x-ratelimit-reset:[ \t]*(\d+)\s*$/im.exec(headers ?? '')?.[1])
-          return JSON.stringify({ resources: { [resource]: { reset } } })
+          const at = Number(/^x-ratelimit-reset:[ \t]*(\d+)\s*$/im.exec(headers ?? '')?.[1])
+          return Number.isFinite(at) ? () => JSON.stringify({ resources: { [resource]: { reset: at } } }) : undefined
         }
         throw new CodeHostBudgetsSpentError(
           `Issue #${issueNumber}'s comments`,

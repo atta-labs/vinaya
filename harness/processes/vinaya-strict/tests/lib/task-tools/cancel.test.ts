@@ -20,7 +20,11 @@ import type { CallerContext } from '@harness/workflow/integration/server.js'
 import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
 import { cancelPausedTask, type CancelInput } from '@harness/workflow/loops/dev-review/driver/cancel.js'
 import { CodeHostBudgetsSpentError } from '@harness/workflow/loops/dev-review/driver/developer-dispatch.js'
-import { readPauseState, writePauseState } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
+import {
+  readPauseState,
+  ReplayedResolutionError,
+  writePauseState
+} from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import { isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
@@ -189,6 +193,9 @@ function harness(
     cancelPausedTask: async (input) => {
       calls.push(input)
       if (overrides.cancelError) throw overrides.cancelError
+      // The real cancel moves a spent escalation once its own ruling reads have answered.
+      const held = readPauseState(outbox, ISSUE)
+      if (held?.escalationId) input.moveSpentEscalation?.(held, held.escalationId)
       return {
         task: ISSUE,
         escalationId: overrides.cancelResult?.escalationId ?? ESCALATION_ID,
@@ -380,7 +387,7 @@ describe('task_cancel handler', () => {
       status: 'ok',
       value: { decision: 'resume', consumedAt: '2026-01-01T00:00:00.000Z' }
     })
-    expect(calls).toEqual([{ cancelPr: PR, agent: 'claude' }])
+    expect(calls).toMatchObject([{ cancelPr: PR, agent: 'claude' }])
   })
 
   it('keeps refusing a stale ruling for a pause resolved before it was raised', async () => {
@@ -987,5 +994,107 @@ describe('task_cancel handler — a pause recorded before its pull request exist
       expect(result.error.message).toContain('no newer than the ruling this escalation was already raised under')
     }
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('two cancels of one pause', () => {
+  it('accepts one and refuses the other when both start before either is recorded', async () => {
+    writePause()
+    writeEscalationFixture({ host: 'test-host' })
+    const handler = createTaskCancelHandler({
+      runtimeDir: () => outbox,
+      resolveIssueForRef: () => ISSUE,
+      fetchRulings: () => ['Stop this.'],
+      fetchNewestRulingOrdinal: () => 1,
+      fetchIssueRulings: () => [],
+      fetchNewestIssueRulingOrdinal: () => 0,
+      hostname: () => 'test-host',
+      cancelPausedTask: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        const existing = readResolution(controlStoreDeps, ISSUE, ESCALATION_ID)
+        if (existing.status === 'ok') throw new ReplayedResolutionError(ISSUE, ESCALATION_ID, existing.value)
+        const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'cancel')
+        if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+        consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+          escalationId: ESCALATION_ID,
+          decision: 'cancel',
+          authenticatedBy: 'principal-1',
+          authenticatedFrom: `${PR}-1`,
+          consumedAt: '2026-01-01T00:01:00.000Z'
+        })
+        return { task: ISSUE, escalationId: ESCALATION_ID, fencedEffectKeys: [] }
+      },
+      record: () => {}
+    })
+    const call = () => handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+
+    const [first, second] = await Promise.all([call(), call()])
+    expect([first.ok, second.ok].sort()).toEqual([false, true])
+    const refused = first.ok ? second : first
+    if (!refused.ok) expect(refused.error.message).toContain('cancelled by another call')
+    // A call made after the cancel is recorded is a repeat of it, answered as before.
+    expect((await call()).ok).toBe(true)
+  })
+})
+
+describe('a cancel of a pause whose escalation decision is spent', () => {
+  function spentPause(): void {
+    writePause()
+    writeEscalationFixture({ host: 'test-host', recordedAt: '2026-01-02T00:00:00.000Z' })
+    const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+      escalationId: ESCALATION_ID,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `${PR}-1`,
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    })
+  }
+
+  function handlerReading(author: () => string, claimed: string[]) {
+    return createTaskCancelHandler({
+      runtimeDir: () => outbox,
+      resolveIssueForRef: () => ISSUE,
+      fetchRulings: () => ['Stop this.'],
+      fetchNewestRulingOrdinal: () => 1,
+      fetchIssueRulings: () => [],
+      fetchNewestIssueRulingOrdinal: () => 0,
+      hostname: () => 'test-host',
+      cancelPausedTask: (input) =>
+        cancelPausedTask(input, {
+          fetchPrBody: () => `Closes #${ISSUE}`,
+          runtimeDir: () => outbox,
+          fetchRulings: () => ['Stop this.'],
+          fetchNewestRulingOrdinal: () => 1,
+          fetchNewestRulingAuthor: author,
+          resolveEscalation: async (_task, escalationId) => {
+            claimed.push(escalationId)
+            throw new Error('fixture: stop at the claim')
+          }
+        }),
+      record: () => {}
+    })
+  }
+
+  it('leaves the pause on its escalation when a later ruling read is refused', async () => {
+    spentPause()
+    const claimed: string[] = []
+    const handler = handlerReading(() => {
+      throw new Error('the ruling author could not be read')
+    }, claimed)
+    const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+    expect(result.ok).toBe(false)
+    expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(ESCALATION_ID)
+    expect(claimed).toEqual([])
+  })
+
+  it('moves it onto a fresh escalation once every ruling read has answered', async () => {
+    spentPause()
+    const claimed: string[] = []
+    const handler = handlerReading(() => 'principal-1', claimed)
+    await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+    expect(claimed).toEqual([`${ESCALATION_ID}-2`])
+    expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(`${ESCALATION_ID}-2`)
   })
 })
