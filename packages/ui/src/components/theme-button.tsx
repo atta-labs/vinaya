@@ -140,7 +140,7 @@ export function ThemeButton({ themes = NONE, still = false, className, ...props 
         setFocused(false)
       }}
     >
-      <span aria-hidden className='relative block h-10.5 w-9 shrink-0 max-sm:scale-80'>
+      <span aria-hidden className='relative block h-10.5 w-9 shrink-0 scale-85 max-sm:scale-75'>
         <span className={cn(lit, 'blur-sm')}>
           <span className={cn('absolute -inset-0.5 overflow-hidden opacity-60', FACE)}>{turning('')}</span>
         </span>

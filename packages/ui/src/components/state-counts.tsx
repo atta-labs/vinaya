@@ -5,7 +5,6 @@ import { useStillPreference } from '../lib/reduced-motion'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 import { TaskStateIcon, type TaskStateIconName } from './activity-glyph'
-import { Frame } from './frame'
 import { Stat } from './stat'
 import { statusOf } from './status-table'
 import { Toggle } from './toggle'
@@ -34,7 +33,7 @@ const HELD: Record<CountedState, string> = {
 }
 
 /**
- * The row of count tiles: each counted state's hexagon, its number and its word. States with something in them come
+ * One slim line of counts: each counted state's hexagon, its number and its word. States with something in them come
  * first, in their state's colour; the empty ones follow, each group in the product's order, and a tile slides to its
  * new place. A tile is a toggle that picks its
  * state; one with nothing in it cannot be picked and stays in quiet ink, and the state that waits on a person fills its
@@ -44,7 +43,6 @@ export function StateCounts({
   counts,
   picked = null,
   onPickedChange,
-  compact = false,
   className,
   ...props
 }: Omit<React.HTMLAttributes<HTMLDivElement>, 'children'> & {
@@ -52,20 +50,18 @@ export function StateCounts({
   counts: Readonly<Record<CountedState, number>> | null
   picked?: CountedState | null
   onPickedChange?: (state: CountedState | null) => void
-  /** Smaller marks and figures, for a narrow screen or a picture inside a page. */
-  compact?: boolean
 }) {
   const still = useStillPreference()
   const held = COUNTED_STATES.filter((name) => (counts?.[name] ?? 0) > 0)
   const order = [...held, ...COUNTED_STATES.filter((name) => !held.includes(name))]
   return (
     <div className={cn('@container/counts', className)} {...props}>
-      <Frame
-        className={
-          compact
-            ? 'grid grid-cols-2 @min-[600px]/counts:flex'
-            : 'grid grid-cols-2 @min-[500px]/counts:grid-cols-3 @min-[1180px]/counts:flex'
-        }
+      <div
+        data-texture={CONTAINER_MATERIAL}
+        className={cn(
+          'grid grid-cols-2 gap-1 rounded-2xl border border-border p-1 @min-[560px]/counts:grid-cols-3 @min-[1000px]/counts:flex',
+          textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
+        )}
       >
         <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
           {order.map((name) => {
@@ -74,11 +70,7 @@ export function StateCounts({
             const on = picked === name
             const bright = name === 'needs_you' && count > 0
             return (
-              <motion.div
-                key={name}
-                layout={!still}
-                className={cn('flex min-w-0 flex-col', compact ? 'flex-auto' : '@min-[1180px]/counts:flex-1')}
-              >
+              <motion.div key={name} layout={!still} className='flex min-w-0 flex-col @min-[1000px]/counts:flex-auto'>
                 <Toggle
                   variant={bright ? 'tile-alert' : 'tile'}
                   pressed={on}
@@ -93,37 +85,33 @@ export function StateCounts({
                   }
                   data-count={name}
                   data-bright={bright ? '' : undefined}
-                  data-texture={bright ? undefined : CONTAINER_MATERIAL}
                   className={cn(
-                    'h-auto min-h-16 w-full min-w-0 justify-start gap-2.5 whitespace-normal px-2.5 py-2',
-                    compact
-                      ? 'flex-auto gap-2 px-2'
-                      : '@min-[1180px]/counts:min-h-23 @min-[1180px]/counts:flex-1 @min-[1180px]/counts:px-3',
-                    !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
+                    'h-auto min-h-11 w-full min-w-0 justify-start gap-2 whitespace-normal px-2.5 py-1',
                     count > 0 && HELD[name]
                   )}
                 >
                   <TaskStateIcon
                     state={name}
-                    size={compact ? 'lg' : 'xl'}
+                    size='md'
                     // only a state with work going on moves; on the filled tile and on a zero the mark is the tile's ink
                     animated={name === 'running' && count > 0}
                     className={bright ? 'text-current' : count === 0 ? 'text-muted-foreground' : undefined}
                   />
                   <Stat
-                    size={compact ? 'md' : 'lg'}
+                    size='md'
+                    layout='row'
                     emphasis={bright}
                     tone={count === 0 ? 'muted-foreground' : role}
                     value={counts === null ? null : count}
                     label={word}
-                    className='min-w-0 text-left [&_[data-slot=stat-label]]:text-sm'
+                    className='min-w-0 gap-2 text-left [&_[data-slot=stat-label]]:text-sm [&_[data-slot=stat-value]]:text-lg'
                   />
                 </Toggle>
               </motion.div>
             )
           })}
         </div>
-      </Frame>
+      </div>
     </div>
   )
 }

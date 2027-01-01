@@ -1,6 +1,6 @@
 import type { BrainScreen } from '@vinaya/ui'
 
-/* The live Brain's screens, in the Brain's own order. One with no address is not there yet. */
+/* The live Brain's screens, in the Brain's own order; only those it has. */
 
 const ROOT = '/live'
 const STATISTICS = `${ROOT}/statistics`
@@ -14,7 +14,6 @@ export function liveScreens(pathname: string | null): BrainScreen[] {
     { label: 'Mission Control', href: ROOT, active: pathname === ROOT || under(`${ROOT}/task`) },
     { label: 'Statistics', href: STATISTICS, active: pathname === STATISTICS || under(STATISTICS) },
     { label: 'Findings', href: FINDINGS, active: pathname === FINDINGS },
-    { label: 'Proposals', active: false },
     { label: 'Configuration', href: CONFIGURATION, active: pathname === CONFIGURATION }
   ]
 }

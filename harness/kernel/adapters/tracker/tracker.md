@@ -12,8 +12,8 @@
 - **Absent is not failed.** `getTask(ref)` answers `null` for a task that does not exist. A call the tracker could not complete throws `TrackerError`, which carries the `operation` it names and its message. A call that hangs is a failed call. A failed read is never returned as an empty list, an empty string or `null`.
 - **Missing task on a write or a comment call.** `updateTask`, `listComments`, `postComment` and `editComment` throw `TrackerError` for a task that does not exist; `editComment` also throws it for a comment that does not exist.
 - **State.** A task is `open` or `closed`. A closed task may carry a close reason, `completed` or `not_planned`, else `null`. Reopening clears the reason.
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/memory-tracker.ts contains:moveGroupTasks(group.title, null) -->
-- **Group.** A task belongs to at most one group, named by the group's title. A group the tracker does not list is a `TrackerError` on `createTask` and `updateTask`. Renaming a group changes the title on its tasks. Deleting a group leaves its tasks in place and clears their group.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/memory-tracker.ts contains:touchGroupTasks(group.ref, true) -->
+- **Group.** A task belongs to at most one group, named by the group's title. Several groups may share a title, so `updateTask` also takes `groupRef`, which moves a task into exactly that group; naming both `group` and `groupRef` rejects. A group the tracker does not list is a `TrackerError` on `createTask` and `updateTask`. Renaming a group changes the title on its tasks. Deleting a group leaves its tasks in place and clears their group.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:A phrase in the title, body or comments. Callers verify search hits. -->
 - **Phrase search.** Search is a hint. The tracker may miss recent comments or return candidates that need checking. Check a result against the task text and comments before acting on it.
 - **Copies.** What an operation returns is the caller's; changing it changes nothing in the tracker.
@@ -45,6 +45,8 @@ The GitHub adapter leaves the body it was sending out of a failed write's error.
 - `countTasksByLabel(prefix)` — the open and total task counts for each label whose name starts with the exact prefix, including unused labels. An empty prefix matches every label.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:listLabelEvents(ref: TaskRef): Promise<LabelEvent[]> -->
 - `listLabelEvents(ref)` — the task's label additions, oldest first. Adding a label again after removal records another event. A missing task or unreadable history throws `TrackerError`.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:listMentions(ref: TaskRef): Promise<Task[]> -->
+- `listMentions(ref)` — the other tasks, open and closed, whose text or comments mention this one, each once and whole, in the adapter's own order. A missing task or unreadable mentions throw `TrackerError`.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:listGroups(): Promise<Group[]> -->
 - `listGroups()` — every group, open and closed.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:getGroup(ref: GroupRef): Promise<Group | null> -->
@@ -64,7 +66,7 @@ The milestone tools use `listGroups`, `getGroup`, `createGroup`, `updateGroup` a
 ## Types a task carries
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export type Task = { -->
-A `Task` has `ref`, `title`, `body` (or `null`), `state`, `closeReason`, `labels` (names), `group` (title or `null`), `groupRef` (that group's reference, left out when there is none), `assignees` (logins), `url` (where a person opens it), and `createdAt` and `updatedAt` timestamps.
+A `Task` has `ref`, `title`, `body` (or `null`), `state`, `closeReason`, `otherCloseReason` (the tracker's own word for a close reason that is neither of the two, left out otherwise), `author` (the login of who wrote it, left out when the tracker no longer knows it), `labels` (names), `group` (title or `null`), `groupRef` (that group's reference, left out when there is none), `assignees` (logins), `url` (where a person opens it), and `createdAt` and `updatedAt` timestamps.
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export type TaskComment = { -->
 A `TaskComment` has `ref`, `body`, `url`, `author` (login or `null`) and `createdAt` (when it was posted).

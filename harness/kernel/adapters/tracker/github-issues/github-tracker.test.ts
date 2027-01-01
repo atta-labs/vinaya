@@ -9,6 +9,7 @@ import {
   readIssueBody,
   readIssueComments
 } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { TrackerError, type Tracker } from '../tracker'
 import { runTrackerConformance } from '../tracker-conformance'
 import { createGitHubTracker } from './github-tracker'
@@ -29,6 +30,7 @@ type FakeIssue = {
   pull?: boolean
   createdAt?: string
   updatedAt?: string
+  user?: string
 }
 type FakeComment = { id: number; issue: number; body: string; user: string; createdAt?: string }
 type FakeMilestone = { number: number; title: string; state: 'open' | 'closed'; description?: string | null }
@@ -102,6 +104,8 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       labels: i.labels.map((name) => ({ name })),
       milestone: milestone ? { title: milestone.title, number: milestone.number } : null,
       assignees: i.assignees.map((login) => ({ login })),
+      user: { login: i.user ?? options.user ?? 'tester' },
+      repository_url: `https://api.github.com/repos/${repository}`,
       ...(i.pull ? { pull_request: {} } : {})
     }
   }
@@ -249,7 +253,12 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
         target.state = 'closed'
         target.reason = typeof fields.state_reason === 'string' ? fields.state_reason : 'completed'
       }
-      if ('milestone' in fields) target.milestone = fields.milestone as number | null
+      if ('milestone' in fields) {
+        if (fields.milestone !== null && !milestones.some((x) => x.number === fields.milestone)) {
+          throw httpError(422, 'Validation Failed')
+        }
+        target.milestone = fields.milestone as number | null
+      }
       target.updatedAt = now()
       return issueRow(target)
     }
@@ -311,7 +320,19 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       return commentRow(found)
     }
     m = /^issues\/(\d+)\/timeline$/.exec(path)
-    if (m && method === 'GET') return page(histories.get(issue(m[1] as string).number) ?? [], query)
+    if (m && method === 'GET') {
+      // GitHub records a mention in a body or a comment as a `cross-referenced` event on the mentioned Issue.
+      const number = issue(m[1] as string).number
+      const mention = new RegExp(`#${number}(?!\\w)`)
+      const mentions = issues
+        .filter((i) =>
+          [i.body ?? '', ...comments.filter((c) => c.issue === i.number).map((c) => c.body)].some((text) =>
+            mention.test(text)
+          )
+        )
+        .map((i) => ({ event: 'cross-referenced', source: { issue: issueRow(i) } }))
+      return page<unknown>([...(histories.get(number) ?? []), ...mentions], query)
+    }
     if (key === 'GET milestones') {
       return page(
         milestones.filter((x) => (query.get('state') === 'all' ? true : x.state === 'open')),
@@ -415,6 +436,72 @@ describe('GitHub Issues tracker requests', () => {
     }
     expect(await createGitHubTracker({ repository: REPO, runner: linked }).listTasks()).toHaveLength(200)
     expect(script.requests()).toHaveLength(2)
+  })
+
+  it('moves a task by the number of one of two groups that share a title, reading no group list', async () => {
+    const script = scriptedGitHub({
+      issues: [issue({ number: 1, milestone: 3 })],
+      milestones: [
+        { number: 3, title: 'twin', state: 'open' },
+        { number: 4, title: 'twin', state: 'open' }
+      ]
+    })
+    expect((await tracker(script).updateTask('1', { groupRef: '4' })).groupRef).toBe('4')
+    expect(script.requests()).toEqual(['GET repos/acme/widgets/issues/1', 'PATCH repos/acme/widgets/issues/1'])
+  })
+
+  it('drops what no mention needs in the timeline request itself, and keeps only this repository’s tasks', async () => {
+    const row = (number: number, over: object = {}) => ({
+      event: 'cross-referenced',
+      source: {
+        issue: {
+          number,
+          html_url: `https://github.com/${REPO}/issues/${number}`,
+          created_at: CREATED,
+          updated_at: UPDATED,
+          title: `Issue ${number}`,
+          body: 'See #1',
+          state: 'closed',
+          state_reason: 'duplicate',
+          repository_url: `https://api.github.com/repos/${REPO}`,
+          user: { login: 'ada' },
+          labels: [],
+          ...over
+        }
+      }
+    })
+    const calls: string[][] = []
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args) => {
+        calls.push(args)
+        if (!args[1]?.includes('/timeline')) return JSON.stringify({ number: 1 })
+        return JSON.stringify([
+          row(2),
+          row(2),
+          row(3, { repository_url: 'https://api.github.com/repos/acme/other' }),
+          row(4, { pull_request: {} }),
+          { event: 'commented' }
+        ])
+      }
+    })
+    expect(await t.listMentions('1')).toMatchObject([
+      { ref: '2', author: 'ada', closeReason: null, otherCloseReason: 'duplicate' }
+    ])
+    const timeline = calls[1] as string[]
+    const filter = timeline[timeline.indexOf('--jq') + 1] as string
+    const raw = [
+      { event: 'commented', body: 'long', actor: {} },
+      { ...row(2, { repository: { name: 'widgets' }, assignees: [] }), actor: {} }
+    ]
+    const jq = spawnSyncBudgeted('jq', ['-c', filter], { input: JSON.stringify(raw), encoding: 'utf8' })
+    expect(jq.status, jq.stderr).toBe(0)
+    const kept = JSON.parse(jq.stdout)
+    expect(kept).toHaveLength(2)
+    expect(kept[0]).toEqual({ event: 'commented', source: null })
+    expect(kept[1].source.issue).toMatchObject({ number: 2, body: 'See #1', user: { login: 'ada' } })
+    expect(kept[1].source.issue).not.toHaveProperty('repository')
   })
 
   it('lists the group of a reference, not the first group of its title', async () => {
@@ -970,7 +1057,8 @@ describe('GitHub Issues tracker budget fallback', () => {
           stateReason: 'COMPLETED',
           labels: page([{ name: 'bug' }], 'next'),
           milestone: { title: 'Group', number: 5 },
-          assignees: { nodes: [{ login: 'ada' }] }
+          assignees: { nodes: [{ login: 'ada' }] },
+          author: { login: 'tester', __typename: 'User' }
         })
       }
     })
