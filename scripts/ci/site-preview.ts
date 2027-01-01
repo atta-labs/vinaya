@@ -2,9 +2,10 @@
 //
 // Vercel builds `main` and `preview/**` only (`apps/vinaya-portal/vercel.json`). A preview is a
 // commit of this program's own on `preview/<number>`: the content of the pull request's newest
-// commit, that commit as its parent and its author. A commit Vercel already saw on a branch it
-// may not build is ignored on a `preview/` branch, so each preview needs a fresh one. The
-// commit's message holds what the next run needs, so no other state is kept anywhere.
+// commit and one more file (`PREVIEW_FILE`), that commit as its parent and its author. A commit
+// Vercel already saw on a branch it may not build is ignored on a `preview/` branch, so each
+// preview needs a fresh one. The commit's message holds what the next run needs, so no other
+// state is kept anywhere.
 //
 // It talks to GitHub's API with the job's own token, checks out nothing of the pull request and
 // ends with code 0 whatever happens: a failure is a warning, never a red pull request.
@@ -51,9 +52,16 @@ const NEVER_VISIBLE = [
 ]
 
 export function isVisible(path: string): boolean {
+  if (path === PREVIEW_FILE) return false
   if (VISIBLE_FILES.has(path)) return true
   return VISIBLE_FOLDERS.some((folder) => path.startsWith(folder)) && !NEVER_VISIBLE.some((rule) => rule.test(path))
 }
+
+/**
+ * The one file a preview's commit adds, on its `preview/` branch only. Vercel skips a commit that changes nothing of
+ * the site, before it asks the ignored-build script; a text of its own in the site's folder makes each one a change.
+ */
+export const PREVIEW_FILE = `${PORTAL}/src/preview-of-this-commit.txt`
 
 const COMMENT_MARKER = '<!-- vinaya:site-preview'
 const COMMENT_AUTHOR = 'github-actions[bot]'
@@ -278,11 +286,14 @@ async function preview(deps: Deps): Promise<void> {
     try {
       statuses = await api<CommitStatus[]>('GET', `commits/${sha}/statuses?per_page=${PAGE}`)
     } catch {
-      // The job holds no right to read these; where GitHub refuses, the deployment alone decides.
+      // Where GitHub gives no answer, the deployment alone decides and the next question reads again.
       return null
     }
     const newest = statuses.find((s) => s.creator?.login === VERCEL_AUTHOR && s.context.startsWith('Vercel'))
-    if (!newest || !['failure', 'error'].includes(newest.state)) return null
+    if (!newest) return null
+    // A skipped deployment has the state `success`, as a finished one has: only its words tell them apart.
+    const none = /^(Skipped|Canceled)\b/.test(newest.description ?? '')
+    if (!none && !['failure', 'error'].includes(newest.state)) return null
     return `Vercel says: ${newest.description || newest.state}`
   }
 
@@ -323,9 +334,21 @@ async function preview(deps: Deps): Promise<void> {
       `Vinaya-Preview-Run: ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}`
     ].join('\n')
     try {
+      // GitHub makes the content: nothing of the pull request is checked out.
+      const tree = await api<{ sha: string }>('POST', 'git/trees', {
+        base_tree: head.tree.sha,
+        tree: [
+          {
+            path: PREVIEW_FILE,
+            mode: '100644',
+            type: 'blob',
+            content: `Preview of pull request #${number}, run ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}\n`
+          }
+        ]
+      })
       const { sha } = await api<{ sha: string }>('POST', 'git/commits', {
         message,
-        tree: head.tree.sha,
+        tree: tree.sha,
         parents: [source],
         // No date: the author is kept, the commit is of now.
         author: { name: head.author.name, email: head.author.email }
@@ -335,11 +358,22 @@ async function preview(deps: Deps): Promise<void> {
       return sha
     } catch (error) {
       if (!(error instanceof ApiError && /workflow/i.test(error.message))) throw error
+      // The same kind of commit, made in an index of its own, so the person's files and index stay. Each step
+      // needs the one before: a push with an empty commit name would delete the branch.
+      const text = `"Preview of pull request ${number}, by hand: $(date) $RANDOM"`
+      const command = [
+        `git fetch origin pull/${number}/head`,
+        `(export GIT_INDEX_FILE="$(git rev-parse --absolute-git-dir)/preview-index"`,
+        'git read-tree FETCH_HEAD',
+        `blob="$(echo ${text} | git hash-object -w --stdin)"`,
+        `git update-index --add --cacheinfo "100644,\${blob},${PREVIEW_FILE}"`,
+        'tree="$(git write-tree)"',
+        `commit="$(git commit-tree "$tree" -p FETCH_HEAD -m 'Preview of pull request ${number}')"`,
+        `git push --force origin "\${commit}:refs/${branch(number)}")`
+      ].join(' && ')
       throw new Error(
         `GitHub refuses the job's token a commit that changes a workflow file. A person can push it: ` +
-          `git fetch origin pull/${number}/head && git push --force origin ` +
-          `"$(git commit-tree 'FETCH_HEAD^{tree}' -p FETCH_HEAD -m 'Preview of pull request ${number}')":refs/${branch(number)} ` +
-          `(${reason(error)})`
+          `${command} (${reason(error)})`
       )
     }
   }
