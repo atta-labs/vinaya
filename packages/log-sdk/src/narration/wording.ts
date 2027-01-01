@@ -45,7 +45,12 @@ const REASONS: Record<string, { words: string; person: boolean }> = {
   sandbox_refused: { words: "the agent's sandbox could not run a command on this host", person: true },
   missing_source: { words: 'a required source could not be prepared', person: true },
   principal_stop: { words: 'an item needs a person to decide', person: true },
-  escalated: { words: 'a role escalated a question', person: true }
+  escalated: { words: 'a role escalated a question', person: true },
+  developer_turn_blocked: { words: 'the Developer reported a blocker', person: true },
+  developer_turn_needs_ruling: { words: 'the Developer needs a ruling', person: true },
+  developer_turn_rejected: { words: "the Developer's turn result was rejected", person: true },
+  developer_turn_stale: { words: "the Developer's turn result was stale", person: true },
+  developer_turn_no_adapter: { words: 'no adapter could run the Developer', person: true }
 }
 
 /**

@@ -54,6 +54,71 @@ const RECORD_FOLDER = join(logRoot, 'logs', 'acme-widgets')
 const writeErrors: unknown[] = []
 let runCounter = 0
 
+describe('the record reading — why a task that asks a person waits', () => {
+  const KINDS = [
+    ['authority', 'a person was asked to decide as the authority'],
+    ['product', 'a person was asked for a product decision'],
+    ['strategy', 'a person was asked for a strategy decision']
+  ] as const
+  const ask = (log: LogHandle, kind: (typeof KINDS)[number][0]) =>
+    log.person.asked({ kind, key: 'q', why: 'escalation', startTime: T0 })
+  const read = async (runId: string) => only(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)))
+
+  it("gives the open pause's sentence, and no code name in the line about now or in the story", async () => {
+    const { runId, log } = startRun(900)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
+    ask(log, 'authority')
+    const task = await read(runId)
+    expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: the developer needs a ruling' })
+    for (const text of [task.nowLine, ...task.feed.map((entry) => entry.text)]) {
+      expect(text).not.toContain('developer_turn_')
+      expect(text).not.toContain('authority')
+    }
+    expect(task.nowLine).toBe('The loop paused for a person: the Developer needs a ruling.')
+  })
+
+  it("gives the recorded cause's sentence before the pause code's", async () => {
+    const { runId, log } = startRun(901)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_needs_ruling', cause: 'usage-limit' })
+    ask(log, 'authority')
+    expect((await read(runId)).reason).toBe("paused: the agent's usage limit is used up")
+  })
+
+  it('keeps the state, wait and command of a rejected turn with an unknown cause, and words its story', async () => {
+    const { runId, log } = startRun(902)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_rejected', cause: 'unknown' })
+    const task = await read(runId)
+    expect(task).toMatchObject({ state: 'running', attentionSince: null, whoActs: 'the loop', command: null })
+    expect(task.feed.at(-1)?.text).toBe("The loop paused itself: the Developer's turn result was rejected.")
+  })
+
+  it('gives each kind of question its own sentence when no pause says why', async () => {
+    for (const [index, [kind, sentence]] of KINDS.entries()) {
+      const number = 911 + index * 3
+      const alone = startRun(number)
+      alone.log.round.started({ number: 1 })
+      ask(alone.log, kind)
+      expect((await read(alone.runId)).reason).toBe(sentence)
+
+      const ended = startRun(number + 1)
+      ended.log.round.started({ number: 1 })
+      ended.log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+      ask(ended.log, kind)
+      ended.log.run.resumed({ by: 'person' })
+      expect((await read(ended.runId)).reason).toBe(sentence)
+
+      const unheard = startRun(number + 2)
+      unheard.log.round.started({ number: 1 })
+      unheard.log.run.paused({ round: 1, why: 'a_reason_no_table_knows' })
+      ask(unheard.log, kind)
+      expect((await read(unheard.runId)).reason).toBe(sentence)
+    }
+  })
+})
+
 const RUN_SEATS = [
   { seat: 'developer', model: 'opus' },
   { seat: 'code-reviewer', model: 'sonnet' },
@@ -504,6 +569,8 @@ describe('the record reading — O2, eight states', () => {
       'error',
       'signal',
       'unknown',
+      'authority',
+      'product',
       'strategy',
       'handoff'
     ]) {

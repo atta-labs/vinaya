@@ -122,13 +122,12 @@ export type ReviewerVerdict = {
 }
 
 /**
- * Pause codes the review loop writes that a person must answer, beyond the
- * reasons the Log narration's own table already knows. The loop pauses on a
- * Developer turn result with `developer_turn_<kind>`: `blocked` and
+ * Pause codes the review loop writes that a person must answer. The loop pauses
+ * on a Developer turn result with `developer_turn_<kind>`: `blocked` and
  * `needs_ruling` are escalations for the Principal, and `rejected`, `stale`
- * and `no_adapter` are infrastructure pauses, which the narration's table
- * already counts as needing a person. A code in neither list is not
- * recognised and reads as needs a look.
+ * and `no_adapter` are infrastructure pauses. The Log narration's table words
+ * all five and counts each as needing a person. A code known to neither that
+ * table nor this list is not recognised and reads as needs a look.
  */
 export const PERSON_NEEDED_PAUSE_CODES: readonly string[] = [
   'developer_turn_blocked',

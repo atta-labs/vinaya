@@ -216,11 +216,33 @@ test('leaves advice history out of the notice and shows its verdicts only on the
   })
   expect(dialog.querySelector('[data-advice-notice]')).toBeNull()
   const panel = await chooseTab('Rounds')
-  const [withAdvice, withoutAdvice] = panel.querySelectorAll('tbody tr')
-  expect(withAdvice?.lastElementChild?.textContent).toBe(
+  const headings = Array.from(panel.querySelectorAll('thead th'), (cell) => cell.textContent)
+  expect(headings).toEqual(['Rnd', 'Time', 'Confid.'])
+  const rows = panel.querySelectorAll('tbody tr')
+  expect(rows).toHaveLength(3)
+  const [first, advice, second] = rows
+  expect(first?.querySelector('th')?.textContent).toBe('R1')
+  expect(advice?.children).toHaveLength(1)
+  const cell = advice?.querySelector('td')
+  expect(cell?.getAttribute('colspan')).toBe(String(headings.length))
+  expect(cell?.getAttribute('headers')).toBe(first?.querySelector('th')?.id)
+  expect(cell?.textContent).toBe(
     "AdvisorProposed a rulingAdvice checkAnswer holdsPerson's decisionDismissed the advice"
   )
-  expect(withoutAdvice?.lastElementChild?.textContent).toBe('')
+  expect(second?.querySelector('th')?.textContent).toBe('R2')
+})
+
+test('spans the row of an advice over the reviewer columns too, and gives a round without one no row', async () => {
+  await show({
+    reviewerRoles: ['code-reviewer', 'security'],
+    rounds: [round({ n: 1 }), round({ n: 2, advice: [checked, { ...checked, open: false }] })]
+  })
+  const panel = await chooseTab('Rounds')
+  const rows = panel.querySelectorAll('tbody tr')
+  expect(rows).toHaveLength(3)
+  expect(rows[1]?.querySelector('th')?.textContent).toBe('R2')
+  expect(rows[2]?.querySelector('td')?.getAttribute('colspan')).toBe('5')
+  expect(rows[2]?.querySelectorAll('dl')).toHaveLength(2)
 })
 
 test('shows the recorded tracker and task identity, needs-you command and note, and privacy foot', async () => {

@@ -160,6 +160,37 @@ describe('the demo play', () => {
     expect(showedBoth).toBe(true)
   })
 
+  test('says why a task waits in plain words, with no code name in what a task shows', async () => {
+    const dir = runtimeDir()
+    let now = NOW
+    const play = startDemoPlay({ runtimeDir: dir, clock: () => now, tickMs: 5 })
+    try {
+      for (let i = 0; i < 90; i += 1) {
+        now += 1_000
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+    } finally {
+      play.stop()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    const records = (await recordsOf(folderOf(dir))).sort((a, b) => (BigInt(a.time) < BigInt(b.time) ? -1 : 1))
+    const codeName = /developer_turn_|\b(authority|product|strategy|handoff)\.$/
+    let picture = tick(emptyPicture(), NOW).picture
+    let waited = 0
+    records.forEach((record, i) => {
+      picture = reduceRecord(picture, { position: i + 1, receivedAt: Number(BigInt(record.time) / 1_000_000n), record })
+      for (const task of picture.tasks) {
+        if (task.state === 'needs_you') waited += 1
+        expect(['authority', 'product', 'strategy', 'handoff']).not.toContain(task.reason as string)
+        for (const text of [task.reason ?? '', task.nowLine, ...task.feed.map((line) => line.text)]) {
+          expect(text).not.toMatch(codeName)
+        }
+      }
+    })
+    expect(waited).toBeGreaterThan(0)
+  })
+
   test('writes runs Mission Control reads as moving tasks', async () => {
     const dir = runtimeDir()
     let now = NOW
