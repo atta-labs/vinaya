@@ -29,6 +29,7 @@ import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/comp
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
+import { quietRepositoryTracker, type TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker.js'
 import { REGION_PREFIXES } from '@harness/workflow/tools/legacy-markers.js'
 import {
   checkReviewGate,
@@ -251,7 +252,7 @@ type VibeReviewDeps = {
   scanConfig: (candidate: string, changedPaths: () => string[]) => SecurityScanOutcome
   prepareSources: typeof prepareSources
   startTools: typeof defaultStartDevTools
-  readActor: () => string
+  readActor: () => Promise<string>
   /** Every comment on the task Issue, with its author; throws when they cannot be read. */
   readIssueComments: (task: number) => ReviewGateComment[] | Promise<ReviewGateComment[]>
   /** The git reads the review's scope is decided by, against the base the manifest froze. */
@@ -486,6 +487,11 @@ export function vibeChangeComment(judgedHead: string, head: string): string {
   return `${VIBE_CHANGE_COMMENT_MARKER}\nThis vibe review started from ${judgedHead}, the commit both earlier approvals name, and judged the change from there to ${head}.`
 }
 
+/** Who is signed in, as the tracker answers; rejects when it cannot be read, so nothing is published. */
+export function trackerActor(source: TrackerSource = quietRepositoryTracker): () => Promise<string> {
+  return async () => (await source()).authenticatedUser()
+}
+
 const LIVE: VibeReviewDeps = {
   readPr,
   readRepository: () => {
@@ -544,7 +550,7 @@ const LIVE: VibeReviewDeps = {
   },
   prepareSources,
   startTools: defaultStartDevTools,
-  readActor: () => ghApiGet<{ login: string }>('user').login,
+  readActor: trackerActor(),
   readIssueComments: async (task) =>
     (await fetchTaskComments(task, 'vibe review')).map(({ body, author }) => ({ body, author })),
   readChange: (base) => gitChangeReader(base, { fetch: fetchFromOrigin }),
@@ -932,7 +938,7 @@ export async function runVibeReview(
         'The merge gate could not resolve the judged head and policy.'
       )
     const manifest = buildManifest(gate, brief)
-    const actor = deps.readActor()
+    const actor = await deps.readActor()
     if (!isPrincipal(actor, gate.principalAllowlist))
       throw new ReviewStop(
         'publisher_not_allowed',

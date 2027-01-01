@@ -291,10 +291,10 @@ function world(over: Partial<BuildDeps> = {}): World {
     plannerSeat: () => ({ command: 'serve', args: [], withheldTools: WITHHELD_PLANNER_TOOLS }),
     doctrineCommand: () => 'vinaya doctrine --role planner --print',
     taskTemplate: shippedTaskTemplate,
-    readActor: () => 'principal-login',
+    readActor: async () => 'principal-login',
     principals: () => ['principal-login'],
     loadTrustAnchor: () => null,
-    trancheHasIssues: () => false,
+    trancheHasIssues: async () => false,
     startBatch: async (tranche, agent, publishedIssues) => {
       calls.push(`batch ${tranche} ${agent}`)
       handed.push(publishedIssues)
@@ -420,7 +420,7 @@ describe('build records', () => {
     [
       'other',
       (w) => {
-        w.deps.trancheHasIssues = () => {
+        w.deps.trancheHasIssues = async () => {
           throw new Error('The Planner failed to publish')
         }
       }
@@ -436,7 +436,7 @@ describe('build records', () => {
   }
 
   const holds: [string, Partial<BuildDeps>][] = [
-    ['a guard holds automatic approval', { loadTrustAnchor: on, readActor: () => 'someone' }],
+    ['a guard holds automatic approval', { loadTrustAnchor: on, readActor: async () => 'someone' }],
     [
       'the configuration cannot be read',
       {
@@ -678,7 +678,7 @@ describe('the first run on a document', () => {
   })
 
   it('refuses a tranche name that already holds a plan, Issues or another document', async () => {
-    const issues = world({ trancheHasIssues: () => true })
+    const issues = world({ trancheHasIssues: async () => true })
     expect((await first(issues)).message).toContain('already holds Issues')
     const w = world()
     await first(w)
@@ -906,8 +906,10 @@ describe('approving a plan', () => {
   it('refuses anyone but a configured Principal, and any agent session Vinaya dispatched', async () => {
     const w = world()
     const fingerprint = fingerprintOf((await first(w)).message)
-    const stranger = await runBuild({ approve: fingerprint }, { ...w.deps, readActor: () => 'someone' })
+    const stranger = await runBuild({ approve: fingerprint }, { ...w.deps, readActor: async () => 'someone' })
     expect(stranger.message).toContain('Only a configured Principal')
+    const unread = await runBuild({ approve: fingerprint }, { ...w.deps, readActor: async () => null })
+    expect(unread.message).toBe('Only a configured Principal can approve and publish a plan (no forge identity).')
     const agent = await runBuild({ approve: fingerprint }, { ...w.deps, env: { VINAYA_ROLE: 'planner' } })
     expect(agent.message).toContain('refuses inside a dispatched agent session')
     expect(w.calls).not.toContain('plan_approve')
@@ -1141,7 +1143,7 @@ describe('build without a stop', () => {
   const approvals = (w: World) => w.calls.filter((call) => call.startsWith('plan_approve'))
   const again = `vinaya build ${FILE} --agent codex`
   const APPROVED = `The configuration approved the plan \`${TRANCHE}\` (planning.autoApprove), on plan review round 1.`
-  const stranger = { readActor: () => 'someone' }
+  const stranger = { readActor: async () => 'someone' }
   const dispatched = { env: { VINAYA_ROLE: 'developer' } }
 
   it('approves by the configuration, publishes and starts one batch in one run, naming the round', async () => {
@@ -1521,7 +1523,7 @@ describe('the default branch moved during the review', () => {
   }
 
   it('leaves the checkout unmoved for a login that is not on the Principal list', async () => {
-    const w = world({ loadTrustAnchor: autoApproveOn, readActor: () => 'someone' })
+    const w = world({ loadTrustAnchor: autoApproveOn, readActor: async () => 'someone' })
     const old = headOf()
     whileReviewing(w, () => advanceRemote(NEW_FILE))
     const result = await first(w)
@@ -1755,7 +1757,7 @@ describe('build corrects its own plan', () => {
   })
 
   it('revises nothing with the key off or for a stranger', async () => {
-    for (const over of [{}, { loadTrustAnchor: on, readActor: () => 'someone' }]) {
+    for (const over of [{}, { loadTrustAnchor: on, readActor: async () => 'someone' }]) {
       const w = world(over)
       w.answers.reviewFindings = [finding]
       const result = await first(w)
@@ -1873,7 +1875,7 @@ describe('build corrects its own plan', () => {
   it('never revises a plan with an Issue only the code host knows about', async () => {
     const w = turnedOn()
     await refusedPublication(w)
-    w.deps.trancheHasIssues = () => true
+    w.deps.trancheHasIssues = async () => true
     const result = await first(w)
     expect(result.kind).toBe('refused')
     expect(result.message).toContain(missingLabel)
@@ -1884,7 +1886,7 @@ describe('build corrects its own plan', () => {
   it('never revises a plan when the Issue read fails', async () => {
     const w = turnedOn()
     await refusedPublication(w)
-    w.deps.trancheHasIssues = () => {
+    w.deps.trancheHasIssues = async () => {
       throw new Error('Issue lookup timed out')
     }
     const result = await first(w)
@@ -1919,7 +1921,7 @@ describe('build corrects its own plan', () => {
         await seat.call('plan_approve', { tranche: TRANCHE })
         seat.close()
       } else {
-        w.deps.trancheHasIssues = () => {
+        w.deps.trancheHasIssues = async () => {
           if (protection === 'unreadable Issue list') throw new Error('Issue lookup timed out')
           return true
         }
@@ -2227,7 +2229,7 @@ describe('a second run corrects a refused plan', () => {
         await seat.call('plan_approve', { tranche: TRANCHE })
         seat.close()
       }
-      if (protection === 'Issues') w.deps.trancheHasIssues = () => true
+      if (protection === 'Issues') w.deps.trancheHasIssues = async () => true
       changeDocument()
       const again = await first(w)
       expect(again.kind).toBe('refused')

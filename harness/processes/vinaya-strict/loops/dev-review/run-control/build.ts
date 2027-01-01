@@ -132,12 +132,12 @@ export type BuildDeps = {
   doctrineCommand: () => string
   /** The task template of the running package, for the Planner's prompts; throws when it cannot be read. */
   taskTemplate: () => string
-  readActor: () => string | null
+  readActor: () => Promise<string | null>
   principals: () => string[]
   /** The default branch's configuration, where `planning.autoApprove` is read; throws when it cannot be read. */
   loadTrustAnchor: () => VinayaConfig | null
-  /** Whether the code host holds any Issue, open or closed, of `tranche`; throws when it cannot be read. */
-  trancheHasIssues: (tranche: string) => boolean
+  /** Whether the tracker holds any Issue, open or closed, of `tranche`; rejects when it cannot be read. */
+  trancheHasIssues: (tranche: string) => Promise<boolean>
   /** Starts the tranche's batch in the background, as `vinaya batch run <tranche> --agent <agent> --background` does. */
   /** `publishedIssues` are the Issues just published, which the batch start waits for. */
   startBatch: (tranche: string, agent: Agent, publishedIssues?: number[], model?: string) => Promise<BatchHandle>
@@ -254,10 +254,10 @@ const LIVE: BuildDeps = {
   plannerSeat: dispatchedPlannerSeat,
   doctrineCommand: plannerDoctrineCommand,
   taskTemplate: shippedTaskTemplate,
-  readActor: readForgeLogin,
+  readActor: () => readForgeLogin(),
   principals: () => resolveTrustedPrincipals(),
   loadTrustAnchor: liveTrustAnchor(),
-  trancheHasIssues: planTrancheHasIssues,
+  trancheHasIssues: (tranche) => planTrancheHasIssues(tranche),
   loadBatch: () => import('./batch-run.js'),
   startBatch: async (tranche, agent, publishedIssues, model) => {
     let handle: BatchHandle | undefined
@@ -702,7 +702,7 @@ async function bindDocument(deps: BuildDeps, seat: PlannerSeatClient, record: Bu
   }
   if (draft.scopeDocument === text && draft.reviewQuestionVersion === PLAN_REVIEW_QUESTION_VERSION) return draft
   const status = await readReviewStatus(seat, tranche)
-  if (status.principalApproved || hasPublishedIssues(deps, draft)) {
+  if (status.principalApproved || (await hasPublishedIssues(deps, draft))) {
     const stopped = `The plan \`${tranche}\` is already approved by the Principal or has published Issues, so its stored document and review version cannot be updated by build`
     const checked = await checkWholePlan(deps, seat, record)
     return refuse(
@@ -813,7 +813,7 @@ async function runCorrection(
     }
     waited = true
     const status = await readReviewStatus(seat, tranche)
-    if (status.principalApproved || hasPublishedIssues(deps, current.draft)) {
+    if (status.principalApproved || (await hasPublishedIssues(deps, current.draft))) {
       return refuse(
         `The plan \`${tranche}\` gained Principal approval or published Issues before correction.\n${revision.findings.join('\n')}\n${handAdvice(record)}`
       )
@@ -890,11 +890,11 @@ const handAdvice = (record: BuildRecord): string =>
  * Whether the stored plan has no review round, approval or Issue: the plan a later run may have corrected. A list of
  * Issues that cannot be read answers no, so nothing is promised or started on it.
  */
-function isUntouched(deps: BuildDeps, status: ReviewStatus, draft: PlanDraft): boolean {
+async function isUntouched(deps: BuildDeps, status: ReviewStatus, draft: PlanDraft): Promise<boolean> {
   if (status.roundsSpent > 0 || status.principalApproved || status.configurationApproved) return false
   if (draft.singleIssue === true || draft.tasks.some((task) => task.issue !== null)) return false
   try {
-    return !deps.trancheHasIssues(draft.tranche)
+    return !(await deps.trancheHasIssues(draft.tranche))
   } catch {
     return false
   }
@@ -924,7 +924,7 @@ async function repairRefusedPlan(
   const stored = await readDraft(seat, tranche)
   if (stored === null) return asBefore()
   const status = await readReviewStatus(seat, tranche)
-  if (!isUntouched(deps, status, stored.draft)) return asBefore()
+  if (!(await isUntouched(deps, status, stored.draft))) return asBefore()
   const checked = await checkWholePlan(deps, seat, record)
   if (checked.ok) {
     // A correction cut off after its Planner stored the corrected plan: its document is bound now.
@@ -1038,10 +1038,10 @@ async function checkWholePlan(deps: BuildDeps, seat: PlannerSeatClient, record: 
   return { ok: false as const, message: findings.join('\n'), findings }
 }
 
-function hasPublishedIssues(deps: BuildDeps, draft: PlanDraft): boolean {
+async function hasPublishedIssues(deps: BuildDeps, draft: PlanDraft): Promise<boolean> {
   if (draft.tasks.some((task) => task.issue !== null)) return true
   try {
-    return deps.trancheHasIssues(draft.tranche)
+    return await deps.trancheHasIssues(draft.tranche)
   } catch (error) {
     return refuse(
       `Could not read the Issues of \`${draft.tranche}\` to decide whether its plan can be revised: ${error instanceof Error ? error.message : String(error)}`
@@ -1091,11 +1091,11 @@ async function checkAndReview(
   const blocked = (findings: readonly StoredFinding[]) =>
     `The plan review of \`${tranche}\` has blocking findings, so nothing waits for approval:\n${findings.map(findingLine).join('\n')}\n${handAdvice(record)}`
   /** A plan is revisable only while it has neither the Principal's approval nor an Issue. */
-  const mayRevise = (status: ReviewStatus, stopped: string, stop: BuildStopKind): void => {
+  const mayRevise = async (status: ReviewStatus, stopped: string, stop: BuildStopKind): Promise<void> => {
     if (status.principalApproved || draft.tasks.some((task) => task.issue !== null)) refuse(stopped, stop)
-    const held = stopUnlessAllowed(deps, stopped)
+    const held = await stopUnlessAllowed(deps, stopped)
     if (held !== null) refuse(held.message, stop)
-    if (hasPublishedIssues(deps, draft)) refuse(stopped, stop)
+    if (await hasPublishedIssues(deps, draft)) refuse(stopped, stop)
   }
   /** Whether the limit allows one more correction; a correction of a check finding spends no round of its own. */
   const withinLimit = (status: ReviewStatus): boolean =>
@@ -1116,14 +1116,14 @@ async function checkAndReview(
       ) {
         delete record.revising
         writeRecord(deps, record)
-      } else if (stopUnlessAllowed(deps, '') === null) {
+      } else if ((await stopUnlessAllowed(deps, '')) === null) {
         const current = await readCheck()
         const checkDriven = interrupted.source === 'check' || record.reviewAfterCorrection === interrupted.round
         if (checkDriven && current.ok) {
           delete record.revising
           if (draftFingerprint(draft) === interrupted.from) delete record.reviewAfterCorrection
           writeRecord(deps, record)
-        } else if (!hasPublishedIssues(deps, draft)) {
+        } else if (!(await hasPublishedIssues(deps, draft))) {
           const revision =
             checkDriven && !current.ok
               ? { ...interrupted, findings: (current.findings ?? []).map((finding) => `- ${finding}`) }
@@ -1137,7 +1137,7 @@ async function checkAndReview(
     const waiting = alreadyApproved
       ? `The plan \`${tranche}\` is approved and not fully published yet. To finish, run:\n  vinaya build --approve ${status.fingerprint}`
       : null
-    const automaticHold = waiting !== null && !status.principalApproved ? stopUnlessAllowed(deps, waiting) : null
+    const automaticHold = waiting !== null && !status.principalApproved ? await stopUnlessAllowed(deps, waiting) : null
     const checked = waiting === null || (!status.principalApproved && automaticHold === null) ? await readCheck() : null
     if (waiting !== null && checked?.ok !== false) {
       // The review and the approval may both have been given through the tools: `--approve` finds a plan by its record.
@@ -1153,13 +1153,13 @@ async function checkAndReview(
     }
     if (checked !== null && !checked.ok) {
       const findings = checked.findings ?? []
-      const advice = isUntouched(deps, status, draft) ? repairAdvice(record) : handAdvice(record)
+      const advice = (await isUntouched(deps, status, draft)) ? repairAdvice(record) : handAdvice(record)
       const stopped = refusalText(
         `The plan \`${tranche}\` has a blocking finding in its whole-plan check, so it was not reviewed. ${advice} What it found`,
         checked
       )
       if (!withinLimit(status)) refuse(stopped, 'check_findings')
-      mayRevise(status, stopped, 'check_findings')
+      await mayRevise(status, stopped, 'check_findings')
       deps.out(`The whole-plan check of \`${tranche}\` has ${counted(findings.length)}.`)
       record.checkCorrections = (record.checkCorrections ?? 0) + 1
       if (status.approved) record.reviewAfterCorrection = status.roundsSpent
@@ -1183,7 +1183,7 @@ async function checkAndReview(
       const stopped = blocked(status.openFindings)
       if (status.openFindings.some((f) => f.needsPerson)) refuse(stopped, 'person_needed')
       if (!withinLimit(status)) refuse(stopped, 'review_findings')
-      mayRevise(status, stopped, 'review_findings')
+      await mayRevise(status, stopped, 'review_findings')
       draft = await revisePlan(deps, seat, record, draft, text, {
         from: status.fingerprint,
         round: status.roundsSpent,
@@ -1230,7 +1230,7 @@ async function checkAndReview(
       break
     }
     // A run that may revise goes on: the next pass judges the round just stored. Any other stops with its findings.
-    mayRevise(status, blocked(open), open.some((f) => f.needsPerson) ? 'person_needed' : 'review_findings')
+    await mayRevise(status, blocked(open), open.some((f) => f.needsPerson) ? 'person_needed' : 'review_findings')
   }
   const shown = await planOfFingerprint(seat, record, draft, fingerprint)
   delete record.reviewAfterCorrection
@@ -1376,7 +1376,7 @@ async function buildTranche(
         'unrecorded'
       )
     }
-    if (deps.trancheHasIssues(tranche)) {
+    if (await deps.trancheHasIssues(tranche)) {
       refuse(
         `${limit}The code host already holds Issues of a tranche named \`${tranche}\`: give the document another file name.`,
         'unrecorded'
@@ -1407,14 +1407,18 @@ async function buildTranche(
   if (own.issues !== undefined) {
     // A batch recorded as started is only reported: no step is left, so the configuration is not read.
     if (own.batch !== undefined) return { kind: 'stopped', message: await publishedStanding(deps, own) }
-    return stopUnlessAllowed(deps, unstartedStanding(own)) ?? startPublished(deps, attempt, own, againCommand(own))
+    return (
+      (await stopUnlessAllowed(deps, unstartedStanding(own))) ?? startPublished(deps, attempt, own, againCommand(own))
+    )
   }
   const reviewed = await withSeat(deps, own.agent, async (seat) => {
     // Only a plan an earlier run left behind: the first run of a document corrects as the key alone allows.
     if (stored) await repairRefusedPlan(deps, seat, own, doc)
     return checkAndReview(deps, seat, own, doc.text)
   })
-  return reviewed.automaticHold ?? stopUnlessAllowed(deps, reviewed.waiting) ?? goOn(deps, attempt, own, reviewed)
+  return (
+    reviewed.automaticHold ?? (await stopUnlessAllowed(deps, reviewed.waiting)) ?? goOn(deps, attempt, own, reviewed)
+  )
 }
 
 const heldBack = (waiting: string, why: string): BuildEnding => ({
@@ -1427,7 +1431,7 @@ const heldBack = (waiting: string, why: string): BuildEnding => ({
  * Stops with `waiting`, the text of a run that takes no step itself, unless `planning.autoApprove` is on and both
  * guards of the approving run pass; `null` lets the run go on. With the key off the text is returned as it is.
  */
-function stopUnlessAllowed(deps: BuildDeps, waiting: string): BuildEnding | null {
+async function stopUnlessAllowed(deps: BuildDeps, waiting: string): Promise<BuildEnding | null> {
   const key = readPlanAutoApprove(deps.loadTrustAnchor, deps.cwd)
   if (key.unread !== null) {
     return {
@@ -1440,7 +1444,7 @@ function stopUnlessAllowed(deps: BuildDeps, waiting: string): BuildEnding | null
   if (!key.on) return { kind: 'stopped', message: waiting }
   try {
     refuseDispatchedSession(deps.env)
-    refuseUnlessPrincipal(deps, 'a plan')
+    await refuseUnlessPrincipal(deps, 'a plan')
   } catch (error) {
     return heldBack(waiting, error instanceof Error ? error.message : String(error))
   }
@@ -1556,7 +1560,7 @@ async function approveBuild(deps: BuildDeps, attempt: BuildAttempt, fingerprint:
     )
   }
   attempt.plan = record.tranche
-  refuseUnlessPrincipal(deps, 'a plan')
+  await refuseUnlessPrincipal(deps, 'a plan')
   return withBuildLock(deps, attempt, record.tranche, async () => {
     const current = readRecord(recordPath(deps, record.tranche))
     if (current?.fingerprint !== fingerprint)

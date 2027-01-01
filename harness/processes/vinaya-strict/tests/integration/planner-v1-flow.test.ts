@@ -352,7 +352,7 @@ async function checkReviewAndApprove(ctx: Ctx, tranche: string) {
 
   const started = await startStoredPlanReview(tranche, ctx.coordinator(tranche))
   expect(started.ok && started.verdict).toBe('approved')
-  const approved = approveStoredPlanReview({ tranche, fingerprint: stored.fingerprint }, ctx.coordinator(tranche))
+  const approved = await approveStoredPlanReview({ tranche, fingerprint: stored.fingerprint }, ctx.coordinator(tranche))
   expect(approved.ok).toBe(true)
   const status = readStoredPlanReviewStatus(tranche, ctx.coordinator(tranche))
   expect(status.ok && status.status.approved && status.status.principalApproved).toBe(true)
@@ -558,7 +558,7 @@ describe('a plan from a draft to a started task', () => {
         fetchLabels: async (issue) => ({ labels: (await tracker.getTask(issue))?.labels ?? [] })
       }
       const plan = planOf(tranche, fx.revision, [{ file: 'a' }])
-      const draft = submitPlanDraft(plan, fx.runtimeDir, undefined, () => false)
+      const draft = await submitPlanDraft(plan, fx.runtimeDir, undefined, async () => false)
       if (!draft.ok) throw new Error(draft.errors.join('\n'))
       const deps: CoordinatorDeps = {
         ...ctx.coordinator(tranche),
@@ -571,7 +571,7 @@ describe('a plan from a draft to a started task', () => {
       }
       const review = await startStoredPlanReview(tranche, deps)
       expect(review).toMatchObject({ ok: true, verdict: 'approved' })
-      expect(approveStoredPlanReview({ tranche, fingerprint: draft.fingerprint }, deps).ok).toBe(true)
+      expect((await approveStoredPlanReview({ tranche, fingerprint: draft.fingerprint }, deps)).ok).toBe(true)
       const published = await publishApprovedTasks({ tranche }, {}, forge, fx.runtimeDir, deps)
       const live = await tracker.getTask('1')
       const stored = deps.readDraft(tranche) as PlanDraft
@@ -627,7 +627,7 @@ describe('a plan from a draft to a started task', () => {
 
   it('hands the Developer the brief the preview showed for a one-task plan', async () => {
     const plan = planOf('solo-plan', fx.revision, [{ file: 'a' }])
-    expect(submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 1 })
+    expect(await submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 1 })
     const { previewBefore } = await checkReviewAndApprove(ctx, 'solo-plan')
 
     const published = await publish(ctx, 'solo-plan')
@@ -644,7 +644,7 @@ describe('a plan from a draft to a started task', () => {
 
   it('hands the Developer the brief the preview showed for each task of a three-task plan, the task that waited once its dependency merges', async () => {
     const plan = planOf('trio-plan', fx.revision, [{ file: 'a' }, { file: 'b', depends: '1' }, { file: 'c' }])
-    expect(submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 3 })
+    expect(await submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 3 })
     const { previewBefore } = await checkReviewAndApprove(ctx, 'trio-plan')
     // Before publication, the task that depends on an unmerged task previews in full and says it waits.
     expect(previewBefore?.tasks.map((t) => t.waiting.length > 0)).toEqual([false, true, false])
@@ -667,7 +667,7 @@ describe('a plan from a draft to a started task', () => {
 
   it('leaves one Issue per task when a publication is interrupted after an Issue is written and before its number is recorded', async () => {
     const plan = planOf('trio-plan', fx.revision, [{ file: 'a' }, { file: 'b', depends: '1' }, { file: 'c' }])
-    submitPlanDraft(plan, fx.runtimeDir)
+    await submitPlanDraft(plan, fx.runtimeDir)
     await checkReviewAndApprove(ctx, 'trio-plan')
 
     // The second Issue is made on the forge, then the connection drops before its link comes back.
@@ -727,7 +727,7 @@ describe('a plan from a draft to a started task', () => {
 
   it('does not refuse the superseding brief of a started task for its record, though a task not started is refused', async () => {
     const plan = planOf('pair-plan', fx.revision, [{ file: 'a' }, { file: 'b' }])
-    submitPlanDraft(plan, fx.runtimeDir)
+    await submitPlanDraft(plan, fx.runtimeDir)
     const { previewBefore } = await checkReviewAndApprove(ctx, 'pair-plan')
     expect((await publish(ctx, 'pair-plan')).ok).toBe(true)
     await startAndCompare(ctx, 'pair-plan', 1, previewBefore)

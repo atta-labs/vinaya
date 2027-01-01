@@ -1674,12 +1674,12 @@ export type DraftSubmitOutcome =
 export type DraftReadOutcome = { ok: true; draft: PlanDraft; fingerprint: string } | { ok: false; message: string }
 
 /** Validates `input` as a whole draft and stores it on this machine, replacing any earlier draft of the same tranche. */
-export function submitPlanDraft(
+export async function submitPlanDraft(
   input: unknown,
   runtimeDir: string = runtimeDirForThisRepo(),
   expectedFingerprint?: string,
-  trancheHasIssues = planTrancheHasIssues
-): DraftSubmitOutcome {
+  trancheHasIssues: (tranche: string) => Promise<boolean> = (name) => planTrancheHasIssues(name)
+): Promise<DraftSubmitOutcome> {
   const parsed = parsePlanDraft(input)
   if (!parsed.ok) return { ok: false, errors: parsed.errors }
   const { draft } = parsed
@@ -1696,7 +1696,7 @@ export function submitPlanDraft(
       if (approvals.some((approval) => approval.by === undefined && approval.fingerprint === expectedFingerprint)) {
         return { ok: false, errors: [`the Principal approved the stored draft of "${tranche}"`] }
       }
-      if (current.tasks.some((task) => task.issue !== null) || trancheHasIssues(tranche)) {
+      if (current.tasks.some((task) => task.issue !== null) || (await trancheHasIssues(tranche))) {
         return { ok: false, errors: [`the plan "${tranche}" already has published Issues`] }
       }
       if (draft.singleIssue === true || draft.tasks.some((task) => task.issue !== null)) {
@@ -2245,7 +2245,7 @@ async function publishLockedPlan(
   // The Principal's approval, when there is one, is what the publication rests on.
   const configurationRound = status.principalApproved ? null : status.configurationRound
   if (!status.principalApproved && status.configurationApproved) {
-    const held = configurationHeldBack(gate)
+    const held = await configurationHeldBack(gate)
     if (held !== null) {
       return stop(
         `the draft of "${input.tranche}" at ${status.fingerprint} has only the configuration's approval, which does not count here (${held}), so nothing was written`,
@@ -2703,7 +2703,7 @@ export function decideStoredPlanReview(
 export type ConfigurationGate = {
   /** The default branch's configuration; throws when it cannot be read. */
   loadTrustAnchor: () => VinayaConfig | null
-  readActor: () => string | null
+  readActor: () => Promise<string | null>
   principals: () => string[]
   env: NodeJS.ProcessEnv
   /** A folder of the repository whose personal file may hold the approval back; the working folder when absent. */
@@ -2721,7 +2721,7 @@ export const configurationGate = (fetch?: () => string): ConfigurationGate => ({
 const realConfigurationGate = configurationGate()
 
 /** Why the configuration's approval does not count here, or `null` when the key, the login and the session allow it. */
-function configurationHeldBack(gate: ConfigurationGate): string | null {
+async function configurationHeldBack(gate: ConfigurationGate): Promise<string | null> {
   const key = readPlanAutoApprove(gate.loadTrustAnchor, gate.personalFolder)
   if (key.unread !== null) {
     return `the default branch's configuration could not be read, so \`planning.autoApprove\` counts as off: ${key.unread}`
@@ -2730,7 +2730,7 @@ function configurationHeldBack(gate: ConfigurationGate): string | null {
   if (!key.on) return "`planning.autoApprove` is not on in the default branch's configuration"
   try {
     refuseDispatchedSession(gate.env)
-    refuseUnlessPrincipalLogin(gate, 'a plan')
+    await refuseUnlessPrincipalLogin(gate, 'a plan')
   } catch (error) {
     return errorText(error)
   }
@@ -2741,13 +2741,13 @@ function configurationHeldBack(gate: ConfigurationGate): string | null {
  * Records the approval of the reviewed draft's current fingerprint: the Principal's, or with `by` the
  * configuration's, which the key, the login and the session must allow here.
  */
-export function approveStoredPlanReview(
+export async function approveStoredPlanReview(
   input: { tranche: string; fingerprint: string; by?: 'configuration' },
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(),
   gate: ConfigurationGate = realConfigurationGate
-): ApproveOutcome {
+): Promise<ApproveOutcome> {
   if (!isSlug(input.tranche)) return notSlug(input.tranche)
-  const held = input.by === 'configuration' ? configurationHeldBack(gate) : null
+  const held = input.by === 'configuration' ? await configurationHeldBack(gate) : null
   if (held !== null) {
     return {
       ok: false,
