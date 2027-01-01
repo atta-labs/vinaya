@@ -1391,8 +1391,8 @@ const OBJECTIVES_HEADING_RE = /^##[ \t]*Objectives[ \t]*$/im
 
 /**
  * **O1 — is this body task-Issue-shaped at all?** The
- * Issue create and edit gates (`forge-write.ts`'s `writeValidatedIssueEdit`
- * and the `task_issue_create`/`task_issue_edit` commands) widen brief-schema
+ * Issue create and edit gates (`forge-write.ts`'s `collectTaskIssueErrors`, behind
+ * the `task_issue_create`/`task_issue_edit` commands) widen brief-schema
  * validation with this beyond `isTaskIssueLabelSet`: a body that carries the
  * Planner's judgment sections but no `vinaya/tranche:*` label — a backlog
  * Issue — would otherwise read, to every check gated behind
@@ -1419,7 +1419,7 @@ export function isTaskIssueBodyShaped(body: string): boolean {
 
 /**
  * task 17, O2 — the Milestone-attach rule's validating half. The auto-attach
- * ACTION (`resolveMilestoneAttachArgs`/`resolveMilestoneTitleForCreate` in
+ * ACTION (`resolveMilestoneAttachOutcome`/`resolveMilestoneTitleForCreate` in
  * `forge-write.ts`) mutates argv best-effort; this is the check that proves
  * the attach actually landed — a task Issue's live Milestone must equal the
  * target its tranche label resolves to, once that target is known at all.

@@ -30,6 +30,66 @@ export function createRepositoryTracker(resolve = resolveRepo, make = resolveTra
 
 export const repositoryTracker = createRepositoryTracker()
 
+/** Reaches the tracker of one repository; without a name, this one. */
+export type TrackerSource = (repository?: string) => Promise<Tracker>
+
+/**
+ * The repository `gh` itself acts on: `GH_REPO`, else what `gh` picks from this
+ * checkout's remotes. Throws `gh`'s own failure, so a read that got no answer
+ * is recognised as one. An answer is kept for each directory.
+ */
+export function createGhRepository(run: (args: string[]) => Promise<string> = runGh) {
+  const known = new Map<string, { owner: string; repo: string }>()
+  return async (): Promise<{ owner: string; repo: string }> => {
+    const named = process.env.GH_REPO?.trim()
+    const directory = process.cwd()
+    const cached = named ? undefined : known.get(directory)
+    if (cached !== undefined) return cached
+    const text = named || (await run(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])).trim()
+    // `GH_REPO` may carry a host before the owner.
+    const [owner, repo] = text.split('/').slice(-2)
+    if (!owner || !repo) throw new Error(`\`${text}\` names no repository (\`owner/name\`).`)
+    if (!named) known.set(directory, { owner, repo })
+    return { owner, repo }
+  }
+}
+
+async function runGh(args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('gh', args, { encoding: 'utf8' })
+  return stdout
+}
+
+/**
+ * The tracker of the repository `gh` acts on, for a read or write that sits
+ * beside a `gh` command: the Issue the gate judges is then the one the command
+ * writes. A repository lookup that fails prints nothing of its own.
+ */
+export const quietRepositoryTracker: TrackerSource = createRepositoryTracker(createGhRepository())
+
+const ISSUE_REF = /^#?(\d+)$/
+const ISSUE_URL_REF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i
+
+/**
+ * The tracker's task for an Issue as a command names it — a number, `#<n>` or
+ * the Issue's address — and the repository an address names. Throws for any
+ * other spelling, which no read can answer.
+ */
+export function taskAddressOf(issueRef: string): { ref: TaskRef; repository?: string } {
+  const text = issueRef.trim()
+  const bare = ISSUE_REF.exec(text)?.[1]
+  if (bare !== undefined) return { ref: bare }
+  const [, repository, ref] = ISSUE_URL_REF.exec(text) ?? []
+  if (repository !== undefined && ref !== undefined) return { ref, repository }
+  throw new Error(`\`${issueRef}\` names no Issue: give its number or its address.`)
+}
+
+/** The error a tracker failure was made from, at the end of its `cause` chain. */
+export function rootCause(err: unknown): unknown {
+  let current = err
+  while (current instanceof Error && current.cause !== undefined) current = current.cause
+  return current
+}
+
 const execFileAsync = promisify(execFile)
 
 /** Keep caller-supplied credentials local to this reader's GitHub requests. */

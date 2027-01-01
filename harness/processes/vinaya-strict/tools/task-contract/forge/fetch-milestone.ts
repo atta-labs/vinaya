@@ -1,4 +1,4 @@
-import { type GhIssue, ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
+import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
 import type { Group, Label, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { repositoryTracker } from './task-tracker'
 import { trancheLabel, trancheSlugOf } from './labels'
@@ -385,13 +385,18 @@ export function resolveMilestoneAttachTarget(milestones: GhMilestone[], slug: st
   return intentMatch ? { number: intentMatch.number, title: intentMatch.title } : null
 }
 
-/** Forge-fetching sibling of `resolveMilestoneAttachTarget` — the injected-lookup boundary callers wire in. */
-export function findMilestoneAttachTargetForSlug(
-  owner: string,
-  repo: string,
-  slug: string
-): MilestoneAttachTarget | null {
-  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
+/** Reading sibling of `resolveMilestoneAttachTarget`, over every milestone the tracker lists; throws when they cannot be read. */
+export async function findMilestoneAttachTargetForSlug(
+  slug: string,
+  source: () => Promise<Tracker>
+): Promise<MilestoneAttachTarget | null> {
+  const groups = await (await source()).listGroups()
+  const milestones = groups.map(({ ref, title, description, state }) => ({
+    number: Number(ref),
+    title,
+    description,
+    state
+  }))
   return resolveMilestoneAttachTarget(milestones, slug)
 }
 

@@ -277,7 +277,7 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
     ])
   }
 
-  refuseUnlessPrincipal(retry)
+  await refuseUnlessPrincipal(retry)
 
   let body: string
   try {

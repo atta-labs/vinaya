@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, beforeAll, afterAll } from 'bun:test'
+import { resetResolveRepoCache } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -185,6 +186,16 @@ const OFFLINE: DraftCheckDeps = {
 }
 
 const checksOf = (xs: readonly { check: string }[]) => xs.map((x) => x.check)
+
+// The gate reads the repository `gh` acts on; the stand-in commands here answer for this one.
+const savedGhRepo = process.env.GH_REPO
+beforeAll(() => {
+  process.env.GH_REPO = 'o/r'
+})
+afterAll(() => {
+  if (savedGhRepo === undefined) delete process.env.GH_REPO
+  else process.env.GH_REPO = savedGhRepo
+})
 
 describe('the draft check', () => {
   let root = ''
@@ -853,14 +864,29 @@ describe('the draft check', () => {
       const bin = join(root, 'bin')
       mkdirSync(bin)
       const log = join(root, 'gh-calls')
-      const open = JSON.stringify([{ number: 70, body: 'x', labels: [], title: 'x' }])
+      // The open Issues as the tracker lists them.
+      const open = JSON.stringify([
+        {
+          number: 70,
+          body: 'x',
+          labels: [],
+          title: 'x',
+          state: 'open',
+          html_url: 'https://github.com/o/r/issues/70',
+          created_at: '2026-10-18T09:00:00Z',
+          updated_at: '2026-10-18T09:00:00Z'
+        }
+      ])
       writeFileSync(
         join(bin, 'gh'),
-        `#!/bin/sh\necho "$1 $2" >> '${log}'\nif [ "$1 $2" = "issue list" ]; then echo '${open}'; exit 0; fi\nif [ "$1 $2" = "pr list" ]; then echo '[]'; exit 0; fi\nexit 1\n`
+        `#!/bin/sh\necho "$1 $2" >> '${log}'\ncase "$2" in repos/o/r/issues\\?*) echo '${open}'; exit 0 ;; esac\nif [ "$1 $2" = "pr list" ]; then echo '[]'; exit 0; fi\nexit 1\n`
       )
       execFileSync('chmod', ['+x', join(bin, 'gh')])
       const path = process.env.PATH
       process.env.PATH = `${bin}:${path ?? ''}`
+      const repo = process.env.VINAYA_REPO
+      process.env.VINAYA_REPO = 'o/r'
+      resetResolveRepoCache()
       try {
         const calls = async (conflicts: string) => {
           writeFileSync(log, '')
@@ -878,10 +904,14 @@ describe('the draft check', () => {
         expect(stillOpen.proposed).toBe(0)
         expect(closed.proposed).toBe(1)
         expect(closed.listed).toBe(stillOpen.listed)
-        expect(closed.listed.split('\n').filter((c) => c === 'issue list')).toHaveLength(2)
+        const openListings = closed.listed.split('\n').filter((c) => c.startsWith('api repos/o/r/issues?state=open'))
+        expect(openListings).toHaveLength(2)
         expect(closed.listed.split('\n').filter((c) => c === 'pr list')).toHaveLength(2)
       } finally {
         process.env.PATH = path
+        if (repo === undefined) delete process.env.VINAYA_REPO
+        else process.env.VINAYA_REPO = repo
+        resetResolveRepoCache()
       }
     }, 60000)
   })
