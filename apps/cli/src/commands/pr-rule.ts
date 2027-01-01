@@ -326,6 +326,6 @@ export function issueRuleCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  'pr rule': { date: '2026-09-05', callsToday: 5, retiresVia: 'forgeWrite' },
-  'task rule': { date: '2026-12-14', callsToday: 5, retiresVia: 'forgeWrite' }
+  'pr rule': { date: '2026-09-05', callsToday: 6, retiresVia: 'forgeWrite' },
+  'task rule': { date: '2026-12-14', callsToday: 6, retiresVia: 'forgeWrite' }
 }

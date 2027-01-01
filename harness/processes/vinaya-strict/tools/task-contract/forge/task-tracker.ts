@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
-import { type AsyncEffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/effects'
+import { type AsyncEffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/identity'
 import type { TaskRef, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { isPrincipal } from '../waiver-label'
 
