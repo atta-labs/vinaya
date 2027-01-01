@@ -1600,7 +1600,8 @@ describe("the harness's writers of the Advisor's records", () => {
     const child = Bun.spawnSync([process.execPath, script], {
       cwd: root,
       env: { ...Object.fromEntries(inherited), HOME: root, VINAYA_REPO: 'example/test' },
-      timeout: 18_000
+      timeout: 18_000,
+      killSignal: 'SIGKILL'
     })
     const result = { status: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString() }
     const copies = (readdirSync(root, { recursive: true }) as string[])
