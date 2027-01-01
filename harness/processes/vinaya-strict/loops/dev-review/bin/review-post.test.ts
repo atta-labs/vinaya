@@ -717,7 +717,10 @@ describe('`--` ends the options for BOTH the refusal and the parser', () => {
 
 describe('review post reads the task through the tracker', () => {
   /** A `gh` for one pull request closing Issue 500; `task` is the shell that answers the tracker's row read. */
-  function exportManifest(task: string): { status: number; stderr: string; requests: string[] } {
+  function exportManifest(
+    task: string,
+    checkout: { remote?: string; chosen?: string; comments?: string } = {}
+  ): { status: number; stderr: string; requests: string[] } {
     const dir = mkdtempSync(join(tmpdir(), 'review-post-tracker-'))
     try {
       const log = join(dir, 'calls.log')
@@ -736,12 +739,18 @@ case "$*" in
   *git/ref/heads/*) echo '${HEAD}' ;;
   "api repos/acme/widget/issues/500 "*) ${task}
     ;;
-  "api repos/acme/widget/issues/500/comments?"*) echo '[]' ;;
+  "api repos/acme/widget/issues/500/comments?"*) ${checkout.comments ?? "echo '[]'"} ;;
   *) echo "unhandled: $*" >&2; exit 1 ;;
 esac
 `,
         { mode: 0o755 }
       )
+      if (checkout.remote !== undefined) {
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' })
+        git('init', '-q')
+        git('remote', 'add', 'origin', checkout.remote)
+        if (checkout.chosen !== undefined) git('config', 'remote.origin.gh-resolved', checkout.chosen)
+      }
       const result = (() => {
         try {
           execFileSync(
@@ -755,7 +764,7 @@ esac
                 ...process.env,
                 PATH: `${dir}:${process.env.PATH}`,
                 GITHUB_REPOSITORY: 'acme/widget',
-                GH_REPO: 'acme/widget',
+                GH_REPO: checkout.remote === undefined ? 'acme/widget' : '',
                 GITHUB_ACTIONS: ''
               }
             }
@@ -806,5 +815,32 @@ esac
     const result = exportManifest("echo 'gh: Server Error (HTTP 500)' >&2; exit 1")
     expect(result.status).not.toBe(0)
     expect(result.stderr).toContain("Could not fetch Issue #500's body")
+  })
+
+  it("reads the task from the default `gh repo set-default` recorded, not the single remote's own repository", () => {
+    const result = exportManifest(`cat <<'ROW'\n${row}\nROW`, {
+      remote: 'https://github.com/someone/widget.git',
+      chosen: 'acme/widget'
+    })
+    expect(result.stderr).toBe('')
+    expect(result.requests).toHaveLength(2)
+  })
+
+  it("reads the task from the single remote's repository when the recorded default is `base`", () => {
+    const result = exportManifest(`cat <<'ROW'\n${row}\nROW`, {
+      remote: 'git@github.com:acme/widget.git',
+      chosen: 'base'
+    })
+    expect(result.stderr).toBe('')
+    expect(result.requests).toHaveLength(2)
+  })
+
+  it('refuses comments past the read ceiling by name', () => {
+    const result = exportManifest(`cat <<'ROW'\n${row}\nROW`, {
+      comments: "head -c 68000000 /dev/zero | tr '\\0' x"
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('read ceiling')
+    expect(result.stderr).toContain('No frozen brief can be bound.')
   })
 })

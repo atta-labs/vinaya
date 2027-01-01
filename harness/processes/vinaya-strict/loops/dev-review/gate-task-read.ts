@@ -23,11 +23,16 @@ function git(args: string[]): string {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 }
 
-/** The repository a single GitHub remote names, or `null` when only `gh` can say which one it acts on. */
+/**
+ * The repository `gh` acts on as a checkout with a single remote says it, or `null` when only `gh` can. The default
+ * `gh repo set-default` records on the remote wins over the remote's own address: `base` there means that address.
+ */
 function remoteRepository(): string | null {
   try {
     const remotes = git(['remote']).split('\n').filter(Boolean)
     if (remotes.length !== 1) return null
+    const chosen = git(['config', '--default', '', '--get', `remote.${remotes[0]}.gh-resolved`])
+    if (chosen !== '' && chosen !== 'base') return /^[^/]+\/[^/]+$/.test(chosen) ? chosen : null
     const found = GITHUB_REMOTE.exec(git(['remote', 'get-url', remotes[0] as string]))
     return found ? `${found[1]}/${found[2]}` : null
   } catch {
@@ -38,8 +43,9 @@ function remoteRepository(): string | null {
 const askGh = createGhRepository()
 
 /**
- * The repository the task is read from: the one `gh` acts on. `GH_REPO` or a single GitHub remote says it without a
- * request; any other checkout asks `gh`.
+ * The repository the task is read from: the one `gh` acts on. `GH_REPO` names it; a checkout with a single GitHub
+ * remote says it without a request, by the default recorded on that remote or else its address; any other checkout
+ * asks `gh`.
  */
 async function taskRepository(): Promise<string> {
   const local = process.env.GH_REPO?.trim() ? null : remoteRepository()
