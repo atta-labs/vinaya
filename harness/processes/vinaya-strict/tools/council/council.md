@@ -240,8 +240,8 @@ The texts are compared without the white space at both ends, and the files by th
 
 The kept outcome is a file of one computer, so a decision is known only there: a ruling posted from another computer writes no record. The record says what a person decided and not what came of it. What came next, such as the run going on, a new question or the merge, is in the run's own records, and both stand under one run. A question nobody decided has no `decided` record.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/ruling-decision.ts contains:export function pendingRulingDecision( -->
-<!-- VINAYA:CLAIM: apps/cli/src/commands/pr-rule.ts contains:recordRulingDecided(liveAdviceLog, decision, -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/ruling-decision.ts contains:export async function prepareRulingRecord( -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/pr-rule.ts contains:recordRulingDecided({ rulingKind: kind, by: login }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:recordAdviceDecided( -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advice-log.ts contains:export type NotAskedCode = -->

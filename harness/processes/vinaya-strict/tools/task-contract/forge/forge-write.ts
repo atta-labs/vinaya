@@ -3656,11 +3656,11 @@ export async function currentGhLogin(source: TrackerSource = quietRepositoryTrac
  * (`resolvePrincipalsOrRefuse`).
  */
 export async function refuseUnlessPrincipal(retryCommand: string, source?: TrackerSource): Promise<void> {
-  await principalLogin(retryCommand, source)
+  await refuseUnlessPrincipalNamed(retryCommand, source)
 }
 
 /** `refuseUnlessPrincipal`, for a caller that also records who acted: the login it read, with no second question. */
-export async function principalLogin(retryCommand: string, source?: TrackerSource): Promise<string> {
+export async function refuseUnlessPrincipalNamed(retryCommand: string, source?: TrackerSource): Promise<string> {
   const login = await currentGhLogin(source)
   const allowlist = resolvePrincipalsOrRefuse('principal-only', retryCommand)
   if (login !== null && isPrincipal(login, allowlist)) return login

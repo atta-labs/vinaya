@@ -10,8 +10,8 @@ import {
   postMarkedPullRequestComment,
   postTaskComment,
   nextRulingMarker,
-  principalLogin,
-  refuse
+  refuse,
+  refuseUnlessPrincipalNamed
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   isRulingKind,
@@ -19,15 +19,6 @@ import {
   RULING_KINDS,
   type RulingKind
 } from '@harness/workflow/tools/task-contract/ruling-ordinal'
-import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
-import { liveAdviceLog } from '@harness/workflow/tools/council/advice-log'
-import {
-  type PendingRulingDecision,
-  pendingRulingDecision,
-  recordRulingDecided,
-  type RulingPost
-} from '@harness/workflow/tools/council/ruling-decision'
 
 /** Where a ruling is posted: a pull request, or the task Issue before any pull request exists. */
 type RulingTarget = 'pr' | 'issue'
@@ -38,6 +29,17 @@ const RETRY: Record<RulingTarget, string> = {
   issue: `vinaya task rule <issue> --kind <${KIND_LIST}> --file <ruling.md>`
 }
 const LABEL: Record<RulingTarget, string> = { pr: 'PR', issue: 'Issue' }
+
+/**
+ * What the program's entry hands in: called before the post with what is posted where, it returns the function that
+ * records the ruling once it is posted.
+ */
+export type PrepareRulingRecord = (post: {
+  target: RulingTarget
+  number: number
+  file: string
+  text: string
+}) => Promise<(posted: { rulingKind: RulingKind; by: string }) => void>
 
 /**
  * VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
@@ -241,18 +243,8 @@ function readKind(rest: string[], target: RulingTarget): RulingKind {
   return value as RulingKind
 }
 
-/** What the Log will say of this post when it answers a question the Advisor kept an outcome for; `null` otherwise. */
-async function adviceDecisionOf(post: RulingPost): Promise<PendingRulingDecision | null> {
-  try {
-    return pendingRulingDecision(await runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })), post)
-  } catch {
-    // A record is never a reason to refuse or change a ruling.
-    return null
-  }
-}
-
 /** One post-a-ruling path for both targets: the same validation, the same grammar checks, the same marker generation. */
-async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
+async function postRuling(target: RulingTarget, args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
   const retry = RETRY[target]
   const json = args.includes('--json')
   const rest = args.filter((a) => a !== '--json')
@@ -296,7 +288,7 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
     ])
   }
 
-  const login = await principalLogin(retry)
+  const login = await refuseUnlessPrincipalNamed(retry)
 
   let body: string
   try {
@@ -321,7 +313,7 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
   const read = fetchCommentBodies(target, ref)
   const marker = nextRulingMarker(ref, read.bodies, kind)
   // Read before the post: a waiting run takes the ruling within seconds and clears its pause.
-  const decision = await adviceDecisionOf({ target, number: Number(ref), file: filePath, text: body })
+  const recordRulingDecided = await prepareRecord({ target, number: Number(ref), file: filePath, text: body })
   const url =
     target === 'pr'
       ? postMarkedPullRequestComment(ref, marker, body)
@@ -337,16 +329,16 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
 
   if (json) printJson({ posted: true, url, kind })
   else process.stdout.write(`${url}\n`)
-  if (decision !== null) recordRulingDecided(liveAdviceLog, decision, { rulingKind: kind, by: login })
+  recordRulingDecided({ rulingKind: kind, by: login })
 }
 
-export function prRuleCommand(args: string[]): Promise<void> {
-  return postRuling('pr', args)
+export function prRuleCommand(args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
+  return postRuling('pr', args, prepareRecord)
 }
 
 /** The same ruling for the task Issue, for the pause that has no pull request yet. */
-export function issueRuleCommand(args: string[]): Promise<void> {
-  return postRuling('issue', args)
+export function issueRuleCommand(args: string[], prepareRecord: PrepareRulingRecord): Promise<void> {
+  return postRuling('issue', args, prepareRecord)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'

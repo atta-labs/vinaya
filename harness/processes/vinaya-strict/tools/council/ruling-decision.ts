@@ -5,9 +5,11 @@
  */
 
 import { realpathSync } from 'node:fs'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import type { AdviceDecidedRecord } from '@harness/kernel/log/outside-log'
+import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import { escalationPrOf, readPauseState } from '../../loops/dev-review/driver/pause-resume'
-import { type AdviceLog, type AdviceQuestion, recordAdviceDecided } from './advice-log'
+import { type AdviceLog, type AdviceQuestion, liveAdviceLog, recordAdviceDecided } from './advice-log'
 import { type KeptAdvice, listAdvice, readKeptAdvice, rulingFilePath } from './advise'
 
 /** One ruling about to be posted: where, from which file and with what text. */
@@ -18,7 +20,7 @@ export interface RulingPost {
   text: string
 }
 
-export interface PendingRulingDecision {
+interface PendingRulingDecision {
   question: AdviceQuestion
   adviceId: string
   decision: 'posted' | 'posted_changed' | 'other_ruling'
@@ -57,7 +59,7 @@ function decisionOf(runtimeDir: string, kept: KeptAdvice, post: RulingPost): Pen
  * The record this post will leave, or `null` when it answers no question with a kept outcome. A pull request names no
  * task, so its task is the one whose kept outcome answers a pause that reads its ruling there; two that fit give none.
  */
-export function pendingRulingDecision(runtimeDir: string, post: RulingPost): PendingRulingDecision | null {
+function pendingRulingDecision(runtimeDir: string, post: RulingPost): PendingRulingDecision | null {
   const tasks =
     post.target === 'issue' ? [post.number] : [...new Set(listAdvice(runtimeDir).outcomes.map((o) => o.record.task))]
   const fitting = tasks.flatMap((task) => answeredBy(runtimeDir, task, post) ?? [])
@@ -72,10 +74,29 @@ export function pendingRulingDecision(runtimeDir: string, post: RulingPost): Pen
 }
 
 /** Writes the decision of a ruling that was posted. */
-export function recordRulingDecided(
+function recordRulingDecided(
   log: AdviceLog,
   pending: PendingRulingDecision,
   posted: Required<Pick<AdviceDecidedRecord, 'rulingKind' | 'by'>>
 ): void {
   recordAdviceDecided(log, pending.question, pending.adviceId, { decision: pending.decision, ...posted })
+}
+
+/** What the poster of a ruling holds after the post: who posted it and its kind go to the Log. */
+export type RulingRecorder = (posted: Required<Pick<AdviceDecidedRecord, 'rulingKind' | 'by'>>) => void
+
+/**
+ * Called before a ruling is posted; what it returns is called after. Neither refuses, fails or prints: a post that
+ * answers no kept outcome, or whose files cannot be read, records nothing.
+ */
+export async function prepareRulingRecord(post: RulingPost, log: AdviceLog = liveAdviceLog): Promise<RulingRecorder> {
+  let pending: PendingRulingDecision | null = null
+  try {
+    pending = pendingRulingDecision(await runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })), post)
+  } catch {
+    // A record is never a reason to refuse or change a ruling.
+  }
+  return (posted) => {
+    if (pending !== null) recordRulingDecided(log, pending, posted)
+  }
 }
