@@ -19,7 +19,12 @@ import {
   type ResolveResult
 } from '@harness/kernel/gates/checks/resolver'
 import { CHECK_EXCLUDE_ENV, defaultParallelism, runChecks } from '@harness/kernel/gates/checks/runner'
-import { type ConfigLoadResult, configPath, loadConfigChecked } from '../integration/config/compose'
+import {
+  brokenSettingsMessage,
+  type ConfigLoadResult,
+  configPath,
+  loadConfigChecked
+} from '../integration/config/compose'
 import { printJson } from '@harness/kernel/effects/envelope'
 import { checkProgressWriter } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { type ProseRulesPlan, proseRulesPlanSection } from '../tools/prose-rules-plan'
@@ -278,7 +283,7 @@ function resolveForRun(configResult: ConfigLoadResult): { result: ResolveResult;
           {
             key: configResult.path,
             kind: 'config-load' as const,
-            reason: `invalid \`checks\` registration — ${configResult.error}`
+            reason: brokenSettingsMessage({ path: configResult.path, detail: configResult.error })
           }
         ]
       }
@@ -286,6 +291,12 @@ function resolveForRun(configResult: ConfigLoadResult): { result: ResolveResult;
   const duplicates = duplicateIdFailures(base.resolved)
   const refusals: CheckError[] = [
     ...base.failures.map((failure) => {
+      if (failure.kind === 'config-load') {
+        return {
+          ...refusal(`${failure.reason} Refusing to run any check.`),
+          agent_recovery_prompt: `Stop and report this: ${failure.key} must be repaired by its owner. No check runs until it is.`
+        }
+      }
       if (failure.kind === 'bare-key') return refusal(bareKeyRejectedDiagnostic(failure.key))
       if (failure.kind === 'missing-reason') return refusal(reasonRequiredDiagnostic(failure.key))
       return refusal(`${failure.key}: ${failure.reason} — refusing to run any check.`)
@@ -355,7 +366,7 @@ export async function checkCommand(args: string[]): Promise<void> {
   const { result, refusals } = resolveForRun(configResult)
 
   if (planRequested) {
-    const configFilePath = configResult.ok ? configPath() : configResult.path
+    const configFilePath = configPath()
     const rolePlan = await buildRolePlan(
       configFilePath ? dirname(configFilePath) : null,
       configResult.ok ? configResult.config?.roles : undefined

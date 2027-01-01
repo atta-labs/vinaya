@@ -107,7 +107,10 @@ import {
   riskyPathMatcher,
   type VinayaConfig,
   VinayaConfigSchema,
-  lintEnvDeclarations
+  lintEnvDeclarations,
+  allowBrokenSettings,
+  brokenSettingsMessage,
+  findBrokenSettings
 } from '@harness/workflow/integration/config/compose.js'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import {
@@ -2285,10 +2288,14 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
   return [
     {
       local: true,
+      run: () => findBrokenSettings(repo.repoRoot).map((broken) => error('config', brokenSettingsMessage(broken)))
+    },
+    {
+      local: true,
       run: async () => {
         const findings: Finding[] = []
         if (configRead.kind === 'invalid') {
-          findings.push(error('config', `vinaya.config.json is invalid — ${configRead.error}`))
+          // Reported below, with every other broken settings file.
         } else if (configRead.kind === 'missing' || !configRead.config.managed) {
           findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
           for (const { path, reason } of refusedGitHooks(repo.repoRoot, localDeps.hookDirFor(repo.repoRoot))) {
@@ -2393,6 +2400,7 @@ export async function runDoctor(args: string[], deps: DoctorDeps): Promise<numbe
 }
 
 export async function doctorCommand(args: string[], bun: BunCheck): Promise<void> {
+  allowBrokenSettings()
   process.exit(await runDoctor(args, realDeps(bun)))
 }
 

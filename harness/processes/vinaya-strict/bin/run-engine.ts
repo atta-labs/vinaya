@@ -377,6 +377,7 @@ import {
   type UsageLimit
 } from '../loops/dev-review/dispatch/dispatch'
 import {
+  assertSettingsValid,
   loadConfig,
   withPersonalSettings,
   loadTrustAnchorConfigOrThrow,
@@ -7457,7 +7458,11 @@ export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv):
 if (import.meta.main) {
   // The composition root: kernel code reads configuration through the provider this installs, before the run starts.
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
-  main(process.argv.slice(2), liveEngineHost()).then(
+  const started = async () => {
+    assertSettingsValid()
+    return main(process.argv.slice(2), liveEngineHost())
+  }
+  started().then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)

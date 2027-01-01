@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import {
   createConfigLoader,
+  InvalidConfigError,
   isMissingFileError,
   isTrackedByGit,
   locateLocalOverrideFile,
@@ -23,7 +24,7 @@ describe('the configuration loader', () => {
   let root: string
   let home: string
   let cwd: string
-  let reports: string[]
+  let tolerated: boolean
   let loader: ReturnType<typeof createConfigLoader<typeof schema>>
 
   beforeEach(() => {
@@ -33,7 +34,7 @@ describe('the configuration loader', () => {
     mkdirSync(join(root, 'repo', '.git'), { recursive: true })
     mkdirSync(join(root, 'repo', 'nested', 'deeper'), { recursive: true })
     cwd = process.cwd()
-    reports = []
+    tolerated = false
     loader = createConfigLoader({
       schema,
       localFileName: LOCAL,
@@ -42,7 +43,8 @@ describe('the configuration loader', () => {
       globalOnlyKeys: [
         { key: 'secret', present: (c) => Boolean(c.secret), warning: (path) => `${path}: secret is local-only` }
       ],
-      reportInvalid: (path, detail) => reports.push(`${path} | ${detail}`),
+      invalidMessage: (path, detail) => `${path} | ${detail}`,
+      toleratesInvalid: () => tolerated,
       trustAnchorFallbackWarning: (why) => `fallback (${why})\n`,
       probeRefVariable: 'KERNEL_LOADER_TEST_PROBE_REF'
     })
@@ -79,19 +81,25 @@ describe('the configuration loader', () => {
     }
   })
 
-  test('an invalid file reads as null and is reported once; the checked loader returns the detail', () => {
+  test('an invalid file throws, and is never read as absent; the checked loader returns the detail', () => {
     process.chdir(join(root, 'repo'))
-    writeFileSync(join(root, 'repo', LOCAL), JSON.stringify({ size: 'big' }))
-    expect(loader.loadConfig()).toBeNull()
-    expect(loader.loadConfig()).toBeNull()
-    expect(reports).toEqual([`${join(root, 'repo', LOCAL)} | size: Expected number, received string`])
-    expect(loader.loadConfigChecked()).toEqual({
-      ok: false,
-      path: join(root, 'repo', LOCAL),
-      error: 'size: Expected number, received string'
-    })
+    const path = join(root, 'repo', LOCAL)
+    writeFileSync(path, JSON.stringify({ size: 'big' }))
+    expect(() => loader.loadConfig()).toThrow(InvalidConfigError)
+    expect(() => loader.loadConfig()).toThrow(`${path} | size: Expected number, received string`)
+    expect(loader.fileProblem(path)).toBe('size: Expected number, received string')
+    expect(loader.loadConfigChecked()).toEqual({ ok: false, path, error: 'size: Expected number, received string' })
     const parsed = schema.safeParse({ size: 'big' })
     expect(parsed.success ? '' : schemaIssueDetail(parsed.error)).toBe('size: Expected number, received string')
+
+    tolerated = true
+    expect(loader.loadConfig()).toBeNull()
+  })
+
+  test('a missing file has no problem and reads as the default', () => {
+    process.chdir(join(root, 'repo'))
+    expect(loader.fileProblem(join(root, 'repo', LOCAL))).toBeNull()
+    expect(loader.loadConfig()).toBeNull()
   })
 
   test('the repository-root reader and the writer use the local file name', () => {

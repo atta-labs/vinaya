@@ -25,7 +25,10 @@ import {
   type ManagedManifest,
   readRepoCiSetup,
   readRepoCommitFormat,
-  VinayaConfigSchema
+  VinayaConfigSchema,
+  allowBrokenSettings,
+  brokenSettingsMessage,
+  findBrokenSettings
 } from '@harness/workflow/integration/config/compose.js'
 import {
   type CommitFormat,
@@ -337,6 +340,15 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
     return 1
   }
 
+  // Install repairs around a broken machine-wide or own file. A broken team file holds the install's own record and
+  // the values the generated files take, so nothing is written from it.
+  const teamFile = join(repo.repoRoot, CONFIG_PATH)
+  const broken = findBrokenSettings(repo.repoRoot).find((found) => found.path === teamFile)
+  if (broken) {
+    console.error(`Error: ${brokenSettingsMessage(broken)}`)
+    return 1
+  }
+
   // A non-standard core.hooksPath is the one hook shape we refuse to guess at
   // (Section 10 stop condition — do not invent a hook manager).
   const custom = await deps.customHooksPath(repo.repoRoot)
@@ -583,6 +595,7 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
 }
 
 export async function initCommand(args: string[], bun: BunCheck): Promise<void> {
+  allowBrokenSettings()
   // Released once, after the last question, or the open input keeps the process alive.
   process.exit(await runInit(args, realDeps(bun)).finally(closeStdin))
 }

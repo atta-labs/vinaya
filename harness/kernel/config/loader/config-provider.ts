@@ -1,4 +1,5 @@
 import type { KernelConfig } from '../schema/config-schema.js'
+import { InvalidConfigError } from './config-loader.js'
 
 /**
  * Where a process's composition registers the type of its composed
@@ -26,7 +27,7 @@ export type ProvidedConfig = ComposedConfigRegistry extends { config: infer Conf
 export interface ConfigProvider {
   /** The machine-wide home folder: the global file, the log outbox and the per-repository runtime folders sit under it. */
   readonly homeDir: string
-  /** The working tree's configuration, or `null` when none is found or it is invalid. */
+  /** The working tree's configuration, or `null` when none is found; an invalid one throws `InvalidConfigError`. */
   loadConfig(): ProvidedConfig | null
   /** The default branch's configuration, or `null` on any failure; `quiet` prints no fallback line. */
   loadTrustAnchorConfig(options?: { quiet?: boolean }): ProvidedConfig | null
@@ -56,6 +57,19 @@ export function hasConfigProvider(): boolean {
 export function configProvider(): ConfigProvider {
   if (!installed) throw new Error(NO_CONFIG_PROVIDER_MESSAGE)
   return installed
+}
+
+/**
+ * `loadConfig` for a caller that must never throw into its host, such as log recording: an invalid file reads as
+ * `null`. A command does not use this: it stops on an invalid file.
+ */
+export function readConfigIfValid(): ProvidedConfig | null {
+  try {
+    return configProvider().loadConfig()
+  } catch (error) {
+    if (error instanceof InvalidConfigError) return null
+    throw error
+  }
 }
 
 /** Removes the installed provider — for tests that prove the refusal. Returns the one it removed. */
