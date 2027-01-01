@@ -583,7 +583,7 @@ refused start and is not counted.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = await deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:postTaskComment(String(issue), marker, body, () => repositoryTracker( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:postIssueComment: (issue, marker, body) => postTaskComment(String(issue), marker, body, tracker), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:why: 'start_refused', -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return taken.has(id) ? null : startOrReadEnded(task, disposition, checkoutDigest, quiet) -->
 A refusal that needs a change is also a pause a person sees, from the tick that
@@ -1051,7 +1051,7 @@ never count as done.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)), -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return onIssue + onPullRequest -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return onIssue + newestPrincipalRulingOrdinal(pullComments, principals, pullRequest) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const done = everyPlan ? null : readBatchCompletion(deps.runtimeDir, scope) -->
 The completed record is `completed.json` beside the batch record, written once:
 a later write returns the record already there. It holds each task's outcome
