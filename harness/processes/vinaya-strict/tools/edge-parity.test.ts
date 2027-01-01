@@ -16,7 +16,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkDispatchReadiness, type DispatchGateInput } from './dispatch-gate'
@@ -367,5 +367,321 @@ describe('edge resolution — the flight reading', () => {
     expect(hasOpenClosingPullRequest([{ state: 'OPEN', baseRefName: 'next' }], 'main')).toBe(false)
     expect(hasOpenClosingPullRequest([{ state: 'MERGED', baseRefName: 'main' }], 'main')).toBe(false)
     expect(hasOpenClosingPullRequest([], 'main')).toBe(false)
+  })
+})
+
+describe('the combined requests, as sent', () => {
+  const OWNER = 'acme'
+  const NAME = 'widget'
+  const REPOSITORY = { owner: OWNER, repo: NAME }
+
+  /** The arguments of every `gh` request `fn` makes; `gh` answers `answer`. */
+  async function ghRequests(answer: string, fn: () => unknown): Promise<string[][]> {
+    const dir = mkdtempSync(join(tmpdir(), 'combined-requests-'))
+    const log = join(dir, 'requests.log')
+    writeFileSync(log, '')
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh\nfor a in "$@"; do printf '%s\\0' "$a" >> '${log}'; done\nprintf '\\1' >> '${log}'\nprintf '%s' '${answer}'\n`,
+      { mode: 0o755 }
+    )
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}:${saved}`
+    try {
+      await fn()
+      return readFileSync(log, 'utf8')
+        .split('\u0001')
+        .filter(Boolean)
+        .map((request) => request.split('\u0000').slice(0, -1))
+    } finally {
+      process.env.PATH = saved
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  /** The body of every GraphQL request `fn` sends; each is answered with the next of `answers`. */
+  async function graphqlRequests(answers: object[], fn: () => Promise<unknown>): Promise<string[]> {
+    const sent: string[] = []
+    const saved = globalThis.fetch
+    globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
+      const answer = answers[Math.min(sent.length, answers.length - 1)]
+      sent.push((JSON.parse(init.body) as { query: string }).query)
+      return new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    try {
+      await fn()
+      return sent
+    } finally {
+      globalThis.fetch = saved
+    }
+  }
+
+  const noRepository = { data: { repository: null } }
+
+  it('the state of several tasks', async () => {
+    const { fetchIssueStatesBatch } = await import('../checks/standalone/verify-dispatch')
+    const requests = await ghRequests('{}', () => fetchIssueStatesBatch([5, 6], REPOSITORY))
+    expect(requests).toMatchInlineSnapshot(`
+      [
+        [
+          "api",
+          "graphql",
+          "-f",
+          
+      "query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {
+          i_5: issue(number: 5) { state }
+          i_6: issue(number: 6) { state }
+        } }"
+      ,
+          "-F",
+          "owner=acme",
+          "-F",
+          "repo=widget",
+        ],
+      ]
+    `)
+  })
+
+  it('the pull requests of several tasks', async () => {
+    const { fetchBacklogIssuePrsBatch } = await import('../checks/standalone/verify-dispatch')
+    const requests = await ghRequests('{"data":{"repository":{}}}', () => fetchBacklogIssuePrsBatch([5, 6], REPOSITORY))
+    expect(requests).toMatchInlineSnapshot(`
+      [
+        [
+          "api",
+          "graphql",
+          "-f",
+          
+      "query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {
+          b_5: pullRequests(headRefName: "task/issue-5", first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number headRefName state mergedAt } }
+          c_5: issue(number: 5) { closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { number headRefName state mergedAt } } }
+          b_6: pullRequests(headRefName: "task/issue-6", first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number headRefName state mergedAt } }
+          c_6: issue(number: 6) { closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { number headRefName state mergedAt } } }
+        } }"
+      ,
+          "-F",
+          "owner=acme",
+          "-F",
+          "repo=widget",
+        ],
+      ]
+    `)
+  })
+
+  it('an edge: one task with its closing pull requests, then whether it is in flight', async () => {
+    clearEdgeCache()
+    const answer = '{"state":"OPEN","data":{"repository":{}}}'
+    const requests = await ghRequests(answer, () =>
+      resolveEdge('#5', NO_TASKS, NO_FACTS, REPOSITORY, undefined, readOutsideInFlight)
+    )
+    expect(requests).toMatchInlineSnapshot(`
+      [
+        [
+          "issue",
+          "view",
+          "5",
+          "-R",
+          "acme/widget",
+          "--json",
+          "state,stateReason,title,labels,closedByPullRequestsReferences",
+        ],
+        [
+          "api",
+          "graphql",
+          "-f",
+          "query=query($owner: String!, $repo: String!, $n: Int!) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } issue(number: $n) { closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } } } }",
+          "-f",
+          "owner=acme",
+          "-f",
+          "repo=widget",
+          "-F",
+          "n=5",
+        ],
+      ]
+    `)
+  })
+
+  it('the tasks under a label, and each task with its branch and pull requests', async () => {
+    const { fetchForgeFacts, fetchForgeTasksByLabel } = await import('./task-contract/forge/fetch-forge-facts')
+    const requests = await graphqlRequests([noRepository], async () => {
+      await fetchForgeTasksByLabel({ owner: OWNER, repo: NAME, trancheSlug: 'demo', token: 'x' })
+      await fetchForgeFacts({
+        owner: OWNER,
+        repo: NAME,
+        tranche: 'demo',
+        tasks: [
+          { id: '1', issue: 5 },
+          { id: '2', issue: 6 }
+        ],
+        token: 'x'
+      })
+    })
+    expect(requests).toMatchInlineSnapshot(`
+      [
+        
+      "
+        query TrancheIssues($owner: String!, $repo: String!, $label: String!) {
+          repository(owner: $owner, name: $repo) {
+            issues(first: 50, labels: [$label], states: [OPEN, CLOSED]) {
+              nodes {
+                number
+                title
+              }
+            }
+          }
+        }
+      "
+      ,
+        
+      "query ForgeFacts($owner: String!, $repo: String!) {
+        repository(owner: $owner, name: $repo) {
+          i_5_issue: issue(number: 5) {
+            state
+            stateReason
+            closedAt
+            assignees(first: 1) { totalCount }
+            labels(first: 50) { nodes { name } }
+            timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+              nodes {
+                ... on ClosedEvent {
+                  actor { login }
+                  closer {
+                    ... on PullRequest {
+                      number
+                      url
+                      state
+                      reviewDecision
+                      mergedAt
+                    }
+                  }
+                }
+              }
+            }
+          }
+          i_5_ref: ref(qualifiedName: "refs/heads/task/demo/1") {
+            name
+          }
+          i_5_prs: pullRequests(
+            first: 1,
+            headRefName: "task/demo/1",
+            orderBy: { field: CREATED_AT, direction: DESC }
+          ) {
+            nodes { number url state reviewDecision mergedAt }
+          }
+          i_6_issue: issue(number: 6) {
+            state
+            stateReason
+            closedAt
+            assignees(first: 1) { totalCount }
+            labels(first: 50) { nodes { name } }
+            timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+              nodes {
+                ... on ClosedEvent {
+                  actor { login }
+                  closer {
+                    ... on PullRequest {
+                      number
+                      url
+                      state
+                      reviewDecision
+                      mergedAt
+                    }
+                  }
+                }
+              }
+            }
+          }
+          i_6_ref: ref(qualifiedName: "refs/heads/task/demo/2") {
+            name
+          }
+          i_6_prs: pullRequests(
+            first: 1,
+            headRefName: "task/demo/2",
+            orderBy: { field: CREATED_AT, direction: DESC }
+          ) {
+            nodes { number url state reviewDecision mergedAt }
+          }
+        }
+      }"
+      ,
+      ]
+    `)
+  })
+
+  it('the pull requests that closed or mention several tasks', async () => {
+    const { fetchProvenance } = await import('../checks/forge/fetch-provenance')
+    const closedByHand = { data: { repository: { i_5: { timelineItems: { nodes: [{ closer: null }] } } } } }
+    const requests = await graphqlRequests([closedByHand, noRepository], () => fetchProvenance([5], OWNER, NAME, 'x'))
+    expect(requests).toMatchInlineSnapshot(`
+      [
+        
+      "query Provenance($owner: String!, $repo: String!) {
+        repository(owner: $owner, name: $repo) {
+          i_5: issue(number: 5) {
+            timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+              nodes {
+                ... on ClosedEvent {
+                  closer {
+                    ... on PullRequest {
+                      number
+                      body
+                      comments(first: 50) {
+                        nodes { body }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }"
+      ,
+        
+      "query ProvenanceCrossRef($owner: String!, $repo: String!) {
+        repository(owner: $owner, name: $repo) {
+          i_5: issue(number: 5) {
+            timelineItems(first: 50, itemTypes: [CROSS_REFERENCED_EVENT]) {
+              nodes {
+                ... on CrossReferencedEvent {
+                  source {
+                    ... on PullRequest {
+                      number
+                      body
+                      comments(first: 50) { nodes { body } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }"
+      ,
+      ]
+    `)
+  })
+
+  it('the titles and labels of several tasks', async () => {
+    const { fetchTaskIssueRefs } = await import('../checks/forge/fetch-task-issue-refs')
+    const requests = await graphqlRequests([noRepository], () => fetchTaskIssueRefs(OWNER, NAME, [5, 6], 'x'))
+    expect(requests).toMatchInlineSnapshot(`
+      [
+        
+      "query TaskIssueRefs($owner: String!, $repo: String!) {
+        repository(owner: $owner, name: $repo) {
+          i_5: issue(number: 5) {
+            title
+            labels(first: 50) { nodes { name } }
+          }
+          i_6: issue(number: 6) {
+            title
+            labels(first: 50) { nodes { name } }
+          }
+        }
+      }"
+      ,
+      ]
+    `)
   })
 })
