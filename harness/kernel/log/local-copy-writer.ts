@@ -16,6 +16,12 @@ export type OtlpAddressDecision =
   | { kind: 'address'; url: string; headers?: Record<string, string> | undefined }
   | { kind: 'none'; reason: string }
 
+/**
+ * The reason of the one address answer a sender does not keep: the default branch's settings could not be read, so a
+ * later send asks again.
+ */
+export const DEFAULT_BRANCH_SETTINGS_UNAVAILABLE = 'default branch settings unavailable'
+
 /** Where a run's local copy is kept: the Log folder, and the repository the records are filed under. */
 export type LocalCopyPlace = {
   folder: string
@@ -114,7 +120,7 @@ export function resolveLocalCopySettings(
 export type LocalCopySenderDeps = {
   /** The text of a report; called at most once per sender. */
   warn: (message: string) => void
-  /** Decides the OpenTelemetry address; asked at most once per sender. */
+  /** Decides the OpenTelemetry address; asked once per sender, and again only after unreadable settings. */
   address: () => Promise<OtlpAddressDecision> | OtlpAddressDecision
   fetch?: ((url: string, init: RequestInit) => Promise<Response>) | undefined
   sendBoundMs?: number
@@ -162,6 +168,11 @@ export function createLocalCopySender(deps: LocalCopySenderDeps) {
   const resolved = (): Promise<OtlpAddressDecision> => {
     address ??= Promise.resolve()
       .then(() => deps.address())
+      .then((decision) => {
+        // The settings read limits how often it reads again, so no timer or count is held here.
+        if (decision.kind === 'none' && decision.reason === DEFAULT_BRANCH_SETTINGS_UNAVAILABLE) address = undefined
+        return decision
+      })
       .catch((error) => {
         warnOnce(error)
         return { kind: 'none', reason: 'the address could not be resolved' } as const
