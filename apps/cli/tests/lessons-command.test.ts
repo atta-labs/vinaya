@@ -54,8 +54,12 @@ const PAPERWORK = 'Name each check in the report.'
 function buildArgs(output: string) {
   const args = /^ {2}vinaya build (.*)$/m.exec(output)?.[1]
   if (args === undefined) throw new Error('missing build command')
-  const words = execFileSync('/bin/sh', ['-c', `printf '%s\\0' ${args}`], { encoding: 'utf8' })
-  return parseBuildArgs(words.split('\0').slice(0, -1))
+  const result = spawnSyncBudgeted('/bin/sh', ['-c', `printf '%s\\0' ${args}`], {
+    encoding: 'utf8',
+    env: stripVinayaEnv()
+  })
+  expect(result.status, result.stderr).toBe(0)
+  return parseBuildArgs(result.stdout.split('\0').slice(0, -1))
 }
 
 /** Both sessions agreeing on a lesson of each kind; the second finds nothing else. */
