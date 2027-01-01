@@ -8,7 +8,8 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import {
   closedTaskReferences,
   lessonCheckMerged,
-  replacementCheckPath,
+  pullAddsCheck,
+  replacementCheckPaths,
   type LessonsDeps,
   runLessons
 } from '@harness/workflow/integration/lessons-command'
@@ -377,7 +378,7 @@ describe('vinaya lessons list for lessons in use', () => {
         merged: new Map(),
         adoptions: new Map(adoption === undefined ? [] : [[id, adoption]])
       }),
-      closedTasks: async () => [],
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
       issueComments: async () => []
     }
     if (lookedAt !== undefined) {
@@ -450,7 +451,7 @@ describe('vinaya lessons list for lessons in use', () => {
         merged: new Map(),
         adoptions: new Map([[id, adoption]])
       }),
-      closedTasks: async () => [],
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
       issueComments: async () => []
     }
     keepReturnLook(h.runtimeDir, {
@@ -508,18 +509,39 @@ describe('vinaya lessons list for lessons in use', () => {
   })
 })
 
+const closedIssue = (number: number, closer: object | null, nameWithOwner = 'Owner/Repo') => ({
+  number,
+  closed: true,
+  repository: { nameWithOwner },
+  timelineItems: { nodes: [{ closer }] }
+})
+const byPull = (number: number) => ({ number, repository: { nameWithOwner: 'Owner/Repo' } })
+
 test('the closing block identifies the task even when the PR also closes an ordinary issue', () => {
   const closing = {
     pageInfo: { hasNextPage: false },
-    nodes: [
-      { number: 9, closed: true, repository: { nameWithOwner: 'Owner/Repo' } },
-      { number: 10, closed: true, repository: { nameWithOwner: 'Owner/Repo' } },
-      { number: 11, closed: true, repository: { nameWithOwner: 'Other/Repo' } }
-    ]
+    nodes: [closedIssue(9, byPull(5)), closedIssue(10, byPull(5)), closedIssue(11, byPull(5), 'Other/Repo')]
   }
   const body = '<!-- VINAYA:CLOSES:START -->\nCloses #10\n<!-- VINAYA:CLOSES:END -->\nAlso closes #9.'
-  expect(closedTaskReferences('owner/repo', body, closing)).toEqual([10])
-  expect(closedTaskReferences('owner/repo', 'Closes #9 and #10', closing)).toEqual([9, 10])
+  expect(closedTaskReferences('owner/repo', { number: 5, body }, closing)).toEqual([10])
+  expect(closedTaskReferences('owner/repo', { number: 5, body: 'Closes #9 and #10' }, closing)).toEqual([9, 10])
+})
+
+test('a linked Issue counts only when this pull request or its merge commit closed it', () => {
+  const sha = 'a'.repeat(40)
+  const closing = {
+    pageInfo: { hasNextPage: false },
+    nodes: [
+      closedIssue(1, byPull(5)),
+      closedIssue(2, { oid: sha }),
+      closedIssue(3, null),
+      closedIssue(4, byPull(6)),
+      closedIssue(6, { oid: 'b'.repeat(40) }),
+      closedIssue(7, { number: 5, repository: { nameWithOwner: 'Other/Repo' } })
+    ]
+  }
+  const pull = { number: 5, mergeCommit: { oid: sha }, body: 'Closes #1, #2, #3, #4, #6 and #7' }
+  expect(closedTaskReferences('owner/repo', pull, closing)).toEqual([1, 2])
 })
 
 test('replacement evidence must be a trusted post-merge comment for the exact lesson and merge', () => {
@@ -531,8 +553,8 @@ test('replacement evidence must be a trusted post-merge comment for the exact le
     body: `Verified lesson replacement ${id} at ${merge.sha}: ${path}`,
     createdAt: '2027-01-02T13:00:00Z'
   }
-  expect(
-    replacementCheckPath(
+  expect([
+    ...replacementCheckPaths(
       id,
       merge,
       [
@@ -543,8 +565,55 @@ test('replacement evidence must be a trusted post-merge comment for the exact le
       ],
       ['boss']
     )
-  ).toBeUndefined()
-  expect(replacementCheckPath(id, merge, [trusted], ['boss'])).toBe(path)
+  ]).toEqual([])
+  expect([...replacementCheckPaths(id, merge, [trusted], ['boss'])]).toEqual([path])
+})
+
+test('a later correction of a wrongly named check file still confirms the replacement', () => {
+  const id = lessonId(PRODUCT)
+  const merge = { sha: 'a'.repeat(40), date: '2027-01-02T12:00:00Z' }
+  const confirm = (path: string, createdAt: string) => ({
+    author: 'boss',
+    body: `Verified lesson replacement ${id} at ${merge.sha}: ${path}`,
+    createdAt
+  })
+  const paths = replacementCheckPaths(
+    id,
+    merge,
+    [confirm('tests/wrong.test.ts', '2027-01-02T13:00:00Z'), confirm('tests/right.test.ts', '2027-01-02T14:00:00Z')],
+    ['boss']
+  )
+  expect(pullAddsCheck(paths, [{ filename: 'tests/right.test.ts', status: 'added', additions: 3 }])).toBe(true)
+  expect(pullAddsCheck(paths, [{ filename: 'tests/right.test.ts', status: 'removed', additions: 0 }])).toBe(false)
+  expect(pullAddsCheck(paths, [{ filename: 'tests/other.test.ts', status: 'added', additions: 3 }])).toBe(false)
+})
+
+test('without a remote on the code host, the kept lessons are still listed and shown', () => {
+  const repo = project()
+  const runtimeDir = join(root, `runtime-${counter++}`)
+  const id = keepLesson(runtimeDir, {
+    sentence: PRODUCT,
+    about: 'product',
+    checkable: false,
+    pullRequests: [1, 2, 3],
+    agent: 'codex',
+    commit: 'c'.repeat(40),
+    date: '2027-01-02T00:00:00.000Z'
+  })?.id as string
+  const cli = fileURLToPath(new URL('../src/index.ts', import.meta.url))
+  const run = (...args: string[]) =>
+    spawnSyncBudgeted(process.execPath, [cli, 'lessons', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...stripVinayaEnv(process.env), HOME: root, VINAYA_RUNTIME_DIR: runtimeDir }
+    })
+  const listed = run('list')
+  expect(listed.status, String(listed.stderr)).toBe(0)
+  expect(String(listed.stdout)).toContain(PRODUCT)
+  expect(String(listed.stderr)).toContain('no remote on the code host')
+  const shown = run('show', id)
+  expect(shown.status, String(shown.stderr)).toBe(0)
+  expect(String(shown.stdout)).toContain(PRODUCT)
 })
 
 describe('vinaya lessons decide', () => {
@@ -677,7 +746,7 @@ describe('vinaya lessons decide', () => {
     let merged = false
     h.deps.adoption = {
       snapshot: async () => ({ current: [], merged: new Map() }),
-      closedTasks: async () => [],
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
       issueComments: async () => [],
       checkReplacement: async (_runtimeDir, lesson) =>
         merged && lesson.id === id && lesson.decision?.adoption === adoption
@@ -728,7 +797,7 @@ describe('vinaya lessons decide', () => {
     h.main.content = fileOf(9)
     h.deps.adoption = {
       snapshot: async () => ({ current: [], merged: new Map() }),
-      closedTasks: async () => [],
+      closedTasks: async () => ({ issues: [], mergedAt: null }),
       issueComments: async () => [],
       checkReplacement: (runtimeDir, candidate) => lessonCheckMerged(runtimeDir, candidate, merged)
     }

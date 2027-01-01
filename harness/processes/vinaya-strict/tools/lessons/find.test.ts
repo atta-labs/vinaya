@@ -457,7 +457,10 @@ describe('returns of a lesson in use', () => {
         expect(introduced.get(id)).not.toBe(adoption)
         return { current, merged: new Map([[id, Date.parse(merge)]]) }
       },
-      closedTasks: async (pr) => (pr === 5 ? [] : pr === 4 ? [400, 4] : [pr]),
+      closedTasks: async (pr) => ({
+        issues: pr === 5 ? [] : pr === 4 ? [400, 4] : [pr],
+        mergedAt: '2026-12-01T00:00:00Z'
+      }),
       issueComments: async (issue) => {
         if (issue === 8) throw new Error('comment read failed')
         const comments = new Map([

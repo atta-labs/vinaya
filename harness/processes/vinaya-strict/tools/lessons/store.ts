@@ -345,8 +345,8 @@ export const MIN_CHANGES_SINCE = 10
 export const newLessonAdoption = (): string => randomBytes(16).toString('hex')
 
 /** A searchable receipt that the generated adoption document asks the merged PR report to carry. */
-export function lessonAdoptionReceipt(id: string, adoption: string, result: 'line' | 'check'): string {
-  return `VinayaLesson${adoption} ${id} ${result}`
+function lessonAdoptionReceipt(id: string, adoption: string): string {
+  return `VinayaLesson${adoption} ${id} line`
 }
 
 export function readLineAdoption(body: string, id: string): string | undefined {
@@ -409,7 +409,7 @@ export async function waitingLessons(
 }
 
 /** The document an accepted lesson gives `vinaya build`. It quotes no review remark. */
-export function lessonDocument(lesson: Lesson): string {
+export function lessonDocument(lesson: Lesson, legacyReceipt = false): string {
   const line = ['```', projectLessonLine(lesson), '```']
   const addLine = `add this line to \`${PROJECT_LESSONS_FILE}\` at the root of the repository, creating the file when it is absent. Each line of that file is one lesson; it holds no heading and no other text`
   const change = lesson.checkable
@@ -433,17 +433,24 @@ export function lessonDocument(lesson: Lesson): string {
     ...change,
     ...(lesson.decision?.adoption === undefined
       ? []
-      : [
-          '',
-          'Put the matching receipt in a list item as inline code under Decisions in the pull request report. It links the merged change to this adoption document.',
-          '',
-          `For a lesson line, use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption, 'line')}\`.`,
-          ...(lesson.checkable
-            ? [
-                `For a check that replaces the lesson line, use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption, 'check')}\`.`
-              ]
-            : [])
-        ]),
+      : legacyReceipt
+        ? [
+            '',
+            'Put the matching receipt in a list item as inline code under Decisions in the pull request report. It links the merged change to this adoption document.',
+            '',
+            `For a lesson line, use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption)}\`.`,
+            ...(lesson.checkable
+              ? [
+                  `For a check that replaces the lesson line, use \`VinayaLesson${lesson.decision.adoption} ${lesson.id} check\`.`
+                ]
+              : [])
+          ]
+        : [
+            '',
+            'If the change adds a lesson line, put this receipt in a list item as inline code under Decisions in the pull request report. It links the merged line to this adoption document.',
+            '',
+            `Use \`${lessonAdoptionReceipt(lesson.id, lesson.decision.adoption)}\`.`
+          ]),
     '',
     `Where the line is added, make sure the project's own agent instructions (\`AGENTS.md\`, \`CLAUDE.md\` or the like) point to \`${PROJECT_LESSONS_FILE}\`. Put the pointer outside any block Vinaya manages, which an upgrade writes again; where Vinaya manages the whole file, leave the pointer out.`,
     ''

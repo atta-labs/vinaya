@@ -593,9 +593,23 @@ const CLOSED_TASK_QUERY = `query($owner: String!, $repo: String!, $pull: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $pull) {
       body
+      mergedAt
+      mergeCommit { oid }
       closingIssuesReferences(first: 100, includeClosed: true) {
         pageInfo { hasNextPage }
-        nodes { number closed repository { nameWithOwner } }
+        nodes {
+          number closed repository { nameWithOwner }
+          timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+            nodes {
+              ... on ClosedEvent {
+                closer {
+                  ... on PullRequest { number repository { nameWithOwner } }
+                  ... on Commit { oid }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -605,20 +619,51 @@ const readTaskEvidence = timedGhRunner(10_000)
 
 type ClosingIssues = {
   pageInfo: { hasNextPage: boolean }
-  nodes: { number: number; closed: boolean; repository: { nameWithOwner: string } }[]
+  nodes: {
+    number: number
+    closed: boolean
+    repository: { nameWithOwner: string }
+    timelineItems?: {
+      nodes: {
+        closer?: {
+          number?: number
+          repository?: { nameWithOwner: string }
+          oid?: string
+        } | null
+      }[]
+    }
+  }[]
 }
 
 /** Restrict a governed PR to its closing block, then let trusted briefs identify an unanchored task. */
-export function closedTaskReferences(repository: string, body: string, closing: ClosingIssues): number[] {
+export function closedTaskReferences(
+  repository: string,
+  pull: { number: number; mergeCommit?: { oid: string } | null; body: string },
+  closing: ClosingIssues
+): number[] {
   if (closing.pageInfo.hasNextPage) return []
-  const references = anchoredRegion(body, 'CLOSES', REGION_PREFIXES) === null ? null : extractClosesReferences(body)
+  const references =
+    anchoredRegion(pull.body, 'CLOSES', REGION_PREFIXES) === null ? null : extractClosesReferences(pull.body)
   return closing.nodes
-    .filter((issue) => issue.closed && issue.repository.nameWithOwner.toLowerCase() === repository.toLowerCase())
+    .filter((issue) => {
+      if (!issue.closed || issue.repository.nameWithOwner.toLowerCase() !== repository.toLowerCase()) return false
+      const closer = issue.timelineItems?.nodes[0]?.closer
+      if (!closer) return false
+      return (
+        (closer.number === pull.number &&
+          closer.repository?.nameWithOwner.toLowerCase() === repository.toLowerCase()) ||
+        (pull.mergeCommit?.oid !== undefined && closer.oid === pull.mergeCommit.oid)
+      )
+    })
     .map(({ number }) => number)
     .filter((number) => references?.has(number) ?? true)
 }
 
-async function closedTasks(owner: string, repo: string, pull: number): Promise<number[]> {
+async function closedTasks(
+  owner: string,
+  repo: string,
+  pull: number
+): Promise<{ issues: number[]; mergedAt: string | null }> {
   const response = await readTaskEvidence(
     [
       'api',
@@ -639,15 +684,19 @@ async function closedTasks(owner: string, repo: string, pull: number): Promise<n
       repository?: {
         pullRequest?: {
           body: string
+          mergedAt: string | null
+          mergeCommit?: { oid: string } | null
           closingIssuesReferences?: ClosingIssues
         }
       }
     }
   }
   const pr = data?.repository?.pullRequest
-  return pr?.closingIssuesReferences === undefined
-    ? []
-    : closedTaskReferences(`${owner}/${repo}`, pr.body, pr.closingIssuesReferences)
+  if (pr?.closingIssuesReferences === undefined || !pr.mergedAt) return { issues: [], mergedAt: null }
+  return {
+    issues: closedTaskReferences(`${owner}/${repo}`, { ...pr, number: pull }, pr.closingIssuesReferences),
+    mergedAt: pr.mergedAt
+  }
 }
 
 async function introductions(root: string, repo: string, sha: string, current: ProjectLesson[]) {
@@ -729,7 +778,11 @@ export async function lessonCheckMerged(
   lesson: Lesson,
   readTask: (branch: string, issue: number) => Promise<{ replaced: boolean } | null>
 ): Promise<boolean> {
-  const documents = new Set([lessonDocument(lesson).trim(), lessonDocument({ ...lesson, decision: undefined }).trim()])
+  const documents = new Set([
+    lessonDocument(lesson).trim(),
+    lessonDocument(lesson, true).trim(),
+    lessonDocument({ ...lesson, decision: undefined }).trim()
+  ])
   for (const draft of readPlanDrafts(runtimeDir)) {
     if (
       draft.singleIssue ||
@@ -755,23 +808,31 @@ export async function lessonCheckMerged(
 }
 
 /** A Principal attests to the installed check on the linked PR after its exact merge. */
-export function replacementCheckPath(
+export function replacementCheckPaths(
   lessonId: string,
   merge: { sha: string; date: string },
   comments: readonly { body: string; author: string | null; createdAt?: string }[],
   principals: string[]
-): string | undefined {
+): ReadonlySet<string> {
+  const paths = new Set<string>()
   const mergedAt = Date.parse(merge.date)
-  if (!/^[0-9a-f]{40}$/.test(merge.sha) || !Number.isFinite(mergedAt)) return undefined
+  if (!/^[0-9a-f]{40}$/.test(merge.sha) || !Number.isFinite(mergedAt)) return paths
   const prefix = `Verified lesson replacement ${lessonId} at ${merge.sha}: `
   for (const { body, author, createdAt } of comments) {
     if (!isPrincipal(author, principals) || !(Date.parse(createdAt ?? '') > mergedAt)) continue
     const first = body.split(/\r?\n/, 1)[0]
     if (!first?.startsWith(prefix)) continue
     const path = first.slice(prefix.length)
-    if (path && path === path.trim() && path !== PROJECT_LESSONS_FILE) return path
+    if (path && path === path.trim() && path !== PROJECT_LESSONS_FILE) paths.add(path)
   }
-  return undefined
+  return paths
+}
+
+export function pullAddsCheck(
+  paths: ReadonlySet<string>,
+  files: readonly { filename: string; status: string; additions: number }[]
+): boolean {
+  return files.some((file) => paths.has(file.filename) && file.status !== 'removed' && file.additions > 0)
 }
 
 async function readMergedAdoptionTask(
@@ -799,7 +860,7 @@ async function readMergedAdoptionTask(
     merged.length !== 1 ||
     pr?.merged_at == null ||
     pr.merge_commit_sha === null ||
-    !(await closedTasks(owner, repo, pr.number)).includes(issue)
+    !(await closedTasks(owner, repo, pr.number)).issues.includes(issue)
   )
     return null
 
@@ -810,7 +871,7 @@ async function readMergedAdoptionTask(
     { repository },
     (rest) => rest()
   )
-  const path = replacementCheckPath(
+  const paths = replacementCheckPaths(
     lessonId,
     { sha: pr.merge_commit_sha, date: pr.merged_at },
     comments.map(({ body, author, createdAt }) => ({
@@ -820,7 +881,7 @@ async function readMergedAdoptionTask(
     })),
     principals()
   )
-  if (path === undefined) return { replaced: false }
+  if (paths.size === 0) return { replaced: false }
 
   const { changed_files: fileCount } = await ghApiGetAsync<{ changed_files: number }>(
     `repos/${repository}/pulls/${pr.number}`
@@ -830,7 +891,7 @@ async function readMergedAdoptionTask(
     const files = await ghApiGetAsync<{ filename: string; status: string; additions: number }[]>(
       `repos/${repository}/pulls/${pr.number}/files?per_page=100&page=${page}`
     )
-    if (files.some((file) => file.filename === path && file.status !== 'removed' && file.additions > 0)) {
+    if (pullAddsCheck(paths, files)) {
       return { replaced: true }
     }
     if (files.length < 100) break
@@ -846,18 +907,19 @@ function gitUserName(repoRoot: string): string | undefined {
 /** Runs one `vinaya lessons` subcommand against this repository and sets the process exit code. */
 export async function runLessonsLive(subcommand: string, args: string[]): Promise<void> {
   const found = await resolveRepo(undefined, { quiet: true })
-  if (found === null) {
-    process.stderr.write('vinaya lessons: this repository has no remote on the code host\n')
-    process.exitCode = 1
-    return
+  const repository = found === null ? null : `${found.owner}/${found.repo}`
+  const missingRepository = (): never => {
+    throw new Error('this repository has no remote on the code host')
   }
-  const repository = `${found.owner}/${found.repo}`
   let defaultBranch: Promise<string> | undefined
   const readDefaultBranch = () =>
     (defaultBranch ??= ghApiGetAsync<{ default_branch: string }>(`repos/${repository}`).then(
       ({ default_branch }) => default_branch
     ))
-  const forge = liveLessonsForge(repository)
+  const forge =
+    repository === null
+      ? { principals: missingRepository, closedPage: missingRepository, comments: missingRepository }
+      : liveLessonsForge(repository)
   process.exitCode = await runLessons(subcommand, args, {
     forge,
     repoRoot: () => repoRootSync() ?? process.cwd(),
@@ -871,27 +933,40 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
     pause: (runtimeDir) => readHostPause(hostPauseFolder(runtimeDir)),
     now: () => new Date(),
     projectFile: {
-      file: (ref) => readProjectLessonsFile(repository, ref),
-      commitsSince: (since) => readProjectLessonsCommits(repository, since)
+      // Without a remote this rejects, and `list` says the lessons in use could not be read and prints the kept ones.
+      file: async (ref) => readProjectLessonsFile(repository ?? missingRepository(), ref),
+      commitsSince: (since) => readProjectLessonsCommits(repository ?? missingRepository(), since)
     },
-    adoption: {
-      snapshot: (root) => adoptionSnapshot(root, repository),
-      closedTasks: (pull) => closedTasks(found.owner, found.repo, pull),
-      checkReplacement: (runtimeDir, lesson) =>
-        lessonCheckMerged(runtimeDir, lesson, async (head, issue) =>
-          readMergedAdoptionTask(found.owner, found.repo, await readDefaultBranch(), head, issue, lesson.id, () => [
-            ...forge.principals()
-          ])
-        ),
-      issueComments: async (issue) =>
-        (await readIssueCommentsAsync(issue, `Issue ${issue}`, readTaskEvidence, { repository }, (rest) => rest())).map(
-          ({ author, body, createdAt }) => ({
-            author: author?.login ?? null,
-            body,
-            ...(createdAt ? { createdAt } : {})
-          })
-        )
-    },
+    ...(found === null || repository === null
+      ? {}
+      : {
+          adoption: {
+            snapshot: (root) => adoptionSnapshot(root, repository),
+            closedTasks: (pull) => closedTasks(found.owner, found.repo, pull),
+            checkReplacement: (runtimeDir, lesson) =>
+              lessonCheckMerged(runtimeDir, lesson, async (head, issue) =>
+                readMergedAdoptionTask(
+                  found.owner,
+                  found.repo,
+                  await readDefaultBranch(),
+                  head,
+                  issue,
+                  lesson.id,
+                  () => [...forge.principals()]
+                )
+              ),
+            issueComments: async (issue) =>
+              (
+                await readIssueCommentsAsync(issue, `Issue ${issue}`, readTaskEvidence, { repository }, (rest) =>
+                  rest()
+                )
+              ).map(({ author, body, createdAt }) => ({
+                author: author?.login ?? null,
+                body,
+                ...(createdAt ? { createdAt } : {})
+              }))
+          }
+        }),
     gitUserName,
     stdout: (text) => {
       process.stdout.write(text)

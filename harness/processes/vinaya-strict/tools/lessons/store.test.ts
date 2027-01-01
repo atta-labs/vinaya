@@ -183,6 +183,19 @@ describe("the project's file", () => {
     }
   })
 
+  test('a document asks for the receipt of a lesson line and none for a check', () => {
+    const kept = keepLesson(runtime(), lesson('Close what you open.', { checkable: true })) as Lesson
+    const adoption = 'a'.repeat(32)
+    const accepted: Lesson = {
+      ...kept,
+      state: 'accepted',
+      decision: { name: 'Ada', date: '2027-01-03T00:00:00.000Z', reason: 'Use a check.', adoption }
+    }
+    const document = lessonDocument(accepted)
+    expect(document).toContain(`VinayaLesson${adoption} ${kept.id} line`)
+    expect(document).not.toContain(`${kept.id} check`)
+  })
+
   test('a decision is read back from the file with its name, date and reason', () => {
     const dir = runtime()
     const kept = keepLesson(dir, lesson('Close what you open.')) as Lesson

@@ -116,15 +116,18 @@ export interface LessonsForge {
 type BriefComment = ReviewGateComment & { createdAt?: string }
 
 export type ChangeStartReads = {
-  closedTasks: (pullRequest: number) => Promise<readonly number[]>
+  closedTasks: (pullRequest: number) => Promise<{ issues: readonly number[]; mergedAt: string | null }>
   issueComments: (issue: number) => Promise<readonly BriefComment[]>
 }
 
 /** A later brief or the pull request's branch history cannot establish when the task first started. */
 async function changeStart(pullRequest: number, reads: ChangeStartReads, principals: string[]): Promise<number | null> {
   try {
+    const { issues, mergedAt } = await reads.closedTasks(pullRequest)
+    const merged = Date.parse(mergedAt ?? '')
+    if (!Number.isFinite(merged)) return null
     let start: number | null = null
-    for (const issue of await reads.closedTasks(pullRequest)) {
+    for (const issue of issues) {
       let earliest: number | null = null
       for (const { author, body, createdAt } of await reads.issueComments(issue)) {
         if (!isPrincipal(author, principals) || parseBriefMarkerVersion(body.split('\n', 1)[0] ?? '') !== 1) continue
@@ -133,6 +136,7 @@ async function changeStart(pullRequest: number, reads: ChangeStartReads, princip
         earliest = earliest === null ? time : Math.min(earliest, time)
       }
       if (earliest === null) continue
+      if (earliest >= merged) return null
       if (start !== null) return null
       start = earliest
     }
