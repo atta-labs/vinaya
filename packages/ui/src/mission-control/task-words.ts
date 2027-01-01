@@ -49,6 +49,7 @@ const NOT_ASKED_REASONS = {
   person_only: 'the question requires a person',
   host_paused: 'the host paused Advisor requests',
   daily_limit: 'the daily limit was reached',
+  agent_missing: 'the Advisor could not start',
   unreadable: 'information needed to ask could not be read'
 }
 

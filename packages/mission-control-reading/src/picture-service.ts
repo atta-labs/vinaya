@@ -46,6 +46,9 @@ function normalizeAdviceSkip(record: OtelRecord): OtelRecord {
     case 'facts_unreadable':
       reason = 'unreadable'
       break
+    case 'not_started':
+      reason = 'agent_missing'
+      break
     default:
       return record
   }
