@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import type { TaskResumeResult, TaskToolRef } from '@harness/kernel/tools/catalog/task-tools'
 import { spawnSync } from 'node:child_process'
 import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
@@ -104,7 +105,7 @@ function harness(
     launch?: (target: LaunchRecord, meta: { requestId: string; caller: string }) => LaunchResult | Promise<LaunchResult>
     repoRoot?: string | null
     agent?: 'claude' | 'codex' | null
-    resolveIssue?: (ref: TaskToolRef) => number | null
+    resolveIssue?: (ref: TaskToolRef) => number | null | Promise<number | null>
     issueFacts?: (issue: number) => TaskIssueFacts
     isRunAlive?: (issue: number) => boolean
     loopState?: (issue: number, ref: TaskToolRef, ownRequestId: string) => TaskLoopState
@@ -687,6 +688,23 @@ describe('task_start handler', () => {
     if (!second.ok) return
     expect(second.result.started).toBe(true) // superseded and relaunched, not replayed
     expect(second.result.requestId).toBe(first.result.requestId) // same identity throughout
+    expect(launches).toHaveLength(2)
+    expect(map.size).toBe(1)
+  })
+
+  it('two calls at once over one stale claim relaunch it once: the reads between judging and releasing take no claim of the other', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { handler, launches, map } = harness({
+      isRunAlive: () => false,
+      now: () => now,
+      resolveIssue: async () => ISSUE
+    })
+    await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    now = new Date(Date.parse(now) + START_STALE_CLAIM_GRACE_MS + 1_000).toISOString()
+    await Promise.all([
+      handler({ tranche: 'task-operator-v1', id: '2' }, CALLER),
+      handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    ])
     expect(launches).toHaveLength(2)
     expect(map.size).toBe(1)
   })
@@ -1471,145 +1489,84 @@ describe('task_start handler', () => {
 
   /**
    * The start-side resolver `defaultResolveIssue` binds (O1/O2): it reads the
-   * open tranche-labeled Issues directly and resolves an ordinal WITHOUT ever
-   * asking whether the task's brief is frozen — the whole point, since
-   * `task_start` starts a planned task `task run` preparation has not frozen
-   * yet. The `gh` stub below returns a bare `issue list` and FAILS LOUDLY if
-   * `issue view` is ever called, which is exactly how a frozen-brief check
-   * would show up — so a green run proves the resolver never makes one.
+   * open tranche-labeled Issues and resolves an ordinal without asking whether
+   * the task's brief is frozen.
    */
-  describe('resolveOpenTaskIssueForRef — the start-side resolver over open, planned Issues', () => {
-    let sandbox: string
-    let savedPath: string | undefined
+  const numbered = () => createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
 
-    function withStubbedForge(issuesJson: string, run: () => void): void {
-      sandbox = mkdtempSync(join(tmpdir(), 'vinaya-task-start-resolve-'))
-      const gh = join(sandbox, 'gh')
-      writeFileSync(
-        gh,
-        `#!/bin/sh
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  cat <<'JSON'
-${issuesJson}
-JSON
-  exit 0
-fi
-echo "gh stub: unexpected call (a frozen-brief check would land here): $*" >&2
-exit 1
-`,
-        { mode: 0o755 }
-      )
-      chmodSync(gh, 0o755)
-      savedPath = process.env.PATH
-      process.env.PATH = `${sandbox}:${process.env.PATH ?? ''}`
-      try {
-        run()
-      } finally {
-        if (savedPath === undefined) delete process.env.PATH
-        else process.env.PATH = savedPath
-        rmSync(sandbox, { recursive: true, force: true })
+  describe('resolveOpenTaskIssueForRef — the start-side resolver over open, planned Issues', () => {
+    async function planned() {
+      const tracker = numbered()
+      for (const n of [10, 11]) {
+        await tracker.createTask({
+          title: `[unattended-run-v1] ${n} — a planned task, brief not frozen`,
+          labels: ['vinaya/tranche:unattended-run-v1']
+        })
       }
+      return async () => tracker
     }
 
-    // A planned task Issue: open, tranche-labeled, its title carrying the
-    // ordinal — and NO frozen brief. `resolveIssueForRef`'s status-list read
-    // would skip it; this resolver must find it (O1).
-    const PLANNED_ISSUES = JSON.stringify([
-      {
-        number: 741,
-        title: '[unattended-run-v1] 10 — a planned task, brief not frozen',
-        labels: [{ name: 'vinaya/tranche:unattended-run-v1' }]
-      },
-      {
-        number: 742,
-        title: '[unattended-run-v1] 11 — another planned task',
-        labels: [{ name: 'vinaya/tranche:unattended-run-v1' }]
+    it('resolves a planned task whose brief is not frozen — the open, labeled Issue task run preparation resolves (O1)', async () => {
+      expect(await resolveOpenTaskIssueForRef({ tranche: 'unattended-run-v1', id: '10' }, await planned())).toBe(1)
+    })
+
+    it('refuses (null) an ordinal that names no open task Issue — never resolves blind (O2)', async () => {
+      expect(await resolveOpenTaskIssueForRef({ tranche: 'unattended-run-v1', id: '99' }, await planned())).toBeNull()
+    })
+
+    it('returns a raw Issue ref unchanged, with no tracker read at all', async () => {
+      const unreachable = async () => {
+        throw new Error('an { issue } ref must ask the tracker nothing')
       }
-    ])
-
-    it('resolves a planned task whose brief is not frozen — the open, labeled Issue task run preparation resolves (O1)', () => {
-      withStubbedForge(PLANNED_ISSUES, () => {
-        expect(resolveOpenTaskIssueForRef({ tranche: 'unattended-run-v1', id: '10' })).toBe(741)
-      })
+      expect(await resolveOpenTaskIssueForRef({ issue: 741 }, unreachable)).toBe(741)
     })
 
-    it('refuses (null) an ordinal that names no open task Issue — never resolves blind (O2)', () => {
-      withStubbedForge(PLANNED_ISSUES, () => {
-        expect(resolveOpenTaskIssueForRef({ tranche: 'unattended-run-v1', id: '99' })).toBeNull()
+    it('starts the task on the last of 250 open Issues of one plan, found by plan and number', async () => {
+      const tracker = numbered()
+      for (let n = 1; n <= 250; n++) {
+        await tracker.createTask({ title: `[demo] ${n} — a task`, labels: ['vinaya/tranche:demo'] })
+      }
+      const { handler, launches } = harness({
+        resolveIssue: (ref) => resolveOpenTaskIssueForRef(ref, async () => tracker)
       })
-    })
-
-    it('returns a raw Issue ref unchanged, with no forge read at all', () => {
-      // No stub on PATH: an `{ issue }` ref must never shell out to `gh`.
-      expect(resolveOpenTaskIssueForRef({ issue: 741 })).toBe(741)
+      const answer = await handler({ tranche: 'demo', id: '250' }, { caller: { id: 'operator' } })
+      expect(answer.ok).toBe(true)
+      expect(launches.map((launch) => launch.issue)).toEqual([250])
     })
   })
 
-  /**
-   * `deps.issueFacts` binds this: the one `gh issue view` read that decides
-   * whether a bare Issue number is startable. Driven against a `gh` stub on
-   * `PATH`, the same way the start-side resolver above is.
-   */
-  describe('readTaskIssueFacts — what the forge says about one Issue number', () => {
-    function withGh(script: string, run: () => void): void {
-      const sandbox = mkdtempSync(join(tmpdir(), 'vinaya-task-start-facts-'))
-      const gh = join(sandbox, 'gh')
-      writeFileSync(gh, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
-      chmodSync(gh, 0o755)
-      const savedPath = process.env.PATH
-      process.env.PATH = `${sandbox}:${process.env.PATH ?? ''}`
-      try {
-        run()
-      } finally {
-        if (savedPath === undefined) delete process.env.PATH
-        else process.env.PATH = savedPath
-        rmSync(sandbox, { recursive: true, force: true })
-      }
+  /** `deps.issueFacts` binds this: the read that decides whether a bare Issue number is startable. */
+  describe('readTaskIssueFacts — what the tracker says about one Issue number', () => {
+    async function factsOf(labels: string[], state: 'open' | 'closed' = 'open') {
+      const tracker = numbered()
+      const task = await tracker.createTask({ title: '[slug] 3 — a title', labels })
+      if (state === 'closed') await tracker.updateTask(task.ref, { state: 'closed' })
+      return readTaskIssueFacts(Number(task.ref), async () => tracker)
     }
 
-    it('reads an open, unlabeled Issue as a standalone one', () => {
-      withGh(`echo '{"state":"OPEN","labels":[{"name":"bug"}]}'`, () => {
-        expect(readTaskIssueFacts(729)).toEqual({ kind: 'issue', open: true, tranche: null })
+    it('reads an open, unlabeled Issue as a standalone one, whatever its title looks like', async () => {
+      expect(await factsOf(['bug'])).toEqual({ kind: 'issue', open: true, tranche: null })
+    })
+
+    it('reads the tranche off the LABEL', async () => {
+      expect(await factsOf(['vinaya/tranche:unattended-run-v1', 'bug'])).toEqual({
+        kind: 'issue',
+        open: true,
+        tranche: 'unattended-run-v1'
       })
     })
 
-    it('reads the tranche off the LABEL, never off a title that happens to look like one', () => {
-      withGh(`echo '{"state":"OPEN","labels":[{"name":"vinaya/tranche:unattended-run-v1"},{"name":"bug"}]}'`, () => {
-        expect(readTaskIssueFacts(750)).toEqual({ kind: 'issue', open: true, tranche: 'unattended-run-v1' })
-      })
-      // A `[slug] 3`-shaped title with no tranche label stays standalone — the
-      // label is what decides a task's identity everywhere else in this codebase.
-      withGh(`echo '{"state":"OPEN","labels":[]}'`, () => {
-        expect(readTaskIssueFacts(729)).toEqual({ kind: 'issue', open: true, tranche: null })
-      })
+    it('reads a closed Issue as closed', async () => {
+      expect(await factsOf([], 'closed')).toEqual({ kind: 'issue', open: false, tranche: null })
     })
 
-    it('reads a closed Issue as closed', () => {
-      withGh(`echo '{"state":"CLOSED","labels":[]}'`, () => {
-        expect(readTaskIssueFacts(729)).toEqual({ kind: 'issue', open: false, tranche: null })
-      })
-    })
-
-    it('tells a number that names no Issue apart from a forge read that failed', () => {
-      withGh(`echo 'gh: Could not resolve to an Issue with the number 99999.' >&2\nexit 1`, () => {
-        expect(readTaskIssueFacts(99999)).toEqual({ kind: 'not_found' })
-      })
-      withGh(`echo 'error connecting to api.github.com' >&2\nexit 1`, () => {
-        // No real waits: a dropped connection is read again before it is unreadable.
-        const facts = readTaskIssueFacts(729, undefined, () => {})
-        expect(facts.kind).toBe('unreadable')
-        if (facts.kind === 'unreadable') expect(facts.detail).toContain('api.github.com')
-      })
-    })
-
-    it('reports output it cannot parse as unreadable, never as a startable Issue', () => {
-      withGh(`echo 'not json at all'`, () => {
-        expect(readTaskIssueFacts(729).kind).toBe('unreadable')
-      })
-      // A well-formed JSON body with no `state` field is the same failure —
-      // never silently read as open.
-      withGh(`echo '{"labels":[]}'`, () => {
-        expect(readTaskIssueFacts(729).kind).toBe('unreadable')
+    it('tells a number that names no Issue apart from a read that failed, quoting the tracker', async () => {
+      const empty = numbered()
+      expect(await readTaskIssueFacts(99999, async () => empty)).toEqual({ kind: 'not_found' })
+      const down = createMemoryTracker({ faults: { getTask: 'the tracker is down' } })
+      expect(await readTaskIssueFacts(729, async () => down)).toEqual({
+        kind: 'unreadable',
+        detail: 'getTask: the tracker is down'
       })
     })
   })

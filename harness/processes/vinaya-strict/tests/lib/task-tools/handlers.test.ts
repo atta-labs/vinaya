@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { type TaskQuery, type Tracker, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { MAX_RETURNED_TEXT_CHARS, type TaskPrCheck } from '@harness/kernel/tools/catalog/task-tools'
 import {
   readTaskIssueFacts,
@@ -1164,46 +1166,80 @@ describe('pr-facts.ts stays a leaf', () => {
   })
 })
 
-describe("the start's reads of a task's Issue over a dropped connection", () => {
-  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
-    let calls = 0
-    const waits: number[] = []
-    const run = (): string => {
-      calls += 1
-      if (calls <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
-      return reply
-    }
-    return { run, waits, wait: (ms: number) => void waits.push(ms), calls: () => calls }
-  }
-  const LIST = JSON.stringify([{ number: 741, title: '[demo] 1 — a task', labels: [{ name: 'vinaya/tranche:demo' }] }])
-  const VIEW = JSON.stringify({ state: 'OPEN', labels: [] })
+describe("the start's reads of a task's Issue through the tracker", () => {
+  const dropped = 'error connecting to api.github.com\n'
   const REF = { tranche: 'demo', id: '1' }
 
-  it("the lookup of a planned task's Issue answers after a dropped connection; a fourth throws", () => {
-    const answered = gh(1, LIST)
-    expect(resolveOpenTaskIssueForRef(REF, answered.run, answered.wait)).toBe(741)
+  /** A tracker with one planned task, whose first `failures` reads fail as `gh` does. */
+  async function flaky(failures: number, stderr = dropped) {
+    const memory = createMemoryTracker({ reference: (_kind, sequence) => String(740 + sequence) })
+    await memory.createTask({ title: '[demo] 1 — a task', labels: ['vinaya/tranche:demo'] })
+    let calls = 0
+    const waits: number[] = []
+    const failing = <A, R>(read: (arg: A) => Promise<R>) => {
+      return async (arg: A): Promise<R> => {
+        calls += 1
+        if (calls <= failures) {
+          throw new TrackerError('getTask', 'Command failed: gh', {
+            cause: Object.assign(new Error('Command failed: gh'), { stderr })
+          })
+        }
+        return read(arg)
+      }
+    }
+    const tracker: Tracker = {
+      ...memory,
+      getTask: failing((ref: string) => memory.getTask(ref)),
+      listTasks: failing((query: TaskQuery | undefined) => memory.listTasks(query))
+    }
+    return {
+      source: async () => tracker,
+      waits,
+      wait: async (ms: number) => void waits.push(ms),
+      calls: () => calls
+    }
+  }
+
+  it("the lookup of a planned task's Issue answers after a dropped connection; a fourth throws", async () => {
+    const answered = await flaky(1)
+    expect(await resolveOpenTaskIssueForRef(REF, answered.source, answered.wait)).toBe(741)
     expect(answered.waits).toEqual([2000])
-    const lost = gh(4, LIST)
-    expect(() => resolveOpenTaskIssueForRef(REF, lost.run, lost.wait)).toThrow('Command failed: gh')
+    const lost = await flaky(4)
+    await expect(resolveOpenTaskIssueForRef(REF, lost.source, lost.wait)).rejects.toThrow('Command failed: gh')
     expect(lost.calls()).toBe(4)
   })
 
-  it('the read of an Issue named by its number answers after a dropped connection; a fourth is unreadable', () => {
-    const answered = gh(3, VIEW)
-    expect(readTaskIssueFacts(741, answered.run, answered.wait)).toEqual({ kind: 'issue', open: true, tranche: null })
+  it('the read of an Issue named by its number answers after a dropped connection; a fourth is unreadable', async () => {
+    const answered = await flaky(3)
+    expect(await readTaskIssueFacts(741, answered.source, answered.wait)).toEqual({
+      kind: 'issue',
+      open: true,
+      tranche: 'demo'
+    })
     expect(answered.waits).toEqual([2000, 5000, 15000])
-    const lost = gh(4, VIEW)
-    expect(readTaskIssueFacts(741, lost.run, lost.wait).kind).toBe('unreadable')
+    const lost = await flaky(4)
+    expect(await readTaskIssueFacts(741, lost.source, lost.wait)).toEqual({
+      kind: 'unreadable',
+      detail: 'getTask: Command failed: gh'
+    })
     expect(lost.calls()).toBe(4)
   })
 
-  it('a refusal and a missing Issue, unlike a dropped connection, are asked once', () => {
-    const refused = gh(9, LIST, 'gh: Forbidden (HTTP 403)')
-    expect(() => resolveOpenTaskIssueForRef(REF, refused.run, refused.wait)).toThrow()
+  it('a refusal and a missing Issue, unlike a dropped connection, are asked once', async () => {
+    const refused = await flaky(9, 'gh: Forbidden (HTTP 403)')
+    await expect(resolveOpenTaskIssueForRef(REF, refused.source, refused.wait)).rejects.toThrow()
     expect(refused.calls()).toBe(1)
-    const missing = gh(9, VIEW, 'gh: Could not resolve to an Issue with the number 741.')
-    expect(readTaskIssueFacts(741, missing.run, missing.wait)).toEqual({ kind: 'not_found' })
+    const missing = await flaky(0)
+    expect(await readTaskIssueFacts(999, missing.source, missing.wait)).toEqual({ kind: 'not_found' })
     expect(missing.calls()).toBe(1)
     expect([...refused.waits, ...missing.waits]).toEqual([])
+  })
+
+  it('finds the task on the last of 250 open Issues of one plan', async () => {
+    const tracker = createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
+    for (let n = 1; n <= 250; n++) {
+      await tracker.createTask({ title: `[demo] ${n} — a task`, labels: ['vinaya/tranche:demo'] })
+    }
+    expect(await resolveOpenTaskIssueForRef({ tranche: 'demo', id: '250' }, async () => tracker)).toBe(250)
   })
 })

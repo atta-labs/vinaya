@@ -247,7 +247,7 @@ export type TaskStartAnswer = TaskToolCallResult<TaskStartResult> & { launched?:
  */
 export type StartReadinessDeps = {
   /** The task's developer branch, the address the pull request and the readiness check are read against. */
-  branchFor: (issue: number) => string
+  branchFor: (issue: number) => string | Promise<string>
   /** Is a pull request open on this branch? A start with one is a continuation. */
   openPullRequest: (branch: string) => boolean
   /** Does this task hold a pause? A start with one is a continuation. */
@@ -261,7 +261,7 @@ export type TaskStartDeps = {
   /** The task's start that waits for room, which refuses a second one. Absent: none is looked for. */
   waitingStart?: (issue: number) => RoomRunWait | null
   /** The blocked label of the task's Issue, read before a start is claimed. */
-  taskHold?: (issue: number) => TaskHold | null
+  taskHold?: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   /** The fresh-start readiness check. Absent, a start is never checked here. */
   readiness?: StartReadinessDeps
   /** The local checkout's stable identity for the request-identity computation — never network-resolved, see this file's own header. */
@@ -270,9 +270,9 @@ export type TaskStartDeps = {
   /** The repository's configured launch agent, or `null` when none is set — see this file's own header on why this tool reads config rather than accepting an agent field. */
   agent: () => AgentVendor | null
   /** A target → its Issue. `{ issue }` names its own; `{tranche, id}` resolves over the open tranche-labeled Issues, frozen or not — the SAME resolution `vinaya task run` preparation performs for an ordinal (`handlers.ts`'s `resolveOpenTaskIssueForRef`), NOT the frozen-brief-filtered `resolveIssueForRef` `task_status`/`task_resume` use. `null` when no open task matches. */
-  resolveIssue: (ref: TaskToolRef) => number | null
+  resolveIssue: (ref: TaskToolRef) => number | null | Promise<number | null>
   /** What the forge says about a standalone `{ issue }` target — open, and which tranche (if any) claims it. Read ONLY for that form: a tranche target's own resolution already proves its Issue is open and labeled. */
-  issueFacts: (issue: number) => TaskIssueFacts
+  issueFacts: (issue: number) => TaskIssueFacts | Promise<TaskIssueFacts>
   /** Is a live driver currently running this Issue? The SAME observable (`driver.pid.json`) a fresh launch is confirmed against. */
   isRunAlive: (issue: number) => boolean
   /**
@@ -641,6 +641,8 @@ export const START_CONFIRM_TIMEOUT_MS = 30_000
 const START_CONFIRM_POLL_MS = 250
 export const START_STALE_CLAIM_GRACE_MS = START_CONFIRM_TIMEOUT_MS + 15_000
 
+type StartTarget = { ok: true; issue: number } | { ok: false; error: TaskToolError; wrongAddress?: true }
+
 /**
  * The Issue a start will be confirmed against, or the refusal that stops it
  * before any launch. A tranche target resolves over the open tranche-labeled
@@ -651,12 +653,9 @@ export const START_STALE_CLAIM_GRACE_MS = START_CONFIRM_TIMEOUT_MS + 15_000
  * already has an address of its own and accepting a second one for it would
  * split its claims between two request identities.
  */
-function resolveStartTarget(
-  ref: TaskToolRef,
-  deps: TaskStartDeps
-): { ok: true; issue: number } | { ok: false; error: TaskToolError; wrongAddress?: true } {
+async function resolveStartTarget(ref: TaskToolRef, deps: TaskStartDeps): Promise<StartTarget> {
   if (!('issue' in ref)) {
-    const issue = deps.resolveIssue(ref)
+    const issue = await deps.resolveIssue(ref)
     if (issue === null) {
       return {
         ok: false,
@@ -669,7 +668,7 @@ function resolveStartTarget(
     return { ok: true, issue }
   }
 
-  const facts = deps.issueFacts(ref.issue)
+  const facts = await deps.issueFacts(ref.issue)
   if (facts.kind === 'not_found') {
     return {
       ok: false,
@@ -1442,15 +1441,15 @@ function payloadDigestOf(payload: unknown): string {
  * is an unmerged dependency, or a check whose forge read did not complete. A read that throws refuses nothing: the
  * run's own readiness step reads again.
  */
-function freshStartRefusal(
+async function freshStartRefusal(
   target: TaskToolRef,
   issue: number,
   readiness: StartReadinessDeps | undefined
-): TaskToolError | null {
+): Promise<TaskToolError | null> {
   if (readiness === undefined) return null
   try {
     if (readiness.heldPause(issue)) return null
-    const branch = readiness.branchFor(issue)
+    const branch = await readiness.branchFor(issue)
     if (readiness.openPullRequest(branch)) return null
     const refusal = freshStartReadinessRefusal(readiness.check(branch))
     return refusal === null
@@ -1505,11 +1504,11 @@ export function createTaskStartHandler(
       }
 
       // The task's Issue is read once for the two checks below.
-      const issueOf = () => (found ??= deps.resolveIssue(target))
+      const issueOf = async () => (found ??= await deps.resolveIssue(target))
 
       // Beside it, the task's own hold: the Issue's labels, read before anything is claimed or pruned.
       const { taskHold } = deps
-      const held = taskHold ? taskHoldStartRefusal(issueOf, taskHold) : null
+      const held = taskHold ? await taskHoldStartRefusal(issueOf, taskHold) : null
       if (held !== null) {
         const kind = held.blocked ? 'precondition' : 'infrastructure'
         return refuse(taskToolError(kind, `task_start: ${held.message}`))
@@ -1517,7 +1516,7 @@ export function createTaskStartHandler(
 
       // A start that waits for room is the task's one start, with or without a claim and whatever state it reads.
       if (deps.waitingStart) {
-        const issue = issueOf()
+        const issue = await issueOf()
         const waiting = issue === null ? null : deps.waitingStart(issue)
         if (issue !== null && waiting !== null) {
           return refuse(taskToolError('precondition', `task_start: ${roomWaitRefusalText(issue, waiting)}`))
@@ -1556,14 +1555,14 @@ export function createTaskStartHandler(
       // A fresh start is read for dispatch readiness BEFORE its claim is written, so a not-ready task never holds a
       // claim, a lock or a pause. A request that already holds a claim is a replay and is answered from it, never
       // checked again.
-      let resolvedAhead: ReturnType<typeof resolveStartTarget> | null = null
+      let resolvedAhead: StartTarget | null = null
       if (deps.readiness !== undefined && (deps.store.existing?.(requestId) ?? null) === null) {
-        resolvedAhead = resolveStartTarget(target, deps)
+        resolvedAhead = await resolveStartTarget(target, deps)
         if (!resolvedAhead.ok) {
           return resolvedAhead.wrongAddress ? { ok: false, error: resolvedAhead.error } : refuse(resolvedAhead.error)
         }
         found = resolvedAhead.issue
-        const notReady = freshStartRefusal(target, resolvedAhead.issue, deps.readiness)
+        const notReady = await freshStartRefusal(target, resolvedAhead.issue, deps.readiness)
         if (notReady !== null) return refuse(notReady)
       }
 
@@ -1590,26 +1589,33 @@ export function createTaskStartHandler(
         // coming up. One predicate, so the two can never disagree.
         const childAlive = claimLaunchIsAlive(claim.record, deps.isPidAlive, deps.processSnapshot)
         if (!childAlive) {
-          const staleIssue = deps.resolveIssue(claim.record.target)
+          const staleIssue = await deps.resolveIssue(claim.record.target)
           // An Issue that fails to resolve here is a transient forge read, not
           // proof of death — treated as alive so a glitch never doubles a launch.
           const staleAlive = staleIssue === null || deps.isRunAlive(staleIssue)
           if (!staleAlive) {
             // The superseding start is a fresh one: the task is read for readiness before the dead claim is replaced.
-            const notReady = staleIssue === null ? null : freshStartRefusal(target, staleIssue, deps.readiness)
-            if (notReady !== null) {
-              deps.store.release(claim.record.requestId)
+            const notReady = staleIssue === null ? null : await freshStartRefusal(target, staleIssue, deps.readiness)
+            // The reads above let another call run: only the claim judged dead is released, never one that call wrote.
+            const current = deps.store.claim(buildRecord())
+            if (!current.claimed && current.record.startedAt !== claim.record.startedAt) {
+              claim = current
+            } else if (notReady !== null) {
+              deps.store.release(requestId)
               found = staleIssue
               return refuse(notReady)
+            } else if (current.claimed) {
+              claim = current
+            } else {
+              deps.store.release(requestId)
+              claim = deps.store.claim(buildRecord())
             }
-            deps.store.release(claim.record.requestId)
-            claim = deps.store.claim(buildRecord())
           }
         }
       }
 
       if (claim.claimed) {
-        const resolved = resolvedAhead ?? resolveStartTarget(target, deps)
+        const resolved = resolvedAhead ?? (await resolveStartTarget(target, deps))
         if (!resolved.ok) {
           // Refused before launching, so the claim this call just wrote must not
           // outlive it — a released identity is one a corrected retry can reclaim.

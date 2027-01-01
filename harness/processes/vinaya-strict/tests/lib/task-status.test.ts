@@ -3303,7 +3303,9 @@ describe('the task status table and labelled tasks', () => {
     const script = `#!/bin/sh
 case "$*" in
   "api repos/acme/widget/contents/vinaya.config.json"*) echo '${Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')}' ;;
-  *issues/801/timeline*) echo '{"label":"vinaya/blocked","actor":"ada","at":"2026-12-20T10:00:00Z"}' ;;
+  "repo view"*) echo 'acme/widget' ;;
+  *issues/801/timeline*) echo '[{"event":"labeled","label":{"name":"vinaya/blocked"},"actor":{"login":"ada"},"created_at":"2026-12-20T10:00:00Z"}]' ;;
+  "api repos/acme/widget/issues/801 "*) echo '{"number":801,"title":"[hold-v1] 1 — Task 1","state":"open","labels":[],"html_url":"https://github.com/acme/widget/issues/801","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}' ;;
   "issue list"*--search*) echo '[]' ;;
   "issue list"*) cat "${join(home, 'issues.json')}" ;;
   "issue view"*) echo '{"comments":[]}' ;;

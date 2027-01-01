@@ -48,7 +48,6 @@ import {
 import { launchSelfDetached } from './detached-launch.js'
 import { launchWithStartMark, markStartRecorded } from './start-refusal.js'
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
-import type { TaskHold } from './task-hold.js'
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
 import { markProcessUnattended, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
@@ -319,7 +318,7 @@ export type StartBackgroundRunDeps = {
   hostPause?: () => HostPause | null
   /** The task's Issue, found by reading only, and its blocked label, read before the task is prepared. */
   findTaskIssue?: RunTaskDeps['findTaskIssue']
-  taskHold?: (issue: number) => TaskHold | null
+  taskHold?: RunTaskDeps['taskHold']
   resolveIssue: (input: RunTaskInput) => Promise<number>
   controlStore: ControlStoreDeps
   isPidAlive: (pid: number) => boolean
@@ -401,7 +400,7 @@ export async function startBackgroundRun(
   const pause = deps.hostPause?.() ?? null
   if (pause !== null) throw new Error(`vinaya task run --background: ${hostPauseRefusalText(pause)}`)
 
-  const held = runTaskHoldRefusal(input, deps)
+  const held = await runTaskHoldRefusal(input, deps)
   if (held !== null) throw new Error(`vinaya task run --background: ${held}`)
 
   const task = await deps.resolveIssue(input)

@@ -75,8 +75,8 @@ import {
 import { readTaskSurface } from '../../loops/dev-review/driver/git-defaults'
 
 describe('developerBranchFor', () => {
-  it('derives task/<tranche>/<n> from a tranche-shaped title', () => {
-    const branch = developerBranchFor(
+  it('derives task/<tranche>/<n> from a tranche-shaped title', async () => {
+    const branch = await developerBranchFor(
       521,
       () => '[task-run-v1] 15 — A backlog Issue runs like a task',
       () => ['vinaya/tranche:task-run-v1']
@@ -84,8 +84,8 @@ describe('developerBranchFor', () => {
     expect(branch).toBe('task/task-run-v1/15')
   })
 
-  it('derives task/issue-<n> for a backlog Issue with no tranche-shaped title or label', () => {
-    const branch = developerBranchFor(
+  it('derives task/issue-<n> for a backlog Issue with no tranche-shaped title or label', async () => {
+    const branch = await developerBranchFor(
       600,
       () => 'Fix the flaky retry loop',
       () => []
@@ -93,22 +93,22 @@ describe('developerBranchFor', () => {
     expect(branch).toBe('task/issue-600')
   })
 
-  it('throws when the title fails to parse but the Issue still carries a tranche label — a real defect, not a backlog Issue', () => {
-    expect(() =>
+  it('throws when the title fails to parse but the Issue still carries a tranche label — a real defect, not a backlog Issue', async () => {
+    await expect(
       developerBranchFor(
         601,
         () => 'not a tranche-shaped title',
         () => ['vinaya/tranche:some-tranche']
       )
-    ).toThrow(/does not match the `\[<tranche>\] <n> — …` shape, but it carries a vinaya\/tranche:\* label/)
+    ).rejects.toThrow(/does not match the `\[<tranche>\] <n> — …` shape, but it carries a vinaya\/tranche:\* label/)
   })
 
   // `#548` v3, O3: the label decides, never the title. An unlabeled backlog
   // Issue whose title happens to look tranche-shaped (copy-paste, or a
   // coincidence) must still poll `task/issue-<n>` — the OLD code checked the
   // title first and would have derived `task/some-slug/1` here instead.
-  it('derives task/issue-<n> for an unlabeled Issue even when its title is tranche-shaped', () => {
-    const branch = developerBranchFor(
+  it('derives task/issue-<n> for an unlabeled Issue even when its title is tranche-shaped', async () => {
+    const branch = await developerBranchFor(
       602,
       () => '[some-slug] 1 — looks like a tranche task but carries no tranche label',
       () => []
@@ -1537,7 +1537,7 @@ describe('withDeveloperModelsLine — the pull request body names each Developer
 })
 
 describe('the one start read gives the branch on its own', () => {
-  it('derives the task branch from the one start read alone, with no second labels read', () => {
+  it('derives the task branch from the one start read alone, with no second labels read', async () => {
     const task = 9001
     const startRead = {
       title: `[dev-review-loop-v1] ${task} \u2014 test task`,
@@ -1554,7 +1554,7 @@ describe('the one start read gives the branch on its own', () => {
         throw new Error('the labels read must not run after a successful start read')
       }
     )
-    expect(developerBranchAndTitleFor(task, lookups.fetchTitle, lookups.fetchLabels).branch).toBe(
+    expect((await developerBranchAndTitleFor(task, lookups.fetchTitle, lookups.fetchLabels)).branch).toBe(
       `task/dev-review-loop-v1/${task}`
     )
   })

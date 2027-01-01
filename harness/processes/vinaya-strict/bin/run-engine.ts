@@ -186,7 +186,7 @@ import {
   type IssueStartRead,
   type MarkerComment,
   type ObjectivesResolution,
-  readDeveloperBranchAndTitle,
+  developerBranchAndTitleFor,
   readIssueStartWithLabels,
   readTask,
   readTaskLabels,
@@ -5208,12 +5208,12 @@ export async function liveTaskInput(
     startupIssueRead(lookups.fetchTitle ?? tracker.fetchIssueTitle),
     startupIssueRead(lookups.fetchLabels ?? tracker.fetchIssueLabels)
   )
-  const { branch, title: derivedTitle } = await readDeveloperBranchAndTitle(
+  const { branch, title: derivedTitle } = await developerBranchAndTitleFor(
     args.task,
     branchLookups.fetchTitle,
     async (n) => {
       const labels = await branchLookups.fetchLabels(n)
-      const hold = lookups.startsRun ? taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
+      const hold = lookups.startsRun ? await taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
       if (hold !== null) throw new Error(`run-engine: ${taskHoldRefusalText(n, hold)}`)
       return labels
     }
@@ -6267,12 +6267,12 @@ function refuseOnPausedComputer(runtimeDir: string): void {
  * start in time: a resume, which uses up a ruling, and a shadow run. A live `--task` start goes on, and the first
  * process of the run finds the label in the labels it reads for its branch.
  */
-function blockedStartRefusal(
-  read: (issue: number) => TaskHold | null,
+async function blockedStartRefusal(
+  read: (issue: number) => TaskHold | null | Promise<TaskHold | null>,
   task: number,
   unreadableRefuses: boolean
-): string | null {
-  const hold = read(task)
+): Promise<string | null> {
+  const hold = await read(task)
   if (hold === null || (hold.kind === 'unreadable' && !unreadableRefuses)) return null
   return taskHoldRefusalText(task, hold)
 }
@@ -6757,7 +6757,7 @@ async function runShadowLive(
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
   const repo = liveRepo()
-  const { branch } = await readDeveloperBranchAndTitle(args.task)
+  const { branch } = await developerBranchAndTitleFor(args.task)
   const checkout = prepareShadowCheckout({ repoRoot, branch, shadowRuntimeDir: runtimeDir })
   const taskInput = await liveTaskInput(args, checkout, runtimeDir, loopId, {
     checkProgram: programFile('check'),
@@ -7267,7 +7267,7 @@ export interface EngineHost {
   env: NodeJS.ProcessEnv
   platform: string
   /** Replaces the read of the task Issue's blocked label. */
-  readTaskHold?: (issue: number) => TaskHold | null
+  readTaskHold?: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   /** Replaces the reads and writes `--resume` settles its claim with. */
   resumeDeps?: ResumeDeps
   /** Replaces the supervision of a flow version 2 run. */
@@ -7364,7 +7364,7 @@ export async function main(
   // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
   if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
   if (!isChild && !named.dryRun) {
-    const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task, named.shadow !== undefined)
+    const held = await blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task, named.shadow !== undefined)
     if (held !== null) throw new Error(`run-engine: ${held}`)
   }
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
@@ -7392,7 +7392,7 @@ export async function main(
   if (!isChild && args.shadow === undefined && host.room) {
     if (await waitForRoomToStart({ root: runtimeDir, task: args.task, repoRoot, gate: host.room })) {
       refuseOnPausedComputer(runtimeDir)
-      const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, args.task, false)
+      const held = await blockedStartRefusal(host.readTaskHold ?? readTaskHold, args.task, false)
       if (held !== null) throw new Error(`run-engine: ${held}`)
     }
   }

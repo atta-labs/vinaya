@@ -214,13 +214,35 @@ export function removeTree(path: string): void {
   rmSync(path, { recursive: true, force: true })
 }
 
+const ISSUE_TITLE_SHAPE = /^\[([^\]]+)\]\s+(\d+)\s+[—-]/
+
+/**
+ * The developer's branch, read without waiting, for the synchronous sweep: the shapes
+ * `developerBranchFor` (`developer-dispatch.ts`) derives.
+ */
+export function developerBranchForSync(issueNumber: number): string {
+  const read = (field: string) =>
+    JSON.parse(sh('gh', ['issue', 'view', String(issueNumber), '--json', field])) as {
+      labels: { name: string }[]
+      title: string
+    }
+  const labels = read('labels').labels.map((l) => l.name)
+  if (!hasLabel('tranche', labels)) return issueBranchName(issueNumber)
+  const { title } = read('title')
+  const m = ISSUE_TITLE_SHAPE.exec(title)
+  if (m) return `task/${m[1]}/${m[2]}`
+  throw new Error(
+    `developerBranchForSync: Issue #${issueNumber}'s title \`${title}\` does not match the \`[<tranche>] <n> — …\` shape, but it carries a vinaya/tranche:* label — cannot derive the developer's branch.`
+  )
+}
+
 export const defaultTaskSweepDeps: TaskSweepDeps = {
   runtimeDir: runtimeDirForThisRepo,
   isDriverPidAlive: realIsDriverPidAlive,
   readDriverLockForScope,
   readPauseStateForScope,
   fetchIssueState,
-  developerBranchFor: realDeveloperBranchFor,
+  developerBranchFor: developerBranchForSync,
   fetchPrForBranch,
   fetchPrBody: realFetchPrBody,
   taskFromPrBody: realTaskFromPrBody,
@@ -475,37 +497,6 @@ export async function fetchPrBodyAsync(pr: number): Promise<string> {
   return (JSON.parse(out) as { body: string }).body
 }
 
-async function fetchIssueTitleAsync(issueNumber: number): Promise<string> {
-  const out = await shAsync('gh', ['issue', 'view', String(issueNumber), '--json', 'title'])
-  return (JSON.parse(out) as { title: string }).title
-}
-
-async function fetchIssueLabelsAsync(issueNumber: number): Promise<string[]> {
-  const out = await shAsync('gh', ['issue', 'view', String(issueNumber), '--json', 'labels'])
-  return (JSON.parse(out) as { labels: { name: string }[] }).labels.map((l) => l.name)
-}
-
-const ISSUE_TITLE_SHAPE = /^\[([^\]]+)\]\s+(\d+)\s+[—-]/
-
-/**
- * Async twin of `developerBranchFor` (`dev-review-loop/developer-dispatch.ts`)
- * — the same two-shape rule (`task/<tranche>/<n>` off a `vinaya/tranche:*`
- * Issue's title, `task/issue-<n>` otherwise), reimplemented here on
- * non-blocking `gh` calls rather than imported: the original shells out
- * synchronously, which this sweep can never do without starving the agent's
- * own output.
- */
-export async function developerBranchForAsync(issueNumber: number): Promise<string> {
-  const labels = await fetchIssueLabelsAsync(issueNumber)
-  if (!hasLabel('tranche', labels)) return issueBranchName(issueNumber)
-  const title = await fetchIssueTitleAsync(issueNumber)
-  const m = ISSUE_TITLE_SHAPE.exec(title)
-  if (m) return `task/${m[1]}/${m[2]}`
-  throw new Error(
-    `developerBranchForAsync: Issue #${issueNumber}'s title \`${title}\` does not match the \`[<tranche>] <n> — …\` shape, but it carries a vinaya/tranche:* label — cannot derive the developer's branch.`
-  )
-}
-
 export type WorktreeEntry = {
   path: string
   branch: string | null
@@ -580,7 +571,7 @@ export const defaultTaskSweepAsyncDeps: TaskSweepAsyncDeps = {
   readDriverLockForScope,
   readPauseStateForScope,
   fetchIssueState: fetchIssueStateAsync,
-  developerBranchFor: developerBranchForAsync,
+  developerBranchFor: realDeveloperBranchFor,
   fetchPrForBranch: fetchPrForBranchAsync,
   fetchPrBody: fetchPrBodyAsync,
   taskFromPrBody: realTaskFromPrBody,

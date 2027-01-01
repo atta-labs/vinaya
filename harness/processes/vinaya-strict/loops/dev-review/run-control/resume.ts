@@ -280,7 +280,7 @@ export type TaskResumeDeps = {
   /** The pause of this computer, read before a ruling is used up. */
   hostPause?: () => HostPause | null
   /** The blocked label of the task's Issue, read before a ruling is used up. */
-  taskHold?: (issue: number) => TaskHold | null
+  taskHold?: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   /** The task's start that waits for room, which refuses a resume before a ruling is used up. */
   waitingStart?: (root: string, issue: number) => RoomRunWait | null
   runtimeDir: () => string
@@ -400,7 +400,7 @@ export function createTaskResumeHandler(
     if (issue === null) {
       return fail(taskToolError('precondition', 'no open task matches this reference'))
     }
-    const blocked = deps.taskHold?.(issue) ?? null
+    const blocked = (await deps.taskHold?.(issue)) ?? null
     if (blocked !== null) {
       const kind = blocked.kind === 'held' ? 'precondition' : 'infrastructure'
       return fail(taskToolError(kind, `task_resume: ${taskHoldRefusalText(issue, blocked)}`))
