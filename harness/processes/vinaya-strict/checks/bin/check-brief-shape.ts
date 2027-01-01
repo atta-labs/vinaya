@@ -68,6 +68,7 @@ type GradedBodyResolution = { ok: true; body: string } | { ok: false; message: s
  */
 async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<GradedBodyResolution> {
   if (!taskBranch) return { ok: true, body: prBody }
+  const principals = () => resolveTrustedPrincipals()
 
   // With no repository to name there is no task to read. The Principal list
   // cannot resolve either then, and its refusal names the fix.
@@ -75,7 +76,7 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
     await taskRepository()
   } catch (err) {
     try {
-      resolveTrustedPrincipals()
+      principals()
     } catch (unresolved) {
       if (unresolved instanceof PrincipalsUnresolvedError) return { ok: false, message: unresolved.message }
       throw unresolved
@@ -83,12 +84,7 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
     return { ok: false, message: (err as Error).message }
   }
   const fetchComments = await readCommentsOfTask(extractIssue(prBody, REGION_PREFIXES).issue)
-  const resolved = resolveTaskFrozenBrief(
-    prBody,
-    fetchComments,
-    () => resolveTrustedPrincipals(),
-    'grade the dispatched brief'
-  )
+  const resolved = resolveTaskFrozenBrief(prBody, fetchComments, principals, 'grade the dispatched brief')
   if (resolved.ok) return { ok: true, body: resolved.content }
   // Same treatment `resolveObjectivesApplicability` already gives an
   // unresolvable Issue number just below (a fixture's placeholder

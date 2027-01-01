@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { buildCheckEnv } from '@harness/kernel/gates/checks/runner'
+import { coreCheckRegistry } from './registry'
 import { programCommandLine } from '../tools/programs.js'
 import { checkG7, reachesProducer } from './registry-checks'
 import { parseEnforcementRegistry } from '../tools/registry-parse'
@@ -530,17 +532,17 @@ exit 1
 `,
         { mode: 0o755 }
       )
+      // What the check runner hands the check: only the baseline and the variables its entry declares.
       const result = Bun.spawnSync(['bun', BIN_PATH], {
         cwd: root,
-        env: {
+        env: buildCheckEnv(coreCheckRegistry().find((spec) => spec.name === 'registry-gates')?.env, {
           ...process.env,
           PATH: `${bin}:${process.env.PATH}`,
           VINAYA_REPO: 'acme/widget',
-          GITHUB_REPOSITORY: 'acme/widget',
           GITHUB_ACTIONS: 'false',
           VINAYA_FORGE_SNAPSHOT_DIR: '',
           ...env
-        }
+        })
       })
       const g4 = result.stderr
         .toString()

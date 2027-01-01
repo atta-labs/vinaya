@@ -60,6 +60,30 @@ describe('readTaskIssue', () => {
     expect(t.calls).toHaveLength(1)
   })
 
+  it('answers for a pull request number also when only the GraphQL budget is left', async () => {
+    const spent = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)\n'
+    const pullRequest = {
+      __typename: 'PullRequest',
+      number: 7,
+      url: 'https://github.com/o/r/pull/7',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      title: 't',
+      body: 'b',
+      pullState: 'MERGED',
+      milestone: { number: 4, title: 'Group' },
+      assignees: { nodes: [] },
+      labels: { nodes: [{ name: 'bug' }], pageInfo: { hasNextPage: false, endCursor: null } }
+    }
+    const answer = JSON.stringify({ data: { repository: { issueOrPullRequest: pullRequest } } })
+    const t = setup([failed(spent), answer])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: { ...ISSUE, state: 'CLOSED' } })
+    expect(t.calls).toHaveLength(2)
+    const query = t.calls[1]?.find((arg) => arg.startsWith('query=')) ?? ''
+    expect(query).toContain('... on PullRequest {')
+    expect(query).toContain('pullState: state')
+  })
+
   it('reads after a dropped connection is answered', async () => {
     const t = setup([failed(CONNECTION), JSON.stringify(ROW)])
     expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: ISSUE })

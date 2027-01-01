@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { buildCheckEnv } from '@harness/kernel/gates/checks/runner'
+import { coreCheckRegistry } from './registry'
 
 /**
  * Core parity: each core check's verdict agrees with its `bin/*` equivalent
@@ -187,19 +189,19 @@ exit 1
 `,
       { mode: 0o755 }
     )
+    // What the check runner hands the check: only the baseline and the variables its entry declares.
+    const declared = coreCheckRegistry().find((spec) => spec.name === 'brief-shape')?.env
     const proc = Bun.spawn(['bun', CHECK_BIN], {
-      env: {
+      env: buildCheckEnv(declared, {
         ...process.env,
         PATH: `${dir}:${process.env.PATH}`,
         PR_BODY: 'Closes #500',
         BRANCH: 'task/iter/3',
         GITHUB_REPOSITORY: 'atta-labs/vinaya',
-        VINAYA_REPO: 'atta-labs/vinaya',
-        VINAYA_CI_CONFIG_PROBE_REF: '',
         GITHUB_ACTIONS: 'false',
         VINAYA_FORGE_SNAPSHOT_DIR: '',
         ...env
-      },
+      }),
       stdout: 'ignore',
       stderr: 'pipe',
       cwd: REPO_ROOT

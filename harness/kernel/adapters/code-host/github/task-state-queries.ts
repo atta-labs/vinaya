@@ -73,7 +73,7 @@ function buildBacklogPrQuery(issues: Array<{ number: number; branch: string }>):
   const perIssue = issues
     .map(
       ({ number: n, branch }) =>
-        `b_${n}: pullRequests(headRefName: "${branch}", first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${fields} } }\n    ` +
+        `b_${n}: pullRequests(headRefName: ${JSON.stringify(branch)}, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${fields} } }\n    ` +
         `c_${n}: issue(number: ${n}) { closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { ${fields} } } }`
     )
     .join('\n    ')

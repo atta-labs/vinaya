@@ -75,7 +75,7 @@ function buildBatchQuery(tasks: ForgeFactsRequest[]): string {
     .map((task) => {
       const a = forgeFactsAlias(task.issue)
       const branch = task.branch
-      // String interpolation here is safe because aliases pass `aliasFor`
+      // String interpolation here is safe because aliases pass `forgeFactsAlias`
       // (alphanum + underscore only) and the branch is escaped via JSON.stringify.
       return `
     ${a}_issue: issue(number: ${task.issue}) {

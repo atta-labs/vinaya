@@ -236,7 +236,7 @@ describe('the review loop with the real checks', () => {
       // The stand-in knows every forge command the checks made.
       expect(readIfPresent('unknown.log')).toBe('')
       // The real program ran: it asked the forge, and the scripted stand-in check never ran.
-      expect(readIfPresent('calls.log')).toContain(`issue view ${TASK} --json`)
+      expect(readIfPresent('calls.log')).toContain(`api repos/attalabs/round-decisions/issues/${TASK} --include`)
       expect(observed.gateRuns).toBe(0)
 
       // The refused head: the checks step failed naming the check, and nothing downstream saw that head.

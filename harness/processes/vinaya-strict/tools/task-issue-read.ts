@@ -15,21 +15,17 @@
  * the tracker again by the next read in the same process.
  *
  * A pull request number is not a task, but the start checks have always
- * answered for one. The answer is taken from the response the tracker itself
- * received, so it costs no second request.
+ * answered for one. The tracker tells what it read for one, so it costs no
+ * second request.
  *
  * This module changes no working directory and runs nothing on import, so a
  * script that must not import another script can still call it.
  */
 
-import {
-  type AsyncForgeRunner,
-  forgeResponseBody,
-  timedGhRunner
-} from '@harness/kernel/adapters/code-host/github/forge-read'
+import type { AsyncForgeRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { GitHubTrackerBudgetsSpentError } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
-import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
+import { type Task, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { isGitHubConnectionFailure } from '../loops/dev-review/driver/round-assess'
 
 /** The waits before the first, second and third retry of a connection failure. */
@@ -68,22 +64,11 @@ const processCache = new Map<string, TaskIssue>()
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-type PullRequestRow = {
-  number: number
-  state?: string
-  body?: string | null
-  labels?: Array<{ name?: string }> | null
-  milestone?: { number?: number; title?: string } | null
-  pull_request?: unknown
-}
-
 /** The repository `gh` itself was told to act on by `GH_REPO`, which may carry a host first; `null` when unset. */
 export function ghNamedRepository(env: NodeJS.ProcessEnv = process.env): { owner: string; repo: string } | null {
   const [owner, repo] = (env.GH_REPO?.trim() ?? '').split('/').slice(-2)
   return owner && repo ? { owner, repo } : null
 }
-
-const stateOf = (state: string | undefined): TaskIssue['state'] => (state === 'open' ? 'OPEN' : 'CLOSED')
 
 /**
  * One attempt, uncached: the task, or `null` when there is neither a task nor a
@@ -94,40 +79,24 @@ export async function readTaskOnce(
   repository: string,
   deps: Pick<TaskIssueReadDeps, 'run' | 'env'> = {}
 ): Promise<TaskIssue | null> {
-  const send = timedGhRunner(REQUEST_TIMEOUT_MS, deps.run)
-  let pullRequest: PullRequestRow | null = null
+  let pullRequest: Task | null = null
   const tracker = resolveTracker(repository, {
     env: deps.env ?? {},
     timeoutMs: REQUEST_TIMEOUT_MS,
-    runner: async (args, maxBuffer) => {
-      const out = await send(args, maxBuffer)
-      if (args[1] === `repos/${repository}/issues/${number}`) {
-        const row = JSON.parse(forgeResponseBody(out)) as PullRequestRow | null
-        if (row?.pull_request) pullRequest = row
-      }
-      return out
+    runner: deps.run,
+    onPullRequest: (found) => {
+      pullRequest = found
     }
   })
-  const task = await tracker.getTask(String(number))
-  if (task !== null) {
-    return {
-      number,
-      state: stateOf(task.state),
-      body: task.body ?? '',
-      labels: task.labels.map((name) => ({ name })),
-      milestone: task.group === null ? null : { number: Number(task.groupRef), title: task.group }
-    }
-  }
-  // Assigned inside the runner above, which the type checker does not follow.
-  const row = pullRequest as PullRequestRow | null
-  if (row === null) return null
-  const { milestone } = row
+  // The assignment is made inside a callback, which the type checker does not follow.
+  const task = (await tracker.getTask(String(number))) ?? (pullRequest as Task | null)
+  if (task === null) return null
   return {
     number,
-    state: stateOf(row.state),
-    body: row.body ?? '',
-    labels: (row.labels ?? []).flatMap((label) => (label.name ? [{ name: label.name }] : [])),
-    milestone: milestone?.number === undefined ? null : { number: milestone.number, title: milestone.title ?? '' }
+    state: task.state === 'open' ? 'OPEN' : 'CLOSED',
+    body: task.body ?? '',
+    labels: task.labels.map((name) => ({ name })),
+    milestone: task.group === null ? null : { number: Number(task.groupRef), title: task.group }
   }
 }
 
