@@ -12,7 +12,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -24,9 +23,7 @@ import { join } from 'node:path'
 import {
   classifyTaskFolder,
   classifyTaskFolderAsync,
-  developerBranchForSync,
   fetchIssueState,
-  fetchIssueStateAsync,
   IssueNotFoundError,
   parseWorktreeList,
   removeTree,
@@ -42,6 +39,7 @@ import {
   removeFinishedTaskWorktree
 } from '../../loops/dev-review/run-control/task-sweep.js'
 import { runPath } from '@harness/kernel/run-paths.js'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker.js'
 
 const tempDirs: string[] = []
 afterEach(() => {
@@ -77,7 +75,7 @@ function baseDeps(root: string, overrides: Partial<TaskSweepDeps> = {}): TaskSwe
 }
 
 describe('classifyTaskFolder', () => {
-  it('live: a driver lock naming a live pid wins outright, before any forge read', () => {
+  it('live: a driver lock naming a live pid wins outright, before any forge read', async () => {
     const root = tempDir('vinaya-sweep-live-')
     const deps = baseDeps(root, {
       readDriverLockForScope: () => ({
@@ -89,107 +87,107 @@ describe('classifyTaskFolder', () => {
         throw new Error('must never be called — a live driver wins before any forge read')
       }
     })
-    const cls = classifyTaskFolder(101, root, deps)
+    const cls = await classifyTaskFolder(101, root, deps)
     expect(cls.kind).toBe('live')
     expect(cls.reason).toContain('4242')
   })
 
-  it('finished: Issue closed', () => {
+  it('finished: Issue closed', async () => {
     const root = tempDir('vinaya-sweep-finished-issue-')
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
-    const cls = classifyTaskFolder(102, root, deps)
+    const cls = await classifyTaskFolder(102, root, deps)
     expect(cls).toEqual({ kind: 'finished', reason: 'Issue #102 is closed' })
   })
 
-  it('finished: Issue open but pull request merged', () => {
+  it('finished: Issue open but pull request merged', async () => {
     const root = tempDir('vinaya-sweep-finished-pr-merged-')
     const deps = baseDeps(root, {
       fetchIssueState: () => 'OPEN',
       fetchPrForBranch: () => ({ number: 55, state: 'MERGED' })
     })
-    const cls = classifyTaskFolder(103, root, deps)
+    const cls = await classifyTaskFolder(103, root, deps)
     expect(cls.kind).toBe('finished')
     expect(cls.reason).toContain('PR #55 is merged')
   })
 
-  it('finished: Issue open but pull request closed (never merged)', () => {
+  it('finished: Issue open but pull request closed (never merged)', async () => {
     const root = tempDir('vinaya-sweep-finished-pr-closed-')
     const deps = baseDeps(root, {
       fetchIssueState: () => 'OPEN',
       fetchPrForBranch: () => ({ number: 56, state: 'CLOSED' })
     })
-    const cls = classifyTaskFolder(104, root, deps)
+    const cls = await classifyTaskFolder(104, root, deps)
     expect(cls.kind).toBe('finished')
     expect(cls.reason).toContain('PR #56 is closed')
   })
 
-  it('open: Issue open, pull request open', () => {
+  it('open: Issue open, pull request open', async () => {
     const root = tempDir('vinaya-sweep-open-')
     const deps = baseDeps(root, {
       fetchIssueState: () => 'OPEN',
       fetchPrForBranch: () => ({ number: 57, state: 'OPEN' })
     })
-    const cls = classifyTaskFolder(105, root, deps)
+    const cls = await classifyTaskFolder(105, root, deps)
     expect(cls.kind).toBe('open')
     expect(cls.reason).toContain('PR #57 open')
   })
 
-  it('open: Issue open, no pull request yet', () => {
+  it('open: Issue open, no pull request yet', async () => {
     const root = tempDir('vinaya-sweep-open-no-pr-')
     const deps = baseDeps(root, {
       fetchIssueState: () => 'OPEN',
       fetchPrForBranch: () => null
     })
-    const cls = classifyTaskFolder(106, root, deps)
+    const cls = await classifyTaskFolder(106, root, deps)
     expect(cls.kind).toBe('open')
     expect(cls.reason).toContain('no pull request yet')
   })
 
-  it('paused: a pause-awaiting-ruling record, even with an open PR', () => {
+  it('paused: a pause-awaiting-ruling record, even with an open PR', async () => {
     const root = tempDir('vinaya-sweep-paused-')
     const deps = baseDeps(root, {
       fetchIssueState: () => 'OPEN',
       fetchPrForBranch: () => ({ number: 58, state: 'OPEN' }),
       readPauseStateForScope: () => ({ reason: 'escalation' })
     })
-    const cls = classifyTaskFolder(107, root, deps)
+    const cls = await classifyTaskFolder(107, root, deps)
     expect(cls.kind).toBe('paused')
     expect(cls.reason).toContain('escalation')
   })
 
-  it('unknown: the forge cannot be read — kept, never guessed as finished', () => {
+  it('unknown: the forge cannot be read — kept, never guessed as finished', async () => {
     const root = tempDir('vinaya-sweep-unreadable-')
     const deps = baseDeps(root, {
       fetchIssueState: () => {
         throw new Error('gh: rate limited')
       }
     })
-    const cls = classifyTaskFolder(108, root, deps)
+    const cls = await classifyTaskFolder(108, root, deps)
     expect(cls.kind).toBe('unknown')
     expect(cls.reason).toContain('gh: rate limited')
   })
 
-  it('finished: the forge reports the Issue as nonexistent — an orphan, removed', () => {
+  it('finished: the forge reports the Issue as nonexistent — an orphan, removed', async () => {
     const root = tempDir('vinaya-sweep-orphan-')
     const deps = baseDeps(root, {
       fetchIssueState: (issue) => {
         throw new IssueNotFoundError(issue)
       }
     })
-    const cls = classifyTaskFolder(9001, root, deps)
+    const cls = await classifyTaskFolder(9001, root, deps)
     expect(cls.kind).toBe('finished')
     expect(cls.reason).toContain('does not exist')
   })
 
-  it('unknown: an unscoped dispatch folder has nothing to check against the forge', () => {
+  it('unknown: an unscoped dispatch folder has nothing to check against the forge', async () => {
     const root = tempDir('vinaya-sweep-unscoped-')
     const deps = baseDeps(root)
-    const cls = classifyTaskFolder('unscoped', root, deps)
+    const cls = await classifyTaskFolder('unscoped', root, deps)
     expect(cls.kind).toBe('unknown')
     expect(cls.reason).toContain('unscoped')
   })
 
-  it("a {pr} scope resolves its task via the PR body's `Closes #N`", () => {
+  it("a {pr} scope resolves its task via the PR body's `Closes #N`", async () => {
     const root = tempDir('vinaya-sweep-pr-scope-')
     const deps = baseDeps(root, {
       fetchPrBody: () => 'Some report\n\nCloses #109\n',
@@ -199,21 +197,21 @@ describe('classifyTaskFolder', () => {
       },
       fetchIssueState: () => 'CLOSED'
     })
-    const cls = classifyTaskFolder({ pr: 60 }, root, deps)
+    const cls = await classifyTaskFolder({ pr: 60 }, root, deps)
     expect(cls).toEqual({ kind: 'finished', reason: 'Issue #109 is closed' })
   })
 
-  it('unknown: a {pr} scope whose body carries no `Closes #N`', () => {
+  it('unknown: a {pr} scope whose body carries no `Closes #N`', async () => {
     const root = tempDir('vinaya-sweep-pr-scope-no-closes-')
     const deps = baseDeps(root, { fetchPrBody: () => 'no closes line here' })
-    const cls = classifyTaskFolder({ pr: 61 }, root, deps)
+    const cls = await classifyTaskFolder({ pr: 61 }, root, deps)
     expect(cls.kind).toBe('unknown')
     expect(cls.reason).toContain('Closes #N')
   })
 })
 
 describe('sweepModernTasks', () => {
-  it('removes exactly the finished folders and keeps the rest, each with its reason — never touching the excluded (own) task', () => {
+  it('removes exactly the finished folders and keeps the rest, each with its reason — never touching the excluded (own) task', async () => {
     const root = tempDir('vinaya-sweep-modern-')
     for (const task of [201, 202, 203, 204, 205]) {
       mkdirSync(runPath(root, task, { area: 'task' }), { recursive: true })
@@ -228,7 +226,7 @@ describe('sweepModernTasks', () => {
       readPauseStateForScope: (r, scope) => (scope === 203 ? { reason: 'confidence' } : null)
     })
 
-    const report = sweepModernTasks(deps, 205)
+    const report = await sweepModernTasks(deps, 205)
 
     const removedFolders = report.removed.map((r) => r.folder).sort()
     expect(removedFolders).toEqual(['Issue #201', 'Issue #202'])
@@ -244,14 +242,14 @@ describe('sweepModernTasks', () => {
     expect(existsSync(runPath(root, 205, { area: 'task' }))).toBe(true)
   })
 
-  it('removes nothing when the tasks-execution directory does not exist yet', () => {
+  it('removes nothing when the tasks-execution directory does not exist yet', async () => {
     const root = tempDir('vinaya-sweep-empty-')
     const deps = baseDeps(root)
-    const report = sweepModernTasks(deps)
+    const report = await sweepModernTasks(deps)
     expect(report).toEqual({ removed: [], kept: [] })
   })
 
-  it('removes nothing when the forge read fails for every folder', () => {
+  it('removes nothing when the forge read fails for every folder', async () => {
     const root = tempDir('vinaya-sweep-all-unreadable-')
     for (const task of [301, 302]) {
       mkdirSync(runPath(root, task, { area: 'task' }), { recursive: true })
@@ -261,7 +259,7 @@ describe('sweepModernTasks', () => {
         throw new Error('gh: not authenticated')
       }
     })
-    const report = sweepModernTasks(deps)
+    const report = await sweepModernTasks(deps)
     expect(report.removed).toEqual([])
     expect(report.kept.every((k) => k.reason.includes('not authenticated'))).toBe(true)
     expect(existsSync(runPath(root, 301, { area: 'task' }))).toBe(true)
@@ -274,7 +272,7 @@ describe('sweepLegacyLayout', () => {
     return tempDir('vinaya-sweep-legacy-home-')
   }
 
-  it('attributes control-store/<task>/ via its own manifest record, and removes it only when finished AND --include-legacy', () => {
+  it('attributes control-store/<task>/ via its own manifest record, and removes it only when finished AND --include-legacy', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root-')
     const manifestDir = join(home, 'control-store', '401', 'manifest')
@@ -290,34 +288,34 @@ describe('sweepLegacyLayout', () => {
     )
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const listOnly = sweepLegacyLayout(false, deps, home)
+    const listOnly = await sweepLegacyLayout(false, deps, home)
     const entry = listOnly.entries.find((e) => e.dirname === 'control-store')
     expect(entry?.attribution.kind).toBe('this-repo')
     expect(entry?.class?.kind).toBe('finished')
     expect(entry?.removed).toBe(false)
     expect(existsSync(join(home, 'control-store', '401'))).toBe(true)
 
-    const withRemoval = sweepLegacyLayout(true, deps, home)
+    const withRemoval = await sweepLegacyLayout(true, deps, home)
     const removedEntry = withRemoval.entries.find((e) => e.dirname === 'control-store')
     expect(removedEntry?.removed).toBe(true)
     expect(existsSync(join(home, 'control-store', '401'))).toBe(false)
   })
 
-  it('reports a control-store task with no manifest record as unattributable, and never removes it', () => {
+  it('reports a control-store task with no manifest record as unattributable, and never removes it', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root2-')
     mkdirSync(join(home, 'control-store', '402'), { recursive: true })
     writeFileSync(join(home, 'control-store', '402', 'driver.pid.json'), '{}')
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const entry = report.entries.find((e) => e.dirname === 'control-store')
     expect(entry?.attribution.kind).toBe('unattributable')
     expect(entry?.removed).toBe(false)
     expect(existsSync(join(home, 'control-store', '402'))).toBe(true)
   })
 
-  it('never attributes a control-store task whose manifest names a different repository', () => {
+  it('never attributes a control-store task whose manifest names a different repository', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root3-')
     const manifestDir = join(home, 'control-store', '403', 'manifest')
@@ -325,14 +323,14 @@ describe('sweepLegacyLayout', () => {
     writeFileSync(join(manifestDir, 'round-000001.json'), JSON.stringify({ repository: 'other-org/other-repo' }))
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const entry = report.entries.find((e) => e.dirname === 'control-store')
     expect(entry?.attribution.kind).toBe('other-repo')
     expect(entry?.removed).toBe(false)
     expect(existsSync(join(home, 'control-store', '403'))).toBe(true)
   })
 
-  it('attributes loops/<owner>-<repo>/<issue>.log by its own repo-segment directory name', () => {
+  it('attributes loops/<owner>-<repo>/<issue>.log by its own repo-segment directory name', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root4-')
     mkdirSync(join(home, 'loops', 'atta-labs-vinaya'), { recursive: true })
@@ -343,7 +341,7 @@ describe('sweepLegacyLayout', () => {
     writeFileSync(join(home, 'loops', 'other-owner-other-repo', '999.log'), 'narration')
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const mine = report.entries.find((e) => e.path.includes('404.log'))
     const theirs = report.entries.find((e) => e.path.includes('999.log'))
     expect(mine?.attribution).toEqual({ kind: 'this-repo', scope: 404 })
@@ -353,7 +351,7 @@ describe('sweepLegacyLayout', () => {
     expect(existsSync(join(home, 'loops', 'other-owner-other-repo', '999.log'))).toBe(true)
   })
 
-  it('attributes dispatch-resume records by repo segment and scope suffix, and keeps an unscoped one always', () => {
+  it('attributes dispatch-resume records by repo segment and scope suffix, and keeps an unscoped one always', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root5-')
     const repoDir = join(home, 'dispatch-resume', 'atta-labs-vinaya')
@@ -362,7 +360,7 @@ describe('sweepLegacyLayout', () => {
     writeFileSync(join(repoDir, 'developer-claude-unscoped.json'), '{}')
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const scoped = report.entries.find((e) => e.path.includes('issue405'))
     const unscoped = report.entries.find((e) => e.path.includes('unscoped'))
     expect(scoped?.attribution).toEqual({ kind: 'this-repo', scope: 405 })
@@ -372,7 +370,7 @@ describe('sweepLegacyLayout', () => {
     expect(existsSync(join(repoDir, 'developer-claude-unscoped.json'))).toBe(true)
   })
 
-  it('dispatch-output, dispatch-settings and task-start are always reported unattributable, never removed', () => {
+  it('dispatch-output, dispatch-settings and task-start are always reported unattributable, never removed', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root6-')
     mkdirSync(join(home, 'dispatch-output'), { recursive: true })
@@ -383,7 +381,7 @@ describe('sweepLegacyLayout', () => {
     writeFileSync(join(home, 'task-start', 'req-xyz.json'), '{}')
     const deps = baseDeps(root)
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const byDirname = (d: string) => report.entries.filter((e) => e.dirname === d)
     for (const dirname of ['dispatch-output', 'dispatch-settings', 'task-start']) {
       const entries = byDirname(dirname)
@@ -398,14 +396,14 @@ describe('sweepLegacyLayout', () => {
     expect(existsSync(join(home, 'task-start', 'req-xyz.json'))).toBe(true)
   })
 
-  it('never removes an attributed entry when --include-legacy is absent, listing it only', () => {
+  it('never removes an attributed entry when --include-legacy is absent, listing it only', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root7-')
     mkdirSync(join(home, 'loops', 'atta-labs-vinaya'), { recursive: true })
     writeFileSync(join(home, 'loops', 'atta-labs-vinaya', '406.log'), 'narration')
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const report = sweepLegacyLayout(false, deps, home)
+    const report = await sweepLegacyLayout(false, deps, home)
     const entry = report.entries.find((e) => e.path.includes('406.log'))
     expect(entry?.attribution.kind).toBe('this-repo')
     expect(entry?.class?.kind).toBe('finished')
@@ -413,7 +411,7 @@ describe('sweepLegacyLayout', () => {
     expect(existsSync(join(home, 'loops', 'atta-labs-vinaya', '406.log'))).toBe(true)
   })
 
-  it('never removes an attributed entry that is not finished, even with --include-legacy', () => {
+  it('never removes an attributed entry that is not finished, even with --include-legacy', async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root8-')
     mkdirSync(join(home, 'loops', 'atta-labs-vinaya'), { recursive: true })
@@ -423,14 +421,14 @@ describe('sweepLegacyLayout', () => {
       fetchPrForBranch: () => null
     })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const entry = report.entries.find((e) => e.path.includes('407.log'))
     expect(entry?.class?.kind).toBe('open')
     expect(entry?.removed).toBe(false)
     expect(existsSync(join(home, 'loops', 'atta-labs-vinaya', '407.log'))).toBe(true)
   })
 
-  it("drivers/*.out — an operator's own ad hoc files — are always reported unattributable, never removed", () => {
+  it("drivers/*.out — an operator's own ad hoc files — are always reported unattributable, never removed", async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root9-')
     mkdirSync(join(home, 'drivers'), { recursive: true })
@@ -438,7 +436,7 @@ describe('sweepLegacyLayout', () => {
     writeFileSync(join(home, 'drivers', '575vps.out'), 'narration')
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const entries = report.entries.filter((e) => e.dirname === 'drivers')
     expect(entries.length).toBe(2)
     for (const e of entries) {
@@ -449,7 +447,7 @@ describe('sweepLegacyLayout', () => {
     expect(existsSync(join(home, 'drivers', '575vps.out'))).toBe(true)
   })
 
-  it("attributes control-store/<task>/ via an escalation record's branch+pr when no manifest exists (the real historical shape)", () => {
+  it("attributes control-store/<task>/ via an escalation record's branch+pr when no manifest exists (the real historical shape)", async () => {
     const home = homeDir()
     const root = tempDir('vinaya-sweep-legacy-root10-')
     const escalationDir = join(home, 'control-store', '625', 'escalation')
@@ -467,7 +465,7 @@ describe('sweepLegacyLayout', () => {
       fetchPrForBranch: (branch) => (branch === 'task/driver-lifecycle-v1/7' ? { number: 630, state: 'OPEN' } : null)
     })
 
-    const report = sweepLegacyLayout(true, deps, home)
+    const report = await sweepLegacyLayout(true, deps, home)
     const entry = report.entries.find((e) => e.dirname === 'control-store')
     expect(entry?.attribution).toEqual({ kind: 'this-repo', scope: 625 })
     expect(entry?.removed).toBe(true)
@@ -479,7 +477,7 @@ describe('sweepLegacyLayout', () => {
       return join(home, 'outbox', 'dev-review-loop', String(task))
     }
 
-    it("attributes via pause-state.json's own branch+prNumber, and removes it only when finished AND --include-legacy", () => {
+    it("attributes via pause-state.json's own branch+prNumber, and removes it only when finished AND --include-legacy", async () => {
       const home = homeDir()
       const root = tempDir('vinaya-sweep-legacy-outbox1-')
       const taskDir = outboxTaskDir(home, 560)
@@ -499,19 +497,19 @@ describe('sweepLegacyLayout', () => {
           branch === 'task/worker-isolation-v1/3' ? { number: 623, state: 'CLOSED' } : null
       })
 
-      const listOnly = sweepLegacyLayout(false, deps, home)
+      const listOnly = await sweepLegacyLayout(false, deps, home)
       const entry = listOnly.entries.find((e) => e.dirname === 'outbox task folders')
       expect(entry?.attribution).toEqual({ kind: 'this-repo', scope: 560 })
       expect(entry?.class?.kind).toBe('finished')
       expect(entry?.removed).toBe(false)
 
-      const withRemoval = sweepLegacyLayout(true, deps, home)
+      const withRemoval = await sweepLegacyLayout(true, deps, home)
       const removedEntry = withRemoval.entries.find((e) => e.dirname === 'outbox task folders')
       expect(removedEntry?.removed).toBe(true)
       expect(existsSync(taskDir)).toBe(false)
     })
 
-    it("attributes via a held round verdict's own Judged head sha when no pause-state or escalation record exists", () => {
+    it("attributes via a held round verdict's own Judged head sha when no pause-state or escalation record exists", async () => {
       const home = homeDir()
       const root = tempDir('vinaya-sweep-legacy-outbox2-')
       const taskDir = outboxTaskDir(home, 636)
@@ -526,13 +524,13 @@ describe('sweepLegacyLayout', () => {
         commitExistsInThisRepo: (sha) => sha === '1ead23d57d2bae9ecfcf457b1abe845e1ee58729'
       })
 
-      const report = sweepLegacyLayout(false, deps, home)
+      const report = await sweepLegacyLayout(false, deps, home)
       const entry = report.entries.find((e) => e.dirname === 'outbox task folders')
       expect(entry?.attribution).toEqual({ kind: 'this-repo', scope: 636 })
       expect(entry?.class?.kind).toBe('open')
     })
 
-    it('reports unattributable when the folder carries neither a pause/escalation record nor a round verdict', () => {
+    it('reports unattributable when the folder carries neither a pause/escalation record nor a round verdict', async () => {
       const home = homeDir()
       const root = tempDir('vinaya-sweep-legacy-outbox3-')
       const taskDir = outboxTaskDir(home, 553)
@@ -543,21 +541,21 @@ describe('sweepLegacyLayout', () => {
       )
       const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
 
-      const report = sweepLegacyLayout(true, deps, home)
+      const report = await sweepLegacyLayout(true, deps, home)
       const entry = report.entries.find((e) => e.dirname === 'outbox task folders')
       expect(entry?.attribution.kind).toBe('unattributable')
       expect(entry?.removed).toBe(false)
       expect(existsSync(taskDir)).toBe(true)
     })
 
-    it('never touches the live telemetry ndjson directories sitting beside it in the same outbox root', () => {
+    it('never touches the live telemetry ndjson directories sitting beside it in the same outbox root', async () => {
       const home = homeDir()
       const root = tempDir('vinaya-sweep-legacy-outbox4-')
       mkdirSync(join(home, 'outbox', 'atta-labs-vinaya'), { recursive: true })
       writeFileSync(join(home, 'outbox', 'atta-labs-vinaya', '999.ndjson'), '{"line":"one"}\n')
       const deps = baseDeps(root)
 
-      const report = sweepLegacyLayout(true, deps, home)
+      const report = await sweepLegacyLayout(true, deps, home)
       expect(report.entries.some((e) => e.path.includes('.ndjson'))).toBe(false)
       expect(existsSync(join(home, 'outbox', 'atta-labs-vinaya', '999.ndjson'))).toBe(true)
     })
@@ -565,12 +563,12 @@ describe('sweepLegacyLayout', () => {
 })
 
 describe('runTaskSweep', () => {
-  it('composes the modern sweep and the legacy listing behind one call', () => {
+  it('composes the modern sweep and the legacy listing behind one call', async () => {
     const root = tempDir('vinaya-sweep-combined-')
     const home = tempDir('vinaya-sweep-combined-home-')
     mkdirSync(runPath(root, 501, { area: 'task' }), { recursive: true })
     const deps = baseDeps(root, { fetchIssueState: () => 'CLOSED' })
-    const result = runTaskSweep({ includeLegacy: false }, deps, undefined, home)
+    const result = await runTaskSweep({ includeLegacy: false }, deps, undefined, home)
     expect(result.modern.removed.map((r) => r.folder)).toEqual(['Issue #501'])
     expect(result.legacy.entries).toEqual([])
   })
@@ -858,69 +856,42 @@ describe('worktree removal against a real temporary repository', () => {
   })
 })
 
-describe("the forge's not-found answer for an Issue — the one read failure that makes a folder an orphan", () => {
-  const savedPath = process.env.PATH
-
-  afterEach(() => {
-    process.env.PATH = savedPath
-  })
-
-  /** Puts a `gh` first on PATH that prints `stderr` and exits 1, so the real `fetchIssueState*` run unmodified. */
-  function fakeGhFailingWith(stderr: string): void {
-    const bin = tempDir('vinaya-sweep-fake-gh-')
-    const gh = join(bin, 'gh')
-    writeFileSync(gh, `#!/bin/sh\necho '${stderr}' >&2\nexit 1\n`)
-    chmodSync(gh, 0o755)
-    process.env.PATH = `${bin}:${savedPath}`
-  }
-
-  const NOT_FOUND = 'GraphQL: Could not resolve to an issue or pull request with the number of 999999.'
+describe("the tracker's answer that there is no such task — the one read that makes a folder an orphan", () => {
   const REPO = 'atta-labs/vinaya'
 
-  it('fetchIssueState throws IssueNotFoundError for the not-found stderr', () => {
-    fakeGhFailingWith(NOT_FOUND)
-    expect(() => fetchIssueState(999999, REPO)).toThrow(IssueNotFoundError)
+  function memory(options: Parameters<typeof createMemoryTracker>[0] = {}) {
+    const tracker = createMemoryTracker({ reference: (_kind, sequence) => String(sequence), ...options })
+    const asked: (string | undefined)[] = []
+    const source = async (repository?: string) => {
+      asked.push(repository)
+      return tracker
+    }
+    return { tracker, source, asked }
+  }
+
+  it("answers a task's state from the tracker of the named repository", async () => {
+    const { tracker, source, asked } = memory()
+    const open = await tracker.createTask({ title: 'open one' })
+    const closed = await tracker.createTask({ title: 'closed one' })
+    await tracker.updateTask(closed.ref, { state: 'closed' })
+    expect(await fetchIssueState(Number(open.ref), REPO, source)).toBe('OPEN')
+    expect(await fetchIssueState(Number(closed.ref), REPO, source)).toBe('CLOSED')
+    expect(asked).toEqual([REPO, REPO])
   })
 
-  it('fetchIssueStateAsync throws IssueNotFoundError for the not-found stderr', async () => {
-    fakeGhFailingWith(NOT_FOUND)
-    await expect(fetchIssueStateAsync(999999, REPO)).rejects.toBeInstanceOf(IssueNotFoundError)
+  it('throws IssueNotFoundError for a task the tracker answers it does not have', async () => {
+    await expect(fetchIssueState(999999, REPO, memory().source)).rejects.toBeInstanceOf(IssueNotFoundError)
   })
 
-  it('any other failure (network, auth) is not a not-found — it stays a plain error', async () => {
-    for (const stderr of ['error connecting to api.github.com', 'HTTP 401: Bad credentials', 'HTTP 502: Bad Gateway']) {
-      fakeGhFailingWith(stderr)
-      let syncErr: unknown
-      try {
-        fetchIssueState(1, REPO)
-      } catch (err) {
-        syncErr = err
-      }
-      expect(syncErr).toBeInstanceOf(Error)
-      expect(syncErr).not.toBeInstanceOf(IssueNotFoundError)
-      const asyncErr = await fetchIssueStateAsync(1, REPO).catch((err: unknown) => err)
-      expect(asyncErr).toBeInstanceOf(Error)
-      expect(asyncErr).not.toBeInstanceOf(IssueNotFoundError)
+  it('a task read that fails, or an absence the repository cannot confirm, is not a not-found', async () => {
+    for (const faults of [{ getTask: 'HTTP 502: Bad Gateway' }, { listTasks: 'HTTP 404: Not Found' }]) {
+      const err = await fetchIssueState(1, REPO, memory({ faults }).source).catch((caught: unknown) => caught)
+      expect(err).toBeInstanceOf(Error)
+      expect(err).not.toBeInstanceOf(IssueNotFoundError)
     }
   })
 
-  it('both lookups pass --repo <owner>/<repo> to gh issue view', async () => {
-    const bin = tempDir('vinaya-sweep-fake-gh-args-')
-    const log = join(bin, 'args.log')
-    const gh = join(bin, 'gh')
-    writeFileSync(gh, `#!/bin/sh\necho "$@" >> '${log}'\necho '{"state":"OPEN"}'\n`)
-    chmodSync(gh, 0o755)
-    process.env.PATH = `${bin}:${savedPath}`
-    expect(fetchIssueState(1067, REPO)).toBe('OPEN')
-    expect(await fetchIssueStateAsync(1067, REPO)).toBe('OPEN')
-    const calls = readFileSync(log, 'utf8').trim().split('\n')
-    expect(calls).toEqual([
-      'issue view 1067 --repo atta-labs/vinaya --json state',
-      'issue view 1067 --repo atta-labs/vinaya --json state'
-    ])
-  })
-
-  it('classifyTaskFolder passes the resolved repository to the Issue lookup', () => {
+  it('classifyTaskFolder passes the resolved repository to the Issue lookup', async () => {
     const root = tempDir('vinaya-sweep-repo-arg-')
     const seen: string[] = []
     const deps = baseDeps(root, {
@@ -929,7 +900,7 @@ describe("the forge's not-found answer for an Issue — the one read failure tha
         return 'CLOSED'
       }
     })
-    classifyTaskFolder(101, root, deps)
+    await classifyTaskFolder(101, root, deps)
     expect(seen).toEqual(['atta-labs/vinaya'])
   })
 
@@ -938,7 +909,11 @@ describe("the forge's not-found answer for an Issue — the one read failure tha
     const never = () => {
       throw new IssueNotFoundError(101)
     }
-    const sync = classifyTaskFolder(101, root, baseDeps(root, { resolveRepo: () => null, fetchIssueState: never }))
+    const sync = await classifyTaskFolder(
+      101,
+      root,
+      baseDeps(root, { resolveRepo: () => null, fetchIssueState: never })
+    )
     expect(sync.kind).toBe('unknown')
     const asyncDeps = {
       ...asyncClassifyDeps(root, async () => never()),
@@ -1032,7 +1007,7 @@ describe('removing a folder that holds a read-only reviewer snapshot', () => {
       mkdirSync(folder, { recursive: true })
       readOnlySnapshot(folder)
     }
-    const syncReport = sweepModernTasks(baseDeps(root, { fetchIssueState: () => 'CLOSED', rm: removeTree }), 2)
+    const syncReport = await sweepModernTasks(baseDeps(root, { fetchIssueState: () => 'CLOSED', rm: removeTree }), 2)
     expect(syncReport.removed.map((r) => r.folder)).toEqual(['Issue #1'])
     expect(existsSync(syncFolder)).toBe(false)
     const { deps } = engineAsyncDeps(root, { rm: removeTree, fetchIssueState: async () => 'CLOSED' })
@@ -1277,32 +1252,5 @@ describe("removes one finished task's worktree", () => {
     const result = await removeFinishedTaskWorktree(2, deps)
     expect(result.outcome).toBe('failed')
     expect(result.reason).toContain('disk busy')
-  })
-})
-
-describe('the branch lookup of the synchronous sweep', () => {
-  const savedPath = process.env.PATH
-  const savedBackoff = process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS
-
-  afterEach(() => {
-    process.env.PATH = savedPath
-    if (savedBackoff === undefined) delete process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS
-    else process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS = savedBackoff
-  })
-
-  it('repeats a read that failed once, and names the branch from the label and title', () => {
-    const bin = tempDir('vinaya-sweep-branch-gh-')
-    const gh = join(bin, 'gh')
-    writeFileSync(
-      gh,
-      `#!/bin/sh
-if [ ! -f '${bin}/failed' ]; then : > '${bin}/failed'; echo 'error connecting to api.github.com' >&2; exit 1; fi
-echo '{"labels":[{"name":"vinaya/tranche:demo"}],"title":"[demo] 2 — a task"}'
-`
-    )
-    chmodSync(gh, 0o755)
-    process.env.PATH = `${bin}:${savedPath}`
-    process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS = '1'
-    expect(developerBranchForSync(7)).toBe('task/demo/2')
   })
 })

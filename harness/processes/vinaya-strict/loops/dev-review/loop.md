@@ -674,7 +674,7 @@ lookup: right after the task and its developer branch are resolved (a
 fresh run and a continued one alike), the loop log (`<task
 folder>/output/driver.log`, the same file `vinaya task status --follow`
 tails) and this process's own stderr both receive the run-start marker
-— before the sweep's own `gh` calls, and before the one-driver-per-task
+— before the sweep's own forge reads, and before the one-driver-per-task
 lock below is even read.
 
 <!-- VINAYA:CLAIM: harness/kernel/log/client/loop-log.ts contains:detail.resumed ? 'Resumed' : 'run started' -->
@@ -685,22 +685,23 @@ The sweep is then STARTED, not awaited: the Engine's runner calls
 `harness/processes/vinaya-strict/loops/dev-review/run-control/task-sweep.ts`'s `sweepModernTasksAsync`
 (`liveSweepTasks`, `run-engine.ts`) and keeps going immediately, so the
 run's first developer dispatch never waits on it, however many folders
-it still has to classify. `vinaya-task-sweep` on demand is unaffected —
-it still calls the original, synchronous `runTaskSweep`/
-`classifyTaskFolder`, unchanged; the async path exists only for this
-driver's own start-of-run call, since a synchronous, sequential `gh`
-call per folder would otherwise starve the event loop that carries a
-concurrently dispatched agent's own output.
+it still has to classify. `vinaya-task-sweep` on demand calls `runTaskSweep`,
+which classifies one folder after another; the driver's own start-of-run
+call classifies a few at a time and does not block on its pull request
+reads, since blocking, sequential reads per folder would starve the event
+loop that carries a concurrently dispatched agent's own output.
 
-Every OTHER task folder whose Issue is closed, whose Issue the forge
-reports as nonexistent (`gh`'s "Could not resolve to an Issue" — an
-orphan, e.g. a folder a test once wrote under a fixture number; any other
-read failure still keeps the folder as unknown), or whose pull request is
-merged or closed is removed, exactly as the synchronous sweep decides
-it — the keep-policy itself is unchanged, only how it runs:
-`classifyTaskFolderAsync` mirrors `classifyTaskFolder`'s decision and
-reason text over non-blocking `gh` lookups, run with a small bounded
-concurrency rather than one after another.
+Every OTHER task folder whose Issue is closed, whose Issue the tracker
+reports as nonexistent (an orphan, e.g. a folder a test once wrote under a
+fixture number; any other read failure still keeps the folder as unknown),
+or whose pull request is merged or closed is removed. Both sweeps decide
+that through the one function, `classifyTaskFolderAsync`. The Issue's state
+is read through the tracker contract; its "no such Issue" removes a folder
+only once a listing of the same repository also answers, since a repository
+the login cannot see gives the same answer.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-sweep.ts contains:const task = await tracker.getTask(String(issue)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-sweep.ts contains:await tracker.listTasks({ state: 'all', limit: 1, omitBody: true }) -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:Sweep finished: removed -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:Sweep could not remove -->
@@ -768,7 +769,7 @@ so skipping it outright removes wasted, synchronous work rather than
 changing any observable behavior; `vinaya-task-sweep --include-legacy`
 remains the only way to read or remove anything in the earlier layout.
 
-A sweep failure — a `gh` read timing out, a folder that resists removal
+A sweep failure — a forge read timing out, a folder that resists removal
 — is reported to the per-task driver log (`Log sweep failed: …`) and otherwise ignored: it is never a reason THIS run pauses
 or exits, the same "the mechanics stalled, not a review verdict"
 tolerance a flush failure already gets (below). The sweep is awaited in one
@@ -2211,7 +2212,7 @@ Both phrases reach an Operator unchanged through `task_status`: the catalog's st
 
 **A request identity out of a claim's CONTENTS is treated as a path component, because it becomes one.** `release` hands it to the store's own path builder for `rmSync`, so the parser rejects any `requestId` that is not a bounded hex-shaped identity, and the path builder refuses one too rather than trusting its caller. A reader that parses every file in the folder is exactly what widens who can put a string there. `startedAt` is still accepted freely and handled at the display side above: an odd claim is still a claim, and refusing to read one would cost the accurate reading this state exists to give.
 
-**A claim file is size-bounded before it is parsed, must be a regular file, and dead claims are deleted.** The reader skips any file past a generous per-claim ceiling rather than reading it into memory to fail. The size is taken with `lstatSync`, and anything that is not a plain file is skipped outright: `statSync` FOLLOWS a symlink and reports `0` for a FIFO or a character device, so the ceiling passed exactly the inputs that hurt — reading a FIFO blocks with no timeout, hanging the whole synchronous status read and with it `task_status`, and a link to `/dev/zero` allocates until the process dies. A file whose CONTENTS name a different identity than its NAME is skipped too. The identity in the body reaches a path — `release` and the prune both hand one to `rmSync` — so a body naming another claim would delete that claim's file, possibly a live, still-preparing one, and leave the file it was read from in place to do it again on the next pass. The writer only ever puts a record at its own identity's path, so nothing this store wrote is rejected, and it is what makes the path the prune rebuilds provably the file each record came from. And because only a failed launch and the supersede path ever release a claim, the folder would otherwise grow one file per distinct start request for the life of the checkout: the start handler prunes, before writing its own claim, every claim past the reporting window with no live launch behind it — strictly weaker than the supersede path's own test, so pruning one only saves the next reader a parse. A read never deletes.
+**A claim file is size-bounded before it is parsed, must be a regular file, and dead claims are deleted.** The reader skips any file past a generous per-claim ceiling rather than reading it into memory to fail. The size is taken with `lstatSync`, and anything that is not a plain file is skipped outright: `statSync` FOLLOWS a symlink and reports `0` for a FIFO or a character device, so the ceiling passed exactly the inputs that hurt — reading a FIFO blocks with no timeout, hanging the whole status read and with it `task_status`, and a link to `/dev/zero` allocates until the process dies. A file whose CONTENTS name a different identity than its NAME is skipped too. The identity in the body reaches a path — `release` and the prune both hand one to `rmSync` — so a body naming another claim would delete that claim's file, possibly a live, still-preparing one, and leave the file it was read from in place to do it again on the next pass. The writer only ever puts a record at its own identity's path, so nothing this store wrote is rejected, and it is what makes the path the prune rebuilds provably the file each record came from. And because only a failed launch and the supersede path ever release a claim, the folder would otherwise grow one file per distinct start request for the life of the checkout: the start handler prunes, before writing its own claim, every claim past the reporting window with no live launch behind it — strictly weaker than the supersede path's own test, so pruning one only saves the next reader a parse. A read never deletes.
 
 **The child's identity is captured with the SETTLING read.** A vendor CLI installed behind a `#!/usr/bin/env node` shebang performs a second, user-space `execve`, so `comm` read too early captures `env` rather than the image that survives. A capture taken mid-exec-chain can never match a later re-read, which would make `claimLaunchIsAlive` call a live launch gone and let the supersede path start a second one — so the capture goes through `captureSettledChildSnapshot`, the same read `task-run-background.ts` already uses on this spawn-then-capture shape, while the later CHECK stays a plain single read.
 
@@ -2219,11 +2220,21 @@ Both phrases reach an Operator unchanged through `task_status`: the catalog's st
 
 **The resolver behind the prepared-run tools gates on the frozen brief, not on a state kind.** `resolveIssueForRef` — the resolution behind `task_escalation_read`, `task_resume` and `task_cancel` — used `state.kind !== 'not_started'` as its proxy for "this task has been prepared or has a run". Once a planned task with an accepted start reads `starting`, no state kind means that any more: a PREPARED task whose driver has not written its lock yet reads `starting` too, and it has a pause and an escalation to read like any other. So the status VIEW carries `briefFrozenIssues` — the fact the reader already knows — and the resolver reads that. It rides on the view rather than on each row because `commands/task-status.ts` serializes a row verbatim into the public `--json` envelope, so a new row field would be a change to that schema. Gating on the kinds instead would answer "no open task matches" for a task that is open, listed and readable, purely because a start was in flight.
 
+### Which tasks a status reads
+
+The open task Issues come from the tracker: every page of them, however many are open; a named Issue is read on its own, and a named tranche task through its plan's label. A listing also shows a backlog Issue this machine has never run when its brief is frozen: it finds the candidates with one tracker search for each spelling of the brief's marker, and shows one only after reading that Issue's own brief. A failed search finds nothing and hides no task this machine has already run.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:return tracker.listTasks({ state: 'open', omitBody: true, ...(labels.length > 0 ? { labels } : {}) }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:export const BRIEF_CANDIDATE_PHRASES: readonly string[] = markerSpellings(FROZEN_BRIEF_MARKER) -->
+
 ### Where a run is: round, phase, time in phase, and the last confidence
 
 `task_status` and `vinaya task status` answer more than "is it running": each row carries WHERE the run is, and every field is read from a record that either exists or explicitly does not — an absent fact reads `null` (a dash, in the table), never an estimate.
 
-For what each row reads off the forge, a listing asks the code host once for the comments and pull requests of all its tasks: one GraphQL request for every 50 of them. An Issue holding more comments than the request returned, or a pull request list that may be cut short, is read by itself; a failed request leaves every task to its own two reads. A read of one named task asks only for that task.
+For what each row reads off the forge, a listing asks the code host once for the comments and pull requests of all its tasks: one GraphQL request for every 50 of them. An Issue holding more comments than the request returned, or a pull request list that may be cut short, is read by itself; a failed request leaves every task to its own two reads, and the comments are then read through the tracker, a few tasks at a time. A failed comment read that the listing cannot go on without, that of any task other than a search hit not yet confirmed, stops the reads still running, starts no other and fails the status, so a tracker that hangs holds it for one read's time limit however many tasks are left. A read of one named task asks only for that task.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:const COMMENT_READS_AT_ONCE = 4 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:if (endsStatus.has(issue)) stop.abort(error) -->
 
 - **Round and phase** come from the loop's own `loop_state` record — the same record this file's "The loop's own recovery record" section describes, whose `phase` string mirrors `Decision['type']`. The shown phase maps one-to-one from the recorded one (`TASK_PHASE_LABELS`, `harness/processes/vinaya-strict/tools/task-phase-history.ts`):
 
@@ -2260,7 +2271,9 @@ Each in-flight row also carries what its phase has typically taken on this repos
 
 - **A record that does not parse reports nothing rather than a zero.** A `loop_state` whose `recordedAt` is not a timestamp (the schema requires only a non-empty string) yields no time in phase at all, the same dash every other unrecorded fact gets.
 
-- **Each `gh` read is bounded in time as well as in count.** The reads are synchronous, and that same server chains every request through one promise, so a `gh` that hangs would hold every other task's queued call behind it. Every read this feature makes carries the same timeout and output ceiling — the history reads, and the task-status reader's own `gh issue list`/`gh issue view` per task — and an expiry is just another failed read: the column empties, nothing raises. A comment whose `body` or author login is not a string, like a pull-request number that is not a positive integer on either read path, is dropped at the parse rather than handed to a parser that would throw the whole status answer away.
+- **Each read is bounded in time as well as in count.** That same server chains every request through one promise, so a read that hangs would hold every other task's queued call behind it. A status reads tasks, their comments and their label history through the tracker contract, and each such read, all its pages together, ends after twenty seconds when the answer is not complete; the request it is waiting on is stopped. The server still answers one call at a time. The history reads here are synchronous `gh` calls with the same twenty seconds and an output ceiling. An expiry is just another failed read: a read of one task marks what it could not read and never shows the task as not started, and the history column empties. A comment whose `body` or author login is not a string, like a pull-request number that is not a positive integer on either read path, is dropped at the parse rather than handed to a parser that would throw the whole status answer away.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:export const STATUS_READ_TIMEOUT_MS = 20_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/task-tracker.ts contains:export async function readWithinStatusLimit<T>( -->
 - **The median, never the mean**, with the sample count shown beside it: one pull request left open over a weekend would drag a mean into uselessness.
 - **Too thin an answer is no answer.** A phase with fewer than `MIN_PHASE_HISTORY_SAMPLES` past intervals reports nothing, and so does a phase with no comparable interval at all — `publishing` (one comment post), `paused` (it ends when a person acts) and `awaiting confidence` (not separable from the developer turn it interrupts). A round whose verdicts were never posted as comments contributes no interval of either kind: the record does not say where that round's time went. Today the driver posts a round's verdicts when it publishes, so a multi-round pull request contributes one reviewing interval and no developing interval, which is why a repository can show a typical reviewing time and no typical developing time at all.
 - **A forge failure costs the column, never the row.** A failed list read, a failed comment read, malformed JSON, a comment with no readable body or a read that timed out yields no typical time — the status read still answers. A read that reached NOTHING (the list read failed, or every pull request it named failed) is reported as failed and honoured only for the back-off above, so a later status read tries again rather than serving an emptiness the forge never actually reported; a partial read is real history and keeps the full lifetime.

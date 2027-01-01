@@ -225,7 +225,7 @@ type VibeReviewDeps = {
   /** The repository the review runs in, as `owner/repo`; `undefined` when it cannot be read. */
   readRepository: () => string | undefined
   /** The linked Issue's title, read from the same repository and Issue number; `undefined` when it cannot be read. */
-  readTitle: (repository: string, issue: number) => string | undefined
+  readTitle: (repository: string, issue: number) => string | undefined | Promise<string | undefined>
   /** The model each reviewer seat runs on, as the dispatch model selection gives it; absent when none is known. */
   resolveModels: (agent: 'claude' | 'codex', brief: string) => Partial<Record<ReviewerSeat, string>>
   /** The Log handle the review's run is recorded on; `undefined` when nothing is recorded. */
@@ -492,6 +492,18 @@ export function trackerActor(source: TrackerSource = quietRepositoryTracker): ()
   return async () => (await source()).authenticatedUser()
 }
 
+/** An Issue's title as the tracker holds it; `undefined` when there is none or it cannot be read. */
+export function trackerTitle(source: TrackerSource = quietRepositoryTracker): VibeReviewDeps['readTitle'] {
+  return async (repository, issue) => {
+    try {
+      const title = (await (await source(repository)).getTask(String(issue)))?.title.trim()
+      return title ? title : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
 const LIVE: VibeReviewDeps = {
   readPr,
   readRepository: () => {
@@ -501,14 +513,7 @@ const LIVE: VibeReviewDeps = {
       return undefined
     }
   },
-  readTitle: (repository, issue) => {
-    try {
-      const title = ghApiGet<{ title?: unknown }>(`repos/${repository}/issues/${issue}`).title
-      return typeof title === 'string' && title.trim() !== '' ? title.trim() : undefined
-    } catch {
-      return undefined
-    }
-  },
+  readTitle: trackerTitle(),
   resolveModels: (agent, brief) => {
     const model = resolveModelFromRationale(agent, brief, undefined)
     return model === undefined ? {} : { 'code-reviewer': model, security: model }
@@ -914,7 +919,7 @@ export async function runVibeReview(
     if (repository !== undefined) {
       let title: string | undefined
       try {
-        title = deps.readTitle(repository, task)
+        title = await deps.readTitle(repository, task)
       } catch {
         title = undefined
       }

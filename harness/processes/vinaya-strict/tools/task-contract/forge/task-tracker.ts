@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { execErrorText, isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
@@ -105,6 +106,76 @@ export const startTrackerSource: TrackerSource = createRepositoryTracker(
   }),
   (name) => resolveTracker(name, { timeoutMs: START_READ_TIMEOUT_MS })
 )
+
+/** The bound on one read a status makes of the tracker, all its pages together. */
+export const STATUS_READ_TIMEOUT_MS = 20_000
+
+/** The running status read's own abort signal, so a request it started is stopped when the read's time is up. */
+const statusRead = new AsyncLocalStorage<AbortSignal>()
+
+/** Runs one `gh` request of a status read, stopped by its own deadline or by that of the whole read. */
+async function statusGh(args: string[], maxBuffer?: number, signal?: AbortSignal): Promise<string> {
+  const signals = [signal, statusRead.getStore()].filter((s): s is AbortSignal => s !== undefined)
+  const request = execFileAsync('gh', args, {
+    encoding: 'utf8',
+    killSignal: 'SIGKILL',
+    timeout: STATUS_READ_TIMEOUT_MS,
+    ...(maxBuffer === undefined ? {} : { maxBuffer }),
+    ...(signals.length === 0 ? {} : { signal: AbortSignal.any(signals) })
+  })
+  request.child.stdin?.end()
+  return (await request).stdout
+}
+
+/**
+ * The tracker a status reads: that of the repository `gh` acts on, each request bounded by the status read limit.
+ * `gh` replaces the requests, so a test runs the real tracker over scripted answers.
+ */
+export function createStatusTrackerSource(
+  gh: (args: string[], maxBuffer?: number, signal?: AbortSignal) => Promise<string> = statusGh
+): TrackerSource {
+  return createRepositoryTracker(
+    createGhRepository((args) => gh(args)),
+    (name) => resolveTracker(name, { timeoutMs: STATUS_READ_TIMEOUT_MS, runner: gh })
+  )
+}
+
+export const statusTrackerSource: TrackerSource = createStatusTrackerSource()
+
+/**
+ * One read of the tracker, the repository lookup and every page included, under one time limit. A read that is not
+ * complete in time rejects, and the request it is waiting on is stopped. `stop` ends the read the same way before
+ * its time is up, for a read whose answer can no longer be used.
+ */
+export async function readWithinStatusLimit<T>(
+  source: TrackerSource,
+  read: (tracker: Tracker) => Promise<T>,
+  stop?: AbortSignal
+): Promise<T> {
+  stop?.throwIfAborted()
+  const abort = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`the tracker did not answer within ${STATUS_READ_TIMEOUT_MS / 1000} seconds`))
+      abort.abort()
+    }, STATUS_READ_TIMEOUT_MS)
+  })
+  let onStop: (() => void) | undefined
+  const stopped = new Promise<never>((_resolve, reject) => {
+    onStop = () => {
+      reject(stop?.reason)
+      abort.abort()
+    }
+    stop?.addEventListener('abort', onStop, { once: true })
+  })
+  try {
+    return await Promise.race([statusRead.run(abort.signal, async () => read(await source())), deadline, stopped])
+  } finally {
+    clearTimeout(timer)
+    if (onStop) stop?.removeEventListener('abort', onStop)
+  }
+}
 
 const ISSUE_REF = /^#?(\d+)$/
 const ISSUE_URL_REF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i

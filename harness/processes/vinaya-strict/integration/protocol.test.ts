@@ -7,6 +7,7 @@ import { TASK_TOOL_NAMES } from '@harness/kernel/tools/catalog/task-tools'
 import type { VendoredVinaya } from '../tools/self-host.js'
 import { claudeMcpJsonConfig, codexMcpServersToml } from './adapters.js'
 import { TASK_TOOLS_MCP_SERVER_NAME } from './server.js'
+import { trackerGhCases } from '../tests/tracker-gh.js'
 
 /**
  * Protocol-level fixtures (O3): a REAL JSON-RPC client drives the shared server
@@ -89,22 +90,20 @@ case "$* " in
   "api repos/attalabs/vinaya/issues/9401 "*) echo '{"number":9401,"title":"A fixture task","state":"open","labels":[{"name":"vinaya/tranche:demo"}],"html_url":"https://github.com/attalabs/vinaya/issues/9401","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}'; exit 0 ;;
   "api repos/attalabs/vinaya/issues/9402 "*) echo '{"number":9402,"title":"A fixture task","state":"open","labels":[{"name":"vinaya/tranche:demo"}],"html_url":"https://github.com/attalabs/vinaya/issues/9402","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}'; exit 0 ;;
 esac
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  cat <<'JSON'
-[
-  {"number":9401,"title":"[demo] 1 — Protocol fixture task","labels":[{"name":"vinaya/tranche:demo"}]},
-  {"number":9402,"title":"[demo] 2 — Protocol fixture task","labels":[{"name":"vinaya/tranche:demo"}]}
-]
-JSON
-  exit 0
-fi
-# The frozen brief the status read looks for.
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  cat <<'JSON'
-{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}],"labels":[{"name":"vinaya/tranche:demo"}]}
-JSON
-  exit 0
-fi
+${trackerGhCases(
+  join(sandbox, 'tracker'),
+  'attalabs/vinaya',
+  [1, 2].map((id) => ({
+    number: 9400 + id,
+    title: `[demo] ${id} — Protocol fixture task`,
+    labels: ['vinaya/tranche:demo'],
+    // The frozen brief the status read looks for.
+    comments: [
+      { body: '<!-- vinaya:brief:v1 -->\nBrief hash: deadbeef\n\nA brief body.', author: { login: 'daniboomerang' } }
+    ]
+  })),
+  [9401, 9402]
+)}
 if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
   echo '[]'
   exit 0
