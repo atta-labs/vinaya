@@ -198,7 +198,6 @@ describe('the live Brain’s screens', () => {
       ['Mission Control', '/live', true],
       ['Statistics', '/live/statistics', false],
       ['Findings', '/live/findings', false],
-      ['Proposals', undefined, false],
       ['Configuration', '/live/configuration', false]
     ])
     const activeOn = (path: string) =>
@@ -266,7 +265,7 @@ describe('the live Brain’s screens', () => {
     expect(header).toContain('title="live · updated 4s ago"')
     expect(header).toContain('data-board-field="pulse-text">live<')
     expect(header).toContain('href="/live/findings"')
-    expect(header).toContain('data-screen-soon="Proposals"')
+    expect(header).not.toContain('data-screen-soon')
     expect(header).not.toContain('href="/live/proposals"')
   })
 })

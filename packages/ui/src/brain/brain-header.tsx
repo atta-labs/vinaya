@@ -23,7 +23,6 @@ import {
   useAnyNavigationMenuOpen,
   VinayaBrainIcon
 } from '../components'
-import { BACKDROP_BLUR } from '../lib/layers'
 import { NextLink } from '../lib/next-link'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
@@ -104,18 +103,14 @@ function BarPanel({ label, side = 'end', children }: { label: string; side?: 'st
   )
 }
 
-/** The page under the bar softly blurred while a panel hangs from it, as under the public site's menus. */
+/** Over the page while a panel hangs from the bar, clear so the page stays readable: a click on it closes the panel. */
 function BarPanelsBackdrop() {
   const open = useAnyNavigationMenuOpen()
   return (
     <div
       aria-hidden='true'
       onClick={closeNavigationMenus}
-      className={cn(
-        BACKDROP_BLUR,
-        'fixed inset-x-0 top-14 bottom-0 z-40 transition-opacity duration-[90ms] ease-out motion-reduce:transition-none',
-        open ? 'opacity-100' : 'pointer-events-none opacity-0'
-      )}
+      className={cn('fixed inset-x-0 top-14 bottom-0 z-40', open ? '' : 'pointer-events-none')}
     />
   )
 }
