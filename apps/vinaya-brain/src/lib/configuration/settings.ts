@@ -3,12 +3,37 @@
  * reads them from the repository's configuration and answers them by `id` (`ConfigurationAnswer`).
  */
 
+export type NumberUnit = { singular: string; plural: string }
+
+export const NUMBER_UNITS = {
+  rounds: { singular: 'round', plural: 'rounds' },
+  files: { singular: 'file', plural: 'files' },
+  tasks: { singular: 'task', plural: 'tasks' },
+  hours: { singular: 'hour', plural: 'hours' },
+  minutes: { singular: 'minute', plural: 'minutes' },
+  days: { singular: 'day', plural: 'days' },
+  seconds: { singular: 'second', plural: 'seconds' },
+  merges: { singular: 'merge', plural: 'merges' },
+  perDay: { singular: 'a day', plural: 'a day' },
+  runs: { singular: 'run', plural: 'runs' },
+  times: { singular: 'time', plural: 'times' }
+} as const
+
+/** Whether a reading is a number, scientific notation included, rather than words such as "No limit". */
+export function isNumberText(value: string): boolean {
+  return !Number.isNaN(Number(value))
+}
+
+export function numberUnit(value: string, unit: NumberUnit): string {
+  return Number(value) === 1 ? unit.singular : unit.plural
+}
+
 /** How a setting's value is drawn. A `sides` value is `true` when the second option is picked. */
 export type SettingControl =
   | { kind: 'switch' }
   | { kind: 'sides'; options: readonly [string, string] }
   | { kind: 'select'; options: readonly string[] }
-  | { kind: 'number'; unit: string }
+  | { kind: 'number'; unit: NumberUnit }
   | { kind: 'text' }
   | { kind: 'plain' }
   /** A setting Vinaya does not have yet. */
@@ -73,6 +98,16 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             standard: 'Off',
             key: 'factoryMode',
             doc: 'features/configuration/the-file-and-its-keys#factorymode'
+          },
+          {
+            id: 'riskyChanges',
+            name: 'Parts that wait for a person',
+            line: 'Changes to these parts wait for a person to merge, even when Vinaya can merge other work.',
+            control: { kind: 'plain' },
+            gives: 'You can see which parts always wait. The configuration file lists the paths and who to ask.',
+            standard: 'None',
+            key: 'riskyChanges',
+            doc: 'features/configuration/the-file-and-its-keys#riskychanges'
           },
           {
             id: 'scopeBoundary',
@@ -182,7 +217,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'reviewPolicy.maxRounds',
             name: 'How often code may go back',
             line: 'After this many rounds of review and repair, Vinaya asks you.',
-            control: { kind: 'number', unit: 'rounds' },
+            control: { kind: 'number', unit: NUMBER_UNITS.rounds },
             gives: 'The work cannot go round and round for ever.',
             standard: '8 rounds',
             key: 'reviewPolicy.maxRounds',
@@ -193,7 +228,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'planning.reviewRoundLimit',
             name: 'How often a plan may go back',
             line: 'After this many rounds, Vinaya asks you.',
-            control: { kind: 'number', unit: 'rounds' },
+            control: { kind: 'number', unit: NUMBER_UNITS.rounds },
             gives: 'A weak plan comes to you early.',
             standard: '2 rounds',
             key: 'planning.reviewRoundLimit',
@@ -203,7 +238,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'planning.collisionThreshold',
             name: 'Files two tasks may share',
             line: 'Above this, the plan must say that the tasks can get in each other’s way.',
-            control: { kind: 'number', unit: 'files' },
+            control: { kind: 'number', unit: NUMBER_UNITS.files },
             gives: "Two tasks do not break each other's work.",
             standard: '3 files',
             key: 'planning.collisionThreshold',
@@ -250,7 +285,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'batch.maxCapacity',
             name: 'Tasks at the same time',
             line: 'How many tasks run together.',
-            control: { kind: 'number', unit: 'tasks' },
+            control: { kind: 'number', unit: NUMBER_UNITS.tasks },
             gives: 'More tasks finish sooner. They also use more of your AI plan at once.',
             standard: '1 task',
             key: 'batch.maxCapacity',
@@ -260,7 +295,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'reviewPolicy.maxTaskMinutes',
             name: 'Longest time for one task',
             line: 'After this, Vinaya stops and asks you.',
-            control: { kind: 'number', unit: 'hours' },
+            control: { kind: 'number', unit: NUMBER_UNITS.hours },
             gives: 'A task that is stuck comes to you. It does not run all week.',
             standard: '3 hours',
             key: 'reviewPolicy.maxTaskMinutes',
@@ -271,7 +306,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'dispatch.timeoutMs',
             name: 'Longest turn for the agent that writes',
             line: 'One turn is one stretch of work without a stop.',
-            control: { kind: 'number', unit: 'hours' },
+            control: { kind: 'number', unit: NUMBER_UNITS.hours },
             gives: 'An agent that hangs is stopped.',
             standard: '4 hours',
             key: 'dispatch.timeoutMs',
@@ -281,7 +316,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'dispatch.reviewerTimeoutMs',
             name: 'Longest turn for a reviewer',
             line: 'The same, for the agent that reads the code.',
-            control: { kind: 'number', unit: 'minutes' },
+            control: { kind: 'number', unit: NUMBER_UNITS.minutes },
             gives: 'A review that hangs is stopped.',
             standard: '20 minutes',
             key: 'dispatch.reviewerTimeoutMs',
@@ -291,7 +326,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'report.commandTimeoutMs',
             name: 'Longest test command',
             line: 'For one command that shows the work is right.',
-            control: { kind: 'number', unit: 'minutes' },
+            control: { kind: 'number', unit: NUMBER_UNITS.minutes },
             gives: 'A slow command cannot block the work.',
             standard: '15 minutes',
             key: 'report.commandTimeoutMs',
@@ -301,7 +336,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'reviewPolicy.readyPushTimeoutMinutes',
             name: 'Longest wait at the end',
             line: 'For the last step, when the work is sent to GitHub.',
-            control: { kind: 'number', unit: 'minutes' },
+            control: { kind: 'number', unit: NUMBER_UNITS.minutes },
             gives: 'The last step cannot hang.',
             standard: '20 minutes',
             key: 'reviewPolicy.readyPushTimeoutMinutes',
@@ -683,7 +718,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'logs.keepDays',
             name: 'Keep the copy on a computer for',
             line: 'Older records are removed from that computer.',
-            control: { kind: 'number', unit: 'days' },
+            control: { kind: 'number', unit: NUMBER_UNITS.days },
             gives: 'Old copies do not fill the disk.',
             standard: '90 days',
             key: 'logs.keepDays',
@@ -693,8 +728,8 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'logs.keepUnsentDays',
             name: 'Keep records that were not sent for',
             line: 'When the network is down, they wait here.',
-            control: { kind: 'number', unit: 'days' },
-            more: [{ label: 'Longest try to send', control: { kind: 'number', unit: 'seconds' } }],
+            control: { kind: 'number', unit: NUMBER_UNITS.days },
+            more: [{ label: 'Longest try to send', control: { kind: 'number', unit: NUMBER_UNITS.seconds } }],
             gives: 'No record is lost when the network is down.',
             standard: '30 days, 3 seconds',
             key: 'logs.keepUnsentDays, logs.sendSeconds',
@@ -734,9 +769,9 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
                 label: 'Model',
                 control: { kind: 'select', options: ['Claude Sonnet 5.6', 'Claude Opus 5.6', 'gpt-6.2-sol'] }
               },
-              { label: 'Start after', control: { kind: 'number', unit: 'merges' } },
-              { label: 'At most', control: { kind: 'number', unit: 'a day' } },
-              { label: 'Longest time', control: { kind: 'number', unit: 'minutes' } }
+              { label: 'Start after', control: { kind: 'number', unit: NUMBER_UNITS.merges } },
+              { label: 'At most', control: { kind: 'number', unit: NUMBER_UNITS.perDay } },
+              { label: 'Longest time', control: { kind: 'number', unit: NUMBER_UNITS.minutes } }
             ],
             gives: 'You get the likely cause of a problem, and an idea to fix it.',
             standard: 'Off',
@@ -748,7 +783,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'council.maxRuns',
             name: 'Past runs it may read',
             line: 'More runs give a better answer and cost more.',
-            control: { kind: 'number', unit: 'runs' },
+            control: { kind: 'number', unit: NUMBER_UNITS.runs },
             gives: 'More runs give a better answer. They also cost more.',
             standard: '20 runs',
             key: 'council.maxRuns',
@@ -758,11 +793,11 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             id: 'findings',
             name: 'When a problem counts',
             line: 'It came back this often, or one task passed these limits.',
-            control: { kind: 'number', unit: 'times' },
+            control: { kind: 'number', unit: NUMBER_UNITS.times },
             more: [
-              { label: 'Rounds in one task, more than', control: { kind: 'number', unit: 'rounds' } },
-              { label: 'Time for one task, more than', control: { kind: 'number', unit: 'minutes' } },
-              { label: 'Start after', control: { kind: 'number', unit: 'runs' } }
+              { label: 'Rounds in one task, more than', control: { kind: 'number', unit: NUMBER_UNITS.rounds } },
+              { label: 'Time for one task, more than', control: { kind: 'number', unit: NUMBER_UNITS.minutes } },
+              { label: 'Start after', control: { kind: 'number', unit: NUMBER_UNITS.runs } }
             ],
             gives: 'You see problems that come back, not every small one.',
             standard: 'The same',
@@ -790,7 +825,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
                 label: 'Checks the answer',
                 control: { kind: 'select', options: ['Claude Sonnet 5.6', 'Claude Opus 5.6', 'gpt-6.2-sol'] }
               },
-              { label: 'At most', control: { kind: 'number', unit: 'a day' } }
+              { label: 'At most', control: { kind: 'number', unit: NUMBER_UNITS.perDay } }
             ],
             gives: 'You only read and decide. You do not start from nothing.',
             standard: 'Off',
