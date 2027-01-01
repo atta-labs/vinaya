@@ -132,7 +132,7 @@ export const PRODUCT_GROUPS = [
       {
         id: 'brain-bar',
         name: 'Brain top bar',
-        line: 'Screens, live hexagon and Settings, open and closed',
+        line: 'Screens, live hexagon, look and About, open and closed',
         wide: true
       },
       {

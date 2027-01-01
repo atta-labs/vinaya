@@ -228,8 +228,20 @@ const SURFACE = '[data-slot=navigation-menu-viewport], [data-slot=navigation-men
 function inZone(target: EventTarget | null) {
   return target instanceof Element && target.closest(ZONE) !== null
 }
+/** A panel of controls has a list of its own open: it is drawn outside the panel, and the pointer on it is still here. */
+function holdsOpenList(store: Ariakit.MenuStore | undefined) {
+  return store?.getState().contentElement?.querySelector('[aria-expanded=true]') != null
+}
+/**
+ * Whether the pointer is within the open panel's own box, whatever is drawn on top of it there: a tip or a list the
+ * panel opens stands outside the panel in the page, and the pointer on it has not left.
+ */
+function overPanel(store: Ariakit.MenuStore | undefined, x: number, y: number) {
+  const box = store?.getState().contentElement?.getBoundingClientRect()
+  return !!box && box.width > 0 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+}
 /** The pointer's last position, so a check later in time reads where it is now. */
-let pointer: { x: number; target: EventTarget | null } = { x: 0, target: null }
+let pointer: { x: number; y: number; target: EventTarget | null } = { x: 0, y: 0, target: null }
 function onMenu(target: EventTarget | null, x: number) {
   if (!(target instanceof Element)) return false
   if (target.closest(SURFACE)) return true
@@ -284,7 +296,11 @@ function NavigationMenu({ children }: { children?: React.ReactNode }) {
         window.clearTimeout(timer.current)
         // still on the zone (the bar between triggers, the band, the surface): check again later instead of closing
         const later = () => {
-          timer.current = window.setTimeout(() => (zoneHovered() ? later() : store.hide()), LEAVE_GRACE_MS)
+          timer.current = window.setTimeout(
+            () =>
+              zoneHovered() || overPanel(store, pointer.x, pointer.y) || holdsOpenList(store) ? later() : store.hide(),
+            LEAVE_GRACE_MS
+          )
         }
         later()
       }
@@ -298,8 +314,12 @@ function NavigationMenu({ children }: { children?: React.ReactNode }) {
     if (!open) return
     const move = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse') return
-      pointer = { x: event.clientX, target: event.target }
-      if (onMenu(event.target, event.clientX)) {
+      pointer = { x: event.clientX, y: event.clientY, target: event.target }
+      if (
+        onMenu(event.target, event.clientX) ||
+        overPanel(store, event.clientX, event.clientY) ||
+        holdsOpenList(store)
+      ) {
         window.clearTimeout(timer.current)
         timer.current = undefined
         return
@@ -312,7 +332,8 @@ function NavigationMenu({ children }: { children?: React.ReactNode }) {
     }
     // a finger lifting off the screen leaves everything too, but it is no pointer going away
     const out = (event: PointerEvent) => {
-      if (event.pointerType === 'mouse' && event.relatedTarget === null) store.hide()
+      if (event.pointerType !== 'mouse' || event.relatedTarget !== null) return
+      if (!overPanel(store, event.clientX, event.clientY)) store.hide()
     }
     document.addEventListener('pointermove', move, { passive: true })
     document.addEventListener('pointerout', out)
@@ -417,7 +438,15 @@ function NavigationMenuContent({ className, placement, children, ...props }: Nav
           portal
           alwaysVisible
           // a pointer on the zone around the panel (the bar, its band, the surface) is not outside it
-          hideOnHoverOutside={(event) => !inZone(event.target)}
+          hideOnHoverOutside={(event) =>
+            !inZone(event.target) &&
+            !holdsOpenList(store) &&
+            !overPanel(store, (event as MouseEvent).clientX, (event as MouseEvent).clientY)
+          }
+          // nor is a press on something the panel drew over itself; a focus event has no position and reads as before
+          hideOnInteractOutside={(event) =>
+            !overPanel(store, (event as MouseEvent).clientX, (event as MouseEvent).clientY)
+          }
           gutter={0}
           className={cn(
             LAYER.popup,

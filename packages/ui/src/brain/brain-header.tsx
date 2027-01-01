@@ -1,26 +1,37 @@
 'use client'
 
-import { SlidersHorizontal } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { CMSTheme } from '@vinaya/cms'
+import { Info } from 'lucide-react'
 import {
+  AppearanceRows,
   Badge,
   Button,
   ChromeFrame,
-  Dialog,
-  DialogContent,
-  DialogTrigger,
   LiveMark,
   type LiveMarkSignal,
+  Switch,
   Text,
+  ThemeButton,
+  Frame,
+  FrameSurface,
+  NavigationMenu,
+  NavigationMenuContent,
+  NavigationMenuTrigger,
+  NavigationMenuViewport,
+  closeNavigationMenus,
+  useAnyNavigationMenuOpen,
   VinayaBrainIcon
 } from '../components'
+import { BACKDROP_BLUR } from '../lib/layers'
 import { NextLink } from '../lib/next-link'
-import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
 import { BAR_SLIDE, useBarAway } from './bar-away'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
-/** Each screen's name on a phone, where the five share the bar with the logo and Settings. */
+/** Each screen's name on a phone, where the five share the bar with the logo, the look and About. */
 const SHORT_NAME = {
   'Mission Control': 'Control',
   Statistics: 'Stats',
@@ -39,7 +50,11 @@ export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   homeHref: string
   /** The screens, in the order the bar shows them. */
   screens: readonly BrainScreen[]
-  /** The workflows Settings lists; by default the one every screen shows. */
+  /** The themes the look offers; absent, there is no theme row. */
+  themes?: CMSTheme[]
+  /** Told when the look's motion switch moves; absent, there is no switch. */
+  onPause?: (paused: boolean) => void
+  /** The workflows About lists; by default the one every screen shows. */
   workflows?: BrainAboutProps['workflows']
   /** How the reading stands: the hexagon's signal, and the words it is hovered and read out with. */
   pulse: Pulse
@@ -65,11 +80,52 @@ function pulseWord(pulse: Pulse): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** Every panel opens from the same place, flush under the bar at its far right end, not under its own button. */
+function toBarEnd(button: Element | null | undefined) {
+  const bar = button?.closest('[data-slot=chrome-frame]')?.getBoundingClientRect()
+  return bar ? { x: bar.right, y: bar.bottom, width: 0, height: 0 } : null
+}
+
+/** A panel of controls hanging from the bar's right end: a dialog to a screen reader, not a list of links. */
+function BarPanel({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <NavigationMenuContent
+      role='dialog'
+      aria-label={label}
+      placement='bottom-end'
+      getAnchorRect={(anchor) => toBarEnd(anchor)}
+      // no room kept between it and the window's edge
+      overflowPadding={0}
+    >
+      <Frame size='md' className='flex flex-col'>
+        {children}
+      </Frame>
+    </NavigationMenuContent>
+  )
+}
+
+/** The page under the bar softly blurred while a panel hangs from it, as under the public site's menus. */
+function BarPanelsBackdrop() {
+  const open = useAnyNavigationMenuOpen()
+  return (
+    <div
+      aria-hidden='true'
+      onClick={closeNavigationMenus}
+      className={cn(
+        BACKDROP_BLUR,
+        'fixed inset-x-0 top-14 bottom-0 z-40 transition-opacity duration-[90ms] ease-out motion-reduce:transition-none',
+        open ? 'opacity-100' : 'pointer-events-none opacity-0'
+      )}
+    />
+  )
+}
+
 /**
- * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon and Settings. Settings holds the
- * theme, the surface, the colour scheme and the motion switch, the repository, the workflow and what ran, and the way
- * to the site. On a phone the screens keep their place in the bar, by shorter names, and Settings is a mark alone with the hexagon on its corner; no
- * menu hides them. A screen that is not there yet is dimmed there, with no room to say "Soon".
+ * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon, the look and About. The look
+ * holds the theme, the surface, the colour scheme and the motion switch; About the repository, the workflow, what ran and
+ * the way to the site. On a phone the screens keep their place in the bar, by shorter names, and About is a mark alone
+ * with the hexagon on its corner; no menu hides them. A screen that is not there yet is dimmed there, with no room to say
+ * "Soon".
  */
 export function BrainHeader({
   homeHref,
@@ -77,6 +133,8 @@ export function BrainHeader({
   pulse,
   pulseTitle = pulse.text,
   sticky = false,
+  themes,
+  onPause,
   ...about
 }: BrainHeaderProps) {
   const bar = useBarAway(sticky)
@@ -111,7 +169,7 @@ export function BrainHeader({
     </nav>
   )
   const shortWords = (
-    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-2 min-[390px]:gap-2.5 sm:gap-6'>
+    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-1.5 min-[390px]:gap-2.5 sm:gap-6'>
       {screens.map(({ label, href, active }) =>
         href ? (
           <NextLink
@@ -142,68 +200,106 @@ export function BrainHeader({
     </nav>
   )
   return (
-    <header
-      data-bar={sticky ? (bar.away ? 'away' : 'shown') : undefined}
-      onFocus={bar.show}
-      className={sticky ? cn('sticky top-0 z-30 bg-background', BAR_SLIDE) : undefined}
-    >
-      <ChromeFrame
-        variant='topbar'
-        className={cn('gap-3 px-4 sm:px-6', textureClass(CONTAINER_MATERIAL, CONTAINER_TONE))}
+    <>
+      <header
+        data-bar={sticky ? (bar.away ? 'away' : 'shown') : undefined}
+        onFocus={bar.show}
+        className={sticky ? cn('sticky top-0 z-30 bg-background', BAR_SLIDE) : undefined}
       >
-        <NextLink
-          href={homeHref}
-          variant='unstyled'
-          aria-label='Vinaya Brain'
-          title='Vinaya Brain'
-          className='flex shrink-0'
-          data-header-field='logo'
+        <ChromeFrame
+          variant='topbar'
+          data-navigation-menu-zone=''
+          className={cn(
+            'gap-3 px-4 max-sm:gap-1.5 max-sm:px-2.5 sm:px-6',
+            textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
+          )}
         >
-          <VinayaBrainIcon size='heading' still={about.paused} />
-        </NextLink>
-        <div className='absolute inset-y-0 left-1/2 hidden -translate-x-1/2 items-center md:flex'>{words}</div>
-        <div className='flex min-w-0 flex-1 justify-center md:hidden'>{shortWords}</div>
-        <div className='relative ml-auto flex items-center gap-3'>
-          <div
-            className='flex items-center justify-center gap-2 max-md:pointer-events-none max-md:absolute max-md:-top-1.5 max-md:-right-1.5 max-md:z-10 md:min-w-6'
-            role='status'
-            title={pulseTitle}
-            data-board-field='pulse'
-            data-pulse={pulse.tone}
+          <NextLink
+            href={homeHref}
+            variant='unstyled'
+            aria-label='Vinaya Brain'
+            title='Vinaya Brain'
+            className='flex shrink-0'
+            data-header-field='logo'
           >
-            {/* on the corner of a narrow Settings there is no room for the heartbeat line */}
-            <span className='flex lg:hidden'>
-              <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} />
-            </span>
-            <span className='hidden lg:flex'>
-              <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} wide />
-            </span>
-            <Text as='span' size='sm' tone='muted' aria-hidden className='hidden lg:inline'>
-              {pulseWord(pulse)}
-            </Text>
-            <span className='sr-only' data-board-field='pulse-text'>
-              {pulse.text}
-            </span>
+            <VinayaBrainIcon size='heading' still={about.paused} />
+          </NextLink>
+          <div className='absolute inset-y-0 left-1/2 hidden -translate-x-1/2 items-center md:flex'>{words}</div>
+          <div className='flex min-w-0 flex-1 justify-center md:hidden'>{shortWords}</div>
+          <div className='ml-auto flex items-center gap-3 max-sm:gap-0.5'>
+            <div
+              className='flex items-center justify-center gap-2 max-md:pointer-events-none max-md:absolute max-md:top-1.5 max-md:left-8 sm:max-md:left-11 md:min-w-6'
+              role='status'
+              title={pulseTitle}
+              data-board-field='pulse'
+              data-pulse={pulse.tone}
+            >
+              {/* a narrow bar has no room for it in its row: it sits on the Brain mark's corner, without its heartbeat line */}
+              <span className='flex lg:hidden'>
+                <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} />
+              </span>
+              <span className='hidden lg:flex'>
+                <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} wide />
+              </span>
+              <Text as='span' size='sm' tone='muted' aria-hidden className='hidden lg:inline'>
+                {pulseWord(pulse)}
+              </Text>
+              <span className='sr-only' data-board-field='pulse-text'>
+                {pulse.text}
+              </span>
+            </div>
+            <NavigationMenu>
+              <NavigationMenuTrigger
+                aria-haspopup='dialog'
+                render={<ThemeButton themes={themes} still={!animated} />}
+                // the menu's own trigger is as wide as its words: these keep the buttons' sizes
+                className='w-10 max-sm:w-8'
+                aria-label='Theme and look'
+                data-header-control='look'
+              />
+              <BarPanel label='Theme and look'>
+                <FrameSurface data-unlit='' className={cn('flex flex-col gap-4 rounded-xl p-4', WINDOW_SURFACE)}>
+                  <AppearanceRows themes={themes} plain sideBySide />
+                  {onPause ? (
+                    <div className='flex min-h-8 items-center justify-between gap-4'>
+                      <Text as='span' size='sm' weight='semibold' tone='foreground'>
+                        Motion
+                      </Text>
+                      <Switch
+                        checked={animated}
+                        onCheckedChange={(on) => onPause(!on)}
+                        aria-label='Motion'
+                        data-board-control='motion'
+                      />
+                    </div>
+                  ) : null}
+                </FrameSurface>
+              </BarPanel>
+            </NavigationMenu>
+            <NavigationMenu>
+              <NavigationMenuTrigger
+                aria-haspopup='dialog'
+                render={<Button variant='ghost' size='icon-sm' />}
+                className='w-8 text-muted-foreground max-sm:size-7'
+                aria-label='About this Brain'
+                data-header-control='about'
+              >
+                <Info aria-hidden />
+              </NavigationMenuTrigger>
+              <BarPanel label='About this Brain'>
+                <FrameSurface
+                  data-unlit=''
+                  className={cn('w-84 max-w-[calc(var(--popover-available-width)-1rem)] rounded-xl', WINDOW_SURFACE)}
+                >
+                  <BrainAbout {...facts} />
+                </FrameSurface>
+              </BarPanel>
+            </NavigationMenu>
           </div>
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button variant='outline' size='sm' className='hidden lg:inline-flex' data-header-control='settings'>
-                <SlidersHorizontal aria-hidden />
-                Settings
-              </Button>
-            </DialogTrigger>
-            <DialogTrigger asChild>
-              <Button variant='outline' size='icon' className='lg:hidden' data-header-control='settings-narrow'>
-                <SlidersHorizontal aria-hidden />
-                <span className='sr-only'>Settings</span>
-              </Button>
-            </DialogTrigger>
-            <DialogContent data-unlit='' aria-label='Vinaya Brain settings' className='max-w-212 p-0'>
-              <BrainAbout {...facts} />
-            </DialogContent>
-          </Dialog>
-        </div>
-      </ChromeFrame>
-    </header>
+        </ChromeFrame>
+      </header>
+      <BarPanelsBackdrop />
+      <NavigationMenuViewport />
+    </>
   )
 }

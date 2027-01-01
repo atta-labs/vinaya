@@ -60,5 +60,8 @@ export function textureClass(texture?: Texture, tone?: TextureTone): string | un
   return tone ? `${TONE_FILL[tone]} ${TONED_CLASS[texture]}` : TEXTURE_CLASS[texture]
 }
 
-/** The surface of every window that does not fill the screen: `DialogContent` wears it, so a call site never adds it. */
+/**
+ * The surface of every window that does not fill the screen: `DialogContent` wears it, so no dialog adds it. A window
+ * that is no dialog, as those hung from Vinaya Brain's top bar, adds it itself.
+ */
 export const WINDOW_SURFACE = textureClass(CONTAINER_MATERIAL, PANEL_TONE)
