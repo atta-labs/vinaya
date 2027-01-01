@@ -1,12 +1,23 @@
 import { Badge } from '../components'
-import { Laptop } from 'lucide-react'
+import { Laptop, Lock, ShieldCheck } from 'lucide-react'
 
 /**
- * On a setting a developer may change for their own computer: whether they did. The team's settings carry nothing.
- * On a section's title, `count` says how many of its settings that is.
+ * Who a setting belongs to, when it is not simply the team's: `yours` is changed on this computer, `any` can be, and
+ * `careful` can be too, but only to a stricter value; `locked` is one the team lets nobody change alone. On a section's
+ * title, `count` says how many of its settings that is.
  */
-export function OwnBadge({ mine, count }: { mine: boolean; count?: number }) {
-  const words = mine ? 'Yours' : 'Can be yours'
+export type OwnState = 'yours' | 'any' | 'careful' | 'locked'
+
+const SIGNS = {
+  yours: { Icon: Laptop, words: 'Yours' },
+  any: { Icon: Laptop, words: 'Can be yours' },
+  careful: { Icon: ShieldCheck, words: 'Can be stricter' },
+  locked: { Icon: Lock, words: 'Locked by the team' }
+}
+
+export function OwnBadge({ state, count }: { state: OwnState; count?: number }) {
+  const { Icon, words } = SIGNS[state]
+  const mine = state === 'yours'
   return (
     <Badge
       size='xs'
@@ -15,8 +26,12 @@ export function OwnBadge({ mine, count }: { mine: boolean; count?: number }) {
       data-slot='own-badge'
       className='gap-1 align-middle whitespace-nowrap'
     >
-      <Laptop aria-hidden className='size-3 shrink-0' />
-      {count === undefined ? words : mine ? `${count} ${count === 1 ? 'is' : 'are'} yours` : `${count} can be yours`}
+      <Icon aria-hidden className='size-3 shrink-0' />
+      {count === undefined
+        ? words
+        : mine
+          ? `${count} ${count === 1 ? 'is' : 'are'} yours`
+          : `${count} ${words.toLowerCase()}`}
     </Badge>
   )
 }

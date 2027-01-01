@@ -191,9 +191,10 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
   const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
   expect(title('limits').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 is yours')
   expect(title('limits').querySelector('button')!.getAttribute('aria-label')).toBe('About your own values in Limits')
-  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 can be yours')
-  expect(title('who-decides').querySelector('[data-slot="own-badge"]')).toBeNull()
-  expect(text()).toContain('2 more can be yours')
+  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('2 can be yours')
+  expect(title('who-decides').querySelector('[data-slot="own-badge"]')!.textContent).toBe('3 can be stricter')
+  expect(title('texts-and-tests').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(text()).toContain('You can change 14 more. Look forCan be yoursCan be stricter')
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(
@@ -218,10 +219,21 @@ test('a visitor sees every setting and no sign about a computer of their own', a
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('vinaya.config.local.json')
 })
 
-test('a limit the team locks carries no sign, and its window says the team locked it', async () => {
+test('a setting that can only be stricter says so, until the team’s value is the strictest', async () => {
+  const sign = (id: string) => row(id).querySelector('[data-slot="own-badge"]')
+  await show(
+    answer({ readings: { ...readings, factoryMode: { value: true }, 'planning.autoApprove': { value: false } } })
+  )
+  expect(sign('factoryMode')!.textContent).toBe('Can be stricter')
+  expect(sign('planning.autoApprove')).toBeNull()
+  await act(async () => row('factoryMode').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('only to be stricter')
+})
+
+test('a limit the team locks carries the lock, and its window says the team locked it', async () => {
   const id = 'reviewPolicy.maxRounds'
   await show(answer({ readings: { ...readings, [id]: { value: '8', locked: true } } }))
-  expect(row(id).querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Locked by the team')
   expect(row('reviewPolicy.maxTaskMinutes').querySelector('[data-slot="own-badge"]')).not.toBeNull()
   await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The team locked it')
@@ -234,11 +246,17 @@ test('there is no note when nothing is changed here, and it says when the own fi
   expect(container.querySelector('[data-slot="configuration-note"]')).toBeNull()
   await act(async () => root.unmount())
   root = createRoot(container)
-  await show(answer({ ownFile: { refused: true, ignored: 0 } }))
-  expect(text()).toContain('has a mistake, so Vinaya refuses it')
+  await show(answer({ ownFile: { refused: true, strict: false, ignored: 0 } }))
+  expect(text()).toContain('has a mistake. Until you correct it, Vinaya may not start work here.')
+  expect(text()).not.toContain('the strictest value is used')
   await act(async () => root.unmount())
   root = createRoot(container)
-  await show(answer({ ownFile: { refused: false, ignored: 2 } }))
+  await show(answer({ ownFile: { refused: false, strict: true, ignored: 0 } }))
+  expect(text()).toContain('has a mistake. Where a setting can only be stricter')
+  expect(text()).not.toContain('may not start work')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(answer({ ownFile: { refused: false, strict: false, ignored: 2 } }))
   expect(text()).toContain('Vinaya ignores 2 other settings in your own file')
 })
 

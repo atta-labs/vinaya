@@ -2,10 +2,9 @@
 
 import { Button, Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, Text } from '../components'
 import { cn } from '../lib/utils'
-import { Laptop } from 'lucide-react'
-import type { SettingReading } from '@vinaya/configuration'
+import { Laptop, ShieldCheck } from 'lucide-react'
+import { type SettingReading, valueWords } from '@vinaya/configuration'
 import { OWN_FILE, type Setting, type SettingSection } from '@vinaya/configuration'
-import { valueWords } from './words'
 
 /** What the computer sign on a section means, and each of its settings that can carry it. */
 export function OwnDialog({
@@ -39,6 +38,12 @@ export function OwnDialog({
                 <Laptop aria-hidden className={cn('mr-2 inline size-4 align-[-0.15em]', changed && 'text-ring')} />
                 This sign means: you may use your own value here, not the team’s. Only this computer uses it.
               </Text>
+              {own.some((setting) => setting.own === 'careful') && (
+                <Text size='md' tone='foreground' className='m-0'>
+                  <ShieldCheck aria-hidden className='mr-2 inline size-4 align-[-0.15em]' />
+                  This sign means: your own value can only be stricter than the team’s.
+                </Text>
+              )}
               {own.map((setting) => (
                 <div key={setting.id} className='flex flex-col gap-2'>
                   <Button
@@ -54,11 +59,12 @@ export function OwnDialog({
                         'Yours',
                         readings[setting.id]?.team === undefined
                           ? 'Not changed'
-                          : valueWords(setting.control, readings[setting.id]?.value)
+                          : valueWords(setting.control, readings[setting.id]?.value, setting.standard)
                       ] as const,
                       [
                         'The team’s',
-                        readings[setting.id]?.team ?? valueWords(setting.control, readings[setting.id]?.value)
+                        readings[setting.id]?.team ??
+                          valueWords(setting.control, readings[setting.id]?.value, setting.standard)
                       ] as const
                     ].map(([term, words]) => (
                       <div key={term} className='flex flex-col gap-0.5 p-3'>

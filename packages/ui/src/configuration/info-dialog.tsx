@@ -5,9 +5,8 @@ import { VINAYA_SITE_URL } from '../footer/vinaya-footer'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { ExternalLink } from 'lucide-react'
-import type { SettingReading } from '@vinaya/configuration'
+import { type SettingReading, valueWords } from '@vinaya/configuration'
 import { OWN_FILE, type Setting, type SettingSection } from '@vinaya/configuration'
-import { valueWords } from './words'
 
 export type About = { setting: Setting; section: SettingSection['id']; reading: SettingReading | undefined }
 
@@ -20,7 +19,8 @@ function whoWords({ setting, reading }: About): string {
   if (reading?.locked) return 'The team, for everyone. The team locked it, so no developer can change it alone.'
   if (!setting.own) return 'The team, for everyone.'
   if (reading?.team === undefined) {
-    return `The team, for everyone. And each developer, only for their own computer, in the file ${OWN_FILE} in the project folder.`
+    const stricter = setting.own === 'careful' ? ', and only to be stricter' : ''
+    return `The team, for everyone. And each developer, only for their own computer${stricter}, in the file ${OWN_FILE} in the project folder.`
   }
   return `You did, only for this computer, in the file ${OWN_FILE} in the project folder. Take it out of that file and you use the team’s value again.`
 }

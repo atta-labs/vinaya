@@ -57,7 +57,9 @@ export function SettingRow({
                 <Info aria-hidden />
               </Button>
             </span>
-            {setting.own && <OwnBadge mine={changed} />}
+            {(setting.own || reading?.locked) && (
+              <OwnBadge state={changed ? 'yours' : reading?.locked ? 'locked' : (setting.own ?? 'any')} />
+            )}
           </span>
           <Text as='span' size='md' tone='muted'>
             {setting.line}

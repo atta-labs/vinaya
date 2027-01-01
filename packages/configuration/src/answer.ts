@@ -27,9 +27,11 @@ export type ConfigurationAnswer =
       changedHere: number
       /** This computer's own file, when there is one and it is not wholly used. */
       ownFile?: {
-        /** The factory refuses the file, so nothing of it counts. */
+        /** A limit or a choice in it is not valid, so the factory may not start work on this computer. */
         refused: boolean
-        /** How many settings in it do not count, because they are the team's alone. */
+        /** A value that can only be stricter could not be read, so its strictest value counts. */
+        strict: boolean
+        /** How many settings in it are not used: the team's alone, locked by the team, or looser than the team's. */
         ignored: number
       }
       /** By setting id. A setting that is absent could not be read. */

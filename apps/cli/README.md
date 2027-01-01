@@ -116,7 +116,7 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 Write each name as in the file. The name of a group, such as `reviewPolicy`, locks every setting in it, and a name that is no setting is refused. Only the default branch's list counts: one in your working tree or in the personal file locks and unlocks nothing. A personal value of a locked setting is not used, and one line says the team locked it.
 
-`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, a value that is not valid, or a file git tracks. A command in a linked worktree uses no personal limit and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen shows the list, and the team's value for a limit it locks; of the personal values it shows the three limits alone.
+`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, a value that is not valid, or a file git tracks. A command in a linked worktree uses no personal limit and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen shows the list, a lock on each setting it covers that could otherwise be personal, and every personal value in use beside the team's.
 
 ### Choices of your own (`vinaya.config.local.json`)
 

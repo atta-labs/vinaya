@@ -2,8 +2,14 @@
 
 import { Button, Input, Select, SelectTrigger, SelectValue, Switch, Text } from '../components'
 import { Minus, Plus } from 'lucide-react'
-import { isNumberText, numberUnit, type SettingControl, type SettingValue } from '@vinaya/configuration'
-import { NOT_KNOWN, valueWords } from './words'
+import {
+  isNumberText,
+  NOT_KNOWN,
+  numberUnit,
+  type SettingControl,
+  type SettingValue,
+  valueWords
+} from '@vinaya/configuration'
 
 /**
  * One value in the look of the control that would change it. Nothing here can be changed: each control is read only or
