@@ -31,3 +31,13 @@ A request that asks for several tasks at once, or for tasks with their pull requ
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/task-state-queries.ts contains:export async function viewIssueWithClosingPullRequests( -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/task-state-queries.ts contains:export async function queryClosingPullRequestStates( -->
 `queryIssueStates` asks for the state of several Issues, and `queryBacklogPullRequests` for the pull requests of several. For one dependency edge, `viewIssueWithClosingPullRequests` gets the state, close reason and closing pull requests together, and `queryClosingPullRequestStates` whether one of them is open on the default branch.
+
+## Reading one task
+
+The read of one task goes through the tracker; `task-read.ts` holds what it needs from GitHub beside that. The single-task read answers "Not Found" both for a task that does not exist and for a repository the token cannot see, so after such an answer one request lists one task of the repository: a list means the task is missing, anything else is a failed read carrying `gh`'s own error. A task that is found, and a read from the run's saved copy, send nothing more.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/task-read.ts contains:['api', `repos/${repository}/issues?per_page=1`] -->
+
+A pull request number is answered from the response the tracker's own request got, through either budget.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/task-read.ts contains:export function pullRequestCapture( -->

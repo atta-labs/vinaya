@@ -14,6 +14,7 @@
  * Author maps it to files in the brief's own surface map, not here.
  */
 
+import { TaskRepositoryUnreadableError } from '@harness/kernel/adapters/code-host/github/task-read'
 import { createHash } from 'node:crypto'
 import { maskCode, maskDetailsBlocks } from '@harness/kernel/adapters/code-host/github/strip-code'
 
@@ -239,6 +240,8 @@ export function renderObjectives(objectives: Objective[]): string {
  * discipline `harness/processes/vinaya-strict/integration/config/compose.ts`'s `isMissingFileError` uses.
  */
 export function isIssueNotFoundError(err: unknown): boolean {
+  // A "not found" from a repository the token cannot read says nothing about the task.
+  if (err instanceof TaskRepositoryUnreadableError) return false
   const stderr = (err as { stderr?: Buffer | string })?.stderr
   const haystack = [
     (err as Error)?.message ?? '',

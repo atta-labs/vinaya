@@ -65,7 +65,12 @@ function restRow(issue: Record<string, unknown>): Record<string, unknown> {
 
 const NOT_FOUND = 'gh: Not Found (HTTP 404)'
 
-function writeFakeGh(dir: string, issueJson: Record<string, unknown> | null, failure = NOT_FOUND): void {
+function writeFakeGh(
+  dir: string,
+  issueJson: Record<string, unknown> | null,
+  failure = NOT_FOUND,
+  repositorySeen = true
+): void {
   const p = join(dir, 'gh')
   const body = issueJson === null ? null : JSON.stringify(restRow(issueJson))
   const answer =
@@ -77,6 +82,7 @@ if [ "$1" = "api" ]; then
   case "$2" in
     repos/*/contents/vinaya.config.json) echo '${PRINCIPALS_CONFIG_B64}'; exit 0 ;;
     repos/*/issues/*) ${answer} ;;
+    repos/*/issues?per_page=1) ${repositorySeen ? "echo '[]'; exit 0" : `echo '${NOT_FOUND}' >&2; exit 1`} ;;
   esac
 fi
 echo "unhandled fake gh call in dispatch-readiness issue-mode test: $*" >&2
@@ -180,10 +186,14 @@ describe('check-dispatch-readiness: runIssueMode (task-run-v1 21, #541, O2, roun
 })
 
 describe('check-dispatch-readiness: the task read through the GitHub tracker, refusals word for word', () => {
-  async function messages(issue: Record<string, unknown> | null, failure?: string): Promise<string[]> {
+  async function messages(
+    issue: Record<string, unknown> | null,
+    failure?: string,
+    repositorySeen?: boolean
+  ): Promise<string[]> {
     const binDir = mkdtempSync(join(tmpdir(), 'dispatch-readiness-tracker-bin-'))
     try {
-      writeFakeGh(binDir, issue, failure)
+      writeFakeGh(binDir, issue, failure, repositorySeen)
       const result = await runBin(binDir, { BRANCH: 'task/issue-541' })
       expect(result.exitCode).toBe(1)
       return result.stderr
@@ -206,6 +216,13 @@ describe('check-dispatch-readiness: the task read through the GitHub tracker, re
     const [message] = await messages(null, 'gh: Bad credentials (HTTP 401)')
     expect(message).toStartWith('dispatch-gate severity:infra issue-read-failed: ')
     expect(message).toContain('gh: Bad credentials (HTTP 401)')
+    expect(message).not.toContain('does not resolve')
+  })
+
+  it('a repository the token cannot see is a failed read, never a missing task', async () => {
+    const [message] = await messages(null, undefined, false)
+    expect(message).toStartWith('dispatch-gate severity:infra issue-read-failed: ')
+    expect(message).toContain('gh: Not Found (HTTP 404)')
     expect(message).not.toContain('does not resolve')
   })
 

@@ -22,14 +22,13 @@ Tasks and status on GitHub Issues. Belongs to the "Any Process, One Harness" pro
 | `TaskComment.createdAt` | `created_at` from REST or `createdAt` from GraphQL or a captured comment |
 | `Label` | a repository label (`name`, `color` without `#`, `description`) |
 
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!row.pull_request) return row -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return row.pull_request ? null : row -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:.filter((row) => !row.pull_request) -->
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:onPullRequest?: (pullRequest: Task) => void -->
-Pull requests share Issue numbers. `getTask` answers `null` for one and `listTasks` skips them. A caller that gives the adapter `onPullRequest` is told what `getTask` read for a pull request number, through either budget, with no further request.
+Pull requests share Issue numbers. `getTask` answers `null` for one and `listTasks` skips them.
 
 ## Operations
 
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:() => readRow(number, includeBody, true, report), -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:() => readRow(number, includeBody, true), -->
 - `getTask` uses one bounded REST request for the Issue, including its body. With a captured body, it requests only the live Issue metadata.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return wanted.every((name) => carried.has(name.toLowerCase())) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (query.text) return searchIssues(query, query.text, enough) -->

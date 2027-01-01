@@ -30,10 +30,12 @@ for (const target of [CHECK_BIN, VERIFY_BRIEF]) {
 }
 
 /** A fake `gh` on PATH whose `issue view` subcommand exits 1 printing `stderrText` — for exercising the fetch-failure branch of the Objectives comparison without a real network call. */
-function fakeGhPath(stderrText: string): string {
+function fakeGhPath(stderrText: string, { listsTasks = false } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'core-parity-fake-gh-'))
   const gh = join(dir, 'gh')
-  writeFileSync(gh, `#!/bin/sh\necho '${stderrText}' 1>&2\nexit 1\n`)
+  // The one-row task listing that confirms a "not found": answered only when the repository can be seen.
+  const listing = listsTasks ? `case "$2" in repos/*/issues?per_page=1) echo '[]'; exit 0 ;; esac\n` : ''
+  writeFileSync(gh, `#!/bin/sh\n${listing}echo '${stderrText}' 1>&2\nexit 1\n`)
   chmodSync(gh, 0o755)
   return `${dir}:${process.env.PATH}`
 }
@@ -146,7 +148,7 @@ describe('core-parity: brief-shape vs bin/verify-brief.ts', () => {
   // but any OTHER failure (network, auth, rate-limit) must hard-fail rather
   // than silently pass. Both entry points agree on both.
   it('agree (both pass) when the linked Issue genuinely does not resolve — skip, not a failure', async () => {
-    const path = fakeGhPath('gh: Not Found (HTTP 404)')
+    const path = fakeGhPath('gh: Not Found (HTTP 404)', { listsTasks: true })
     const env = { PR_BODY: TASK_BRIEF_CLOSING_500, BRANCH: 'task/iter/3', PATH: path }
     const [checkExit, binExit] = await Promise.all([
       runExit(['bun', CHECK_BIN], env),
@@ -174,7 +176,8 @@ describe('brief-shape reads the frozen brief through the tracker', () => {
 
   /** Runs the check with a `gh` that logs every request, answers the Principal read and rejects the rest. */
   async function runCheck(
-    env: Record<string, string>
+    env: Record<string, string>,
+    answers = ''
   ): Promise<{ exitCode: number; stderr: string; requests: string }> {
     const dir = mkdtempSync(join(tmpdir(), 'brief-shape-tracker-'))
     const log = join(dir, 'requests.log')
@@ -184,6 +187,7 @@ describe('brief-shape reads the frozen brief through the tracker', () => {
       `#!/bin/sh
 case "$2" in repos/*/contents/vinaya.config.json) echo '${PRINCIPALS_B64}'; exit 0 ;; esac
 echo "$*" >> '${log}'
+${answers}
 echo 'gh: Bad credentials (HTTP 401)' >&2
 exit 1
 `,
@@ -238,5 +242,48 @@ exit 1
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("could not fetch Issue #500's comments to grade the dispatched brief: ")
     expect(result.requests).toContain('issues/500/comments')
+  })
+
+  const NOT_FOUND = "echo 'gh: Not Found (HTTP 404)' >&2\nexit 1"
+  const LISTING = 'case "$2" in repos/*/issues?per_page=1)'
+
+  it('fails when the repository cannot be seen, after one further request', async () => {
+    const result = await runCheck({}, NOT_FOUND)
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("could not fetch Issue #500's comments to grade the dispatched brief: ")
+    expect(result.stderr).toContain('the tasks of atta-labs/vinaya could not be read: gh: Not Found (HTTP 404)')
+    expect(result.requests.trim().split('\n')).toHaveLength(2)
+    expect(result.requests).toContain('api repos/atta-labs/vinaya/issues?per_page=1')
+  })
+
+  it('says it could not compare when the description is not found and the repository cannot be seen', async () => {
+    const comments = JSON.stringify([
+      {
+        body: FROZEN,
+        user: { login: 'owner' },
+        html_url: 'https://github.com/atta-labs/vinaya/issues/500#issuecomment-1',
+        created_at: '2026-01-01T00:00:00Z'
+      }
+    ])
+    const dir = mkdtempSync(join(tmpdir(), 'brief-shape-comments-'))
+    writeFileSync(join(dir, 'comments.json'), comments)
+    const result = await runCheck(
+      {},
+      `case "$2" in */comments*) cat '${join(dir, 'comments.json')}'; exit 0 ;; esac\n${NOT_FOUND}`
+    )
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("could not fetch Issue #500's body to compare Objectives: ")
+    expect(result.requests.trim().split('\n')).toHaveLength(3)
+  })
+
+  it('treats the task as missing once the repository is shown readable, with one further request per read', async () => {
+    const result = await runCheck(
+      { PR_BODY: TASK_BRIEF_CLOSING_500 },
+      `${LISTING} echo '[]'; exit 0 ;; esac\n${NOT_FOUND}`
+    )
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+    // The comments, the description, and one listing after each.
+    expect(result.requests.trim().split('\n')).toHaveLength(4)
   })
 })

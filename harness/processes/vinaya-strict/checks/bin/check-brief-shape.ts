@@ -42,7 +42,7 @@ import { exitOnIncompleteForgeSnapshot, snapshotBody } from '@harness/kernel/ada
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
-import { ghNamedRepository, readTaskOnce } from '../../tools/task-issue-read'
+import { confirmTaskMissing, ghNamedRepository, readTaskOnce } from '../../tools/task-issue-read'
 import {
   loadConfig,
   PrincipalsUnresolvedError,
@@ -155,12 +155,13 @@ function noSuchIssue(issueNumber: number): Error {
  * The task's comments, read through the tracker before they are asked for, as
  * the reader `resolveTaskFrozenBrief` takes: it hands back what the read gave,
  * or raises what it raised. In CI the tracker serves them from the run's saved
- * copy.
+ * copy. A "not found" stands only once the repository's tasks are shown readable.
  */
 async function readCommentsOfTask(issueNumber: number | null): Promise<(issue: number) => IssueComment[]> {
   if (issueNumber === null) return () => []
+  const repository = await taskRepository()
   try {
-    const tracker = resolveTracker(await taskRepository())
+    const tracker = resolveTracker(repository)
     const comments = (await tracker.listComments(String(issueNumber))).map((comment) => ({
       body: comment.body,
       author: comment.author === null ? null : { login: comment.author }
@@ -168,7 +169,15 @@ async function readCommentsOfTask(issueNumber: number | null): Promise<(issue: n
     return () => comments
   } catch (err) {
     const missing = err instanceof TrackerError && err.message === `listComments: no task ${issueNumber}`
-    const failure = missing ? noSuchIssue(issueNumber) : err
+    let failure = err
+    if (missing) {
+      try {
+        await confirmTaskMissing(repository)
+        failure = noSuchIssue(issueNumber)
+      } catch (unreadable) {
+        failure = unreadable
+      }
+    }
     return () => {
       throw failure
     }

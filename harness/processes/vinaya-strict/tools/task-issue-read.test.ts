@@ -64,16 +64,10 @@ describe('readTaskIssue', () => {
     const spent = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)\n'
     const pullRequest = {
       __typename: 'PullRequest',
-      number: 7,
-      url: 'https://github.com/o/r/pull/7',
-      createdAt: '2026-01-01T00:00:00Z',
-      updatedAt: '2026-01-01T00:00:00Z',
-      title: 't',
       body: 'b',
       pullState: 'MERGED',
       milestone: { number: 4, title: 'Group' },
-      assignees: { nodes: [] },
-      labels: { nodes: [{ name: 'bug' }], pageInfo: { hasNextPage: false, endCursor: null } }
+      labels: { nodes: [{ name: 'bug' }] }
     }
     const answer = JSON.stringify({ data: { repository: { issueOrPullRequest: pullRequest } } })
     const t = setup([failed(spent), answer])
@@ -113,11 +107,34 @@ describe('readTaskIssue', () => {
     expect(t.waits).toEqual([])
   })
 
-  it('reports a task the tracker does not have as missing, with no wait and no retry', async () => {
-    const t = setup([failed(MISSING)])
+  it('reports a task as missing once the repository is shown readable: two requests, no wait', async () => {
+    const t = setup([failed(MISSING), '[]'])
     expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'missing' })
     expect(t.waits).toEqual([])
-    expect(t.calls).toHaveLength(1)
+    expect(t.calls).toEqual([
+      ['api', 'repos/o/r/issues/7', '--include'],
+      ['api', 'repos/o/r/issues?per_page=1']
+    ])
+  })
+
+  it('fails, with the host error, when the repository cannot be seen: two requests, never missing', async () => {
+    const t = setup([failed(MISSING), failed(MISSING)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'failed', error: MISSING })
+    expect(t.waits).toEqual([])
+    expect(t.calls).toHaveLength(2)
+  })
+
+  it('fails when the further request is refused', async () => {
+    const refused = 'gh: Resource not accessible by personal access token (HTTP 403)\n'
+    const t = setup([failed(MISSING), failed(refused)])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'failed', error: refused })
+  })
+
+  it('tries the whole read again when the further request loses its connection', async () => {
+    const t = setup([failed(MISSING), failed(CONNECTION), failed(MISSING), '[]'])
+    expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'missing' })
+    expect(t.waits).toEqual([10_000])
+    expect(t.calls).toHaveLength(4)
   })
 
   it('fails when gh prints output that is not JSON', async () => {
@@ -128,11 +145,11 @@ describe('readTaskIssue', () => {
   })
 
   it('does not remember a failed or a missing read: the next one asks again', async () => {
-    const t = setup([failed('gh: Bad credentials (HTTP 401)'), failed(MISSING), JSON.stringify(ROW)])
+    const t = setup([failed('gh: Bad credentials (HTTP 401)'), failed(MISSING), '[]', JSON.stringify(ROW)])
     expect((await readTaskIssue(7, 'o/r', t.deps)).outcome).toBe('failed')
     expect((await readTaskIssue(7, 'o/r', t.deps)).outcome).toBe('missing')
     expect(await readTaskIssue(7, 'o/r', t.deps)).toEqual({ outcome: 'read', issue: ISSUE })
-    expect(t.calls).toHaveLength(3)
+    expect(t.calls).toHaveLength(4)
   })
 
   it('remembers a successful read', async () => {

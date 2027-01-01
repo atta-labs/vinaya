@@ -5,7 +5,9 @@
  * does not exist (a missing task), or the read itself failed. A failed read
  * says nothing about whether the task exists, so a caller must not report it as
  * missing; it carries `gh`'s own standard error instead.
- *   - a task the tracker answers `null` for is missing, and is never retried;
+ *   - a task the tracker answers `null` for is missing, and is never retried,
+ *     once one further request shows the token can read the repository's tasks;
+ *     when it cannot show that, the read failed;
  *   - a failure the driver's own classifier (`isGitHubConnectionFailure`)
  *     accepts is a connection failure, tried again after each of
  *     `RETRY_WAITS_MS`;
@@ -15,17 +17,18 @@
  * the tracker again by the next read in the same process.
  *
  * A pull request number is not a task, but the start checks have always
- * answered for one. The tracker tells what it read for one, so it costs no
- * second request.
+ * answered for one, from the response the tracker's own request got, so it costs
+ * no second request.
  *
  * This module changes no working directory and runs nothing on import, so a
  * script that must not import another script can still call it.
  */
 
 import type { AsyncForgeRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { assertTaskRepositoryReadable, pullRequestCapture } from '@harness/kernel/adapters/code-host/github/task-read'
 import { GitHubTrackerBudgetsSpentError } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
-import { type Task, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
+import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { isGitHubConnectionFailure } from '../loops/dev-review/driver/round-assess'
 
 /** The waits before the first, second and third retry of a connection failure. */
@@ -71,6 +74,14 @@ export function ghNamedRepository(env: NodeJS.ProcessEnv = process.env): { owner
 }
 
 /**
+ * Called on a live "not found" for one task: returns when the token can read the
+ * repository's tasks, so the task is missing; throws the code host's error when not.
+ */
+export function confirmTaskMissing(repository: string, run?: AsyncForgeRunner): Promise<void> {
+  return assertTaskRepositoryReadable(repository, REQUEST_TIMEOUT_MS, run)
+}
+
+/**
  * One attempt, uncached: the task, or `null` when there is neither a task nor a
  * pull request of that number. A read that could not complete throws.
  */
@@ -79,24 +90,33 @@ export async function readTaskOnce(
   repository: string,
   deps: Pick<TaskIssueReadDeps, 'run' | 'env'> = {}
 ): Promise<TaskIssue | null> {
-  let pullRequest: Task | null = null
+  const capture = pullRequestCapture(repository, number, REQUEST_TIMEOUT_MS, deps.run)
   const tracker = resolveTracker(repository, {
     env: deps.env ?? {},
     timeoutMs: REQUEST_TIMEOUT_MS,
-    runner: deps.run,
-    onPullRequest: (found) => {
-      pullRequest = found
-    }
+    runner: capture.run
   })
-  // The assignment is made inside a callback, which the type checker does not follow.
-  const task = (await tracker.getTask(String(number))) ?? (pullRequest as Task | null)
-  if (task === null) return null
+  const task = await tracker.getTask(String(number))
+  if (task !== null) {
+    return {
+      number,
+      state: task.state === 'open' ? 'OPEN' : 'CLOSED',
+      body: task.body ?? '',
+      labels: task.labels.map((name) => ({ name })),
+      milestone: task.group === null ? null : { number: Number(task.groupRef), title: task.group }
+    }
+  }
+  const pullRequest = capture.seen()
+  if (pullRequest === null) {
+    await confirmTaskMissing(repository, deps.run)
+    return null
+  }
   return {
     number,
-    state: task.state === 'open' ? 'OPEN' : 'CLOSED',
-    body: task.body ?? '',
-    labels: task.labels.map((name) => ({ name })),
-    milestone: task.group === null ? null : { number: Number(task.groupRef), title: task.group }
+    state: pullRequest.open ? 'OPEN' : 'CLOSED',
+    body: pullRequest.body,
+    labels: pullRequest.labels.map((name) => ({ name })),
+    milestone: pullRequest.milestone
   }
 }
 

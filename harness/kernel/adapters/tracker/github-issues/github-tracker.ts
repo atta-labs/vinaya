@@ -60,11 +60,6 @@ export type GitHubTrackerOptions = {
   timeoutMs?: number
   /** The environment the snapshot rule reads. Defaults to the process's own. */
   env?: NodeJS.ProcessEnv
-  /**
-   * Told what `getTask` read when the number is a pull request, which `getTask` itself answers `null` for. It costs
-   * no request of its own.
-   */
-  onPullRequest?: (pullRequest: Task) => void
 }
 
 const PAGE_SIZE = 100
@@ -312,11 +307,6 @@ type GraphqlIssue = {
   author?: { login: string; __typename?: string } | null
 }
 
-type GraphqlPullRequest = Omit<GraphqlIssue, '__typename' | 'state' | 'stateReason'> & {
-  __typename: 'PullRequest'
-  pullState: string
-}
-
 const GRAPHQL_PAGE = 'pageInfo { hasNextPage endCursor }'
 
 function nextCursor(page: GraphqlPage<unknown>, previous: string | undefined): string | undefined {
@@ -450,19 +440,12 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
   const noTask = (operation: TrackerOperation, ref: TaskRef) => new TrackerError(operation, `no task ${ref}`)
 
   /** The Issue's row, or `null` for a confirmed 404, a deleted Issue or a pull request. */
-  const readRow = async (
-    number: number,
-    includeBody: boolean,
-    headers = false,
-    onPullRequest?: (row: RestIssue) => void
-  ): Promise<RestIssue | null> => {
+  const readRow = async (number: number, includeBody: boolean, headers = false): Promise<RestIssue | null> => {
     try {
       const extra = includeBody ? [] : ['--jq', 'del(.body)']
       if (headers) extra.push('--include')
       const row = await getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`, extra)
-      if (!row.pull_request) return row
-      onPullRequest?.(row)
-      return null
+      return row.pull_request ? null : row
     } catch (err) {
       if (isNotFound(err) || isDeletedIssue(err)) return null
       throw err
@@ -474,7 +457,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
   /** Keep the whole GraphQL walk under the same ceiling as its REST counterpart. */
   const graphqlIssueReader = (number: number, includePullRequest = false) => {
     let used = 0
-    return async <T>(fields: string, cursor?: string, pullRequestFields = fields): Promise<T | null> => {
+    return async <T>(fields: string, cursor?: string): Promise<T | null> => {
       const args = [
         'api',
         'graphql',
@@ -485,7 +468,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
             issueOrPullRequest(number: $number) {
               __typename
               ... on Issue { ${fields} }
-              ${includePullRequest ? `... on PullRequest { ${pullRequestFields} }` : ''}
+              ${includePullRequest ? `... on PullRequest { ${fields} }` : ''}
             }
           }
         }`,
@@ -522,21 +505,13 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     }
   }
 
-  const readGraphqlRow = async (
-    number: number,
-    includeBody: boolean,
-    onPullRequest?: (row: RestIssue) => void
-  ): Promise<RestIssue | null> => {
-    const read = graphqlIssueReader(number, onPullRequest !== undefined)
+  const readGraphqlRow = async (number: number, includeBody: boolean): Promise<RestIssue | null> => {
+    const read = graphqlIssueReader(number)
     const labelsField = `labels(first: ${PAGE_SIZE}, after: $cursor) { nodes { name } ${GRAPHQL_PAGE} }`
-    const shared = `number title url createdAt updatedAt ${includeBody ? 'body' : ''} milestone { title number }
-      author { login __typename } assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}`
-    // A pull request has no close reason, and its states are another type, so they are asked under another name.
-    const row = await read<GraphqlIssue | GraphqlPullRequest>(
-      `${shared} state stateReason`,
-      undefined,
-      `${shared} pullState: state`
-    )
+    const row = await read<GraphqlIssue>(`
+      number title url createdAt updatedAt ${includeBody ? 'body' : ''} state stateReason milestone { title number }
+      author { login __typename } assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}
+    `)
     if (row === null) return null
     const labels = [...row.labels.nodes]
     let cursor = nextCursor(row.labels, undefined)
@@ -546,23 +521,20 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       labels.push(...page.labels.nodes)
       cursor = nextCursor(page.labels, cursor)
     }
-    const found = {
+    return {
       number: row.number,
       html_url: row.url,
       created_at: row.createdAt,
       updated_at: row.updatedAt,
       title: row.title,
       body: row.body,
-      state: row.__typename === 'Issue' ? row.state.toLowerCase() : row.pullState === 'OPEN' ? 'open' : 'closed',
-      state_reason: row.__typename === 'Issue' ? row.stateReason : null,
+      state: row.state.toLowerCase(),
+      state_reason: row.stateReason,
       labels,
       milestone: row.milestone,
       assignees: row.assignees.nodes,
       user: row.author ? { login: restLogin(row.author) } : null
     }
-    if (row.__typename === 'Issue') return found
-    onPullRequest?.(found)
-    return null
   }
 
   const readGraphqlComments = async (number: number, useProviderLogin: boolean): Promise<ForgeComment[]> => {
@@ -705,12 +677,9 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
           throw err
         }
         const includeBody = captured === null
-        const { onPullRequest } = options
-        const report =
-          onPullRequest && ((found: RestIssue) => onPullRequest(toTask({ ...found, body: captured ?? found.body })))
         const row = await readThroughEitherBudget(
-          () => readRow(number, includeBody, true, report),
-          () => readGraphqlRow(number, includeBody, report)
+          () => readRow(number, includeBody, true),
+          () => readGraphqlRow(number, includeBody)
         )
         if (row === null) return null
         return toTask({ ...row, body: captured ?? row.body })
