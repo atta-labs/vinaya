@@ -5,10 +5,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
-import { closedTaskReferences, type LessonsDeps, runLessons } from '@harness/workflow/integration/lessons-command'
+import {
+  closedTaskReferences,
+  legacyLessonCheckMerged,
+  type LessonsDeps,
+  runLessons
+} from '@harness/workflow/integration/lessons-command'
 import type { LessonsSession } from '@harness/workflow/tools/lessons/find'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
-import { keepLesson, keepReturnLook, lessonId, lessonsFolder, readLessons } from '@harness/workflow/tools/lessons/store'
+import {
+  decideLesson,
+  keepLesson,
+  keepReturnLook,
+  lessonDocument,
+  lessonId,
+  lessonsFolder,
+  readLessons
+} from '@harness/workflow/tools/lessons/store'
+import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import { parseBuildArgs } from '../src/commands/build'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-command-'))
@@ -331,10 +345,11 @@ describe('vinaya lessons list for lessons in use', () => {
   const date = '2027-01-02T00:00:00.000Z'
   const id = lessonId(PRODUCT)
   async function listed(
-    lookedAt: number,
+    lookedAt: number | undefined,
     returned: number,
     before?: number,
-    provenance: 'linked' | 'pending' | 'unrelated' = 'linked'
+    provenance: 'linked' | 'pending' | 'unrelated' = 'linked',
+    reject = false
   ) {
     const h = harness()
     if (before !== undefined) {
@@ -353,20 +368,31 @@ describe('vinaya lessons list for lessons in use', () => {
     const adoption = provenance === 'linked' ? readLessons(h.runtimeDir).lessons[0]?.decision?.adoption : undefined
     h.main.content = `- ${id}: ${PRODUCT}\n`
     if (provenance === 'linked') expect(await h.decide(id, '--accept', '--reason', 'Already in use.')).toBe(0)
-    keepReturnLook(h.runtimeDir, {
-      date,
-      lessons: {
-        [id]: {
-          sentence: PRODUCT,
-          ...(adoption ? { adoption } : {}),
-          since: {
-            lookedAt,
-            returnedIn: Array.from({ length: returned }, (_, i) => i + 20),
-            leftOut: 2
+    if (reject) expect(await h.decide(id, '--reject', '--reason', 'Reject the local proposal.')).toBe(0)
+    h.deps.adoption = {
+      snapshot: async () => ({
+        current: [{ id, sentence: PRODUCT }],
+        merged: new Map(),
+        adoptions: new Map(adoption === undefined ? [] : [[id, adoption]])
+      }),
+      closedTasks: async () => [],
+      issueComments: async () => []
+    }
+    if (lookedAt !== undefined) {
+      keepReturnLook(h.runtimeDir, {
+        date,
+        lessons: {
+          [id]: {
+            sentence: PRODUCT,
+            since: {
+              lookedAt,
+              returnedIn: Array.from({ length: returned }, (_, i) => i + 20),
+              leftOut: 2
+            }
           }
         }
-      }
-    })
+      })
+    }
     expect(await runLessons('list', [], h.deps)).toBe(0)
     expect(h.sessions).toHaveLength(0)
     return h.out.join('')
@@ -377,6 +403,20 @@ describe('vinaya lessons list for lessons in use', () => {
     expect(out).toContain('Since: 4 of 9 changes. Left out with unknown start: 2.')
     expect(out).toContain('Too early to tell.')
     expect(out).not.toContain('not helping')
+  })
+
+  test('the merged adoption establishes the earlier share before any later search', async () => {
+    const out = await listed(undefined, 0, 6)
+    expect(out).toContain('Before: 3 of 6 changes.')
+    expect(out).toContain('Since: no count yet.')
+    expect(out).not.toContain('Last look:')
+  })
+
+  test('a later local rejection leaves both shares and the comparison intact', async () => {
+    const out = await listed(10, 5, 6, 'linked', true)
+    expect(out).toContain('Before: 3 of 6 changes.')
+    expect(out).toContain('Since: 5 of 10 changes.')
+    expect(out).toContain('not helping')
   })
 
   test('ten later changes display both shares, the date and the limits of the evidence', async () => {
@@ -567,6 +607,46 @@ describe('vinaya lessons decide', () => {
     await runLessons('list', [], h.deps)
     expect(h.out.join('')).not.toContain(PRODUCT)
     expect(await h.decide(next, '--accept', '--reason', 'Adopt this lesson.')).toBe(0)
+    expect(await h.decide(id, '--reject', '--reason', 'Local decision only.')).toBe(0)
+    h.out.length = 0
+    await runLessons('list', [], h.deps)
+    expect(h.out.join('')).not.toContain(PRODUCT)
+  })
+
+  test('a legacy adoption plan with a merged check frees a place without a receipt', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT, { checkable: true })
+    const next = keep(h.runtimeDir, 'Cover the empty case.')
+    const lesson = decideLesson(h.runtimeDir, id, 'accepted', {
+      name: 'Ada',
+      date: '2027-01-02T00:00:00.000Z',
+      reason: 'Use a check.'
+    })
+    const tranche = `${id}-v1`
+    const draft = {
+      schemaVersion: 1 as const,
+      tranche,
+      revision: 'c'.repeat(40),
+      reviewQuestionVersion: 'fixture',
+      tasks: [{ number: 1, issue: 42, title: 'Add the check', body: 'Add a check.', labels: [] }],
+      scope: [{ item: PRODUCT, disposition: { kind: 'delivered' as const, task: 1 } }],
+      scopeDocument: lessonDocument(lesson)
+    }
+    writePlanDraft(h.runtimeDir, { ...draft, scopeDocument: 'An unrelated build document.' })
+    const merged = async (branch: string, issue: number) => branch === `task/${tranche}/1` && issue === 42
+    expect(await legacyLessonCheckMerged(h.runtimeDir, lesson, merged)).toBe(false)
+    writePlanDraft(h.runtimeDir, draft)
+    expect(await legacyLessonCheckMerged(h.runtimeDir, lesson, async () => false)).toBe(false)
+    h.main.content = fileOf(9)
+    h.deps.adoption = {
+      snapshot: async () => ({ current: [], merged: new Map() }),
+      closedTasks: async () => [],
+      issueComments: async () => [],
+      legacyCheckMerged: (runtimeDir, candidate) => legacyLessonCheckMerged(runtimeDir, candidate, merged)
+    }
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).not.toContain(PRODUCT)
+    expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(0)
   })
 
   test('nine lessons allow one more; ten, or nine and one waiting, allow none', async () => {

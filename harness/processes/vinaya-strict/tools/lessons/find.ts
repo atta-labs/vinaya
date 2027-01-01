@@ -142,15 +142,14 @@ async function changeStart(pullRequest: number, reads: ChangeStartReads, princip
   }
 }
 
-type LessonWindow = ProjectLesson & { later: ReadonlySet<number> | null; leftOut: number; adoption?: string }
+type LessonWindow = ProjectLesson & { later: ReadonlySet<number> | null; leftOut: number }
 
 export async function lessonWindows(
   current: readonly ProjectLesson[],
   merged: ReadonlyMap<string, number>,
   pullRequests: readonly number[],
   principals: string[],
-  reads: ChangeStartReads,
-  adoptions?: ReadonlyMap<string, string>
+  reads: ChangeStartReads
 ): Promise<LessonWindow[]> {
   const starts = new Map<number, number>()
   if (merged.size > 0) {
@@ -163,8 +162,7 @@ export async function lessonWindows(
     const since = merged.get(lesson.id)
     const later =
       since === undefined ? null : new Set([...starts].filter(([, start]) => start > since).map(([pr]) => pr))
-    const adoption = adoptions?.get(lesson.id)
-    return { ...lesson, later, leftOut: pullRequests.length - starts.size, ...(adoption ? { adoption } : {}) }
+    return { ...lesson, later, leftOut: pullRequests.length - starts.size }
   })
 }
 
@@ -586,11 +584,10 @@ export async function searchLessons(
     return { kind: 'failed', detail: 'the second session named an unknown remark for a lesson in use' }
   }
   const returns = Object.fromEntries(
-    standing.map(({ label, lesson: { id, sentence, later, leftOut, adoption } }) => [
+    standing.map(({ label, lesson: { id, sentence, later, leftOut } }) => [
       id,
       {
         sentence,
-        ...(adoption ? { adoption } : {}),
         since:
           later === null
             ? null

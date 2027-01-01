@@ -22,6 +22,7 @@ import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
 import { extractClosesReferences } from '../checks/coherence-checks'
 import { resolveTrustedPrincipals } from './config/compose'
 import { REGION_PREFIXES } from '../tools/legacy-markers'
+import { readPlanDraft } from '../tools/plan-draft/store'
 import {
   describeHostPause,
   type HostPause,
@@ -47,6 +48,7 @@ import {
   keepLesson,
   keepReturnLook,
   lessonAdoptionReceipt,
+  lessonDocument,
   type Lesson,
   MAX_PROJECT_LESSONS,
   MIN_CHANGES_SINCE,
@@ -89,6 +91,7 @@ export type LessonsDeps = {
   adoption?: ChangeStartReads & {
     snapshot: (repoRoot: string) => Promise<AdoptionSnapshot>
     checkMerged?: (id: string, adoption: string) => Promise<boolean>
+    legacyCheckMerged?: (runtimeDir: string, lesson: Lesson) => Promise<boolean>
   }
   /** The repository's Git user name, or `undefined` when none is set. */
   gitUserName: (repoRoot: string) => string | undefined
@@ -159,20 +162,25 @@ function renderLesson(lesson: Lesson): string {
   ].join('\n')
 }
 
-function renderStanding(current: readonly ProjectLesson[], kept: readonly Lesson[], look: ReturnLook | null): string {
+function renderStanding(
+  current: readonly ProjectLesson[],
+  kept: readonly Lesson[],
+  look: ReturnLook | null,
+  adoptions: ReadonlyMap<string, string>
+): string {
   if (current.length === 0) return ''
   const lines = ['Lessons in use on the default branch', '']
   for (const { id, sentence } of current) {
     const entry = look?.lessons[id]
     const checked = entry?.sentence === sentence ? entry : undefined
+    const adoption = adoptions.get(id)
     const proposal = kept.find(
       (lesson) =>
         lesson.id === id &&
         lesson.about === 'product' &&
         comparableSentence(lesson.sentence) === comparableSentence(sentence) &&
-        lesson.state === 'accepted' &&
-        checked?.adoption !== undefined &&
-        lesson.decision?.adoption === checked.adoption
+        adoption !== undefined &&
+        lesson.decision?.adoption === adoption
     )
     const before = proposal?.changesRead
     const foundBefore = new Set(proposal?.pullRequests).size
@@ -201,15 +209,18 @@ function renderStanding(current: readonly ProjectLesson[], kept: readonly Lesson
 const lessonsInUse = (content: string | null): ProjectLesson[] =>
   parseProjectLessons(content ?? '').lessons.slice(0, MAX_PROJECT_LESSONS)
 
-async function withoutReplacedChecks(lessons: readonly Lesson[], deps: LessonsDeps): Promise<Lesson[]> {
-  const checkMerged = deps.adoption?.checkMerged
-  if (checkMerged === undefined) return [...lessons]
+async function withoutReplacedChecks(
+  lessons: readonly Lesson[],
+  runtimeDir: string,
+  deps: LessonsDeps
+): Promise<Lesson[]> {
   const remaining: Lesson[] = []
   for (const lesson of lessons) {
     const adoption = lesson.decision?.adoption
-    if (lesson.state === 'accepted' && lesson.checkable && adoption !== undefined) {
+    if (lesson.checkable && lesson.decision !== undefined) {
       try {
-        if (await checkMerged(lesson.id, adoption)) continue
+        if (adoption !== undefined && (await deps.adoption?.checkMerged?.(lesson.id, adoption))) continue
+        if (await deps.adoption?.legacyCheckMerged?.(runtimeDir, lesson)) continue
       } catch (error) {
         deps.stderr(`vinaya lessons: could not verify the check for ${lesson.id} — ${errorText(error)}\n`)
       }
@@ -279,8 +290,8 @@ async function find(args: readonly string[], deps: LessonsDeps): Promise<number>
   let standing: Awaited<ReturnType<typeof lessonWindows>> = []
   if (adoption !== undefined) {
     try {
-      const { current, merged, adoptions } = await adoption.snapshot(repoRoot)
-      standing = await lessonWindows(current, merged, read.numbers, read.principals, adoption, adoptions)
+      const { current, merged } = await adoption.snapshot(repoRoot)
+      standing = await lessonWindows(current, merged, read.numbers, read.principals, adoption)
     } catch (error) {
       return nothing(`the lessons in use could not be read — ${errorText(error)}`)
     }
@@ -361,20 +372,38 @@ async function list(args: readonly string[], deps: LessonsDeps): Promise<number>
   const { lessons, unreadable } = readLessons(runtimeDir)
   nameUnreadable(unreadable, deps)
   let current: ProjectLesson[] = []
+  let adoptions: ReadonlyMap<string, string> = new Map()
   let look: ReturnLook | null = null
   try {
     current = lessonsInUse(await deps.projectFile.file())
   } catch (error) {
     deps.stderr(`vinaya lessons: lessons in use could not be read from the default branch — ${errorText(error)}\n`)
   }
+  const snapshot = deps.adoption?.snapshot
+  const inUse = new Set(current.map(({ id }) => id))
+  if (
+    snapshot !== undefined &&
+    lessons.some(
+      (lesson) => inUse.has(lesson.id) && lesson.changesRead !== undefined && lesson.decision?.adoption !== undefined
+    )
+  ) {
+    try {
+      const facts = await snapshot(deps.repoRoot())
+      current = facts.current
+      adoptions = facts.adoptions ?? adoptions
+    } catch (error) {
+      deps.stderr(`vinaya lessons: adoption provenance could not be read — ${errorText(error)}\n`)
+    }
+  }
   try {
     look = readReturnLook(runtimeDir)
   } catch (error) {
     deps.stderr(`vinaya lessons: the latest look could not be read — ${errorText(error)}\n`)
   }
-  deps.stdout(renderStanding(current, lessons, look))
+  deps.stdout(renderStanding(current, lessons, look, adoptions))
   const other = await withoutReplacedChecks(
     lessons.filter((lesson) => !current.some(({ id }) => id === lesson.id)),
+    runtimeDir,
     deps
   )
   deps.stdout(other.length === 0 && current.length === 0 ? 'No lessons are kept.\n' : renderLessons(other))
@@ -437,7 +466,7 @@ async function roomFor(
   const kept = readLessons(runtimeDir)
   nameUnreadable(kept.unreadable, deps)
   const others = kept.lessons.filter((other) => other.id !== lesson.id)
-  const waiting = await withoutReplacedChecks(await waitingLessons(others, lessons, deps.projectFile), deps)
+  const waiting = await withoutReplacedChecks(await waitingLessons(others, lessons, deps.projectFile), runtimeDir, deps)
   if (lessons.length + waiting.length < MAX_PROJECT_LESSONS) return { standing: false }
   const named = waiting.length === 0 ? '' : ` (${waiting.map((w) => w.id).join(', ')})`
   return {
@@ -700,6 +729,69 @@ async function checkAdoptionMerged(repository: string, id: string, adoption: str
   return false
 }
 
+/** Older builds linked the generated adoption document to its published tasks in the stored plan. */
+export async function legacyLessonCheckMerged(
+  runtimeDir: string,
+  lesson: Lesson,
+  mergedWithoutLessonFile: (branch: string, issue: number) => Promise<boolean>
+): Promise<boolean> {
+  const tranche = `${lesson.id}-v1`
+  const draft = readPlanDraft(runtimeDir, tranche)
+  if (
+    draft === null ||
+    draft.tranche !== tranche ||
+    draft.scopeDocument?.trim() !== lessonDocument({ ...lesson, decision: undefined }).trim() ||
+    draft.scope.some(({ disposition }) => disposition.kind === 'left-out')
+  )
+    return false
+  for (const { number, issue } of draft.tasks) {
+    if (issue === null || !(await mergedWithoutLessonFile(`task/${tranche}/${number}`, issue))) return false
+  }
+  return true
+}
+
+async function mergedTaskWithoutLessonFile(
+  owner: string,
+  repo: string,
+  branch: string,
+  head: string,
+  issue: number
+): Promise<boolean> {
+  const repository = `${owner}/${repo}`
+  const matches = await ghApiGetAsync<{ number: number; merged_at: string | null; base: { ref: string } }[]>(
+    `repos/${repository}/pulls?state=closed&head=${encodeURIComponent(`${owner}:${head}`)}&per_page=100`
+  )
+  const merged = matches.filter((pr) => pr.merged_at && pr.base.ref === branch)
+  const pr = merged[0]
+  if (
+    matches.length >= 100 ||
+    pr === undefined ||
+    merged.length !== 1 ||
+    !(await closedTasks(owner, repo, pr.number)).includes(issue)
+  )
+    return false
+  const { changed_files: fileCount } = await ghApiGetAsync<{ changed_files: number }>(
+    `repos/${repository}/pulls/${pr.number}`
+  )
+  if (!Number.isSafeInteger(fileCount) || fileCount < 1 || fileCount > 3000) return false
+  let inspected = 0
+  for (let page = 1; inspected < fileCount; page++) {
+    const files = await ghApiGetAsync<{ filename: string; previous_filename?: string }[]>(
+      `repos/${repository}/pulls/${pr.number}/files?per_page=100&page=${page}`
+    )
+    if (
+      files.length === 0 ||
+      files.some(
+        ({ filename, previous_filename }) =>
+          filename === PROJECT_LESSONS_FILE || previous_filename === PROJECT_LESSONS_FILE
+      )
+    )
+      return false
+    inspected += files.length
+  }
+  return inspected === fileCount
+}
+
 function gitUserName(repoRoot: string): string | undefined {
   const result = spawnSync('git', ['config', 'user.name'], { cwd: repoRoot, encoding: 'utf8' })
   return result.status === 0 ? result.stdout.trim() : undefined
@@ -739,6 +831,10 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
       snapshot: (root) => adoptionSnapshot(root, repository),
       closedTasks: (pull) => closedTasks(found.owner, found.repo, pull),
       checkMerged: async (id, adoption) => checkAdoptionMerged(repository, id, adoption, await readDefaultBranch()),
+      legacyCheckMerged: (runtimeDir, lesson) =>
+        legacyLessonCheckMerged(runtimeDir, lesson, async (head, issue) =>
+          mergedTaskWithoutLessonFile(found.owner, found.repo, await readDefaultBranch(), head, issue)
+        ),
       issueComments: async (issue) =>
         (await readIssueCommentsAsync(issue, `Issue ${issue}`, readTaskEvidence, { repository }, (rest) => rest())).map(
           ({ author, body, createdAt }) => ({

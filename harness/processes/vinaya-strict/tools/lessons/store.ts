@@ -59,6 +59,7 @@ const DecisionSchema = z
     name: z.string().min(1),
     date: z.string().min(1),
     reason: z.string().min(1),
+    /** Adoption provenance survives changes to the local decision. */
     adoption: z
       .string()
       .regex(/^[0-9a-f]{32}$/)
@@ -179,7 +180,13 @@ export function decideLesson(
   state: 'accepted' | 'rejected',
   decision: LessonDecision
 ): Lesson {
-  const lesson = LessonSchema.parse({ ...readLesson(runtimeDir, id), state, decision })
+  const previous = readLesson(runtimeDir, id)
+  const adoption = previous.decision?.adoption
+  const lesson = LessonSchema.parse({
+    ...previous,
+    state,
+    decision: { ...(adoption === undefined ? {} : { adoption }), ...decision }
+  })
   const file = lessonPath(runtimeDir, id)
   const staging = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
   writeFileSync(staging, `${JSON.stringify(lesson, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
@@ -311,10 +318,6 @@ const ReturnLookSchema = z.object({
     z.string().regex(LESSON_ID),
     z.object({
       sentence: z.string(),
-      adoption: z
-        .string()
-        .regex(/^[0-9a-f]{32}$/)
-        .optional(),
       since: z
         .object({
           lookedAt: z.number().int().nonnegative(),
@@ -439,9 +442,21 @@ export function lessonDocument(lesson: Lesson): string {
 
 /** Writes the lesson's document in the runtime folder and returns its path. */
 export function writeLessonDocument(runtimeDir: string, lesson: Lesson): string {
+  ensureRunDir(lessonsFolder(runtimeDir), runtimeDir)
   const path = join(lessonsFolder(runtimeDir), `${lesson.id}.md`)
-  writeFileSync(path, lessonDocument(lesson), { encoding: 'utf8', mode: 0o600 })
+  writeDraft(path, lessonDocument(lesson))
   return path
+}
+
+/** Atomically replace the draft entry, including any symlink, without opening its destination. */
+function writeDraft(path: string, content: string): void {
+  const staging = `${path}.${process.pid}-${randomBytes(16).toString('hex')}.tmp`
+  writeFileSync(staging, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+  try {
+    renameSync(staging, path)
+  } finally {
+    rmSync(staging, { force: true })
+  }
 }
 
 /** Drafts the requested removal outside the repository, targeting one adopted line. */
@@ -463,6 +478,6 @@ export function writeRemovalDocument(runtimeDir: string, lesson: ProjectLesson, 
     ...reason.split(/\r?\n/).map((line) => `> ${line}`),
     ''
   ].join('\n')
-  writeFileSync(path, document, { encoding: 'utf8', mode: 0o600 })
+  writeDraft(path, document)
   return path
 }

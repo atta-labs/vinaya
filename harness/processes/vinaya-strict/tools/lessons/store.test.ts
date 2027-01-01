@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -40,6 +40,21 @@ const lesson = (sentence: string, over: Partial<NewLesson> = {}): NewLesson => (
   commit: 'c'.repeat(40),
   date: '2027-01-02T00:00:00.000Z',
   ...over
+})
+
+test('refreshing a removal draft replaces the entry and preserves a linked file', () => {
+  const dir = runtime()
+  const entry = { id: 'abcdef123456', sentence: 'Close what you open.' }
+  const destination = join(dir, 'existing.md')
+  writeFileSync(destination, 'Keep this file intact.\n')
+  mkdirSync(lessonsFolder(dir))
+  const path = join(lessonsFolder(dir), `remove-${entry.id}.md`)
+  symlinkSync(destination, path)
+  expect(writeRemovalDocument(dir, entry, 'Prepare a removal.')).toBe(path)
+  expect(readFileSync(destination, 'utf8')).toBe('Keep this file intact.\n')
+  expect(readFileSync(path, 'utf8')).toContain(projectLessonLine(entry))
+  writeRemovalDocument(dir, entry, 'Updated reason.')
+  expect(readFileSync(path, 'utf8')).toContain('Updated reason.')
 })
 
 describe('the kept lessons', () => {
