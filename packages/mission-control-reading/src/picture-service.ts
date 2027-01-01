@@ -31,6 +31,27 @@ export const TICK_INTERVAL_MS = 30_000
 export const POLL_INTERVAL_MS = 2_000
 export { FEED_CAP, TERMINAL_CAP } from '@harness/workflow/tools/mission-control/picture'
 
+/** Accept the Advisor writer's skip codes alongside the reason codes the shared reducer already knows. */
+function normalizeAdviceSkip(record: OtelRecord): OtelRecord {
+  if (record.name !== E.adviceNotAsked) return record
+  let reason: string
+  switch (record.attributes[A.reason]) {
+    case 'limit':
+      reason = 'daily_limit'
+      break
+    case 'computer_paused':
+      reason = 'host_paused'
+      break
+    case 'setting_unreadable':
+    case 'facts_unreadable':
+      reason = 'unreadable'
+      break
+    default:
+      return record
+  }
+  return { ...record, attributes: { ...record.attributes, [A.reason]: reason } }
+}
+
 export type Budgets = {
   /** Distinct record identities remembered for de-duplication. Never aged out. */
   identities: number
@@ -309,7 +330,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     const after = reduceRecord(before, {
       position: sequence,
       receivedAt: receivedAtFor(repo, record, phase),
-      record
+      record: normalizeAdviceSkip(record)
     })
     const id = taskOf(after, record)
     if (id !== null) {

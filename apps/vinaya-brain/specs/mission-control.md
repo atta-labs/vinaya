@@ -89,7 +89,7 @@ The board follows the repository Settings picks: the counts bar, the rows and th
 
 A task's link, group, milestone and sources are shown as the run recorded them at its start, never as the task's current state.
 
-When a round asked the Advisor, two glyphs follow its other agents on the Line. They show the open question of that round if it was asked, or the newest question that was asked. Rounds without an advice station keep their width.
+When a round asked the Advisor, two glyphs follow its other agents on the Line. They show the states of the Advisor and the advice check for the open question if it was asked, or for the newest question that was asked. Rounds without an advice station keep their width.
 
 ## Agent glyphs
 

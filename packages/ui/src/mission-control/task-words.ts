@@ -49,7 +49,7 @@ const NOT_ASKED_REASONS = {
   person_only: 'the question requires a person',
   host_paused: 'the host paused Advisor requests',
   daily_limit: 'the daily limit was reached',
-  unreadable: 'the question could not be read'
+  unreadable: 'information needed to ask could not be read'
 }
 
 function adviceWord(words: Readonly<Record<string, string>>, code: string | null | undefined): string {

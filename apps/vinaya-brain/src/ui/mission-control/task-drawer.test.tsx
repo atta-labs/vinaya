@@ -167,7 +167,7 @@ test.each<[string, Partial<AdviceView>, string]>([
       ['person_only', 'the question requires a person'],
       ['host_paused', 'the host paused Advisor requests'],
       ['daily_limit', 'the daily limit was reached'],
-      ['unreadable', 'the question could not be read']
+      ['unreadable', 'information needed to ask could not be read']
     ] as const
   ).map(([reason, why]): [string, Partial<AdviceView>, string] => [
     reason,
