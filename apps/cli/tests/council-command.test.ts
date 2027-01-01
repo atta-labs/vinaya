@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,8 @@ import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
-import { collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
+import { collectSummaries, readRunRecords } from '@harness/kernel/telemetry/statistics/collect'
+import { connect, type Timers } from '@attalabs/vinaya-log-sdk/writer'
 import { createRunRecorder } from '@harness/kernel/log/run-recorder'
 import {
   type CheckJudged,
@@ -1540,3 +1541,396 @@ describe('council advise prints what a person can run', () => {
     })
   }
 })
+
+// ── what the Log is told of `council advise` ────────────────────────────────
+
+/** A harness whose records of the Advisor go to a real Log folder, through a recorder of its own. */
+async function loggedAdvise(
+  options: Parameters<typeof adviseHarness>[0] = {},
+  over: { folder?: 'blocked' | 'off'; timers?: Timers } = {}
+) {
+  const h = await adviseHarness(options)
+  const logs = join(root, `advice-log-${counter++}`)
+  if (over.folder === 'blocked') writeFileSync(logs, 'not a folder')
+  const recorder = createRunRecorder({
+    runId: () => 'council-advise-own',
+    workRef: () => undefined,
+    repository: () => 'o/r',
+    place: (repository) => (over.folder === 'off' ? undefined : { folder: logs, repository }),
+    processIdentity: () => undefined,
+    sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
+    environment: () => ({}),
+    home: () => root,
+    cwd: () => mkdtempSync(join(root, 'advice-cwd-')),
+    onError: () => {},
+    connect: (given) => connect({ ...given, ...(over.timers === undefined ? {} : { timers: over.timers }) })
+  })
+  const at = (scope: { task: number; runId?: string }) =>
+    recorder.handle(scope.runId, undefined, String(scope.task))?.advice
+  h.deps.adviceLog = {
+    asked: (record, scope) => at(scope)?.asked({ ...record, issue: scope.task }),
+    notAsked: (record, scope) => at(scope)?.notAsked({ ...record, issue: scope.task }),
+    answered: (record, scope) => at(scope)?.answered({ ...record, issue: scope.task }),
+    checked: (record, scope) => at(scope)?.checked({ ...record, issue: scope.task }),
+    runOf: () => 'the-paused-run'
+  }
+  const read = async (runId = 'the-paused-run') => {
+    await recorder.drain()
+    return readRunRecords({ folder: join(logs, 'o-r') }, runId)
+  }
+  /** Every line of every file under the Log folder. */
+  const everyLine = async (): Promise<string> => {
+    await recorder.drain()
+    return (readdirSync(logs, { recursive: true }) as string[])
+      .map((name) => join(logs, name))
+      .filter((path) => statSync(path).isFile())
+      .map((path) => readFileSync(path, 'utf8'))
+      .join('\n')
+  }
+  return { ...h, read, everyLine }
+}
+
+const said = (record: OtelRecord) => [
+  record.name.replace('vinaya.advice.', ''),
+  record.attributes['vinaya.advice.outcome'] ?? null,
+  record.attributes['vinaya.reason'] ?? null
+]
+
+const failing =
+  (role: AdviseSession['role']) =>
+  async (session: AdviseSession): Promise<ReadOnlySessionFacts> => {
+    if (session.role === role) return facts({ hasResult: false })
+    return facts({ raw: ruled() })
+  }
+
+describe('council advise writes its records to the Log', () => {
+  type Logged = Awaited<ReturnType<typeof loggedAdvise>>
+  const ASKED = ['asked', null, null]
+  const ANSWERED = ['answered', 'ruling', null]
+  const cases: [string, Parameters<typeof adviseHarness>[0], (h: Logged) => void, unknown[]][] = [
+    ['a ruling that holds', {}, () => {}, [ASKED, ANSWERED, ['checked', 'holds', null]]],
+    ['a ruling that is wrong', { verdict: 'wrong' }, () => {}, [ASKED, ANSWERED, ['checked', 'wrong', null]]],
+    [
+      'a ruling not checked',
+      {},
+      (h) => {
+        h.deps.adviseLauncher = failing('council-checker')
+      },
+      [ASKED, ANSWERED, ['checked', 'unchecked', 'missing']]
+    ],
+    [
+      'an answer a person must decide',
+      { advice: ruled({ ruling: null, personDecides: 'money', changedFiles: [] }) },
+      () => {},
+      [ASKED, ['answered', 'person', null]]
+    ],
+    ['a refused answer', { advice: ruled({ citations: [] }) }, () => {}, [ASKED, ['answered', 'refused', 'uncited']]],
+    [
+      'a session without an answer',
+      {},
+      (h) => {
+        h.deps.adviseLauncher = failing('council-advisor')
+      },
+      [ASKED, ['answered', 'no_answer', 'missing']]
+    ]
+  ]
+  for (const [name, options, arrange, records] of cases) {
+    test(`${name}: exactly its records, under the paused run and its task, with one id`, async () => {
+      const h = await loggedAdvise(options)
+      arrange(h)
+      await h.ask()
+      const written = await h.read()
+      expect(written.map(said)).toEqual(records as never)
+      for (const record of written) {
+        expect(record.attributes['vinaya.advice.id']).toBe(`7-1-${commit}`)
+        expect(record.attributes['vinaya.advice.issue']).toBe(7)
+        expect(record.attributes['vinaya.work.ref']).toBe('7')
+      }
+      expect(await h.read('council-advise-own')).toEqual([])
+    })
+  }
+
+  test('a pause with no escalation record gives the records their task alone', async () => {
+    const h = await loggedAdvise()
+    h.deps.adviceLog = { ...h.deps.adviceLog!, runOf: () => undefined }
+    await h.ask()
+    expect(await h.read()).toEqual([])
+    const own = await h.read('council-advise-own')
+    expect(own.map((r) => r.attributes['vinaya.work.ref'])).toEqual(['7', '7', '7'])
+  })
+
+  const unasked: [string, string, Parameters<typeof adviseHarness>[0], (h: Logged) => void][] = [
+    [
+      'with no setting',
+      'not_set',
+      {},
+      (h) => {
+        h.deps.trustedConfig = () => null
+      }
+    ],
+    [
+      'with a setting that cannot be read',
+      'setting_unreadable',
+      {},
+      (h) => {
+        h.deps.trustedConfig = () => {
+          throw new Error('no forge')
+        }
+      }
+    ],
+    ['for a question only a person answers', 'person_only', { pause: held({}, ['widen_surface']) }, () => {}],
+    [
+      'with the computer paused',
+      'computer_paused',
+      {},
+      (h) => {
+        h.deps.pause = () => ({ kind: 'paused', pausedBy: 'Ada', pausedAt: ago(1) })
+      }
+    ],
+    [
+      'with a brief that cannot be read',
+      'facts_unreadable',
+      {},
+      (h) => {
+        h.deps.taskFacts = () => {
+          throw new Error('no brief')
+        }
+      }
+    ],
+    ['at a head that is no commit', 'facts_unreadable', { pause: held({ head: 'f'.repeat(40) }) }, () => {}],
+    [
+      'with the limit reached before the kept file',
+      'limit',
+      { setting: { perDay: 1 } },
+      (h) => keptElsewhere(h.runtimeDir)
+    ],
+    [
+      'with the limit reached by a second command at the same moment',
+      'limit',
+      { setting: { perDay: 1 } },
+      (h) => {
+        const facts_ = h.deps.taskFacts
+        h.deps.taskFacts = (task, pr) => {
+          keptElsewhere(h.runtimeDir)
+          return facts_(task, pr)
+        }
+      }
+    ]
+  ]
+  for (const [name, code, options, arrange] of unasked) {
+    test(`not asked ${name}: one record, \`${code}\``, async () => {
+      const h = await loggedAdvise(options)
+      arrange(h)
+      await h.ask()
+      expect(h.asked).toEqual([])
+      expect((await h.read()).map(said)).toEqual([['not_asked', null, code]] as never)
+    })
+  }
+
+  test('a second ask, and a task without a question, write nothing', async () => {
+    const h = await loggedAdvise()
+    await h.ask()
+    const before = (await h.read()).length
+    await h.ask()
+    expect(await h.read()).toHaveLength(before)
+    for (const pause of [null, { ...held(), acceptedResult: undefined }]) {
+      const none = await loggedAdvise({ pause })
+      await none.ask()
+      expect(await none.read()).toEqual([])
+    }
+  })
+
+  test('no line of the Log folder holds a word of the question, ruling, check, a path or an error', async () => {
+    const pause = held()
+    const marked: PauseState = {
+      ...pause,
+      acceptedResult: { ...(pause.acceptedResult as object), question: 'MARKQUESTION', summary: 'MARKSUMMARY' } as never
+    }
+    const advice = ruled({ ruling: 'MARKRULING', changedFiles: ['MARKPATH.ts'] })
+    const h = await loggedAdvise({ pause: marked, advice })
+    h.deps.adviseLauncher = async (session) =>
+      facts({
+        raw:
+          session.role === 'council-advisor'
+            ? advice
+            : { judgement: { schemaVersion: 1, verdict: 'wrong', reason: 'MARKCHECK', citations: [CITED] } }
+      })
+    await h.ask()
+    writePauseState(h.runtimeDir, held({ round: 2, escalationId: `7-2-${commit}` }))
+    h.deps.adviseLauncher = async () => {
+      throw new Error('MARKERROR')
+    }
+    await h.ask()
+    writePauseState(h.runtimeDir, held({ round: 3, escalationId: `7-3-${commit}` }))
+    h.deps.taskFacts = () => {
+      throw new Error('MARKFACTS')
+    }
+    await h.ask()
+    const lines = await h.everyLine()
+    expect(lines).toContain('vinaya.advice.checked')
+    expect(lines).toContain('facts_unreadable')
+    expect(lines).not.toMatch(/MARK/)
+  })
+
+  test('with a Log folder that cannot be written, all it prints, keeps and returns is as with recording off', async () => {
+    const seen = async (folder: 'blocked' | 'off') => {
+      const h = await loggedAdvise({}, { folder })
+      const code = await h.ask()
+      const advisor = join(h.runtimeDir, 'advisor')
+      const own = (text: string): string => text.replaceAll(h.runtimeDir, '<runtime>')
+      return {
+        code,
+        out: own(h.out.join('')),
+        err: h.err.join(''),
+        kept: readdirSync(advisor)
+          .sort()
+          .map((name) => [name, own(readFileSync(join(advisor, name), 'utf8'))]),
+        pause: h.bytes()
+      }
+    }
+    const off = await seen('off')
+    expect(off.code).toBe(0)
+    expect(await seen('blocked')).toEqual(off)
+  })
+
+  test('a session held open past the quiet time leaves no sign of life of the run', async () => {
+    let clock = Date.now()
+    const pending = new Set<{ fn: () => void; at: number }>()
+    const timers: Timers = {
+      now: () => clock,
+      setTimeout: (fn, ms) => {
+        const timer = { fn, at: clock + ms }
+        pending.add(timer)
+        return timer
+      },
+      clearTimeout: (timer) => void pending.delete(timer as { fn: () => void; at: number })
+    }
+    const h = await loggedAdvise({}, { timers })
+    const answer = h.deps.adviseLauncher!
+    h.deps.adviseLauncher = async (session) => {
+      clock += 10 * 60 * 1000
+      for (const timer of [...pending].filter((t) => t.at <= clock)) {
+        pending.delete(timer)
+        timer.fn()
+      }
+      return answer(session)
+    }
+    await h.ask()
+    const names = (await h.read()).map((r) => r.name)
+    expect(names).toEqual(['vinaya.advice.asked', 'vinaya.advice.answered', 'vinaya.advice.checked'])
+    expect(await h.everyLine()).not.toContain('vinaya.run.')
+  })
+})
+
+describe('council advise records through the process’s own Log', () => {
+  const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
+  const source = (path: string): string => JSON.stringify(join(REPO_ROOT, path))
+
+  /**
+   * Asks one question in a process whose home and runtime folder are its own, with a stored escalation record and no
+   * stand-in for the Log. `blocked` puts a file where the local copy's folder belongs.
+   */
+  const askInAProcess = (blocked: boolean) => {
+    const base = join(root, `live-${counter++}`)
+    const runtimeDir = join(base, 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    if (blocked) writeFileSync(join(base, '.vinaya'), '')
+    const script = join(base, 'ask.ts')
+    writeFileSync(
+      script,
+      `
+        import { adviseQuestion } from ${source('harness/processes/vinaya-strict/tools/council/advise.ts')}
+        import { controlStoreRoot } from ${source('harness/kernel/effects/effects.ts')}
+        import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from ${source('harness/kernel/connectors/checkpoint/control-store/local.ts')}
+        import { runRecorder } from ${source('harness/kernel/log/run-recorder.ts')}
+        const pause = ${JSON.stringify(held())}
+        const deps = defaultControlStoreDeps(controlStoreRoot)
+        const owned = acquireOwnership(deps, 7, 'test')
+        writeEscalation(deps, 7, owned.epoch, {
+          escalationId: pause.escalationId, round: 1, head: pause.head, branch: pause.branch, pr: null,
+          runId: 'the-paused-run', pid: 1, host: 'h', reason: 'escalation', attemptedRecovery: 'none',
+          requestedDecision: 'ruling', recipient: 'principal', briefHash: null, objectivesVersion: null,
+          rulingOrdinal: 0, policyDigest: 'p', recordedAt: '2026-12-22T00:00:00.000Z'
+        })
+        const result = await adviseQuestion(
+          {
+            pause,
+            setting: () => (${JSON.stringify(ADVISOR)}),
+            hostPaused: () => null,
+            taskFacts: () => ({ brief: 'the brief', rulings: [], surface: { in: ['*'], out: [] } }),
+            readRun: () => [],
+            readRefusals: () => [],
+            repoRoot: () => ${JSON.stringify(repo)},
+            runtimeDir: ${JSON.stringify(runtimeDir)},
+            processes: { self: () => ({ pid: 1, startedAt: null }), alive: () => false },
+            now: () => new Date(),
+            timeoutMs: 1000
+          },
+          async (session) => ({
+            cancelled: false, terminal: 'success', errors: [], hasResult: true, sessionId: 's',
+            raw: session.role === 'council-advisor' ? ${JSON.stringify(ruled())} : ${JSON.stringify(judged_('holds'))}
+          })
+        )
+        await runRecorder().drain()
+        process.stdout.write(result.kind === 'asked' ? result.record.outcome.kind : result.kind)
+      `
+    )
+    const inherited = Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('VINAYA_') && key !== 'GITHUB_ACTIONS'
+    )
+    const child = Bun.spawnSync([process.execPath, script], {
+      cwd: base,
+      env: {
+        ...Object.fromEntries(inherited),
+        HOME: base,
+        VINAYA_REPO: 'example/test',
+        VINAYA_RUNTIME_DIR: runtimeDir
+      },
+      timeout: 18_000,
+      killSignal: 'SIGKILL'
+    })
+    const lines = (readdirSync(base, { recursive: true }) as string[])
+      .filter((file) => file.endsWith('.logs.jsonl') && file.includes('the-paused-run~'))
+      .flatMap((file) => readFileSync(join(base, file), 'utf8').trim().split('\n'))
+    const names = lines
+      .flatMap((line) => JSON.parse(line).resourceLogs)
+      .flatMap((resource) => resource.scopeLogs)
+      .flatMap((scope) => scope.logRecords)
+      .map((record) => record.eventName)
+    return { status: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString(), names }
+  }
+
+  test('the records stand under the run the stored escalation record names', () => {
+    const asked = askInAProcess(false)
+    expect(asked.status, asked.stderr).toBe(0)
+    expect(asked.stdout).toBe('ruling')
+    expect(asked.names).toEqual(['asked', 'answered', 'checked'].map((what) => `vinaya.advice.${what}`))
+  })
+
+  test('with a Log folder that cannot be written the question ends the same, with at most warnings', () => {
+    const asked = askInAProcess(true)
+    expect(asked.status, asked.stderr).toBe(0)
+    expect(asked.stdout).toBe('ruling')
+    expect(asked.names).toEqual([])
+    for (const line of asked.stderr.split('\n').filter((l) => l !== '')) expect(line).toStartWith('vinaya: ')
+  })
+})
+
+/** The kept file of another question, started now: what the daily limit counts. */
+function keptElsewhere(runtimeDir: string): void {
+  mkdirSync(join(runtimeDir, 'advisor'), { recursive: true })
+  writeFileSync(
+    join(runtimeDir, 'advisor', 'another.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      escalationId: 'another',
+      task: 8,
+      round: 1,
+      head: commit,
+      question: 'digest',
+      startedAt: new Date(NOW).toISOString(),
+      state: 'done',
+      outcome: null
+    })
+  )
+}

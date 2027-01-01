@@ -74,6 +74,7 @@ import {
   type TaskFacts,
   writeRulingFile
 } from '../tools/council/advise'
+import type { AdviceLog } from '../tools/council/advice-log'
 import { chooseFinding } from '../tools/council/next'
 import { loadTrustAnchorConfigStrict, type VinayaConfig, withPersonalSettings } from './config/compose'
 import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
@@ -200,6 +201,8 @@ export type CouncilDeps = {
   taskFacts: (task: number, pr: number | null) => Promise<TaskFacts> | TaskFacts
   /** The launcher of the Advisor's two sessions; the real one when absent. */
   adviseLauncher?: AdviseLauncher
+  /** Where the Advisor's records go; the process's own Log when absent. */
+  adviceLog?: AdviceLog
   timeoutMs?: number
   stdout: (text: string) => void
   stderr: (text: string) => void
@@ -576,7 +579,8 @@ async function advise(args: readonly string[], deps: CouncilDeps): Promise<numbe
       runtimeDir,
       processes: deps.processes,
       now: deps.now,
-      timeoutMs: deps.timeoutMs ?? INVESTIGATION_TIMEOUT_MS
+      timeoutMs: deps.timeoutMs ?? INVESTIGATION_TIMEOUT_MS,
+      ...(deps.adviceLog === undefined ? {} : { log: deps.adviceLog })
     },
     deps.adviseLauncher ?? engineAdviseLauncher()
   )
