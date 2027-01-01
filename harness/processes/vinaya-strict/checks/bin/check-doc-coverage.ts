@@ -24,7 +24,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isWaiverLabelActorVerified, WAIVER_LABEL } from '../../tools/task-contract/waiver-label'
 import { DOC_OWNERS_PATH, evaluateC5, owedNeutralNotes, prBodyGiven } from '../../tools/doc-owners'
 import { fileDiffAgainst } from '@harness/kernel/connectors/git/diff-evidence'
-import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-rest'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 import { resolveTrustedPrincipals } from '../../integration/config/compose'
 import {

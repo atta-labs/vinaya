@@ -88,7 +88,7 @@ import {
   snapshotPullRequest
 } from '@harness/kernel/adapters/code-host/github/forge-snapshot.js'
 import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
-import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-comments.js'
+import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-rest.js'
 import { readGateTaskBody, readGateTaskComments } from './gate-task-read'
 
 export type PrView = {

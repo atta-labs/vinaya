@@ -3844,7 +3844,7 @@ describe("the ship command's list of a pull request's comments", () => {
     try {
       const log = join(dir, 'calls.log')
       writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$*" >> '${log}'\necho '[]'\n`, { mode: 0o755 })
-      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-comments.ts')
+      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-rest.ts')
       writeFileSync(
         join(dir, 'list.ts'),
         `import { listPullRequestRestComments } from ${JSON.stringify(helpers)}

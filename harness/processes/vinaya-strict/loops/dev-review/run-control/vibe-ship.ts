@@ -69,7 +69,7 @@ import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import {
   listPullRequestRestComments,
   type RestPullRequestComment
-} from '@harness/kernel/adapters/code-host/github/pull-request-comments.js'
+} from '@harness/kernel/adapters/code-host/github/pull-request-rest.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
   loadTrustAnchorConfigStrict,

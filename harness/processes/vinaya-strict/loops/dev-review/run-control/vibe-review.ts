@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import {
   postPullRequestCommentById,
   readPullRequestCommentById
-} from '@harness/kernel/adapters/code-host/github/pull-request-comments.js'
+} from '@harness/kernel/adapters/code-host/github/pull-request-rest.js'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue.js'
 import { findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary.js'
 import { runRecorder } from '@harness/kernel/log/run-recorder.js'

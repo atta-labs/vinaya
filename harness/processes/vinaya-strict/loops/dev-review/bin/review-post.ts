@@ -134,7 +134,7 @@ import {
 } from '@harness/workflow/integration/config/compose'
 import { printJson } from '@harness/kernel/effects/envelope'
 import { isForgeReadOversize, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
-import { rootCause } from '../../../tools/task-contract/forge/task-tracker'
+import { rootCause } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import {
   makeCheckError,
   refuse,

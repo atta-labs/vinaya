@@ -683,7 +683,7 @@ esac
 `,
         { mode: 0o755 }
       )
-      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-comments.ts')
+      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-rest.ts')
       writeFileSync(
         join(dir, 'post.ts'),
         `import { postPullRequestCommentById, readPullRequestCommentById } from ${JSON.stringify(helpers)}

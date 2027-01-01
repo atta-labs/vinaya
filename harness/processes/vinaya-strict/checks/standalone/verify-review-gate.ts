@@ -36,7 +36,7 @@
 
 import { execSync } from 'node:child_process'
 import { join } from 'node:path'
-import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-rest'
 import { newestScopeRulingOrdinal } from '../../tools/task-contract/ruling-ordinal'
 import { WAIVER_LABEL_REVIEW } from '../../tools/task-contract/waiver-label'
 import { checkReviewGate } from '../../tools/review-gate'
