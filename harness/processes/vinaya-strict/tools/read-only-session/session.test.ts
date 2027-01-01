@@ -169,7 +169,8 @@ describe('a read-only session', () => {
     }
     const { spawnFn } = fakeSpawn([JSON.stringify(result)])
     const facts = await startReadOnlySession(request('claude-code'), spawnFn)
-    expect(facts.usage).toEqual({ inputTokens: 11, outputTokens: 7, cacheReadInputTokens: 5 })
+    // Input counts the cache read and the cache creation; the cache read stays apart too.
+    expect(facts.usage).toEqual({ inputTokens: 19, outputTokens: 7, cacheReadInputTokens: 5 })
     expect(facts.durationMs).toBeGreaterThanOrEqual(0)
   })
 

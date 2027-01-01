@@ -215,7 +215,7 @@ A reason is written only for a refused answer, a question without an answer and 
 | `facts_unreadable` | the head is no commit; the brief, rulings or Surface, or a kept file the limit counts, cannot be read; or what the first session is handed cannot be made |
 | `not_started` | the run could not start the command |
 
-A session that never starts gets no `answered` or `checked` record, even when an outcome is kept for it. A session that ran and then met an error keeps its time and tokens, with the reason `provider_error`.
+A session whose copy of the code, or what it is handed, cannot be made is never launched and gets no `answered` or `checked` record, even when an outcome is kept for it. A launch that fails, such as on a missing program or a refused sign-in, is recorded with its code, although no agent may have run. A session that ran and then met an error keeps its time and tokens, with the reason `provider_error`. Input tokens are every input token, the cached ones included; the cache read tokens are a part of them.
 
 A question whose outcome is kept already writes nothing, and neither does a pause without an accepted question. A run that starts the command writes nothing itself; one that does not, because the setting is off or cannot be read or the start fails, writes that one record. A later ask of a question that got no session, or a run restarted while it waits, writes `not_asked` again.
 

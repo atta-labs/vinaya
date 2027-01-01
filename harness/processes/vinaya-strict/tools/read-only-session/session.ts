@@ -115,7 +115,8 @@ function sessionUsage(agent: ReadOnlySessionAgent, stdout: string): SessionUsage
   // The cache parsers read an unreported figure as zero, so only a reported one is taken.
   const cacheRead = claude ? parseClaudeReportedCacheRead(stdout) : (units.cache ?? undefined)
   return {
-    inputTokens: units.input,
+    // Input is every input token. Claude reports its cache read and creation apart; Codex's input already holds them.
+    inputTokens: claude ? units.input + (units.cache ?? 0) : units.input,
     outputTokens: units.output,
     ...(cacheRead === undefined ? {} : { cacheReadInputTokens: cacheRead })
   }
