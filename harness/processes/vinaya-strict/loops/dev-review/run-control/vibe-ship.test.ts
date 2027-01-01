@@ -2484,6 +2484,10 @@ describe('a first ship that stopped after its push, run again', () => {
 
   it('names the failed check the real report program found', async () => {
     const w = world()
+    // The program's checks ask the forge about the Issue: a `gh` of the test's own answers, never the real one.
+    const bin = join(dirname(w.remote), 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "no forge in this test" >&2\nexit 1\n', { mode: 0o755 })
     const runProgram = w.deps.runProgram
     w.deps.runProgram = (name, args, cwd) => {
       if (name !== 'pr-report') return runProgram(name, args, cwd)
@@ -2493,7 +2497,7 @@ describe('a first ship that stopped after its push, run again', () => {
       const ran = spawnSync('bun', [programFile(name), ...args], {
         cwd,
         encoding: 'utf8',
-        env: { ...env, HOME: dirname(w.remote) }
+        env: { ...env, HOME: dirname(w.remote), PATH: `${bin}:${process.env.PATH}` }
       })
       return { status: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
     }
