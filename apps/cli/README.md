@@ -106,7 +106,7 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 ### Settings a personal file cannot change (`hardSettings`)
 
-`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine, chooses eight more settings and can add two stops (both below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
+`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine, chooses eight more settings, can add two stops and can make five protective settings more careful (all below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
 
 ```json
 {
@@ -159,6 +159,27 @@ Two lines in the personal file make Vinaya stop on your computer:
 With `planning.autoApprove` set to `false`, `vinaya build` stops after the plan's review and waits for you, and the planner cannot approve the plan by the configuration. `vinaya build --approve` goes on as usual. With `factoryMode` set to `false`, no batch or run started on your computer merges a pull request: it reads ready to merge, and the status and logs say your file holds it. It does not reach a batch on a server, which follows the server's own file, or a merge made on the code host.
 
 `true` changes nothing: a personal file can only add a stop. A setting named in `hardSettings` keeps the team's value. Both stops hold in the primary checkout, in a linked worktree and in an agent's process, and each step reads the file again. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a locked setting.
+
+### Settings you can only make more careful (`vinaya.config.local.json`)
+
+```json
+{
+  "scopeBoundary": "refuse",
+  "agentLocalPorts": false,
+  "agentPackageServers": ["pypi.org"],
+  "council": { "automatic": false, "advisor": false }
+}
+```
+
+| Setting | What your file can do |
+| --- | --- |
+| `scopeBoundary` | Only `refuse`. |
+| `agentLocalPorts` | Only `false`. |
+| `agentPackageServers` | Keep fewer of the team's servers: only the names the team's list holds too. |
+| `council.automatic` | Only `false`: no run on your computer starts an investigation by itself. `vinaya council next` still works. |
+| `council.advisor` | Only `false`: no run on your computer starts a prepared answer by itself. `vinaya council advise` still works. |
+
+A value that would be less careful is not used, and one line names it. A setting named in `hardSettings` keeps the team's value. A file that cannot be read, is no valid JSON, is a link or is tracked by git gives each unlocked one of the five its careful value, and says why; so does a value the setting does not know. All five hold in the primary checkout, in a linked worktree and in an agent's process. `vinaya doctor` lists those in use.
 
 ### Blast-radius collision domains
 

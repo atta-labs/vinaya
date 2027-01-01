@@ -428,6 +428,22 @@ describe('vinaya council investigate', () => {
     }
   })
 
+  test('a typed `council next` and `council advise` go on with both switched off in the personal file', async () => {
+    const file = join(repo, 'vinaya.config.local.json')
+    writeFileSync(file, JSON.stringify({ council: { automatic: false, advisor: false } }))
+    try {
+      const next = await nextHarness([lost('x', 'alpha', 90), lost('y', 'alpha', 90)])
+      expect(await next.next()).toBe(0)
+      expect(next.sessions).toHaveLength(1)
+
+      const advise = await adviseHarness()
+      expect(await advise.ask()).toBe(0)
+      expect(advise.asked.length).toBeGreaterThan(0)
+    } finally {
+      rmSync(file, { force: true })
+    }
+  })
+
   test('the agent and model come from the flags, then from the configuration, then the default', async () => {
     const byFlag = await harness({ config: { findings: { minRuns: 2, count: 2 }, dispatch: { agent: 'codex' } } })
     await runCouncil('investigate', [byFlag.key, '--agent', 'claude', '--model', 'm-1'], byFlag.deps)

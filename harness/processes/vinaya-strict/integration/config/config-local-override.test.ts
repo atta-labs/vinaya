@@ -9,7 +9,12 @@ import { policyDigest } from '../../tools/task-contract/review-input-manifest'
 import { diagnoseLocalOverride } from '../../../../../apps/cli/src/commands/doctor.js'
 import {
   loadTrustAnchorConfigOrThrow,
+  LOCAL_NARROWING_KEYS,
   LOCAL_OVERRIDABLE_KEYS,
+  readAgentLocalPortsSetting,
+  readAgentPackageServersSetting,
+  readCouncilStartSetting,
+  readScopeBoundarySetting,
   readFactoryModeSetting,
   readPlanAutoApprove,
   resolveLocalPacingOverride,
@@ -600,5 +605,180 @@ describe('the choices a personal file makes', () => {
     writeLocal({ dispatch: { agent: 'codex' }, reviewPolicy: { maxRounds: 5 } })
     expect(errorLines(() => expect(runPolicy(team).maxRounds).toBe(5))).toEqual([])
     errorLines(() => expect(resolveLocalPacingOverride(root)?.ignoredKeys).toEqual(['dispatch.agent']))
+  })
+})
+
+const council = { agent: 'claude', model: 'm', merges: 1, minutes: 10, perDay: 1 }
+const advisor = { agent: 'claude', model: 'm', checkerModel: 'n', perDay: 1 }
+/** The team's widest value of each of the five, what a run reads, and what the careful reading is. */
+const narrowings = [
+  {
+    key: 'scopeBoundary',
+    team: { scopeBoundary: 'record' },
+    read: readScopeBoundarySetting,
+    wide: 'record',
+    careful: 'refuse',
+    own: { scopeBoundary: 'refuse' },
+    looser: { scopeBoundary: 'record' },
+    named: 'scopeBoundary record',
+    listed: 'scopeBoundary=refuse'
+  },
+  {
+    key: 'agentLocalPorts',
+    team: { agentLocalPorts: true },
+    read: readAgentLocalPortsSetting,
+    wide: true,
+    careful: false,
+    own: { agentLocalPorts: false },
+    looser: { agentLocalPorts: true },
+    named: 'agentLocalPorts true',
+    listed: 'agentLocalPorts=false'
+  },
+  {
+    key: 'agentPackageServers',
+    team: { agentPackageServers: ['pypi.org'] },
+    read: readAgentPackageServersSetting,
+    wide: ['pypi.org'],
+    careful: [],
+    own: { agentPackageServers: [] },
+    looser: { agentPackageServers: ['pypi.org', 'own.example.org'] },
+    named: 'agentPackageServers own.example.org',
+    listed: 'agentPackageServers=none'
+  },
+  {
+    key: 'council.automatic',
+    team: { council: { automatic: council } },
+    read: (config: VinayaConfig | null, folder?: string) => readCouncilStartSetting('automatic', config, folder),
+    wide: true,
+    careful: false,
+    own: { council: { automatic: false } },
+    looser: { council: { automatic: true } },
+    named: 'council.automatic true',
+    listed: 'council.automatic=false'
+  },
+  {
+    key: 'council.advisor',
+    team: { council: { advisor } },
+    read: (config: VinayaConfig | null, folder?: string) => readCouncilStartSetting('advisor', config, folder),
+    wide: true,
+    careful: false,
+    own: { council: { advisor: false } },
+    looser: { council: { advisor: true } },
+    named: 'council.advisor true',
+    listed: 'council.advisor=false'
+  }
+] as const
+
+describe('the settings a personal file can only make more careful', () => {
+  const file = () => join(root, 'vinaya.config.local.json')
+  /** The primary checkout, a linked worktree and a process with a role. */
+  const everywhere = (body: (folder: string) => void) => {
+    body(root)
+    body(worktree)
+    process.env.VINAYA_ROLE = 'developer'
+    body(root)
+    delete process.env.VINAYA_ROLE
+  }
+
+  it('are these five', () => {
+    expect([...LOCAL_NARROWING_KEYS]).toEqual(narrowings.map(({ key }) => key))
+  })
+
+  for (const { key, team, read, wide, careful, own, looser, named, listed } of narrowings) {
+    describe(key, () => {
+      const teamConfig = (hardSettings: string[] = []) => ({ ...team, hardSettings }) as unknown as VinayaConfig
+      const value = (config: VinayaConfig, folder: string) => read(config, folder) as unknown
+
+      it('takes the careful personal value everywhere on this computer', () => {
+        expect(value(teamConfig(), root)).toEqual(wide)
+        writeLocal(own)
+        errorLines(() => everywhere((folder) => expect(value(teamConfig(), folder)).toEqual(careful)))
+      })
+
+      it('does not use a less careful value, and names it', () => {
+        writeLocal(looser)
+        const lines = errorLines(() => expect(value(teamConfig(), root)).toEqual(wide))
+        expect(lines.join('\n')).toContain(`${file()}: ${named} is not used`)
+      })
+
+      it("keeps the team's value when locked, by its name or its group's", () => {
+        for (const lock of [key, key.split('.')[0] as string]) {
+          writeLocal(own)
+          errorLines(() => everywhere((folder) => expect(value(teamConfig([lock]), folder)).toEqual(wide)))
+          writeFileSync(file(), '{ broken')
+          errorLines(() => everywhere((folder) => expect(value(teamConfig([lock]), folder)).toEqual(wide)))
+        }
+      })
+
+      it('takes the careful value from a file it cannot use, and says why', () => {
+        for (const [text, why] of [
+          ['{ broken', 'it is not valid JSON'],
+          ['[]', 'it is not a JSON object']
+        ] as const) {
+          writeFileSync(file(), text)
+          const lines = errorLines(() => everywhere((folder) => expect(value(teamConfig(), folder)).toEqual(careful)))
+          expect(lines.join('\n')).toContain(`${key} takes its careful value`)
+          expect(lines.join('\n')).toContain(why)
+        }
+        writeLocal(own)
+        chmodSync(file(), 0o000)
+        const unread = errorLines(() => expect(value(teamConfig(), root)).toEqual(careful))
+        expect(unread.join('\n')).toContain('it cannot be read')
+        chmodSync(file(), 0o600)
+        writeLocal(looser)
+        git(root, 'add', '-f', 'vinaya.config.local.json')
+        const tracked = errorLines(() => everywhere((folder) => expect(value(teamConfig(), folder)).toEqual(careful)))
+        expect(tracked.join('\n')).toContain('git tracks it')
+      })
+
+      it('takes the careful value from a value it does not know', () => {
+        const [group, name] = key.split('.') as [string, string?]
+        writeLocal(name ? { [group]: { [name]: { agent: 'claude' } } } : { [group]: 7 })
+        const lines = errorLines(() => expect(value(teamConfig(), root)).toEqual(careful))
+        expect(lines.join('\n')).toContain(`${key} takes its careful value`)
+      })
+
+      it('is listed by vinaya doctor, from a good file, a broken one and a locked one', async () => {
+        const reads =
+          (hardSettings: string[] = []) =>
+          async () => ({
+            kind: 'config' as const,
+            config: teamConfig(hardSettings)
+          })
+        const message = async (folder: string, hardSettings?: string[]) =>
+          (await diagnoseLocalOverride(folder, reads(hardSettings)))[0]?.message ?? ''
+        const places = async (check: (message: string) => void, hardSettings?: string[]) => {
+          check(await message(root, hardSettings))
+          check(await message(worktree, hardSettings))
+          process.env.VINAYA_ROLE = 'developer'
+          check(await message(root, hardSettings))
+          delete process.env.VINAYA_ROLE
+        }
+        writeLocal(own)
+        await places((text) => expect(text).toContain(listed))
+        await places((text) => expect(text).not.toContain(`${listed.split('=')[0]}=`), [key])
+        writeFileSync(file(), '{ broken')
+        await places((text) => expect(text).toContain(`${listed} (it is not valid JSON)`))
+        await places((text) => expect(text).not.toContain(`${listed.split('=')[0]}=`), [key])
+        writeLocal(looser)
+        await places((text) => expect(text).toContain(named))
+      })
+    })
+  }
+
+  it('keeps of the team’s servers those the file lists too, after the same clean-up', () => {
+    const config = { agentPackageServers: ['PyPI.org', 'files.pythonhosted.org'] } as unknown as VinayaConfig
+    writeLocal({ agentPackageServers: ['pypi.ORG', 'third.example.org'] })
+    const lines = errorLines(() => expect(readAgentPackageServersSetting(config, root)).toEqual(['pypi.org']))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('agentPackageServers third.example.org is not used')
+    writeLocal({ agentPackageServers: [] })
+    expect(readAgentPackageServersSetting(config, root)).toEqual([])
+  })
+
+  it('leaves the limits reader, called with a folder alone, as it was', () => {
+    writeLocal({ agentLocalPorts: false, reviewPolicy: { maxRounds: 5 } })
+    errorLines(() => expect(resolveLocalPacingOverride(root)?.ignoredKeys).toEqual(['agentLocalPorts']))
+    expect(errorLines(() => expect(runPolicy(team).maxRounds).toBe(5))).toEqual([])
   })
 })

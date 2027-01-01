@@ -3101,6 +3101,33 @@ describe('vinaya doctor — the personal file and the settings the team locks', 
     expect(finding?.message).toContain('batch.maxCapacity is not valid')
   })
 
+  it('lists the five settings a personal file can only make more careful', async () => {
+    writeFileSync(
+      join(repo, 'vinaya.config.local.json'),
+      JSON.stringify({
+        scopeBoundary: 'refuse',
+        agentLocalPorts: false,
+        agentPackageServers: ['pypi.org', 'own.example.org'],
+        council: { automatic: false, advisor: false }
+      })
+    )
+    const [finding] = await diagnoseLocalOverride(repo, async () => ({
+      kind: 'config',
+      config: { agentPackageServers: ['pypi.org', 'files.pythonhosted.org'] } as never
+    }))
+    for (const listed of [
+      'scopeBoundary=refuse',
+      'agentLocalPorts=false',
+      'agentPackageServers=pypi.org',
+      'council.automatic=false',
+      'council.advisor=false',
+      'agentPackageServers own.example.org'
+    ]) {
+      expect(finding?.message).toContain(listed)
+    }
+    expect(finding?.message).not.toContain('not a setting that can be personal')
+  })
+
   it('shows the values in use for a repository without a configuration file', async () => {
     const [finding] = await diagnoseLocalOverride(repo, async () => ({ kind: 'missing' }))
     expect(finding?.message).toContain('reviewPolicy.maxRounds=5')

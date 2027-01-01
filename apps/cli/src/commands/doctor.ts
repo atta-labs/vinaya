@@ -86,6 +86,10 @@ import {
   resolveLocalChoices,
   LOCAL_STOP_KEYS,
   resolveLocalStop,
+  isLocalNarrowingKey,
+  LOCAL_NARROWING_KEYS,
+  resolveLocalNarrowing,
+  resolveAgentPackageServers,
   loadTrustAnchorConfigRead,
   personalFileKeys,
   resolveHardSettings,
@@ -1287,6 +1291,27 @@ function localChoiceReport(
   return { inUse, notUsed, invalid }
 }
 
+/** The settings a personal file can only make more careful, each asked of the reader a run asks. */
+function localNarrowingReport(
+  cwd: string,
+  config: Parameters<typeof resolveHardSettings>[0]
+): { inUse: string[]; notUsed: string[] } {
+  const team = { hardSettings: resolveHardSettings(config), packageServers: resolveAgentPackageServers(config) }
+  const inUse: string[] = []
+  const notUsed: string[] = []
+  for (const key of LOCAL_NARROWING_KEYS) {
+    const found = resolveLocalNarrowing(key, team, cwd, true)
+    if (!found) continue
+    notUsed.push(...found.notUsed)
+    if (!found.held) continue
+    const { because, servers } = found.held
+    const value =
+      key === 'scopeBoundary' ? 'refuse' : key === 'agentPackageServers' ? servers.join(', ') || 'none' : 'false'
+    inUse.push(`${key}=${value}${because ? ` (${because})` : ''}`)
+  }
+  return { inUse, notUsed }
+}
+
 /**
  * Lists each personal value in use and each one not used, with its reason, through the same resolvers the loop uses.
  * The team's locked settings are read from the default branch, and only when there is a personal file to judge; a
@@ -1302,26 +1327,30 @@ export async function diagnoseLocalOverride(
       return reason === null ? [] : [{ key, reason }]
     })
   const readBranch = () => (readDefaultBranch ?? loadTrustAnchorConfigRead)()
-  /** The stops that hold once the team's locks are read, as one sentence to add to a finding. */
-  const heldStops = async (): Promise<string> => {
-    if (stops([]).length === 0) return ''
+  /** What holds wherever a command runs, once the team's locks are read, as sentences to add to a finding. */
+  const heldEverywhere = async (): Promise<string> => {
+    const any = localNarrowingReport(cwd, null)
+    if (stops([]).length === 0 && any.inUse.length === 0 && any.notUsed.length === 0) return ''
     const read = await readBranch()
-    const hard = resolveHardSettings(read.kind === 'config' ? read.config : null)
-    return stops(hard)
+    const config = read.kind === 'config' ? read.config : null
+    const held = stops(resolveHardSettings(config))
       .map(({ key, reason }) => ` ${key} is off here: ${reason}.`)
       .join('')
+    const { inUse, notUsed } = localNarrowingReport(cwd, config)
+    if (inUse.length === 0 && notUsed.length === 0) return held
+    return `${held} Made more careful here: ${inUse.join(', ') || 'nothing'}. Not used: ${notUsed.join('; ') || 'nothing'}.`
   }
   try {
     const found = findPersonalFile(cwd)
     if (!found) {
-      const held = await heldStops()
+      const held = await heldEverywhere()
       return held ? [warn('local-override', held.trim())] : []
     }
     const { path } = found
     // A stop holds where the limits do not, so then only the limits are called unused.
     const unused = (held: string) => (held ? `The limits in ${path} are not used` : `${path} is not used`)
     if (found.linkedWorktree) {
-      const held = await heldStops()
+      const held = await heldEverywhere()
       // The plan review's choices count here too. A file that cannot be parsed names none.
       let own: string[] = []
       try {
@@ -1343,9 +1372,10 @@ export async function diagnoseLocalOverride(
     }
     if (found.tracked) {
       const listed = personalFileKeys(path)
+        .filter((key) => !isLocalNarrowingKey(key))
         .map((key) => `${key} (a file git tracks)`)
         .join('; ')
-      const held = await heldStops()
+      const held = await heldEverywhere()
       return [info('local-override', `${unused(held)}: git tracks it. Not used: ${listed || 'nothing'}.${held}`)]
     }
     const keys = personalFileKeys(path)
@@ -1358,7 +1388,8 @@ export async function diagnoseLocalOverride(
         )
       ]
     }
-    const hardSettings = resolveHardSettings(read.kind === 'config' ? read.config : null)
+    const config = read.kind === 'config' ? read.config : null
+    const hardSettings = resolveHardSettings(config)
     const local = resolveLocalPacingOverride(cwd, { hardSettings, quiet: true })
     if (!local) return []
     const held = stops(hardSettings).map(({ key }) => key as string)
@@ -1371,15 +1402,17 @@ export async function diagnoseLocalOverride(
       }),
       ...held.map((key) => `${key}=false`)
     ]
+    const narrowing = localNarrowingReport(cwd, config)
+    inUse.push(...narrowing.inUse)
     const notUsed = keys.flatMap((key) => {
-      if (isLocalChoiceKey(key)) return []
+      if (isLocalChoiceKey(key) || isLocalNarrowingKey(key)) return []
       if (isHardSetting(key, hardSettings)) return [`${key} (locked by the team)`]
       if ((LOCAL_STOP_KEYS as readonly string[]).includes(key)) {
         return held.includes(key) ? [] : [`${key} (a personal file can only add a stop)`]
       }
       return local.ignoredKeys.includes(key) ? [`${key} (not a setting that can be personal)`] : []
     })
-    notUsed.push(...choices.notUsed)
+    notUsed.push(...choices.notUsed, ...narrowing.notUsed)
     return [
       (choices.invalid ? warn : info)(
         'local-override',
@@ -1388,7 +1421,7 @@ export async function diagnoseLocalOverride(
     ]
   } catch (err) {
     const message = (err as Error).message
-    return [warn('local-override', `${message}${await heldStops().catch(() => '')}`)]
+    return [warn('local-override', `${message}${await heldEverywhere().catch(() => '')}`)]
   }
 }
 
@@ -2366,5 +2399,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 45, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 48, retiresVia: 'sharedCommandShell' }
 }
