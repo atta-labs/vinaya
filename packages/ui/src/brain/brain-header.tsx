@@ -259,7 +259,7 @@ export function BrainHeader({
               />
               <BarPanel label='Theme and look'>
                 <FrameSurface data-unlit='' className={cn('flex flex-col gap-4 rounded-xl p-4', WINDOW_SURFACE)}>
-                  <AppearanceRows themes={themes} plain />
+                  <AppearanceRows themes={themes} plain sideBySide />
                   {onPause ? (
                     <div className='flex min-h-8 items-center justify-between gap-4'>
                       <Text as='span' size='sm' weight='semibold' tone='foreground'>

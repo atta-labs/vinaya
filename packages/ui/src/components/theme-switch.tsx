@@ -989,13 +989,16 @@ function HexOption({
 export function AppearanceRows({
   themes = [],
   onSurfacePick,
-  plain
+  plain,
+  sideBySide
 }: {
   themes?: CMSTheme[]
   /** Told before a picked surface fades in. */
   onSurfacePick?: () => void
   /** Each row's name as a window's own heading, not a popup's small label. */
   plain?: boolean
+  /** Surface and scheme share a line, the scheme at its right end; they wrap where there is no room. */
+  sideBySide?: boolean
 }) {
   const { theme } = useTheme()
   const scheme = useScheme()
@@ -1018,48 +1021,50 @@ export function AppearanceRows({
           })}
         </Choice>
       ) : null}
-      <Choice
-        plain={plain}
-        name='Surface'
-        now={SURFACES.find(({ id }) => id === surface.picked)?.name}
-        value={surface.picked}
-        onValueChange={(id) => {
-          onSurfacePick?.()
-          surface.pick(id)
-        }}
-      >
-        {SURFACES.map(({ id, name }) => (
-          <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
-            {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
-            {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
-          </HexOption>
-        ))}
-      </Choice>
-      <Choice
-        plain={plain}
-        name='Scheme'
-        now={SCHEMES.find(({ id }) => id === scheme)?.name}
-        value={scheme}
-        onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
-      >
-        {SCHEMES.map(({ id, name, Icon }) => (
-          <HexOption key={id} value={id} name={name} picked={id === scheme}>
-            {/* each in the theme's own page and ink for that scheme */}
-            {() => (
-              <svg viewBox='0 0 24 24' className='block size-full'>
-                <polygon points={OUTER} fill={theme ? themeColor(theme, id, 'background') : 'transparent'} />
-                <Icon
-                  x={6.5}
-                  y={6.5}
-                  width={11}
-                  height={11}
-                  color={theme ? themeColor(theme, id, 'foreground') : 'currentColor'}
-                />
-              </svg>
-            )}
-          </HexOption>
-        ))}
-      </Choice>
+      <div className={sideBySide ? 'flex flex-wrap items-start justify-between gap-x-6 gap-y-4' : 'contents'}>
+        <Choice
+          plain={plain}
+          name='Surface'
+          now={SURFACES.find(({ id }) => id === surface.picked)?.name}
+          value={surface.picked}
+          onValueChange={(id) => {
+            onSurfacePick?.()
+            surface.pick(id)
+          }}
+        >
+          {SURFACES.map(({ id, name }) => (
+            <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
+              {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
+              {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
+            </HexOption>
+          ))}
+        </Choice>
+        <Choice
+          plain={plain}
+          name='Scheme'
+          now={SCHEMES.find(({ id }) => id === scheme)?.name}
+          value={scheme}
+          onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
+        >
+          {SCHEMES.map(({ id, name, Icon }) => (
+            <HexOption key={id} value={id} name={name} picked={id === scheme}>
+              {/* each in the theme's own page and ink for that scheme */}
+              {() => (
+                <svg viewBox='0 0 24 24' className='block size-full'>
+                  <polygon points={OUTER} fill={theme ? themeColor(theme, id, 'background') : 'transparent'} />
+                  <Icon
+                    x={6.5}
+                    y={6.5}
+                    width={11}
+                    height={11}
+                    color={theme ? themeColor(theme, id, 'foreground') : 'currentColor'}
+                  />
+                </svg>
+              )}
+            </HexOption>
+          ))}
+        </Choice>
+      </div>
     </>
   )
 }
