@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { programCommandLine } from '../../tools/programs.js'
 import { trackerGhCases } from '../tracker-gh.js'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../tracker-only-world.js'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -181,6 +182,22 @@ describe('vinaya task sweep (O1) — the modern layout', () => {
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('--bogus')
   })
+})
+
+describe('vinaya task sweep over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  afterEach(removeTrackerOnlyWorlds)
+
+  it('reads a task’s state from the tracker, keeps an open one, and no call is refused', () => {
+    const { home, cli, refused } = trackerOnlyWorld()
+    const folder = join(home, '.vinaya', 'runtime', 'acme-widget', 'tasks-execution', '9401')
+    mkdirSync(folder, { recursive: true })
+    const run = cli(['task', 'sweep'])
+    expect(run.status).toBe(0)
+    expect(run.stdout).toContain('kept Issue #9401')
+    expect(run.stdout).toContain('open')
+    expect(existsSync(folder)).toBe(true)
+    expect(refused()).toEqual([])
+  }, 60_000)
 })
 
 describe('vinaya task sweep --include-legacy (O3)', () => {

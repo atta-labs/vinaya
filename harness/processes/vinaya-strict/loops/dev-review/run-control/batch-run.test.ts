@@ -51,6 +51,22 @@ import { readIssueTitles } from '@harness/workflow/tools/plan-draft/check'
 import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
 import type { QueueDeps } from './batch-queue'
 import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
+import { removeTrackerOnlyWorlds, TWO_OPEN_TASKS_SNAPSHOT, trackerOnlyWorld } from '../../../tests/tracker-only-world'
+
+describe('the batch queue over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  test('lists the open tasks across plans, and no call is refused', () => {
+    const world = trackerOnlyWorld(TWO_OPEN_TASKS_SNAPSHOT)
+    try {
+      const run = world.cli(['batch', 'run', '--all', '--dry-run'], undefined, world.checkout())
+      expect(run.status).toBe(0)
+      expect(run.stdout).toContain('#9401')
+      expect(run.stdout).toContain('#9402')
+      expect(world.refused()).toEqual([])
+    } finally {
+      removeTrackerOnlyWorlds()
+    }
+  }, 90_000)
+})
 import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
 import { defaultMergeStepDeps, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'

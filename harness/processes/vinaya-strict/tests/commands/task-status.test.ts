@@ -5,6 +5,23 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { trackerGhCases } from '../tracker-gh.js'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../tracker-only-world.js'
+
+describe('`vinaya task status` over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  afterEach(removeTrackerOnlyWorlds)
+
+  it('lists the tasks and reads a named one, and no call is refused', () => {
+    const { cli, refused } = trackerOnlyWorld()
+    const all = cli(['task', 'status'])
+    expect(all.status).toBe(0)
+    expect(all.stdout).toContain('9401')
+    expect(all.stdout).toContain('9402')
+    const named = cli(['task', 'status', 'demo', '2'])
+    expect(named.status).toBe(0)
+    expect(named.stdout).toContain('9402')
+    expect(refused()).toEqual([])
+  }, 90_000)
+})
 
 /**
  * `vinaya task status` end-to-end, against a `gh` stub on `PATH` and a

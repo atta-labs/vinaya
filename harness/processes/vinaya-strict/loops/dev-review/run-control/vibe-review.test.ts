@@ -33,8 +33,10 @@ import {
   runVibeReview,
   secretScanStatusFromJobLog,
   trackerActor,
+  trackerTitle,
   VIBE_CHANGE_COMMENT_MARKER
 } from './vibe-review.js'
+import { refusingGh } from '../../../tests/tracker-only-world.js'
 
 const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
@@ -112,6 +114,8 @@ function world(
     full?: boolean
     /** The comment naming the starting commit cannot be posted. */
     scopeCommentFails?: boolean
+    /** Collaborators that replace this world's stand-ins. */
+    over?: Partial<Deps>
   } = {}
 ) {
   const head = options.head ?? HEAD
@@ -404,6 +408,7 @@ function world(
       return comment
     }
   }
+  Object.assign(deps, options.over)
   return {
     run: () =>
       runVibeReview(
@@ -465,6 +470,21 @@ describe('vibe review', () => {
     expect(result.message).toContain(message)
     expect(fixture.posts).toEqual([])
     expect(fixture.dispatches).toEqual([])
+  })
+
+  it('publishes a review over the in-memory tracker with a `gh` that refuses every Issue request', async () => {
+    const tracker = createMemoryTracker({ user: 'principal', reference: () => String(ISSUE) })
+    await tracker.createTask({ title: 'The Issue title', body: 'A task.', labels: [] })
+    const source = async () => tracker
+    const guard = refusingGh()
+    try {
+      // The gate and the objectives are the review gate's own reads, so they stay this world's stand-ins.
+      const fixture = world({ over: { readActor: trackerActor(source), readTitle: trackerTitle(source) } })
+      expect((await fixture.run()).kind).toBe('posted')
+      expect(guard.refused()).toEqual([])
+    } finally {
+      guard.restore()
+    }
   })
 
   it('posts and re-reads both clean verdicts with all manifest fields and the judged head’s scan', async () => {

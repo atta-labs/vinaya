@@ -26,6 +26,23 @@ import {
 import { runTask, type RunTaskDeps } from './task-run'
 import { runWaitPath } from './run-wait'
 import { EVERY_PLAN_BATCH, markDispatchStarted } from './batch-record'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../../../tests/tracker-only-world'
+
+describe('`vinaya task continue` over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  afterEach(removeTrackerOnlyWorlds)
+
+  test('reads the task of a run that was cut off, and no call is refused', () => {
+    const world = trackerOnlyWorld()
+    const run = join(world.home, '.vinaya', 'runtime', 'acme-widget', 'tasks-execution', '9401')
+    ensureRunDir(run, join(world.home, '.vinaya', 'runtime', 'acme-widget'), true)
+    // A lock whose process is gone is what a cut off run leaves.
+    writeFileSync(join(run, 'driver.pid.json'), JSON.stringify({ pid: 999999, startedAt: '2026-01-01T00:00:00.000Z' }))
+    const continued = world.cli(['task', 'continue'], undefined, world.checkout())
+    expect(continued.stdout).toContain('run #9401 (demo 1)')
+    expect(continued.status).toBe(0)
+    expect(world.refused()).toEqual([])
+  }, 90_000)
+})
 
 const REPO = { owner: 'example', repo: 'widgets' }
 const ME = 100

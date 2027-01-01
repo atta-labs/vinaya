@@ -13,6 +13,7 @@ import {
   taskStatusHandler
 } from '@harness/workflow/loops/dev-review/run-control/handlers.js'
 import { trackerGhCases } from '../../tracker-gh.js'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../../tracker-only-world.js'
 import { PR_FACTS_READS_PER_STATUS_READ } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import {
   buildReviewRecord,
@@ -61,6 +62,38 @@ const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboo
  */
 
 const NEVER_DISPATCHED_ISSUE = 900_000_001
+
+describe('the task tools over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  it('list, read an escalation, start, resume and cancel, and no call is refused', () => {
+    const { cli, refused } = trackerOnlyWorld()
+    try {
+      const requests = [
+        ['task_status', {}],
+        ['task_escalation_read', { task: { tranche: 'demo', id: '1' } }],
+        ['task_start', { tranche: 'demo', id: '1' }],
+        ['task_resume', { task: { tranche: 'demo', id: '1' } }],
+        ['task_cancel', { task: { tranche: 'demo', id: '1' }, reason: 'stopped by the operator' }]
+      ].map(([name, args], index) =>
+        JSON.stringify({ jsonrpc: '2.0', id: index + 1, method: 'tools/call', params: { name, arguments: args } })
+      )
+      const run = cli(['task-tools', 'serve'], `${requests.join('\n')}\n`)
+      const answers = run.stdout
+        .split('\n')
+        .filter((line) => line.startsWith('{'))
+        .map((line) => (JSON.parse(line) as { result: { content: Array<{ text: string }> } }).result.content[0]?.text)
+      expect(answers[0]).toContain('[demo] 2')
+      expect(answers[1]).toContain('"items":[]')
+      expect(answers[2]).toContain('"started":true')
+      // Resume and cancel both found the task the name means, and answer for that Issue.
+      expect(answers[3]).toContain('task 9401 has no paused run recorded')
+      expect(answers[4]).toContain('task 9401 has no paused run recorded')
+      expect(answers).toHaveLength(5)
+      expect(refused()).toEqual([])
+    } finally {
+      removeTrackerOnlyWorlds()
+    }
+  }, 60_000)
+})
 
 describe('taskStatusHandler', () => {
   it('refuses malformed input with a validation error, before any read', async () => {

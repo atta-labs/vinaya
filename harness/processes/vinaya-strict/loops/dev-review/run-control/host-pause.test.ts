@@ -11,6 +11,9 @@ import {
   readHostPause,
   runPauseCommand
 } from './host-pause'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { refusingGh } from '../../../tests/tracker-only-world'
+import { readForgeLogin } from './planner-seat'
 
 let folder: string
 /** Every code host read the command makes: its forge login and the Principal list. */
@@ -74,6 +77,20 @@ describe('pause record', () => {
     }
     expect((await runPauseCommand({ lift: true }, deps())).ok).toBe(true)
     expect(readHostPause(folder)).toBeNull()
+  })
+
+  test('a pause is lifted over the in-memory tracker with a `gh` that refuses every Issue request', async () => {
+    const tracker = createMemoryTracker({ user: 'principal-1' })
+    await runPauseCommand({ lift: false }, deps())
+    const guard = refusingGh()
+    try {
+      const readActor = () => readForgeLogin(async () => tracker)
+      expect((await runPauseCommand({ lift: true }, deps({ readActor }))).ok).toBe(true)
+      expect(readHostPause(folder)).toBeNull()
+      expect(guard.refused()).toEqual([])
+    } finally {
+      guard.restore()
+    }
   })
 
   test('a pause record is neither written nor lifted inside a dispatched session', async () => {
