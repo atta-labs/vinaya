@@ -64,6 +64,21 @@ export function runTrackerConformance(
       expect(await tracker.listTasks({ labels: ['tag'], limit: 5 })).toEqual(all)
     })
 
+    it('edits named labels without replacing labels or assignees added since a read', async () => {
+      const tracker = await makeTracker()
+      const user = await tracker.authenticatedUser()
+      const made = await tracker.createTask({ title: 'Old', labels: ['keep', 'drop'] })
+      const before = await tracker.getTask(made.ref)
+      expect(before?.labels).toEqual(['keep', 'drop'])
+      await tracker.updateTask(made.ref, { addLabels: ['concurrent'], assignees: [user] })
+      const edit = { title: 'New', addLabels: ['add'], removeLabels: ['drop'] }
+      await tracker.updateTask(made.ref, edit)
+      const updated = await tracker.updateTask(made.ref, edit)
+      expect(updated.title).toBe('New')
+      expect([...updated.labels].sort()).toEqual(['add', 'concurrent', 'keep'])
+      expect(updated.assignees).toEqual([user])
+    })
+
     it('updates title, body, labels and assignees, leaving unnamed fields alone', async () => {
       let time = createdAt
       const tracker = await makeWithClock(() => time)

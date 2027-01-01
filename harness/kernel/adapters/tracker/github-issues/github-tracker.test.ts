@@ -486,6 +486,34 @@ describe('GitHub Issues tracker requests', () => {
     ])
   })
 
+  it('keeps a label and an assignee added between the Issue read and the patch', async () => {
+    const row = issue({ number: 5, labels: ['Keep', 'Drop'] })
+    const script = scriptedGitHub({
+      issues: [row],
+      fail: (args) => {
+        if (args.includes('PATCH')) {
+          row.labels.push('concurrent')
+          row.assignees.push('new-person')
+        }
+        return undefined
+      }
+    })
+    const changed = await tracker(script).updateTask('5', {
+      body: 'New body',
+      addLabels: ['keep', 'added'],
+      removeLabels: ['drop']
+    })
+    expect(changed).toMatchObject({
+      body: 'New body',
+      labels: ['Keep', 'concurrent', 'added'],
+      assignees: ['new-person']
+    })
+    expect(script.requests().filter((request) => request.includes('/labels'))).toEqual([
+      `POST repos/${REPO}/issues/5/labels`,
+      `DELETE repos/${REPO}/issues/5/labels/Drop`
+    ])
+  })
+
   it('adds and removes only the assignees that differ', async () => {
     const script = scriptedGitHub({ issues: [issue({ number: 5, assignees: ['x', 'y'] })] })
     const changed = await tracker(script).updateTask('5', { assignees: ['y', 'z'] })

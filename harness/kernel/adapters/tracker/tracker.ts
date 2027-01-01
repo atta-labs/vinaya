@@ -101,11 +101,14 @@ export type NewTask = {
  * The fields to change; a field left out stays as it is. `labels` and
  * `assignees` replace the whole list. `closeReason` applies only when `state`
  * is `closed` and is ignored otherwise.
+ * Named label changes apply after any replacement, removing before adding.
  */
 export type TaskUpdate = {
   title?: string
   body?: string | null
   labels?: string[]
+  addLabels?: string[]
+  removeLabels?: string[]
   state?: TaskState
   closeReason?: TaskCloseReason | null
   group?: string | null

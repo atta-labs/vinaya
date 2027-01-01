@@ -848,7 +848,9 @@ describe('the script decides through the validation the Planner tools call', () 
 
   it('refuses an undecided importer on validate-only, naming the check, with the findings the Planner tools return', async () => {
     const tools = await createIssue({
-      ghArgs: ['--title', TITLE, '--body-file', bodyFile, '--label', LABEL],
+      title: TITLE,
+      body: readFileSync(bodyFile, 'utf8'),
+      labels: [LABEL],
       validateOnly: true
     })
     expect(tools.ok).toBe(false)
@@ -865,7 +867,9 @@ describe('the script decides through the validation the Planner tools call', () 
 
   it('refuses the same body on create with the same findings, and sends nothing to the forge', async () => {
     const tools = await createIssue({
-      ghArgs: ['--title', TITLE, '--body-file', bodyFile, '--label', LABEL],
+      title: TITLE,
+      body: readFileSync(bodyFile, 'utf8'),
+      labels: [LABEL],
       validateOnly: true
     })
     const script = runScript(['--title', TITLE, '--body-file', bodyFile, '--label', LABEL])
@@ -875,7 +879,7 @@ describe('the script decides through the validation the Planner tools call', () 
   }, 300_000)
 
   it('refuses the same body on edit with the findings the Planner edit returns', async () => {
-    const tools = await editIssue({ args: ['2218', '--body-file', bodyFile], validateOnly: true })
+    const tools = await editIssue({ issue: '2218', body: readFileSync(bodyFile, 'utf8'), validateOnly: true })
     expect(tools.ok).toBe(false)
     const script = runScript(['edit', '2218', '--body-file', bodyFile])
     expect(script.status).toBe(1)

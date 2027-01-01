@@ -94,7 +94,7 @@ beforeAll(() => {
   standIn(programs, 'gh', [
     "const args = process.argv.slice(2).join(' ')",
     `if (args.includes('/contents/vinaya.config.json')) { console.log('${configuration}'); process.exit(0) }`,
-    "if (args.startsWith('api ') && (args.includes('/issues?') || args.includes('/labels'))) { console.log('[]'); process.exit(0) }",
+    "if (args.startsWith('api ') && ['/issues?', '/labels', '/milestones?'].some((path) => args.includes(path))) { console.log('[]'); process.exit(0) }",
     "console.error('HTTP 404: Not Found'); process.exit(1)"
   ])
 

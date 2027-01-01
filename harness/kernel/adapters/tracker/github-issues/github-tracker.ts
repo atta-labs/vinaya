@@ -710,9 +710,23 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         }
 
         const have = labelNames(current.labels)
+        const labelKey = (name: string) => name.toLowerCase()
+        const existingLabels = new Set(have.map(labelKey))
+        const removedLabels = new Set(update.removeLabels?.map(labelKey))
+        const additions = new Map(update.addLabels?.map((name) => [labelKey(name), name]))
+        const replacement =
+          update.labels === undefined
+            ? null
+            : new Map(
+                update.labels.filter((name) => !removedLabels.has(labelKey(name))).map((name) => [labelKey(name), name])
+              )
+        const wanted = replacement === null ? additions : new Map([...replacement, ...additions])
         const haveAssignees = (current.assignees ?? []).flatMap((a) => (a.login ? [a.login] : []))
-        const addLabels = update.labels?.filter((name) => !have.includes(name)) ?? []
-        const dropLabels = update.labels ? have.filter((name) => !update.labels?.includes(name)) : []
+        const addLabels = [...wanted].filter(([key]) => !existingLabels.has(key)).map(([, name]) => name)
+        const dropLabels = have.filter((name) => {
+          const key = labelKey(name)
+          return !wanted.has(key) && (replacement !== null || removedLabels.has(key))
+        })
         const addAssignees = update.assignees?.filter((login) => !haveAssignees.includes(login)) ?? []
         const dropAssignees = update.assignees
           ? haveAssignees.filter((login) => !update.assignees?.includes(login))
