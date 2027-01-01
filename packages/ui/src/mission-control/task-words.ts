@@ -44,7 +44,7 @@ const ADVICE_DECISIONS = {
 
 const NOT_ASKED_REASONS = {
   switched_off: 'the Advisor is switched off',
-  not_set: 'the Advisor has not been configured',
+  not_set: 'the Advisor was not enabled for this run',
   no_question: 'there was no question to ask',
   person_only: 'the question requires a person',
   host_paused: 'the host paused Advisor requests',

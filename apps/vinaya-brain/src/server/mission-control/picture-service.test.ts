@@ -321,6 +321,7 @@ describe('a repository with logs.otlp follows the records route', () => {
     ['setting_unreadable', 'unreadable', 'because information needed to ask could not be read'],
     ['facts_unreadable', 'unreadable', 'because information needed to ask could not be read'],
     ['not_started', 'agent_missing', 'because the Advisor could not start'],
+    ['not_set', 'not_set', 'because the Advisor was not enabled for this run'],
     ['daily_limit', 'daily_limit', 'because the daily limit was reached'],
     ['host_paused', 'host_paused', 'because the host paused Advisor requests'],
     ['some_private_detail', 'unknown', ', and the reason is unknown']
