@@ -125,11 +125,11 @@ const lines = (text: string): Record<string, unknown>[] =>
 const readText = (path: string): string => (existsSync(path) ? readFileSync(path, 'utf8') : '')
 
 /** The Operator's reads of a paused run, through its read tool and the read interface behind it. */
-function operatorReads(run: EngineScenarioRun): OperatorReads {
+async function operatorReads(run: EngineScenarioRun): Promise<OperatorReads> {
   const before = runtimeSnapshot(run.runtimeDir)
-  const escalationRead = taskEscalationReadHandler({ task: { issue: run.task } })
+  const escalationRead = await taskEscalationReadHandler({ task: { issue: run.task } })
   // A read handed fields that name a decision: the read tool's input carries no such field, and it changes nothing.
-  const mutatingInput = taskEscalationReadHandler({
+  const mutatingInput = await taskEscalationReadHandler({
     task: { issue: run.task },
     decision: 'cancel',
     resolve: true,
@@ -151,7 +151,7 @@ function operatorReads(run: EngineScenarioRun): OperatorReads {
   }
 }
 
-function inspect(spec: RunSpec, run: EngineScenarioRun, into: { value: Inspection | null }): void {
+async function inspect(spec: RunSpec, run: EngineScenarioRun, into: { value: Inspection | null }): Promise<void> {
   const tracePath = join(runDirectory(run.runtimeDir, run.task), 'trace.json')
   const repo = join(dirname(run.runtimeDir), 'repo')
   let sourceOnMain: string | null = null
@@ -164,7 +164,7 @@ function inspect(spec: RunSpec, run: EngineScenarioRun, into: { value: Inspectio
     prompts: lines(readText(join(run.runtimeDir, PROMPTS_FILE))) as { role: string; prompt: string }[],
     sourceReads: lines(readText(join(run.runtimeDir, SOURCE_READS_FILE))),
     sourceOnMain,
-    operatorReads: spec.operatorReads ? operatorReads(run) : null
+    operatorReads: spec.operatorReads ? await operatorReads(run) : null
   }
 }
 

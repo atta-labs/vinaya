@@ -51,6 +51,13 @@ export type TaskComment = {
   author: string | null
 }
 
+export type TaskCommentReadOptions = {
+  /** Use the login as returned by the provider when applying a legacy allowlist. */
+  author?: 'provider'
+  /** Keep the existing cancel path's fallback when a provider reports a throttle. */
+  fallbackOnThrottle?: boolean
+}
+
 export type Label = {
   name: string
   color: string | null
@@ -163,7 +170,7 @@ export interface Tracker {
   /** Throws `TrackerError` when the task does not exist. */
   updateTask(ref: TaskRef, update: TaskUpdate): Promise<Task>
   /** Oldest first. Throws `TrackerError` when the task does not exist. */
-  listComments(ref: TaskRef): Promise<TaskComment[]>
+  listComments(ref: TaskRef, options?: TaskCommentReadOptions): Promise<TaskComment[]>
   /** Throws `TrackerError` when the task does not exist. */
   postComment(ref: TaskRef, body: string): Promise<TaskComment>
   /** Throws `TrackerError` when the task or the comment does not exist. */

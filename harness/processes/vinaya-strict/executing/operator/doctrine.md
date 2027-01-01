@@ -112,7 +112,7 @@ Every state `task_status` can report has exactly one action from this seat, and 
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:refusing to start a second developer on one branch. Watch the run it already has with -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:is held by a pause awaiting a decision -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:state.kind === 'running' ? 'none' : deps.pauseDisposition(issue) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:state.kind === 'running' ? 'none' : await deps.pauseDisposition(issue) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:export type PauseDisposition = -->
 
 The `next` column is what the PRINCIPAL does about the row, and it is the same word `task_status`'s own table returns in its `next` column — one closed vocabulary (`wait`, `merge`, `rule`, `start`, `cancel`, `investigate`), read out of this table by a conformance test rather than kept in step by hand. It is not a second grant: `merge` tells the Principal a row is ready to merge, and merging is still theirs to do with a tool you do not hold.

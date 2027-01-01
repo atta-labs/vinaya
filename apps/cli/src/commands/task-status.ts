@@ -51,8 +51,8 @@ function parseArgs(args: string[]): ParsedArgs {
   return { json, follow, quiet, issue, positional }
 }
 
-function runList(json: boolean): void {
-  const { rows, table, pauseLines } = gatherTaskStatusList()
+async function runList(json: boolean): Promise<void> {
+  const { rows, table, pauseLines } = await gatherTaskStatusList()
 
   if (json) {
     printJson({ tasks: rows })
@@ -66,8 +66,8 @@ function runList(json: boolean): void {
   for (const line of table) process.stdout.write(`${line}\n`)
 }
 
-function runSingle(tranche: string, id: string, json: boolean): void {
-  const result = gatherSingleTaskStatus(tranche, id)
+async function runSingle(tranche: string, id: string, json: boolean): Promise<void> {
+  const result = await gatherSingleTaskStatus(tranche, id)
 
   if (result.kind === 'not_found') {
     console.error(`vinaya task status: task ${id} in tranche \`${tranche}\` is not an open task Issue.`)
@@ -95,7 +95,7 @@ function runSingle(tranche: string, id: string, json: boolean): void {
 }
 
 /** `--follow`'s own issue-number resolution: `--issue <n>` names it directly; the `<tranche> <n>` form resolves it through the same read the ordinary single-task view already uses. Prints a usage/not-found refusal and exits, never returning, on any failure to resolve. */
-function resolveFollowIssue(parsed: ParsedArgs): number {
+async function resolveFollowIssue(parsed: ParsedArgs): Promise<number> {
   if (parsed.issue !== undefined) {
     const n = Number.parseInt(parsed.issue, 10)
     if (!Number.isInteger(n) || String(n) !== parsed.issue) {
@@ -109,7 +109,7 @@ function resolveFollowIssue(parsed: ParsedArgs): number {
     process.exit(2)
   }
   const [tranche, id] = parsed.positional as [string, string]
-  const result = gatherSingleTaskStatus(tranche, id)
+  const result = await gatherSingleTaskStatus(tranche, id)
   if (result.kind === 'not_found') {
     console.error(`vinaya task status: task ${id} in tranche \`${tranche}\` is not an open task Issue.`)
     process.exit(1)
@@ -137,7 +137,7 @@ export function quietLogWriter(write: (text: string) => void): (chunk: Buffer) =
 
 /** Follows the task's driver log through the follow view (`followTaskLog`): one readable line per actor, with stage banners and the poll tick's still-in-stage lines. */
 async function runFollow(parsed: ParsedArgs): Promise<void> {
-  const issue = resolveFollowIssue(parsed)
+  const issue = await resolveFollowIssue(parsed)
   const repo = await resolveRepo().catch(() => null)
   await followTaskLog(repo, issue, { quiet: parsed.quiet })
 }
@@ -152,7 +152,7 @@ export async function taskStatusCommand(args: string[]): Promise<void> {
   }
 
   if (positional.length === 0) {
-    runList(json)
+    await runList(json)
     return
   }
   if (positional.length !== 2) {
@@ -161,7 +161,7 @@ export async function taskStatusCommand(args: string[]): Promise<void> {
   }
 
   const [tranche, id] = positional as [string, string]
-  runSingle(tranche, id, json)
+  await runSingle(tranche, id, json)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'

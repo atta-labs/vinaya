@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { execErrorText, isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { GitHubTrackerBudgetsSpentError } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { type AsyncEffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/identity'
 import type { TaskRef, Tracker } from '@harness/kernel/adapters/tracker/tracker'
@@ -45,12 +47,31 @@ export function createGhRepository(run: (args: string[]) => Promise<string> = ru
     const directory = process.cwd()
     const cached = named ? undefined : known.get(directory)
     if (cached !== undefined) return cached
-    const text = named || (await run(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])).trim()
+    const text = named || (await askRepository(run)).trim()
     // `GH_REPO` may carry a host before the owner.
     const [owner, repo] = text.split('/').slice(-2)
     if (!owner || !repo) throw new Error(`\`${text}\` names no repository (\`owner/name\`).`)
     if (!named) known.set(directory, { owner, repo })
     return { owner, repo }
+  }
+}
+
+/**
+ * `gh repo view` spends the GraphQL budget. When that refuses on a rate limit,
+ * REST names the same repository: `gh` fills `{owner}/{repo}` from the checkout
+ * without asking GitHub. Both refusing is the tracker's own spent-budgets error.
+ */
+async function askRepository(run: (args: string[]) => Promise<string>): Promise<string> {
+  try {
+    return await run(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])
+  } catch (graphql) {
+    if (!isGithubRateLimitError(execErrorText(graphql))) throw graphql
+    try {
+      return await run(['api', 'repos/{owner}/{repo}', '--jq', '.full_name'])
+    } catch (rest) {
+      if (!isGithubRateLimitError(execErrorText(rest))) throw rest
+      throw new GitHubTrackerBudgetsSpentError(rest, graphql)
+    }
   }
 }
 
@@ -65,6 +86,25 @@ async function runGh(args: string[]): Promise<string> {
  * writes. A repository lookup that fails prints nothing of its own.
  */
 export const quietRepositoryTracker: TrackerSource = createRepositoryTracker(createGhRepository())
+
+/** The bound on one request a start makes of the tracker. */
+const START_READ_TIMEOUT_MS = 60_000
+
+/**
+ * The tracker a start asks about its task: that of the repository `gh` acts on. Every call is bounded, the
+ * repository lookup too, and waits without blocking, so the process answers its signals.
+ */
+export const startTrackerSource: TrackerSource = createRepositoryTracker(
+  createGhRepository(async (args) => {
+    const { stdout } = await execFileAsync('gh', args, {
+      encoding: 'utf8',
+      timeout: START_READ_TIMEOUT_MS,
+      killSignal: 'SIGKILL'
+    })
+    return stdout
+  }),
+  (name) => resolveTracker(name, { timeoutMs: START_READ_TIMEOUT_MS })
+)
 
 const ISSUE_REF = /^#?(\d+)$/
 const ISSUE_URL_REF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i

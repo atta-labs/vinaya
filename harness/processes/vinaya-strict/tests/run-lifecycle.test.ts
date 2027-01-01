@@ -5227,7 +5227,7 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       escalationId: 'esc-kind'
     }
     if (options.cancelledElsewhere)
-      resolveEscalation(KIND_TASK, 'esc-kind', options.pr, 'cancel', 'principal-1', `${options.pr}-1`, store)
+      await resolveEscalation(KIND_TASK, 'esc-kind', options.pr, 'cancel', 'principal-1', `${options.pr}-1`, store)
     const claims: string[] = []
     const read: string[] = []
     const deps: ResumeDeps = {
@@ -5235,14 +5235,14 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       readPauseState: () => held,
       readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
       readResolution: (task, id) => readResolutionRecord(task, id, store),
-      resolveEscalation: (task, id, pr, decision, by, from) => {
+      resolveEscalation: async (task, id, pr, decision, by, from) => {
         claims.push(decision)
-        const resolved = resolveEscalation(task, id, pr, decision, by, from, store)
+        const resolved = await resolveEscalation(task, id, pr, decision, by, from, store)
         if (options.recordingThrows) throw new Error('the answer was lost')
         return resolved
       },
       fenceCancelledEffects: (task, epoch) => fenceCancelledEffects(task, epoch, store),
-      fetchRulingKind: (from) => {
+      fetchRulingKind: async (from) => {
         read.push(from)
         const kind = options.kindOn(read.length)
         if (kind instanceof Error) throw kind
@@ -5250,7 +5250,7 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       },
       fetchPrState: () => 'OPEN',
       fetchNewestRulingOrdinal: () => 1,
-      fetchNewestIssueRulingOrdinal: () => 1,
+      fetchNewestIssueRulingOrdinal: async () => 1,
       fetchNewestRulingAuthor: () => 'principal-1',
       fetchNewestIssueRulingAuthor: () => 'principal-1'
     }

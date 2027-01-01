@@ -317,6 +317,8 @@ export interface StagedPullRequest {
   body: string
 }
 
+type Continuation = { rulingId: string; kind: string }
+
 /** The forge and process functions version 2's steps call; the runner supplies the live ones, a test its fakes. */
 export interface V2Functions {
   /** Runs the repository's pre-push hook in its ready mode on `head`; `deferTests` asks it to defer to required CI. */
@@ -341,7 +343,7 @@ export interface V2Functions {
    * (never from anything the Developer wrote): `null` when no such ruling continued it; throws when it cannot be read.
    * The red-CI recheck reads its kind. Absent: no ruling continued the run.
    */
-  readContinuation?: () => { rulingId: string; kind: string } | null
+  readContinuation?: () => Continuation | null | Promise<Continuation | null>
   /** Fresh read of the controller repository's task ref after the approved gates finish. */
   verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
@@ -2339,15 +2341,15 @@ async function readRequiredCiStep(
   // A `rerun` ruling that continued the run asks the code host for one rerun of the red head's failed jobs, once per
   // ruling: a replayed or resumed execution finds the recorded ask, reads CI again and never asks twice. The kind
   // comes from the controller's own continuation record, never from ruling text.
-  let continuation: { rulingId: string; kind: string } | null | undefined
-  const askedByRuling = (
+  let continuation: Continuation | null | undefined
+  const askedByRuling = async (
     unchanged: UnchangedCiHead,
     runId: number,
     redAttempt: number
-  ): 'none' | 'waiting' | 'asked-now' => {
+  ): Promise<'none' | 'waiting' | 'asked-now'> => {
     if (continuation === undefined) {
       try {
-        continuation = fns.readContinuation?.() ?? null
+        continuation = (await fns.readContinuation?.()) ?? null
       } catch (err) {
         continuation = null
         fns.log?.(
@@ -2471,7 +2473,7 @@ async function readRequiredCiStep(
     }
     if (strict.state === 'red') {
       if (recheck) {
-        const asked = askedByRuling(recheck, strict.runId, redAttempt)
+        const asked = await askedByRuling(recheck, strict.runId, redAttempt)
         if (asked !== 'none') {
           last =
             asked === 'waiting'

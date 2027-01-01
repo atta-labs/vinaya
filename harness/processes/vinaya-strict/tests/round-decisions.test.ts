@@ -1215,10 +1215,10 @@ for (const agent of AGENTS) {
       }
       const fourth = await stalled(MAX_INFRASTRUCTURE_RETRIES - 2)
       expect(readPauseState(fourth.world.runtimeDir, TASK)?.infrastructureRetries).toBe(MAX_INFRASTRUCTURE_RETRIES - 1)
-      expect(resume(fourth)()).toMatchObject({ task: TASK, agent })
+      expect(await resume(fourth)()).toMatchObject({ task: TASK, agent })
       const fifth = await stalled(MAX_INFRASTRUCTURE_RETRIES - 1)
       expect(readPauseState(fifth.world.runtimeDir, TASK)?.infrastructureRetries).toBe(MAX_INFRASTRUCTURE_RETRIES)
-      expect(resume(fifth)).toThrow()
+      await expect(resume(fifth)()).rejects.toThrow()
     })
   })
 

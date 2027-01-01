@@ -569,6 +569,9 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // `principals` and `releaseActor`: a merge decision, so it is read only through `loadTrustAnchorConfig` (the
   // default branch) and never from the checkout, which would let a pull request turn it on for itself.
   factoryMode: z.boolean().optional(),
+  // Whether `vinaya vibe ship` merges its own pull request, under the merge step's conditions. Absent means off. The
+  // trust class of `factoryMode`: read only from the default branch, so a shipped branch cannot turn it on for itself.
+  vibeAutoMerge: z.boolean().optional(),
   // Setting names no personal file may change, written as in the file; a group's name covers every setting in it.
   // Whether each name is a setting is checked over the whole composed schema (`compose.ts`). It counts only as the
   // default branch holds it, so it is read only through `loadTrustAnchorConfig`.
@@ -956,6 +959,14 @@ export function resolveFactoryMode(config: VinayaSectionConfig | null): boolean 
   return config?.factoryMode === true
 }
 
+/**
+ * Whether `vinaya vibe ship` merges its own pull request: `config?.vibeAutoMerge === true`, off when the key or the
+ * whole configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`.
+ */
+export function resolveVibeAutoMerge(config: VinayaSectionConfig | null): boolean {
+  return config?.vibeAutoMerge === true
+}
+
 /** The scope-boundary mode: `record` only when the key says so, `refuse` when the key or the configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
 export function resolveScopeBoundary(config: VinayaSectionConfig | null): 'refuse' | 'record' {
   return config?.scopeBoundary === 'record' ? 'record' : 'refuse'
@@ -1061,7 +1072,7 @@ export const LOCAL_OVERRIDABLE_KEYS = [
 ] as const
 
 /** The switches the local file may only turn off: an off value adds a stop, and nothing in the file removes one. */
-export const LOCAL_STOP_KEYS = ['planning.autoApprove', 'factoryMode'] as const
+export const LOCAL_STOP_KEYS = ['planning.autoApprove', 'factoryMode', 'vibeAutoMerge'] as const
 export type LocalStopKey = (typeof LOCAL_STOP_KEYS)[number]
 
 /**
@@ -1288,7 +1299,7 @@ const isLocalStopKey = (key: string): boolean => (LOCAL_STOP_KEYS as readonly st
 
 /**
  * How much of the file holds wherever a command runs: its stops and the plan review's choices. One that cannot be
- * parsed counts as both stops, so as some.
+ * parsed counts as every stop, so as some.
  */
 function heldEverywhereIn(path: string): 'none' | 'some' | 'only' {
   const holds = (key: string) => isLocalStopKey(key) || isLocalNarrowingKey(key) || countsEverywhere(key)

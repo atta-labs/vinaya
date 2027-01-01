@@ -225,14 +225,20 @@ if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then
   echo '${principalsConfigB64}'
   exit 0
 fi
+# The tracker's own requests. A single Issue's title has no task shape, so the fresh-start readiness check, which
+# needs a forge token, is skipped as a failed branch read.
+if [ "$1" = "repo" ] && [ "$2" = "view" ]; then echo 'attalabs/vinaya'; exit 0; fi
+case "$* " in
+  "api repos/attalabs/vinaya/issues?"*) echo '[{"number":9301,"title":"[conformance] 1 — Clean result fixture task","state":"open","labels":[{"name":"vinaya/tranche:conformance"}],"html_url":"https://github.com/attalabs/vinaya/issues/9301","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]'; exit 0 ;;
+  "api repos/attalabs/vinaya/issues/9301 "*) echo '{"number":9301,"title":"A fixture task","state":"open","labels":[{"name":"vinaya/tranche:conformance"}],"html_url":"https://github.com/attalabs/vinaya/issues/9301","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}'; exit 0 ;;
+esac
 if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
   cat <<'JSON'
 [{"number":9301,"title":"[conformance] 1 — Clean result fixture task","labels":[{"name":"vinaya/tranche:conformance"}]}]
 JSON
   exit 0
 fi
-# The labels answer the hold read. The branch read finds a tranche label and no title, so the fresh-start readiness
-# check, which needs a forge token, is skipped as a failed read.
+# The frozen brief the status read looks for.
 if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
   cat <<'JSON'
 {"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}],"labels":[{"name":"vinaya/tranche:conformance"}]}

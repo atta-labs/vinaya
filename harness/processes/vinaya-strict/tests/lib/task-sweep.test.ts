@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import {
   classifyTaskFolder,
   classifyTaskFolderAsync,
+  developerBranchForSync,
   fetchIssueState,
   fetchIssueStateAsync,
   IssueNotFoundError,
@@ -1276,5 +1277,32 @@ describe("removes one finished task's worktree", () => {
     const result = await removeFinishedTaskWorktree(2, deps)
     expect(result.outcome).toBe('failed')
     expect(result.reason).toContain('disk busy')
+  })
+})
+
+describe('the branch lookup of the synchronous sweep', () => {
+  const savedPath = process.env.PATH
+  const savedBackoff = process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS
+
+  afterEach(() => {
+    process.env.PATH = savedPath
+    if (savedBackoff === undefined) delete process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS
+    else process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS = savedBackoff
+  })
+
+  it('repeats a read that failed once, and names the branch from the label and title', () => {
+    const bin = tempDir('vinaya-sweep-branch-gh-')
+    const gh = join(bin, 'gh')
+    writeFileSync(
+      gh,
+      `#!/bin/sh
+if [ ! -f '${bin}/failed' ]; then : > '${bin}/failed'; echo 'error connecting to api.github.com' >&2; exit 1; fi
+echo '{"labels":[{"name":"vinaya/tranche:demo"}],"title":"[demo] 2 — a task"}'
+`
+    )
+    chmodSync(gh, 0o755)
+    process.env.PATH = `${bin}:${savedPath}`
+    process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS = '1'
+    expect(developerBranchForSync(7)).toBe('task/demo/2')
   })
 })

@@ -1048,8 +1048,8 @@ async function drive(
     ...liveResumeDeps,
     fetchRulingKind: () => 'continue' as const,
     fenceCancelledEffects: () => [],
-    resolveEscalation: (...args) => {
-      const resolved = resolveEscalation(...args)
+    resolveEscalation: async (...args) => {
+      const resolved = await resolveEscalation(...args)
       append(eventFile, { kind: 'handoff', event: 'resolved' })
       return resolved
     },

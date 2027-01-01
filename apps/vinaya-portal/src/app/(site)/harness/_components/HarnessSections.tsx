@@ -152,7 +152,7 @@ const DECISIONS = [
   ['Approve the plan', 'No code is written before you do.'],
   ['Rule when a run stops', 'When no rule can decide, it asks you, on your phone.'],
   ['Merge each pull request', 'Or Vinaya does, with the merge switch on.'],
-  ['Merge a release or a vibe issue', 'Always you, whatever the switch says.']
+  ['Merge a release', 'Always you. A vibe issue too, unless its own switch is on.']
 ] as const
 
 export function Team() {

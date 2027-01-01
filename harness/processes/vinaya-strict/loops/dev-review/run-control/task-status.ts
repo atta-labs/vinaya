@@ -1963,7 +1963,7 @@ function rowIdentityFor(ref: TaskRef): TaskStatusIdentity {
   }
 }
 
-function buildRow(
+async function buildRow(
   ref: TaskRef,
   allowlist: readonly string[],
   history: PhaseHistoryLookup,
@@ -1971,7 +1971,7 @@ function buildRow(
   claimDeps: StartClaimDeps,
   readPrFacts: PrFactsReader,
   reads: ForgeReads = readsPerTask
-): { row: TaskStatusRow; briefFrozen: boolean } {
+): Promise<{ row: TaskStatusRow; briefFrozen: boolean }> {
   const started = hasFrozenBrief(ref.issue, allowlist, reads)
   const root = runtimeDir()
   const base = rowIdentityFor(ref)
@@ -2025,7 +2025,7 @@ function buildRow(
   // already the truth and never a pause; a published round means the pause was
   // superseded, which the disposition reads as `none`.
   const disposition: PauseDisposition | null =
-    derived.kind === 'running' || derived.kind === 'starting' ? null : resolvePauseDisposition(ref.issue, root)
+    derived.kind === 'running' || derived.kind === 'starting' ? null : await resolvePauseDisposition(ref.issue, root)
   const held = disposition !== null && disposition !== 'none' ? readPauseState(root, ref.issue) : null
   const state: TaskLoopState =
     held !== null && derived.kind !== 'paused'
@@ -2087,7 +2087,7 @@ function buildRow(
       // that reads `paused` (whether derived so or recovered from a killed
       // pause above), and already computed, never read twice.
       pauseDisposition: state.kind === 'paused' ? disposition : null,
-      ...(state.kind === 'paused' && disposition === 'ruled' && pauseRuledCancel(ref.issue, root)
+      ...(state.kind === 'paused' && disposition === 'ruled' && (await pauseRuledCancel(ref.issue, root))
         ? { ruledCancel: true as const }
         : {}),
       ...runnerReading
@@ -2158,10 +2158,10 @@ export type TaskStatusListView = {
  * bounded lifetime — so a listing of ten tasks pays for it once, and a listing
  * in which nothing is in a comparable phase pays nothing at all.
  */
-export function gatherTaskStatusList(
+export async function gatherTaskStatusList(
   selector: TaskStatusSelector = null,
   prFacts: PrFactsReadMode = 'read'
-): TaskStatusListView {
+): Promise<TaskStatusListView> {
   const allowlist = principalAllowlist()
   const root = runtimeDir()
   const history = phaseHistoryLookup(allowlist)
@@ -2198,9 +2198,9 @@ export function gatherTaskStatusList(
   // A named read keeps to the reads of its one row.
   const reads = selector === null ? batchedReadsFor(candidates.map((c) => c.ref)) : readsPerTask
   for (const { ref, unstartedBacklog } of candidates) {
-    let built: ReturnType<typeof buildRow>
+    let built: Awaited<ReturnType<typeof buildRow>>
     try {
-      built = buildRow(ref, allowlist, history, readComments, claimDeps, readPrFacts, reads)
+      built = await buildRow(ref, allowlist, history, readComments, claimDeps, readPrFacts, reads)
     } catch (error) {
       // A search hit is only a candidate: one whose own read fails is not a
       // task this listing can show, and must not take the other rows with it.
@@ -2215,7 +2215,7 @@ export function gatherTaskStatusList(
     rows.push(built.row)
     if (built.briefFrozen) briefFrozenIssues.add(built.row.issue)
     // A read that only resolves an Issue number prints no table, so it asks no timeline.
-    const line = prFacts === 'read' ? heldTaskLine(ref, built.row) : null
+    const line = prFacts === 'read' ? await heldTaskLine(ref, built.row) : null
     if (line !== null) held.push(line)
   }
   // Read once for both places it is printed; a read that only resolves an Issue number prints neither.
@@ -2239,18 +2239,18 @@ export type SingleTaskStatus =
       resumeCommand: string | null
     }
 
-function heldTaskLine(ref: TaskRef, row: TaskStatusRow): HeldTaskLine | null {
-  const hold = taskHoldFromLabels(ref.issue, ref.labels ?? [])
+async function heldTaskLine(ref: TaskRef, row: TaskStatusRow): Promise<HeldTaskLine | null> {
+  const hold = await taskHoldFromLabels(ref.issue, ref.labels ?? [])
   return hold === null ? null : { tranche: row.tranche, id: row.id, issue: row.issue, hold }
 }
 
 /** O2's entire read for the single-task form — the ONE function `commands/task-status.ts` calls for it, same discipline as `gatherTaskStatusList`. O4: a planned task with no frozen brief reads as a `not_started` `ok` row here too, never the retired `no_brief` refusal. */
-export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskStatus {
+export async function gatherSingleTaskStatus(tranche: string, id: string): Promise<SingleTaskStatus> {
   const ref = listOpenTaskIssues().find((r) => r.kind === 'tranche' && r.tranche === tranche && r.id === id)
   if (!ref) return { kind: 'not_found' }
 
   const allowlist = principalAllowlist()
-  const { row } = buildRow(
+  const { row } = await buildRow(
     ref,
     allowlist,
     phaseHistoryLookup(allowlist),
@@ -2275,7 +2275,7 @@ export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskS
           pause
         )
       : null
-  const line = heldTaskLine(ref, row)
+  const line = await heldTaskLine(ref, row)
   const table = renderTaskStatusTable([row], defaultTaskStatusTableDeps, line === null ? [] : [line])
   return { kind: 'ok', row, table, verdictLines, resumeCommand }
 }

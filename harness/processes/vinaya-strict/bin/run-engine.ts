@@ -186,7 +186,7 @@ import {
   type IssueStartRead,
   type MarkerComment,
   type ObjectivesResolution,
-  readDeveloperBranchAndTitle,
+  developerBranchAndTitleFor,
   readIssueStartWithLabels,
   readTask,
   readTaskLabels,
@@ -805,7 +805,7 @@ export interface ResumeEngineInput {
  * effort `--effort` names, else the one the checkpoint recorded, else `medium`.
  */
 export async function resumeEngine(input: ResumeEngineInput): Promise<EngineRunResult> {
-  const claim = claimResume(
+  const claim = await claimResume(
     input.runtimeDir,
     { pr: input.args.resume, agent: input.args.agent },
     input.deps ?? liveResumeDeps
@@ -2321,7 +2321,7 @@ export interface EngineRunOptions {
   /** Called when a newer ruling resumes the halted run, so the next round-test step runs the tests again. */
   onRulingResume?: () => void
   /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
-  readResumeRulingKind?: typeof readResumeRulingKind
+  readResumeRulingKind?: (root: string, task: number) => LogRulingKind | null | Promise<LogRulingKind | null>
   /** Called when the driver continues a pause raised by a moved review input, so the round's tests run again on the new inputs. */
   onInputRecovery?: () => void
   /** Handed the call that writes the focused-checks stage line, for the ready push to make when its explicit Test Plan run starts. */
@@ -3657,7 +3657,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       legResume = null
       const resumedRulingKind =
         resumeRecord?.by === 'principal'
-          ? (options.readResumeRulingKind ?? readResumeRulingKind)(options.runtimeDir, args.task)
+          ? await (options.readResumeRulingKind ?? readResumeRulingKind)(options.runtimeDir, args.task)
           : null
       translator.beginLeg({
         resumed: choice.kind === 'resume',
@@ -4246,22 +4246,22 @@ export function readTrustedAgentPackageServers(): string[] {
  * anything the Developer wrote. `null` when no ruling continued the run (no pause, a cancel, a driver self-recovery,
  * an identity naming no ruling) or the ruling moves scope; throws when the ruling it names cannot be read as one.
  */
-export function readNonScopeContinuation(
+export async function readNonScopeContinuation(
   runtimeDir: string,
   task: number,
   reads: {
     readPause: typeof readPauseState
     readResolution: typeof readResolutionRecord
-    readRulingKind: typeof fetchRulingKind
+    readRulingKind: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
   } = { readPause: readPauseState, readResolution: readResolutionRecord, readRulingKind: fetchRulingKind }
-): NonScopeContinuation | null {
+): Promise<NonScopeContinuation | null> {
   const held = reads.readPause(runtimeDir, task)
   if (held === null) return null
   const resolution = reads.readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
   if (resolution === null || resolution.decision !== 'resume' || resolution.authenticatedBy === 'driver-self')
     return null
   if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
-  const kind = reads.readRulingKind(resolution.authenticatedFrom)
+  const kind = await reads.readRulingKind(resolution.authenticatedFrom)
   if (kind === null)
     throw new Error(
       `resolution ${resolution.escalationId} authenticates from ruling ${resolution.authenticatedFrom}, but no single principal ruling comment carries that identity`
@@ -4421,15 +4421,15 @@ export function prBodyRefusalCode(errors: readonly { group?: string }[]): string
  * read reads `unknown`; the resume proceeds in each case. `null` when no ruling resumed the run (no pause, a driver
  * self-recovery, an identity naming no ruling).
  */
-export function readResumeRulingKind(
+export async function readResumeRulingKind(
   runtimeDir: string,
   task: number,
   reads: {
     readPause: typeof readPauseState
     readResolution: typeof readResolutionRecord
-    readRulingKind: typeof fetchRulingKind
+    readRulingKind: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
   } = { readPause: readPauseState, readResolution: readResolutionRecord, readRulingKind: fetchRulingKind }
-): LogRulingKind | null {
+): Promise<LogRulingKind | null> {
   try {
     const held = reads.readPause(runtimeDir, task)
     if (held === null) return null
@@ -4441,7 +4441,7 @@ export function readResumeRulingKind(
       return null
     if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
     try {
-      const kind = reads.readRulingKind(resolution.authenticatedFrom)
+      const kind = await reads.readRulingKind(resolution.authenticatedFrom)
       if (kind === null || kind === 'untyped') return 'unknown'
       return kind === 'malformed' ? 'other' : kind
     } catch {
@@ -4485,7 +4485,7 @@ export function engineLiveDevToolsContext(input: {
   /** The loop operations the context reads; the real ones unless a test supplies its own. */
   deps?: EngineDeveloperOperations
   /** Reads the non-scope ruling that continued the run; the real pause, resolution and forge reads unless a test supplies its own. */
-  readContinuation?: () => NonScopeContinuation | null
+  readContinuation?: () => NonScopeContinuation | null | Promise<NonScopeContinuation | null>
   /** Reads the `scopeBoundary` mode from the default branch's configuration; the real trust-anchor read unless a test supplies its own. */
   readScopeBoundary?: () => 'refuse' | 'record'
   /** Writes the turn's Developer launch record; the real writer unless a test supplies its own. */
@@ -5208,12 +5208,12 @@ export async function liveTaskInput(
     startupIssueRead(lookups.fetchTitle ?? tracker.fetchIssueTitle),
     startupIssueRead(lookups.fetchLabels ?? tracker.fetchIssueLabels)
   )
-  const { branch, title: derivedTitle } = await readDeveloperBranchAndTitle(
+  const { branch, title: derivedTitle } = await developerBranchAndTitleFor(
     args.task,
     branchLookups.fetchTitle,
     async (n) => {
       const labels = await branchLookups.fetchLabels(n)
-      const hold = lookups.startsRun ? taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
+      const hold = lookups.startsRun ? await taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
       if (hold !== null) throw new Error(`run-engine: ${taskHoldRefusalText(n, hold)}`)
       return labels
     }
@@ -6267,12 +6267,12 @@ function refuseOnPausedComputer(runtimeDir: string): void {
  * start in time: a resume, which uses up a ruling, and a shadow run. A live `--task` start goes on, and the first
  * process of the run finds the label in the labels it reads for its branch.
  */
-function blockedStartRefusal(
-  read: (issue: number) => TaskHold | null,
+async function blockedStartRefusal(
+  read: (issue: number) => TaskHold | null | Promise<TaskHold | null>,
   task: number,
   unreadableRefuses: boolean
-): string | null {
-  const hold = read(task)
+): Promise<string | null> {
+  const hold = await read(task)
   if (hold === null || (hold.kind === 'unreadable' && !unreadableRefuses)) return null
   return taskHoldRefusalText(task, hold)
 }
@@ -6757,7 +6757,7 @@ async function runShadowLive(
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
   const repo = liveRepo()
-  const { branch } = await readDeveloperBranchAndTitle(args.task)
+  const { branch } = await developerBranchAndTitleFor(args.task)
   const checkout = prepareShadowCheckout({ repoRoot, branch, shadowRuntimeDir: runtimeDir })
   const taskInput = await liveTaskInput(args, checkout, runtimeDir, loopId, {
     checkProgram: programFile('check'),
@@ -7267,7 +7267,7 @@ export interface EngineHost {
   env: NodeJS.ProcessEnv
   platform: string
   /** Replaces the read of the task Issue's blocked label. */
-  readTaskHold?: (issue: number) => TaskHold | null
+  readTaskHold?: (issue: number) => TaskHold | null | Promise<TaskHold | null>
   /** Replaces the reads and writes `--resume` settles its claim with. */
   resumeDeps?: ResumeDeps
   /** Replaces the supervision of a flow version 2 run. */
@@ -7364,7 +7364,7 @@ export async function main(
   // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
   if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
   if (!isChild && !named.dryRun) {
-    const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task, named.shadow !== undefined)
+    const held = await blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task, named.shadow !== undefined)
     if (held !== null) throw new Error(`run-engine: ${held}`)
   }
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
@@ -7392,7 +7392,7 @@ export async function main(
   if (!isChild && args.shadow === undefined && host.room) {
     if (await waitForRoomToStart({ root: runtimeDir, task: args.task, repoRoot, gate: host.room })) {
       refuseOnPausedComputer(runtimeDir)
-      const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, args.task, false)
+      const held = await blockedStartRefusal(host.readTaskHold ?? readTaskHold, args.task, false)
       if (held !== null) throw new Error(`run-engine: ${held}`)
     }
   }

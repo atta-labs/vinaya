@@ -759,6 +759,13 @@ describe('GitHub Issues tracker reads', () => {
     }
   })
 
+  it('answers absent for a deleted Issue, never for a repository with Issues turned off', async () => {
+    const deleted = tracker(scriptedGitHub({ fail: () => httpError(410, 'This issue was deleted') }))
+    expect(await deleted.getTask('1')).toBeNull()
+    const off = tracker(scriptedGitHub({ fail: () => httpError(410, 'Issues are disabled for this repo') }))
+    await expect(off.getTask('1')).rejects.toThrow('HTTP 410')
+  })
+
   it('throws, never lists nothing, when a list cannot be read or parsed', async () => {
     const down = await tracker(scriptedGitHub({ fail: () => new Error('network down') }))
       .listTasks()
@@ -1026,15 +1033,20 @@ describe('GitHub Issues tracker budget fallback', () => {
         { body: 'b', html_url: url, created_at: CREATED, user: { login: 'github-actions[bot]', type: 'Bot' } }
       ])
     )
-    const viaGraphql = await read((args) => {
+    const graphqlReader: ForgeRunner = (args) => {
       if (args[1] !== 'graphql') throw limited
       expect(args.join(' ')).toContain('author { login __typename }')
       return graphql({
         comments: page([{ body: 'b', url, createdAt: CREATED, author: { login: 'github-actions', __typename: 'Bot' } }])
       })
-    })
+    }
+    const viaGraphql = await read(graphqlReader)
     expect(viaGraphql).toEqual(viaRest)
     expect(viaGraphql[0]?.author).toBe('github-actions[bot]')
+    const provider = await createGitHubTracker({ repository: REPO, env: {}, runner: graphqlReader }).listComments('1', {
+      author: 'provider'
+    })
+    expect(provider[0]?.author).toBe('github-actions')
   })
 
   it('keeps a secondary throttle off the other budget and never calls it a spent one', async () => {

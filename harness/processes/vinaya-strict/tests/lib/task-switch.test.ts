@@ -839,12 +839,16 @@ describe('a saved state that cannot be read', () => {
 
 describe('realHasPublishedWork', () => {
   const base = { developerBranchFor: (n: number) => `task/issue-${n}` }
-  it('is true with an open pull request, or with commits beyond main, and false with neither', () => {
-    expect(realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => ({}), commitsBeyondMain: () => 0 })).toBe(true)
-    expect(realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => null, commitsBeyondMain: () => 2 })).toBe(true)
-    expect(realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => null, commitsBeyondMain: () => 0 })).toBe(
-      false
-    )
+  it('is true with an open pull request, or with commits beyond main, and false with neither', async () => {
+    expect(
+      await realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => ({}), commitsBeyondMain: () => 0 })
+    ).toBe(true)
+    expect(
+      await realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => null, commitsBeyondMain: () => 2 })
+    ).toBe(true)
+    expect(
+      await realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => null, commitsBeyondMain: () => 0 })
+    ).toBe(false)
   })
 })
 

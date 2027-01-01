@@ -22,6 +22,7 @@ import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contrac
 import { checkForgeTitle, COMMIT_TYPES } from '@harness/workflow/tools/task-contract/brief-validation.js'
 import { readProjectPaths, validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
+import { readVibeAutoMergeSetting, type VinayaConfig } from '@harness/workflow/integration/config/compose.js'
 import { buildInitOps } from '@harness/workflow/integration/artifacts.js'
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
 import {
@@ -39,6 +40,8 @@ import {
   type VibeShipDeps,
   vibeDraftName
 } from './vibe-ship.js'
+import type { MergeStepDeps } from './batch-merge.js'
+import type { MergeNoticeSeen } from './merge-wait-notice.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import type { MergeCheckRun, MergeCommitStatus } from './batch-merge.js'
 import type { RestWorkflowRun } from '../driver/gate-reading.js'
@@ -379,6 +382,11 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       return { number: 7, url: 'https://example.test/pull/7', state: self.pull.state, head, body: self.pull.body }
     },
     reviewCovers: async (pr, _issue, head) => reviewed.has(`${pr} ${head}`),
+    // Off, as in a repository without the key; no merge step is ever built.
+    autoMergeSetting: () => ({ on: false }),
+    mergeStepDeps: () => {
+      throw new Error('no merge step while vibeAutoMerge is off')
+    },
     // What the Developer's recording was handed; `vibe-record.test.ts` proves what it writes.
     recordWork: async (input) => {
       recorded.push(input)
@@ -3533,4 +3541,182 @@ describe('vibe ship on a pull request that conflicts with the default branch', (
       })
     }
   }
+})
+
+describe('vibe ship with vibeAutoMerge', () => {
+  type Pr = { check: 'SUCCESS' | 'FAILURE' | 'RUNNING' }
+
+  /** The real merge step over a fake code host: the pull request is the world's, its one required check is `pr.check`. */
+  function autoMerge(w: World, pr: Pr, over: Partial<MergeStepDeps> = {}) {
+    const merges: string[] = []
+    const writes: string[] = []
+    const notices: MergeNoticeSeen[] = []
+    const lines: string[] = []
+    // Read once, on the first ask: a wait of an hour asks many times.
+    let shipped: string | undefined
+    const head = () => (shipped ??= git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`))
+    const steps: MergeStepDeps = {
+      repo: { owner: 'acme', repo: 'widgets' },
+      readFactoryMode: () => true,
+      readRequiredCheck: () => null,
+      readPrincipals: () => ['principal-login'],
+      readPublishedHead: () => head(),
+      readReading: () => ({
+        number: 7,
+        branch: `task/issue-${ISSUE}`,
+        baseRef: 'main',
+        author: 'principal-login',
+        head: head(),
+        mergeable: 'MERGEABLE',
+        mergeState: pr.check === 'SUCCESS' ? 'CLEAN' : 'UNSTABLE',
+        facts: { head: head(), ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+        checks: {
+          head: head(),
+          runs: [
+            {
+              name: 'ci',
+              required: true,
+              status: pr.check === 'RUNNING' ? 'IN_PROGRESS' : 'COMPLETED',
+              conclusion: pr.check === 'RUNNING' ? null : pr.check,
+              stepCount: 3,
+              checkSuiteId: 1,
+              startedAt: '2026-01-01T00:00:00Z'
+            }
+          ],
+          statuses: []
+        },
+        workflowRuns: [],
+        unconsumedSendBack: false,
+        rulingAfterPublication: false
+      }),
+      isReleasePr: () => false,
+      merge: async (number, at) => {
+        merges.push(`${number} ${at}`)
+        if (w.pull) w.pull.state = 'merged'
+      },
+      recordWrite: ({ action, target }) => writes.push(`${action} ${target}`),
+      notice: (seen) => {
+        notices.push(seen)
+      },
+      ...over
+    }
+    w.deps.autoMergeSetting = () => ({ on: true })
+    w.deps.mergeStepDeps = () => steps
+    w.deps.out = (line) => lines.push(line)
+    return { merges, writes, notices, lines, steps }
+  }
+
+  async function ship(w: World) {
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    return result.message
+  }
+
+  const head = (w: World) => git(w.work, 'rev-parse', 'HEAD')
+
+  it('off: builds no merge step and ends on the required checks as before', async () => {
+    const w = world()
+    const message = await ship(w)
+    expect(message).not.toMatch(/Merged|Not merged/)
+    expect(message.split('\n').at(-1)).toContain(`Required checks on ${head(w)}: still running.`)
+  })
+
+  it('on and green: waits for the running check, merges the shipped commit once and records it', async () => {
+    const w = world()
+    const pr: Pr = { check: 'RUNNING' }
+    const host = autoMerge(w, pr)
+    w.deps.sleep = async () => {
+      pr.check = 'SUCCESS'
+    }
+    const message = await ship(w)
+    expect(host.merges).toEqual([`7 ${head(w)}`])
+    expect(host.writes).toEqual(['pr merge acme/widgets#7'])
+    expect(message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
+    expect(message).not.toContain('not ready to merge')
+    expect(host.lines.join('\n')).toContain('check ci is in_progress')
+
+    const again = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(again.kind, again.message).toBe('updated')
+    expect(again.message).toContain('Merged already')
+    expect(host.merges).toHaveLength(1)
+  })
+
+  it('on and red: merges nothing and says which check', async () => {
+    const w = world()
+    const host = autoMerge(w, { check: 'FAILURE' })
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: ')
+    expect(message).toContain('required check ci is completed failure')
+    expect(message).toContain('vinaya vibe ship --agent claude')
+  })
+
+  it('on and a listed part touched: merges nothing and asks the named person', async () => {
+    const w = world()
+    const host = autoMerge(
+      w,
+      { check: 'SUCCESS' },
+      {
+        readRiskyChanges: () => [{ name: 'the feature', paths: ['src/**'], person: 'owner' }],
+        readChangedFiles: () => ({ baseOid: 'c'.repeat(40), files: ['src/feature.ts'] })
+      }
+    )
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: waiting for a person to merge: the feature (src/feature.ts) — @owner')
+    expect(host.notices.map((seen) => seen.outcome.kind)).toEqual(['ready_to_merge'])
+  })
+
+  it('a personal file holds it off: no merge step, and the ship says why', async () => {
+    const w = world()
+    const host = autoMerge(w, { check: 'SUCCESS' })
+    writeFileSync(join(w.main, 'vinaya.config.local.json'), '{"vibeAutoMerge":false}')
+    w.deps.autoMergeSetting = () => readVibeAutoMergeSetting({ vibeAutoMerge: true } as VinayaConfig, w.work)
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('it sets vibeAutoMerge to false, waiting for a person to merge')
+  })
+
+  it('a refused review never merges', async () => {
+    const w = world({ reviewRefusal: 'security: FAIL' })
+    const host = autoMerge(w, { check: 'SUCCESS' })
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: no approving reviews')
+  })
+
+  it('a paused computer merges nothing', async () => {
+    const w = world()
+    const host = autoMerge(
+      w,
+      { check: 'SUCCESS' },
+      { hostPause: () => ({ kind: 'paused', pausedBy: 'principal-login', pausedAt: '2026-01-01T00:00:00Z' }) }
+    )
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('this computer is paused')
+  })
+
+  it('a check that never finishes stops at the bound', async () => {
+    const w = world()
+    const host = autoMerge(w, { check: 'RUNNING' })
+    w.deps.pullRequestOf = async () => null
+    const message = await ship(w)
+    expect(host.merges).toEqual([])
+    expect(message).toContain('Not merged: timed out after 60 minutes')
+    // One wait of thirty seconds for each half minute of the hour.
+    expect(w.sleeps).toHaveLength(120)
+  })
+
+  it('a later update of the open pull request merges the new commit', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    const host = autoMerge(w, { check: 'SUCCESS' })
+    const next = commitOnBranch(w, 'docs/guide.md', 'the guide\n')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(host.merges).toEqual([`7 ${next}`])
+    expect(result.message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
+  })
 })

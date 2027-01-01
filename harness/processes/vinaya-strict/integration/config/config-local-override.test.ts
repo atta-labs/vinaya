@@ -16,6 +16,7 @@ import {
   readCouncilStartSetting,
   readScopeBoundarySetting,
   readFactoryModeSetting,
+  readVibeAutoMergeSetting,
   readPlanAutoApprove,
   resolveLocalPacingOverride,
   type VinayaConfig,
@@ -359,6 +360,13 @@ const switches = [
     personal: (value: unknown) => ({ factoryMode: value }),
     read: (config: unknown, folder: string) => readFactoryModeSetting(config as VinayaConfig, folder),
     locks: ['factoryMode']
+  },
+  {
+    key: 'vibeAutoMerge',
+    team: (on: boolean, hardSettings?: string[]) => ({ vibeAutoMerge: on, hardSettings }),
+    personal: (value: unknown) => ({ vibeAutoMerge: value }),
+    read: (config: unknown, folder: string) => readVibeAutoMergeSetting(config as VinayaConfig, folder),
+    locks: ['vibeAutoMerge']
   }
 ]
 

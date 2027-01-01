@@ -1,7 +1,7 @@
 import type { AgentVendor } from '../dispatch/dispatch.js'
 import { fetchPrBody } from './developer-dispatch.js'
 import { taskFromPrBody } from './developer-dispatch.js'
-import { readPauseState } from './pause-resume.js'
+import { type PauseState, readPauseState } from './pause-resume.js'
 import { fetchRulings } from './developer-dispatch.js'
 import { fetchNewestRulingOrdinal } from './developer-dispatch.js'
 import { fetchNewestRulingAuthor } from './developer-dispatch.js'
@@ -22,7 +22,7 @@ import { escalationPrOf } from './pause-resume.js'
 import { escalationIdFor } from './pause-resume.js'
 import { readEscalationRecord } from './pause-resume.js'
 import { isAgentVendor } from '../dispatch/dispatch.js'
-import type { ResolveEscalationResult } from './pause-resume.js'
+import type { ResolveEscalation, ResolveEscalationResult } from './pause-resume.js'
 import { resolveEscalation } from './pause-resume.js'
 import { WrongTargetResolutionError } from './pause-resume.js'
 import { StaleEscalationError } from './pause-resume.js'
@@ -48,12 +48,16 @@ import { waitForOwnLoopLine } from './round-assess.js'
  * and authenticated through its own Issue. Passing the absent pull request as
  * a `-1` sentinel is what made such a pause uncancellable.
  */
-export type CancelInput = { agent: AgentVendor } & ({ cancelPr: number } | { cancelTask: number })
+export type CancelInput = {
+  agent: AgentVendor
+  /** Moves a pause whose escalation decision is already spent onto a fresh one, and names it; `null` when it needs no move. Called only after every ruling read has answered, so a refused read changes nothing. */
+  moveSpentEscalation?: (held: PauseState, escalationId: string) => string | null
+} & ({ cancelPr: number } | { cancelTask: number })
 
 export type CancelResult = { task: number; escalationId: string; fencedEffectKeys: string[] }
 
 export type CancelDeps = {
-  resolveEscalation?: typeof resolveEscalation
+  resolveEscalation?: ResolveEscalation
   fetchPrBody: typeof fetchPrBody
   taskFromPrBody: typeof taskFromPrBody
   readPauseState: typeof readPauseState
@@ -61,9 +65,9 @@ export type CancelDeps = {
   fetchNewestRulingOrdinal: typeof fetchNewestRulingOrdinal
   fetchNewestRulingAuthor: typeof fetchNewestRulingAuthor
   /** The Issue-target ruling readers — used only for a pause that has no pull request, and gated by the identical principal allowlist their pull-request siblings above apply (`developer-dispatch.ts`). */
-  fetchIssueRulings: typeof fetchIssueRulings
-  fetchNewestIssueRulingOrdinal: typeof fetchNewestIssueRulingOrdinal
-  fetchNewestIssueRulingAuthor: typeof fetchNewestIssueRulingAuthor
+  fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
+  fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
+  fetchNewestIssueRulingAuthor: (issue: number) => string | null | Promise<string | null>
   /** The open pull request on a branch — what a cancel naming a pull request, against a pause recorded before any pull request existed checks before binding the pause to it. The default reads only a pull request from this repository based on the default branch, and throws on a failed read. */
   findOpenPrForBranch: typeof findOpenPrForBranch
   runtimeDir: () => string
@@ -190,14 +194,14 @@ export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelD
   // pull request when one exists, the task Issue when the pause predates one.
   // Same parser, same principal allowlist, either way
   // (`developer-dispatch.ts`'s own `fetchIssueRulings`).
-  const rulings = escalationPr === null ? d.fetchIssueRulings(task) : d.fetchRulings(escalationPr)
+  const rulings = escalationPr === null ? await d.fetchIssueRulings(task) : d.fetchRulings(escalationPr)
   if (rulings.length === 0) {
     throw new Error(
       `task_cancel: ${rulingLabel} carries no Principal ruling comment yet — nothing authenticates this cancel. Cancelling task ${task} needs a Principal ruling posted on ${rulingLabel} first.`
     )
   }
   // The same escalation id a resume derives for this pause.
-  const escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
+  let escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
   // The caller-supplied `agent` never decides on its own what gets
   // terminated, since nothing typed is checked against anything persisted.
   // The escalation record carries the agent the run was ACTUALLY
@@ -218,18 +222,19 @@ export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelD
   const terminateAgent: AgentVendor =
     dispatchedAgent !== undefined && isAgentVendor(dispatchedAgent) ? dispatchedAgent : input.agent
   const authenticatedBy =
-    (escalationPr === null ? d.fetchNewestIssueRulingAuthor(task) : d.fetchNewestRulingAuthor(escalationPr)) ??
+    (escalationPr === null ? await d.fetchNewestIssueRulingAuthor(task) : d.fetchNewestRulingAuthor(escalationPr)) ??
     'unknown-principal'
   // `<pr>-<ordinal>` for a pull-request ruling; `issue-<n>-<ordinal>` for one
   // read off the task Issue, so a resolution record names WHERE its decision
   // was read from and never reads as a pull request number that does not exist.
   const authenticatedFrom =
     escalationPr === null
-      ? `issue-${task}-${d.fetchNewestIssueRulingOrdinal(task)}`
+      ? `issue-${task}-${await d.fetchNewestIssueRulingOrdinal(task)}`
       : `${escalationPr}-${d.fetchNewestRulingOrdinal(escalationPr)}`
+  escalationId = input.moveSpentEscalation?.(held, escalationId) ?? escalationId
   let resolved: ResolveEscalationResult
   try {
-    resolved = (d.resolveEscalation ?? resolveEscalation)(
+    resolved = await (d.resolveEscalation ?? resolveEscalation)(
       task,
       escalationId,
       escalationPr,
