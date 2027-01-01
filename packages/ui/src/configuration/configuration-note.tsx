@@ -71,8 +71,8 @@ export function ConfigurationNote({
               ))}
             </ul>
             {left.length > 0 && (
-              <Text as='span' size='sm' tone='muted'>
-                {left.length} more {left.length === 1 ? 'has' : 'have'} a sign:{' '}
+              <Text as='span' size='sm' tone='muted' className='flex flex-wrap items-center gap-1 pt-1'>
+                You can change {left.length} more. Look for
                 {(['any', 'careful'] as const)
                   .filter((kind) => left.some((setting) => setting.own === kind))
                   .map((kind) => (
