@@ -31,6 +31,10 @@ export type Task = {
   body: string | null
   state: TaskState
   closeReason: TaskCloseReason | null
+  /** The tracker's own word for a close reason that is neither of the two; left out otherwise. */
+  otherCloseReason?: string
+  /** The login of who wrote the task; left out when the tracker no longer knows it. */
+  author?: string
   /** Label names. */
   labels: string[]
   /** The title of the group the task belongs to, or `null` when it belongs to none. */
@@ -119,6 +123,8 @@ export type TaskUpdate = {
   state?: TaskState
   closeReason?: TaskCloseReason | null
   group?: string | null
+  /** Moves the task into the group of this reference, which tells apart groups that share a title. Never with `group`. */
+  groupRef?: GroupRef
   assignees?: string[]
 }
 
@@ -141,6 +147,7 @@ export const TRACKER_OPERATIONS = [
   'ensureLabel',
   'countTasksByLabel',
   'listLabelEvents',
+  'listMentions',
   'listGroups',
   'getGroup',
   'createGroup',
@@ -181,6 +188,11 @@ export interface Tracker {
   countTasksByLabel(prefix: string): Promise<LabelTaskCount[]>
   /** Label additions, oldest first. Throws when the history cannot be read. */
   listLabelEvents(ref: TaskRef): Promise<LabelEvent[]>
+  /**
+   * The other tasks, open and closed, that mention this one, each once. Throws `TrackerError` when the task does not
+   * exist or its mentions cannot be read.
+   */
+  listMentions(ref: TaskRef): Promise<Task[]>
   listGroups(): Promise<Group[]>
   getGroup(ref: GroupRef): Promise<Group | null>
   createGroup(group: NewGroup): Promise<Group>
