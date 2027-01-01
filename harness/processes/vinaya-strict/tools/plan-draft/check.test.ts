@@ -51,9 +51,11 @@ const args = process.argv.slice(2)
 if (args[0] === 'repo' && args[1] === 'view') {
   const owner = process.cwd() === ${JSON.stringify(checkout)} ? 'upstream' : 'fork'
   console.log(JSON.stringify({ nameWithOwner: owner + '/sample', url: 'https://github.example/' + owner + '/sample' }))
-} else if (args[0] === 'api' && args[1]?.startsWith('repos/upstream/sample/labels') && args[3] === 'github.example') {
-  if (args[1].endsWith('/vinaya%2Ftier%3A1') || (${canList} && args[1].endsWith('?per_page=1'))) {
-    console.log('{}')
+} else if (args[0] === 'api' && args[1]?.startsWith('repos/upstream/sample/labels?') &&
+           args.at(-2) === '--hostname' && args.at(-1) === 'github.example' &&
+           process.cwd() === ${JSON.stringify(checkout)}) {
+  if (${canList}) {
+    console.log('[{"name":"vinaya/tier:1"}]')
   } else {
     console.error('gh: Not Found (HTTP 404)')
     process.exit(1)
@@ -379,7 +381,20 @@ describe('the draft check', () => {
     expect(findings.map((e) => e.agent_recovery_prompt.includes('bare number'))).toEqual([false, true, true, false])
     expect(findings[1]?.agent_recovery_prompt).toContain('Write the bare number `1`')
     expect(report.blocking).toBe(true)
-    expect(host.asked).toHaveLength(1)
+    expect(host.asked).toEqual([
+      [
+        'api',
+        'graphql',
+        '--hostname',
+        'github.com',
+        '-f',
+        'query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { i0: issue(number: 1) { title } i1: issue(number: 50) { title } i2: issue(number: 999) { title } } }',
+        '-f',
+        'owner=o',
+        '-f',
+        'repo=r'
+      ]
+    ])
   })
 
   it('asks the code host nothing for a draft with no `#<n>` edge, or only edges to its own published tasks', async () => {

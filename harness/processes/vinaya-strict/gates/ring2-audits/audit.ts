@@ -16,8 +16,11 @@ import { vinayaProcessIntegration } from '../../integration/process/process-inte
 // second auth/repo-resolution mechanism.
 
 import { execFileSync } from 'node:child_process'
-import { checkDirectMainPush } from '@harness/kernel/gates/ring2-audits/direct-main-push'
-import { ensureLabelExists as ensureLabelExistsShared } from '@harness/kernel/gates/ring2-audits/ensure-label'
+import { upsertPullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { hasRepositoryWriteAccess } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { checkDirectMainPush, reportDirectPushIncident } from '@harness/kernel/gates/ring2-audits/direct-main-push'
+import { ensureLabelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import {
   findDeadBranchPushes,
   type DeadBranchFact,
@@ -61,8 +64,8 @@ export type AuditDeps = {
   pollAttempts?: number
   pollDelayMs?: number
   sleep?: (ms: number) => Promise<void>
-  /** Injectable override for the real (`gh issue create`) incident-open side effect — test-only. */
-  openDirectPushIncident?: (sha: string, repoFlag: string) => void
+  /** Injectable override for incident reporting — test-only. */
+  openDirectPushIncident?: (sha: string, repoFlag: string) => void | Promise<void>
 }
 
 function realDeps(): AuditDeps {
@@ -78,9 +81,6 @@ const DEAD_BRANCH_LABEL = label('dead-branch-push')
 const DEAD_BRANCH_MARKER = `<!-- ${DEAD_BRANCH_LABEL} -->`
 const DEAD_BRANCH_LABEL_DESCRIPTION = 'daily-drift: commits landed on this branch after its PR already resolved'
 const DIRECT_PUSH_LABEL = label('direct-main-push')
-const DIRECT_PUSH_MARKER = `<!-- ${DIRECT_PUSH_LABEL} -->`
-const DIRECT_PUSH_LABEL_DESCRIPTION = 'A commit landed on main with no associated merged PR (ring-2 detection)'
-
 /** Never throws (dead-branch half is never-red, matching dead-branch-audit.ts). */
 function shSoft(args: string[], input?: string): string {
   try {
@@ -182,37 +182,16 @@ function gatherDeadBranchFacts(repoFlag: string): DeadBranchFact[] {
   return facts
 }
 
-/** The label read's own runner: it throws, keeping `gh`'s error output, and a missing label prints nothing. */
-function readLabelGh(args: string[]): string {
-  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: COMMAND_TIMEOUT_MS })
-}
-
-function reportLabelReadFailure(error: unknown): void {
-  process.stdout.write(`[vinaya audit] non-fatal: command failed — ${(error as Error).message.trim()}\n`)
-}
-
-function createLabel(repoFlag: string, name: string, description: string, color: string): void {
-  shSoft(['gh', 'label', 'create', name, '-R', repoFlag, '--color', color, '--description', description])
-}
-
-function ensureLabelExists(repoFlag: string, name: string, description: string): void {
-  ensureLabelExistsShared(repoFlag, name, description, {
-    gh: readLabelGh,
-    createLabel,
-    onReadFailure: reportLabelReadFailure
-  })
-}
-
-function commentIdFromUrl(url: string): string | null {
-  const match = url.match(/issuecomment-(\d+)/)
-  return match ? (match[1] as string) : null
+function reportAuditFailure(error: unknown): void {
+  const stderr = (error as { stderr?: Buffer | string }).stderr
+  const message = stderr ? stderr.toString().trim() : String(error)
+  process.stdout.write(`[vinaya audit] non-fatal: command failed — ${message}\n`)
 }
 
 function flagDeadBranchPush(finding: DeadBranchPush, repoFlag: string): void {
   shSoft(['gh', 'pr', 'edit', String(finding.prNumber), '-R', repoFlag, '--add-label', DEAD_BRANCH_LABEL])
 
   const body = [
-    DEAD_BRANCH_MARKER,
     '**Dead-branch push detected by `vinaya audit`.**',
     '',
     `Branch \`${finding.branch}\` has a ${finding.prState} PR (#${finding.prNumber}, resolved ${finding.resolvedAt}), ` +
@@ -220,34 +199,33 @@ function flagDeadBranchPush(finding: DeadBranchPush, repoFlag: string): void {
       'This is a notification, not a merge gate — nothing was reverted or mutated.'
   ].join('\n')
 
-  const prJson = shSoftJson<{ comments: { body: string; url: string }[] }>([
-    'gh',
-    'pr',
-    'view',
-    String(finding.prNumber),
-    '-R',
-    repoFlag,
-    '--json',
-    'comments'
-  ])
-  const existing = prJson?.comments.find((c) => c.body.includes(DEAD_BRANCH_MARKER))
-  const existingId = existing ? commentIdFromUrl(existing.url) : null
-
-  if (existingId) {
-    shSoft(['gh', 'api', `repos/${repoFlag}/issues/comments/${existingId}`, '-X', 'PATCH', '-F', 'body=@-'], body)
-  } else {
-    shSoft(['gh', 'pr', 'comment', String(finding.prNumber), '-R', repoFlag, '--body-file', '-'], body)
+  try {
+    upsertPullRequestComment(
+      repoFlag,
+      String(finding.prNumber),
+      DEAD_BRANCH_MARKER,
+      body,
+      COMMAND_TIMEOUT_MS,
+      reportAuditFailure
+    )
+  } catch (error) {
+    reportAuditFailure(error)
   }
 }
 
 type DeadBranchAuditResult = { scanned: number; findings: DeadBranchPush[] }
 
-function runDeadBranchAudit(repoFlag: string): DeadBranchAuditResult {
+async function runDeadBranchAudit(repoFlag: string): Promise<DeadBranchAuditResult> {
   try {
     const facts = gatherDeadBranchFacts(repoFlag)
     const findings = findDeadBranchPushes(facts)
     if (findings.length > 0) {
-      ensureLabelExists(repoFlag, DEAD_BRANCH_LABEL, DEAD_BRANCH_LABEL_DESCRIPTION)
+      try {
+        const tracker = resolveTracker(repoFlag, { timeoutMs: COMMAND_TIMEOUT_MS })
+        await ensureLabelExists(tracker, DEAD_BRANCH_LABEL, DEAD_BRANCH_LABEL_DESCRIPTION)
+      } catch (error) {
+        reportAuditFailure(error)
+      }
       for (const finding of findings) flagDeadBranchPush(finding, repoFlag)
     }
     return { scanned: facts.length, findings }
@@ -295,55 +273,16 @@ async function pollAssociatedMergedPrs(
   return []
 }
 
-function incidentAlreadyOpen(sha: string, repoFlag: string): boolean {
-  const out = sh([
-    'gh',
-    'issue',
-    'list',
-    '-R',
-    repoFlag,
-    '--label',
-    DIRECT_PUSH_LABEL,
-    '--state',
-    'open',
-    '--search',
+async function openDirectPushIncident(sha: string, repoFlag: string): Promise<void> {
+  const tracker = resolveTracker(repoFlag)
+  const opened = await reportDirectPushIncident(
+    tracker,
     sha,
-    '--json',
-    'number'
-  ])
-  const issues: Array<{ number: number }> = JSON.parse(out || '[]')
-  return issues.length > 0
-}
-
-function openDirectPushIncident(sha: string, repoFlag: string): void {
-  ensureLabelExists(repoFlag, DIRECT_PUSH_LABEL, DIRECT_PUSH_LABEL_DESCRIPTION)
-  if (incidentAlreadyOpen(sha, repoFlag)) {
-    console.error(`[vinaya audit] incident already open for ${sha} — not duplicating.`)
-    return
-  }
-
-  const body = [
-    DIRECT_PUSH_MARKER,
-    '**Direct push to `main` detected — no associated merged PR.**',
-    '',
-    `Commit \`${sha}\` landed on \`main\` but the commits→pulls association API reports no merged pull request that introduced it.`,
-    '',
-    'This is a detection-only finding — nothing was reverted or mutated.'
-  ].join('\n')
-
-  sh([
-    'gh',
-    'issue',
-    'create',
-    '-R',
-    repoFlag,
-    '--title',
-    `Direct push to main detected: ${sha.slice(0, 12)}`,
-    '--body',
-    body,
-    '--label',
-    DIRECT_PUSH_LABEL
-  ])
+    DIRECT_PUSH_LABEL,
+    (login) => hasRepositoryWriteAccess(repoFlag, login),
+    reportAuditFailure
+  )
+  if (!opened) console.error(`[vinaya audit] incident already reported for ${sha} — not duplicating.`)
 }
 
 async function runDirectMainPushCheck(
@@ -361,7 +300,11 @@ async function runDirectMainPushCheck(
   )
   const result = checkDirectMainPush({ sha, associatedMergedPrNumbers })
   if (result.verdict === 'direct-push') {
-    ;(deps.openDirectPushIncident ?? openDirectPushIncident)(sha, repoFlag)
+    try {
+      await (deps.openDirectPushIncident ?? openDirectPushIncident)(sha, repoFlag)
+    } catch (error) {
+      console.error(`[vinaya audit] incident reporting failed for ${sha}: ${String(error)}`)
+    }
     return { verdict: 'direct-push' }
   }
   return { verdict: 'legitimate', mergedPrNumber: result.mergedPrNumber }
@@ -408,7 +351,7 @@ export async function runAudit(args: string[], deps: AuditDeps): Promise<number>
   const sha = parseSha(args) ?? sh(['git', 'rev-parse', 'HEAD'])
 
   const skipDeadBranchRun = only === 'direct-push' || skipDeadBranch
-  const deadBranch = skipDeadBranchRun ? { scanned: 0, findings: [] } : runDeadBranchAudit(repoFlag)
+  const deadBranch = skipDeadBranchRun ? { scanned: 0, findings: [] } : await runDeadBranchAudit(repoFlag)
   const directPush = only === 'dead-branches' ? null : await runDirectMainPushCheck(sha, repoFlag, deps)
 
   const failed = directPush?.verdict === 'direct-push'
