@@ -126,9 +126,8 @@ describe('what the factory page says is true today', () => {
     'gives %s the default the product has',
     (key, value) => {
       const says = CONFIG_REFERENCE.find((field) => field.key === key)?.semantics.join(' ') ?? ''
-      /** where the reference words a default in its own way: the rounds by the flow, the capacity in letters */
+      /** where the reference words a default in its own way: the capacity in letters */
       const OWN_WAY: Record<string, RegExp> = {
-        'reviewPolicy.maxRounds': /and (8) for the Engine's version-2 flow/,
         'batch.maxCapacity': /Omit this key to cap capacity at (one)\b/
       }
       const found = (OWN_WAY[key] ?? /(?:Absent → |Defaults to |Absent means )`?(\w+)`?/).exec(says)?.[1]

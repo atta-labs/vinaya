@@ -89,7 +89,7 @@ describe('the written-again defaults', () => {
     ['commandTimeoutMs', 'tools/pr-report/pr-report-engine.ts', 'DEFAULT_COMMAND_TIMEOUT_MS'],
     ['maxRuns', 'integration/council-command.ts', 'DEFAULT_MAX_RUNS'],
     ['batchCapacity', 'loops/dev-review/run-control/batch-start.ts', 'DEFAULT_BATCH_CAPACITY'],
-    ['maxRounds', 'bin/run-engine.ts', 'V2_DEFAULT_MAX_ROUNDS'],
+    ['maxRounds', 'tools/task-contract/review-policy.ts', 'DEFAULT_MAX_ROUNDS'],
     ['keepDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_DAYS'],
     ['keepUnsentDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_UNSENT_DAYS'],
     ['sendBoundMs', '../../kernel/log/local-copy-writer.ts', 'LOCAL_COPY_SEND_BOUND_MS']
