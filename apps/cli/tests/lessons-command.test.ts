@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   closedTaskReferences,
-  legacyLessonCheckMerged,
+  lessonCheckMerged,
+  replacementCheckPath,
   type LessonsDeps,
   runLessons
 } from '@harness/workflow/integration/lessons-command'
@@ -521,6 +522,31 @@ test('the closing block identifies the task even when the PR also closes an ordi
   expect(closedTaskReferences('owner/repo', 'Closes #9 and #10', closing)).toEqual([9, 10])
 })
 
+test('replacement evidence must be a trusted post-merge comment for the exact lesson and merge', () => {
+  const id = lessonId(PRODUCT)
+  const merge = { sha: 'a'.repeat(40), date: '2027-01-02T12:00:00Z' }
+  const path = 'tests/resource.test.ts'
+  const trusted = {
+    author: 'boss',
+    body: `Verified lesson replacement ${id} at ${merge.sha}: ${path}`,
+    createdAt: '2027-01-02T13:00:00Z'
+  }
+  expect(
+    replacementCheckPath(
+      id,
+      merge,
+      [
+        { ...trusted, author: 'stranger' },
+        { ...trusted, createdAt: '2027-01-02T11:00:00Z' },
+        { ...trusted, body: trusted.body.replace(merge.sha, 'b'.repeat(40)) },
+        { ...trusted, body: '- `VinayaLesson receipt check`' }
+      ],
+      ['boss']
+    )
+  ).toBeUndefined()
+  expect(replacementCheckPath(id, merge, [trusted], ['boss'])).toBe(path)
+})
+
 describe('vinaya lessons decide', () => {
   test('removal needs a reason and drafts just the requested line without touching the working tree', async () => {
     const h = harness()
@@ -653,11 +679,14 @@ describe('vinaya lessons decide', () => {
       snapshot: async () => ({ current: [], merged: new Map() }),
       closedTasks: async () => [],
       issueComments: async () => [],
-      checkMerged: async (candidate, receipt) => merged && candidate === id && receipt === adoption
+      checkReplacement: async (_runtimeDir, lesson) =>
+        merged && lesson.id === id && lesson.decision?.adoption === adoption
     }
     h.out.length = 0
     await runLessons('list', [], h.deps)
     expect(h.out.join('')).toContain(PRODUCT)
+    expect(h.err.join('')).toContain(`replacement unverified for ${id}`)
+    expect(await h.decide(next, '--accept', '--reason', 'Adopt this lesson.')).toBe(1)
     merged = true
     h.out.length = 0
     await runLessons('list', [], h.deps)
@@ -689,18 +718,26 @@ describe('vinaya lessons decide', () => {
       scopeDocument: lessonDocument(lesson)
     }
     writePlanDraft(h.runtimeDir, { ...draft, scopeDocument: 'An unrelated build document.' })
-    const merged = async (branch: string, issue: number) => branch === `task/${tranche}/1` && issue === 42
-    expect(await legacyLessonCheckMerged(h.runtimeDir, lesson, merged)).toBe(false)
+    let replaced = false
+    const merged = async (branch: string, issue: number) =>
+      branch === `task/${tranche}/1` && issue === 42 ? { replaced } : null
+    expect(await lessonCheckMerged(h.runtimeDir, lesson, merged)).toBe(false)
     writePlanDraft(h.runtimeDir, { ...draft, tranche: `${id}-v1`, scopeDocument: 'An unrelated build document.' })
     writePlanDraft(h.runtimeDir, draft)
-    expect(await legacyLessonCheckMerged(h.runtimeDir, lesson, async () => false)).toBe(false)
+    expect(await lessonCheckMerged(h.runtimeDir, lesson, async () => null)).toBe(false)
     h.main.content = fileOf(9)
     h.deps.adoption = {
       snapshot: async () => ({ current: [], merged: new Map() }),
       closedTasks: async () => [],
       issueComments: async () => [],
-      legacyCheckMerged: (runtimeDir, candidate) => legacyLessonCheckMerged(runtimeDir, candidate, merged)
+      checkReplacement: (runtimeDir, candidate) => lessonCheckMerged(runtimeDir, candidate, merged)
     }
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain(PRODUCT)
+    expect(h.err.join('')).toContain(`replacement unverified for ${id}`)
+    expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(1)
+    h.out.length = 0
+    replaced = true
     expect(await runLessons('list', [], h.deps)).toBe(0)
     expect(h.out.join('')).not.toContain(PRODUCT)
     expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(0)

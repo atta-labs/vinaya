@@ -7,7 +7,6 @@
  * None of these commands writes to the forge or the project. The code host, folders, sessions and clock come in
  * through `LessonsDeps`.
  */
-
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,7 +46,6 @@ import {
   comparableSentence,
   keepLesson,
   keepReturnLook,
-  lessonAdoptionReceipt,
   lessonDocument,
   type Lesson,
   MAX_PROJECT_LESSONS,
@@ -69,6 +67,7 @@ import {
   writeLessonDocument,
   writeRemovalDocument
 } from '../tools/lessons/store'
+import { isPrincipal } from '../tools/task-contract/waiver-label'
 
 export type LessonsDeps = {
   forge: LessonsForge
@@ -90,8 +89,7 @@ export type LessonsDeps = {
   /** The default branch snapshot and the code host records that date the changes. */
   adoption?: ChangeStartReads & {
     snapshot: (repoRoot: string) => Promise<AdoptionSnapshot>
-    checkMerged?: (id: string, adoption: string) => Promise<boolean>
-    legacyCheckMerged?: (runtimeDir: string, lesson: Lesson) => Promise<boolean>
+    checkReplacement?: (runtimeDir: string, lesson: Lesson) => Promise<boolean>
   }
   /** The repository's Git user name, or `undefined` when none is set. */
   gitUserName: (repoRoot: string) => string | undefined
@@ -222,18 +220,17 @@ async function withoutReplacedChecks(
 ): Promise<Lesson[]> {
   const remaining: Lesson[] = []
   for (const lesson of lessons) {
-    const adoption = lesson.decision?.adoption
     if (lesson.checkable && lesson.decision !== undefined) {
       try {
-        if (adoption !== undefined && (await deps.adoption?.checkMerged?.(lesson.id, adoption))) continue
+        if (await deps.adoption?.checkReplacement?.(runtimeDir, lesson)) continue
       } catch (error) {
-        deps.stderr(`vinaya lessons: could not verify the check for ${lesson.id} — ${errorText(error)}\n`)
+        deps.stderr(`vinaya lessons: replacement unverified for ${lesson.id} — ${errorText(error)}\n`)
+        remaining.push(lesson)
+        continue
       }
-      try {
-        if (await deps.adoption?.legacyCheckMerged?.(runtimeDir, lesson)) continue
-      } catch (error) {
-        deps.stderr(`vinaya lessons: could not verify the adoption plan for ${lesson.id} — ${errorText(error)}\n`)
-      }
+      deps.stderr(
+        `vinaya lessons: replacement unverified for ${lesson.id}. The available records do not confirm a merged check.\n`
+      )
     }
     remaining.push(lesson)
   }
@@ -726,86 +723,119 @@ async function adoptionSnapshot(root: string, repo: string): Promise<AdoptionSna
   return { current, merged, adoptions }
 }
 
-async function checkAdoptionMerged(repository: string, id: string, adoption: string, branch: string): Promise<boolean> {
-  const receipt = `- \`${lessonAdoptionReceipt(id, adoption, 'check')}\``
-  const query = `repo:${repository} is:pr is:merged in:body "VinayaLesson${adoption}"`
-  const found = await ghApiGetAsync<{ items: { number: number }[] }>(`search/issues?q=${encodeURIComponent(query)}`)
-  for (const { number } of found.items) {
-    const pr = await ghApiGetAsync<{ merged_at: string | null; body: string | null; base: { ref: string } }>(
-      `repos/${repository}/pulls/${number}`
-    )
-    if (pr.merged_at && pr.base.ref === branch && pr.body?.split(/\r?\n/).includes(receipt)) return true
-  }
-  return false
-}
-
-/** Older builds linked the generated adoption document to its published tasks in the stored plan. */
-export async function legacyLessonCheckMerged(
+/** Resolve replacement evidence from the published tasks of the matching adoption document. */
+export async function lessonCheckMerged(
   runtimeDir: string,
   lesson: Lesson,
-  mergedWithoutLessonFile: (branch: string, issue: number) => Promise<boolean>
+  readTask: (branch: string, issue: number) => Promise<{ replaced: boolean } | null>
 ): Promise<boolean> {
   const documents = new Set([lessonDocument(lesson).trim(), lessonDocument({ ...lesson, decision: undefined }).trim()])
   for (const draft of readPlanDrafts(runtimeDir)) {
     if (
+      draft.singleIssue ||
       draft.scopeDocument === undefined ||
       !documents.has(draft.scopeDocument.trim()) ||
       draft.scope.length === 0 ||
       draft.scope.some(({ disposition }) => disposition.kind === 'left-out')
     )
       continue
-    let delivered = true
+    let complete = true
+    let replaced = false
     for (const { number, issue } of draft.tasks) {
-      if (issue === null || !(await mergedWithoutLessonFile(`task/${draft.tranche}/${number}`, issue))) {
-        delivered = false
+      const task = issue === null ? null : await readTask(`task/${draft.tranche}/${number}`, issue)
+      if (task === null) {
+        complete = false
         break
       }
+      replaced ||= task.replaced
     }
-    if (delivered) return true
+    if (complete && replaced) return true
   }
   return false
 }
 
-async function mergedTaskWithoutLessonFile(
+/** A Principal attests to the installed check on the linked PR after its exact merge. */
+export function replacementCheckPath(
+  lessonId: string,
+  merge: { sha: string; date: string },
+  comments: readonly { body: string; author: string | null; createdAt?: string }[],
+  principals: string[]
+): string | undefined {
+  const mergedAt = Date.parse(merge.date)
+  if (!/^[0-9a-f]{40}$/.test(merge.sha) || !Number.isFinite(mergedAt)) return undefined
+  const prefix = `Verified lesson replacement ${lessonId} at ${merge.sha}: `
+  for (const { body, author, createdAt } of comments) {
+    if (!isPrincipal(author, principals) || !(Date.parse(createdAt ?? '') > mergedAt)) continue
+    const first = body.split(/\r?\n/, 1)[0]
+    if (!first?.startsWith(prefix)) continue
+    const path = first.slice(prefix.length)
+    if (path && path === path.trim() && path !== PROJECT_LESSONS_FILE) return path
+  }
+  return undefined
+}
+
+async function readMergedAdoptionTask(
   owner: string,
   repo: string,
   branch: string,
   head: string,
-  issue: number
-): Promise<boolean> {
+  issue: number,
+  lessonId: string,
+  principals: () => string[]
+): Promise<{ replaced: boolean } | null> {
   const repository = `${owner}/${repo}`
-  const matches = await ghApiGetAsync<{ number: number; merged_at: string | null; base: { ref: string } }[]>(
-    `repos/${repository}/pulls?state=closed&head=${encodeURIComponent(`${owner}:${head}`)}&per_page=100`
-  )
-  const merged = matches.filter((pr) => pr.merged_at && pr.base.ref === branch)
+  const matches = await ghApiGetAsync<
+    {
+      number: number
+      merged_at: string | null
+      merge_commit_sha: string | null
+      base: { ref: string }
+    }[]
+  >(`repos/${repository}/pulls?state=closed&head=${encodeURIComponent(`${owner}:${head}`)}&per_page=100`)
+  const merged = matches.filter((pr) => pr.merged_at !== null && pr.base.ref === branch)
   const pr = merged[0]
   if (
     matches.length >= 100 ||
-    pr === undefined ||
     merged.length !== 1 ||
+    pr?.merged_at == null ||
+    pr.merge_commit_sha === null ||
     !(await closedTasks(owner, repo, pr.number)).includes(issue)
   )
-    return false
+    return null
+
+  const comments = await readIssueCommentsAsync(
+    pr.number,
+    `PR ${pr.number}`,
+    readTaskEvidence,
+    { repository },
+    (rest) => rest()
+  )
+  const path = replacementCheckPath(
+    lessonId,
+    { sha: pr.merge_commit_sha, date: pr.merged_at },
+    comments.map(({ body, author, createdAt }) => ({
+      body,
+      author: author?.login ?? null,
+      ...(createdAt ? { createdAt } : {})
+    })),
+    principals()
+  )
+  if (path === undefined) return { replaced: false }
+
   const { changed_files: fileCount } = await ghApiGetAsync<{ changed_files: number }>(
     `repos/${repository}/pulls/${pr.number}`
   )
-  if (!Number.isSafeInteger(fileCount) || fileCount < 1 || fileCount > 3000) return false
-  let inspected = 0
-  for (let page = 1; inspected < fileCount; page++) {
-    const files = await ghApiGetAsync<{ filename: string; previous_filename?: string }[]>(
+  if (!Number.isSafeInteger(fileCount) || fileCount < 1 || fileCount > 3000) return { replaced: false }
+  for (let page = 1; (page - 1) * 100 < fileCount; page++) {
+    const files = await ghApiGetAsync<{ filename: string; status: string; additions: number }[]>(
       `repos/${repository}/pulls/${pr.number}/files?per_page=100&page=${page}`
     )
-    if (
-      files.length === 0 ||
-      files.some(
-        ({ filename, previous_filename }) =>
-          filename === PROJECT_LESSONS_FILE || previous_filename === PROJECT_LESSONS_FILE
-      )
-    )
-      return false
-    inspected += files.length
+    if (files.some((file) => file.filename === path && file.status !== 'removed' && file.additions > 0)) {
+      return { replaced: true }
+    }
+    if (files.length < 100) break
   }
-  return inspected === fileCount
+  return { replaced: false }
 }
 
 function gitUserName(repoRoot: string): string | undefined {
@@ -827,8 +857,9 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
     (defaultBranch ??= ghApiGetAsync<{ default_branch: string }>(`repos/${repository}`).then(
       ({ default_branch }) => default_branch
     ))
+  const forge = liveLessonsForge(repository)
   process.exitCode = await runLessons(subcommand, args, {
-    forge: liveLessonsForge(repository),
+    forge,
     repoRoot: () => repoRootSync() ?? process.cwd(),
     runtimeDir: async () => runtimeDirForRepoAsync(found),
     commit: (repoRoot) => {
@@ -846,10 +877,11 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
     adoption: {
       snapshot: (root) => adoptionSnapshot(root, repository),
       closedTasks: (pull) => closedTasks(found.owner, found.repo, pull),
-      checkMerged: async (id, adoption) => checkAdoptionMerged(repository, id, adoption, await readDefaultBranch()),
-      legacyCheckMerged: (runtimeDir, lesson) =>
-        legacyLessonCheckMerged(runtimeDir, lesson, async (head, issue) =>
-          mergedTaskWithoutLessonFile(found.owner, found.repo, await readDefaultBranch(), head, issue)
+      checkReplacement: (runtimeDir, lesson) =>
+        lessonCheckMerged(runtimeDir, lesson, async (head, issue) =>
+          readMergedAdoptionTask(found.owner, found.repo, await readDefaultBranch(), head, issue, lesson.id, () => [
+            ...forge.principals()
+          ])
         ),
       issueComments: async (issue) =>
         (await readIssueCommentsAsync(issue, `Issue ${issue}`, readTaskEvidence, { repository }, (rest) => rest())).map(
