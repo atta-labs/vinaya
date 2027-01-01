@@ -10,6 +10,8 @@ import { WORKER_ENV_ALLOWLIST_KEYS } from '@harness/kernel/isolation/confinement
 import { rmSync } from 'node:fs'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { parseIssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
+import type { TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import { readTask } from './developer-dispatch.js'
 import { patchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import type { z } from 'zod'
 import { DevReviewLoopEventSchema } from '@harness/kernel/log/schema'
@@ -148,26 +150,23 @@ export function defaultRunSecurityScanSubprocess(command: readonly string[], sca
 
 /**
  * O3: the task Issue's own `## Surface` `in:`/`out:` globs, read from
- * `gh issue view <task> --json body` and parsed by `parseIssueSurface` (the
+ * the task's tracker and parsed by `parseIssueSurface` (the
  * same parser the Issue-authoring gate and the brief renderer use). `null`
  * when the Issue cannot be fetched or carries no parseable `## Surface`, so
  * the out-of-Surface rule stays inactive rather than treating every finding
  * as out of Surface.
  */
-export function defaultResolveTaskSurface(task: number): IssueSurface | null {
+export async function defaultResolveTaskSurface(task: number, source?: TrackerSource): Promise<IssueSurface | null> {
   try {
-    return readTaskSurface(task)
+    return await readTaskSurface(task, source)
   } catch {
     return null
   }
 }
 
 /** Returns null for a readable Issue without a parseable Surface. Throws when the Issue body cannot be read. */
-export function readTaskSurface(task: number): IssueSurface | null {
-  const out = sh('gh', ['issue', 'view', String(task), '--json', 'body'])
-  const { body } = JSON.parse(out) as { body?: unknown }
-  if (typeof body !== 'string') throw new Error('the Issue response did not contain a body')
-  const parsed = parseIssueSurface(body)
+export async function readTaskSurface(task: number, source?: TrackerSource): Promise<IssueSurface | null> {
+  const parsed = parseIssueSurface((await readTask(task, source)).body ?? '')
   return parsed.ok ? parsed.value : null
 }
 

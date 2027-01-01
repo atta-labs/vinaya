@@ -70,7 +70,9 @@ import { dispatchRole } from '../dispatch/dispatch.js'
 import { assembleReviewGateInput } from '../review-gate-input.js'
 import {
   fetchFrozenBrief,
-  fetchIssueComments,
+  fetchTaskComments,
+  type ObjectivesResolution,
+  readTaskLabels,
   fetchIssueRulingsAfterBrief,
   fetchRulings,
   NO_SOURCE_REVISION,
@@ -229,10 +231,10 @@ type VibeReviewDeps = {
   openRun: (input: { runId: string; repository: string; workRef: string }) => ReviewRunLog | undefined
   /** Hands the pull request over, to be followed in the Log until it is merged or closed. */
   follow: (input: { runId: string; repository: string; pr: number; workRef: string; workflow: string }) => Promise<void>
-  readBrief: typeof fetchFrozenBrief
+  readBrief: (task: number) => string | Promise<string>
   readGate: typeof assembleReviewGateInput
-  readObjectives: typeof resolveIssueObjectives
-  readRulings: (task: number, pr: number) => string[]
+  readObjectives: (task: number) => ObjectivesResolution | Promise<ObjectivesResolution>
+  readRulings: (task: number, pr: number) => string[] | Promise<string[]>
   /** `registered` is one reading of whether the repository registers the scan, shared by the polls that pass it. */
   readScan: (pr: number, branch: string, head: string, registered?: () => boolean) => ScanResult
   /** Blocking sleep between reads of a pending scan; the live one really waits. */
@@ -242,7 +244,7 @@ type VibeReviewDeps = {
   /** Read only when the scan is absent, to say whether a conflict is why. */
   readMerge: (pr: number) => MergeReading
   /** Whether the task Issue is a vibe Issue, which `vibe ship` may rewrite; false when it cannot be read. */
-  isVibeIssue: (task: number) => boolean
+  isVibeIssue: (task: number) => boolean | Promise<boolean>
   /** How this repository runs the CLI. */
   cliCommand: () => string
   readCi: typeof fetchCiConclusion
@@ -251,7 +253,7 @@ type VibeReviewDeps = {
   startTools: typeof defaultStartDevTools
   readActor: () => string
   /** Every comment on the task Issue, with its author; throws when they cannot be read. */
-  readIssueComments: (task: number) => ReviewGateComment[]
+  readIssueComments: (task: number) => ReviewGateComment[] | Promise<ReviewGateComment[]>
   /** The git reads the review's scope is decided by, against the base the manifest froze. */
   readChange: (base: string) => ChangeReader
   checkout: (input: {
@@ -519,10 +521,9 @@ const LIVE: VibeReviewDeps = {
   readRulings: (task, pr) => reviewerRulings({ task, prNumber: pr, fetchIssueRulingsAfterBrief, fetchRulings }),
   readScan: readSecretScan,
   readMerge: readMergeReading,
-  isVibeIssue: (task) => {
+  isVibeIssue: async (task) => {
     try {
-      const issue = ghApiGet<{ labels?: { name?: string }[] }>(`${REPO_API}/issues/${task}`)
-      return issue.labels?.some((item) => item.name === label('vibe')) === true
+      return (await readTaskLabels(task)).includes(label('vibe'))
     } catch {
       return false
     }
@@ -544,7 +545,8 @@ const LIVE: VibeReviewDeps = {
   prepareSources,
   startTools: defaultStartDevTools,
   readActor: () => ghApiGet<{ login: string }>('user').login,
-  readIssueComments: (task) => fetchIssueComments(task, 'vibe review').map(({ body, author }) => ({ body, author })),
+  readIssueComments: async (task) =>
+    (await fetchTaskComments(task, 'vibe review')).map(({ body, author }) => ({ body, author })),
   readChange: (base) => gitChangeReader(base, { fetch: fetchFromOrigin }),
   checkout: checkoutReview,
   dispatch: dispatchRole,
@@ -654,8 +656,8 @@ async function runReviewers(
               throw new Error('The review output includes a recognized credential pattern.')
             }
           },
-          stageAttempt: (attempt) => {
-            const staged = checkout.stager.stageAttempt(ROUND, role, attempt)
+          stageAttempt: async (attempt) => {
+            const staged = await checkout.stager.stageAttempt(ROUND, role, attempt)
             if (!staged?.paths) throw new Error(`Could not stage the judged head for the ${role} attempt.`)
             return staged
           },
@@ -819,7 +821,7 @@ export type VibeReviewResult = { kind: 'posted' | 'refused'; message: string; co
  * The review's scope, decided by `decideVibeReviewScope` over the posted approvals, the Issue's frozen briefs and git
  * read against the manifest's base. A read that throws is a whole review naming it, never a review of the change.
  */
-function vibeScope(
+async function vibeScope(
   deps: VibeReviewDeps,
   input: {
     full: boolean
@@ -830,12 +832,12 @@ function vibeScope(
     objectives: readonly Objective[]
     principals: readonly string[]
   }
-): VibeReviewScope {
+): Promise<VibeReviewScope> {
   if (input.full) return { kind: 'whole', reason: 'a whole review was asked for with --full' }
   try {
     let briefs: string[] | null
     try {
-      briefs = frozenBriefHashes(deps.readIssueComments(input.task), input.principals)
+      briefs = frozenBriefHashes(await deps.readIssueComments(input.task), input.principals)
     } catch {
       briefs = null
     }
@@ -895,7 +897,7 @@ export async function runVibeReview(
       throw new Error(`Pull request #${pr} must link its branch's Issue with Closes #${task}.`)
     }
 
-    const brief = deps.readBrief(task)
+    const brief = await deps.readBrief(task)
     const repository = deps.readRepository()
     // The task's work reference is its Issue, qualified by the repository; the pull request is the change.
     const workRef = repository === undefined ? String(task) : `${repository}#${task}`
@@ -937,7 +939,7 @@ export async function runVibeReview(
         `Only a configured Principal can publish review verdicts (${actor}).`
       )
 
-    const objectives = manifest.objectivesVersion === null ? null : deps.readObjectives(task)
+    const objectives = manifest.objectivesVersion === null ? null : await deps.readObjectives(task)
     if (objectives && objectives.version !== manifest.objectivesVersion)
       throw new ReviewStop('input_changed', 'The objectives do not match the merge gate input.')
     // No reviewer starts while the scan is pending: wait for it to settle, and refuse on a failed or absent one.
@@ -952,7 +954,7 @@ export async function runVibeReview(
       const defaultBranch = conflictedBranch(() => deps.readMerge(pr), manifest.headSha)
       if (defaultBranch !== null) {
         conflict = true
-        const ship = deps.isVibeIssue(task) ? { command: deps.cliCommand(), agent } : null
+        const ship = (await deps.isVibeIssue(task)) ? { command: deps.cliCommand(), agent } : null
         throw new ReviewStop('secret_scan_not_passed', conflictAnswer(pr, defaultBranch, ship))
       }
     }
@@ -961,14 +963,14 @@ export async function runVibeReview(
     const facts: ReviewerPromptFacts = {
       objectives: objectives?.text ?? '',
       resolvedObjectives: objectives?.objectives ?? [],
-      rulings: deps.readRulings(task, pr),
+      rulings: await deps.readRulings(task, pr),
       ciConclusion: deps.readCi(manifest.headSha),
       revision: extractSourceRevision(brief) ?? NO_SOURCE_REVISION,
       manifest,
       policy
     }
     const prior = newestVerdictBodies(gate.comments, gate.principalAllowlist)
-    const scope = vibeScope(deps, {
+    const scope = await vibeScope(deps, {
       full,
       task,
       prior,
@@ -998,7 +1000,7 @@ export async function runVibeReview(
     let results: Awaited<ReturnType<typeof runReviewers>>
     const rejected: string[] = []
     try {
-      const staged = checkout.stager.stage(ROUND)
+      const staged = await checkout.stager.stage(ROUND)
       if (!staged?.paths) throw new Error('Could not stage the judged head and frozen brief.')
       const sources = await deps.prepareSources({
         brief,

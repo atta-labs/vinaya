@@ -12,6 +12,7 @@
  * tool call the driver serves, and every caller that knows it wrote or started a child process (`clearGitReadMemo`).
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
 
 /** The git subcommands whose answer is a function of the repository's refs and objects alone. */
@@ -30,15 +31,22 @@ export type GitReadEvent =
   | { kind: 'clear'; reason: string }
 
 interface MemoState {
-  /** The driver steps running now: the memo serves while at least one is. */
-  scopes: number
+  /** The answers of each driver step running now: a step reads and keeps its own alone. */
+  steps: Set<Map<string, string>>
   /** The agent turns in flight now: the memo serves none of their reads. */
   turns: number
-  entries: Map<string, string>
   listeners: Set<(event: GitReadEvent) => void>
 }
 
-const state: MemoState = { scopes: 0, turns: 0, entries: new Map(), listeners: new Set() }
+const state: MemoState = { steps: new Set(), turns: 0, listeners: new Set() }
+
+const stepEntries = new AsyncLocalStorage<Map<string, string>>()
+
+/** The running step's answers, or none outside a step and after it ended. */
+function currentEntries(): Map<string, string> | undefined {
+  const entries = stepEntries.getStore()
+  return entries !== undefined && state.steps.has(entries) ? entries : undefined
+}
 
 /** Off only for a measurement that compares a run with and without the memo (`setGitReadMemoEnabled`). */
 let memoEnabled = true
@@ -68,7 +76,7 @@ export function gitReadKey(cwd: string | undefined, args: readonly string[]): st
 
 /** Whether a read made now would be served from (and kept in) the memo. */
 export function gitReadMemoServing(): boolean {
-  return memoEnabled && state.scopes > 0 && state.turns === 0
+  return memoEnabled && currentEntries() !== undefined && state.turns === 0
 }
 
 /**
@@ -82,9 +90,9 @@ export function setGitReadMemoEnabled(enabled: boolean): boolean {
   return previous
 }
 
-/** Empties the memo: the repository may have changed. */
+/** Empties the memo of every running step: the repository may have changed. */
 export function clearGitReadMemo(reason = 'cleared'): void {
-  state.entries.clear()
+  for (const entries of state.steps) entries.clear()
   notify({ kind: 'clear', reason })
 }
 
@@ -99,7 +107,8 @@ export function runGit(cwd: string | undefined, args: readonly string[], run: ()
   const key = gitReadKey(cwd, args)
   const memoizable = sub !== undefined && MEMOIZED.has(sub)
   if (memoizable && gitReadMemoServing()) {
-    const kept = state.entries.get(key)
+    const entries = currentEntries() as Map<string, string>
+    const kept = entries.get(key)
     if (kept !== undefined) {
       notify({ kind: 'hit', key })
       return kept
@@ -113,7 +122,7 @@ export function runGit(cwd: string | undefined, args: readonly string[], run: ()
     }
     notify({ kind: 'spawn', key, memoizable: true, served: true })
     // A turn cannot start while this synchronous read runs, but a clear can have come from `run` itself.
-    if (gitReadMemoServing()) state.entries.set(key, value)
+    if (gitReadMemoServing()) entries.set(key, value)
     return value
   }
   notify({ kind: 'spawn', key, memoizable, served: false })
@@ -167,12 +176,13 @@ export function clearingAfterEffects<T extends object>(fns: T, reads: ReadonlySe
 
 /** Runs one driver step with the memo serving: emptied as the step starts and again as it ends. */
 export async function withGitReadMemo<T>(step: () => Promise<T>): Promise<T> {
-  state.scopes += 1
+  const entries = new Map<string, string>()
+  state.steps.add(entries)
   clearGitReadMemo('step start')
   try {
-    return await step()
+    return await stepEntries.run(entries, step)
   } finally {
-    state.scopes -= 1
+    state.steps.delete(entries)
     clearGitReadMemo('step end')
   }
 }

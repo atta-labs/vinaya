@@ -1908,19 +1908,38 @@ describe('a clean worktree with an open pull request', () => {
     expect(world.commits).toEqual([])
     expect(world.pushes).toEqual([])
     expect(world.opened).toEqual([])
-    const turn = publishDeveloperTurn({
+    const turn = await publishDeveloperTurn({
       worktreePath: process.cwd(),
       branch: BRANCH,
       turnPreStop: null,
       findOpenPullRequest: () => world.pr,
       readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
-      fetchDeveloperStop: () => null,
+      fetchDeveloperStop: async () => null,
       noPushDetail: () => 'none',
       refusal: () => {
         throw new Error('must not refuse')
       }
     })
     expect(turn).toEqual({ kind: 'nothing' })
+  })
+
+  test('a Developer stop that cannot be read is never taken for no stop', async () => {
+    await expect(
+      publishDeveloperTurn({
+        worktreePath: process.cwd(),
+        branch: BRANCH,
+        turnPreStop: null,
+        findOpenPullRequest: () => null,
+        readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+        fetchDeveloperStop: async () => {
+          throw new Error('the tracker did not answer')
+        },
+        noPushDetail: () => 'none',
+        refusal: () => {
+          throw new Error('must not refuse')
+        }
+      })
+    ).rejects.toThrow('the tracker did not answer')
   })
 
   test('a restart with the pull request open attaches without a second commit, push or open', async () => {

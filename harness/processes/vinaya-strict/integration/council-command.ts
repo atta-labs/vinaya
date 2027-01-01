@@ -654,11 +654,11 @@ async function liveTaskFacts(task: number, pr: number | null): Promise<TaskFacts
     '../loops/dev-review/driver/developer-dispatch'
   )
   const { readTaskSurface } = await import('../loops/dev-review/driver/git-defaults')
-  const surface = readTaskSurface(task)
+  const surface = await readTaskSurface(task)
   if (surface === null) throw new Error(`Issue #${task} carries no readable \`## Surface\``)
   return {
-    brief: fetchFrozenBrief(task),
-    rulings: [...fetchIssueRulingsAfterBrief(task), ...(pr === null ? [] : fetchRulings(pr))],
+    brief: await fetchFrozenBrief(task),
+    rulings: [...(await fetchIssueRulingsAfterBrief(task)), ...(pr === null ? [] : fetchRulings(pr))],
     surface
   }
 }

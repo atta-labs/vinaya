@@ -71,7 +71,7 @@ export interface HandoffRun {
   /** The pull request open for the branch, or null while none is. */
   prNumber: (detail: string) => number | null
   /** The input versions read when the pause is raised; may throw, in which case no escalation record is written. */
-  versions: () => InputVersions
+  versions: () => InputVersions | Promise<InputVersions>
   /** Halts the run through its run control. */
   halt: (reason: string) => void
   /** Keeps the words of a stop on this machine; absent, none are kept. */
@@ -246,7 +246,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       try {
         const versions = automaticRateLimit
           ? { briefHash: null, objectivesVersion: null, rulingOrdinal: 0, policyDigest: 'unknown' }
-          : run.versions()
+          : await run.versions()
         rulingOrdinal = versions.rulingOrdinal
         escalation = deps.writeEscalationRecord({
           task: run.task,

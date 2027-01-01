@@ -60,6 +60,17 @@ import { type LeftBehind, leftBehindPrograms } from '../left-behind-programs-fix
 // a backlog Issue (no `[<tranche>] <n> — …` title, no `vinaya/tranche:*`
 // label) instead of throwing — the same function, extended to a second
 // branch shape, never a synthetic tranche.
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import {
+  fetchDeveloperStop,
+  fetchDismissedRegions,
+  fetchFrozenBrief,
+  fetchIssueRulingsAfterBrief,
+  fetchSourceRevision,
+  fetchTaskRulingOrdinal,
+  resolveIssueObjectives
+} from '../../loops/dev-review/driver/developer-dispatch'
+import { readTaskSurface } from '../../loops/dev-review/driver/git-defaults'
 
 describe('developerBranchFor', () => {
   it('derives task/<tranche>/<n> from a tranche-shaped title', () => {
@@ -1660,4 +1671,43 @@ describe('createTaskWorktree — a fresh host resumes the remote task branch (re
     await expect(inHost(hostB, (create) => create(TASK_BRANCH))).rejects.toThrow()
     expect(existsSync(join(hostB, '.worktrees', TASK_BRANCH))).toBe(false)
   })
+})
+
+describe('a failed tracker read is never taken for an absent brief, objective, stop or ruling', () => {
+  const unreadable = async () =>
+    createMemoryTracker({
+      faults: { listComments: 'the tracker did not answer', getTask: 'the tracker did not answer' }
+    })
+
+  // The principals come from the default branch through `gh`: a stand-in answers that one read, so only the tracker fails.
+  let bin = ''
+  let path: string | undefined
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), 'vinaya-unreadable-tracker-'))
+    const config = Buffer.from(JSON.stringify({ principals: ['principal'] })).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${config}'\n`, { mode: 0o755 })
+    path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+  })
+  afterEach(() => {
+    process.env.PATH = path
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['the frozen brief', () => fetchFrozenBrief(7, unreadable)],
+    ['the source revision', () => fetchSourceRevision(7, unreadable)],
+    ['the objectives', () => resolveIssueObjectives(7, unreadable)],
+    ['the Developer stop', () => fetchDeveloperStop(7, unreadable)],
+    ['the Issue rulings', () => fetchIssueRulingsAfterBrief(7, unreadable)],
+    ['the dismissed findings', () => fetchDismissedRegions(7, null, unreadable)],
+    ['the newest ruling ordinal', () => fetchTaskRulingOrdinal(7, unreadable)],
+    ['the task Surface', () => readTaskSurface(7, unreadable)]
+  ] as Array<[string, () => Promise<unknown>]>)(
+    'a read of %s that fails rejects',
+    async (_what, read) => {
+      await expect(read()).rejects.toThrow('the tracker did not answer')
+    },
+    20_000
+  )
 })

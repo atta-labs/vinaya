@@ -110,6 +110,7 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { records, runV2, setUpWorld, tearDownWorld } from './v2-world'
+import { testTracker } from '@harness/workflow/tests/round-fakes'
 
 describe('external-CI reruns across a restart', () => {
   beforeAll(setUpWorld)
@@ -303,6 +304,7 @@ describe('mid-run deterministic plan repair', () => {
         fetchTitle: () => 'Task',
         fetchLabels: () => [],
         forge,
+        tracker: testTracker(),
         planRepair: f.deps
       })
     const task = await input()
@@ -465,7 +467,10 @@ test('merged bare dependency renders through the production repair path', async 
     const f = fixture()
     let reads = 0
     const read = f.deps.read
-    f.deps.read = () => ({ ...read(), brief: ++reads === 1 ? read().brief : 'external edit' })
+    f.deps.read = async () => {
+      const state = await read()
+      return { ...state, brief: ++reads === 1 ? state.brief : 'external edit' }
+    }
     expect((await repairDeveloperPlan(f.deps)).ok).toBe(false)
     expect(f.writes()).toBe(0)
     expect(f.records).toEqual([])
@@ -4866,10 +4871,10 @@ for (const agent of ['claude', 'codex'] as const) {
       let posted: { reviewer: string; security: string } | null = null
       return {
         attachAtRound: 1,
-        setUp: (world) => {
+        setUp: async (world) => {
           world.commit(true)
           // The approvals were cast before the send-back; the review inputs now bind the send-back's ordinal.
-          posted = world.approvalsOfHead({ rulingOrdinal: 0 })
+          posted = await world.approvalsOfHead({ rulingOrdinal: 0 })
           world.rulingOrdinal = ruling.ordinal
         },
         postedVerdicts: () => posted,

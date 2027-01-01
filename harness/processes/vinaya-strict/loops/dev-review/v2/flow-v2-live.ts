@@ -77,7 +77,7 @@ export type MidRunPlanState = {
 }
 
 export type MidRunPlanRepairDeps = {
-  read: () => MidRunPlanState
+  read: () => MidRunPlanState | Promise<MidRunPlanState>
   collect: (body: string, state: MidRunPlanState) => Promise<Parameters<typeof repairPlan>[0]['findings']>
   importers: Parameters<typeof repairPlan>[0]['importers']
   renames: (body: string) => Parameters<typeof repairPlan>[0]['renames']
@@ -90,7 +90,7 @@ export type MidRunPlanRepairDeps = {
 export async function repairDeveloperPlan(
   deps: MidRunPlanRepairDeps
 ): ReturnType<NonNullable<DevToolContext['repairPlan']>> {
-  const state = deps.read()
+  const state = await deps.read()
   const needsRuling = (output: string) => ({
     ok: false as const,
     error: devToolError(
@@ -129,7 +129,7 @@ export async function repairDeveloperPlan(
     surface(state.brief) !== surface(brief)
   )
     return needsRuling('Rendering the repair would change objectives or Surface in:.')
-  const now = deps.read()
+  const now = await deps.read()
   if (
     now.body !== state.body ||
     now.brief !== state.brief ||
@@ -138,7 +138,7 @@ export async function repairDeveloperPlan(
   )
     return needsRuling('The plan or objectives changed during repair; no repair was published.')
   await deps.publish(repaired.body, brief, state, repaired.reasons)
-  const written = deps.read()
+  const written = await deps.read()
   if (written.brief !== brief || written.objectivesVersion !== state.objectivesVersion)
     return {
       ok: false,
@@ -530,7 +530,7 @@ export function withV2DevTools(
       body: string
     ) => Promise<{ ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }>
     /** The task Issue's body, whose `## Summary` the pull request body carries; a read that throws adds none. */
-    readIssueBody?: () => string
+    readIssueBody?: () => string | Promise<string>
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -631,7 +631,7 @@ export function withV2DevTools(
     body: string
   ): Promise<{ text: string | null; outage?: string }> => {
     try {
-      const summary = summaryOf(options.readIssueBody?.() ?? '')
+      const summary = summaryOf((await options.readIssueBody?.()) ?? '')
       if (summary === null) return { text: null }
       const text = withSummarySection(body, shownSummary(summary))
       // Judged as it will be saved or written, which is with the Evidence section.

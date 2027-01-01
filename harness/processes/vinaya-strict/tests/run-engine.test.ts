@@ -73,7 +73,12 @@ import {
   spendsInfrastructureRetry
 } from '../loops/dev-review/driver/round-assess'
 import { pauseCauseOf } from '../executing/pause-cause'
-import { PASSING_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
+import { PASSING_FORGE_GATES, testForge, useRuntimeDir, testSides, testTracker } from './round-fakes'
+import { createMemoryTracker, type MemoryTrackerOptions } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { engineTracker, livePlanRepairDeps, retryingTracker, type EngineTracker } from '../bin/run-engine'
+import { repairDeveloperPlan } from '../loops/dev-review/v2/flow-v2-live'
+import { briefMarkerFor } from '../tools/task-contract/brief-validation'
+import { checkPinnedFileImportersCovered } from '../tools/task-contract/issue-validation'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
 import {
@@ -1954,7 +1959,7 @@ describe('a replacement child returns to the pause its predecessor held', () => 
             runtimeDir: first.runtimeDir,
             loopId: 'late-run',
             agent,
-            inputVersions: () => ({
+            inputVersions: async () => ({
               briefHash: 'brief-now',
               objectivesVersion: 'objectives-now',
               rulingOrdinal: 99,
@@ -2904,7 +2909,7 @@ describe('agent-step failures and the live task context', () => {
         forge: testForge({ findOpenPrForBranch: () => null }),
         reviewSources: { baseOf: () => 'base', brief: () => 'brief', diff: () => 'diff' }
       })
-      const staged = input.stageReviewInput(1)
+      const staged = await input.stageReviewInput(1)
       return readFileSync(staged?.paths?.prBody as string, 'utf8')
     }
     const fresh: EngineArgs = { task: 9001, agent: 'codex', dryRun: false }
@@ -2932,7 +2937,7 @@ describe('agent-step failures and the live task context', () => {
       forge: testForge(),
       reviewSources: { baseOf: () => 'base', brief: () => 'brief', prBody: () => '', diff: () => 'diff' }
     })
-    const staged = input.stageReviewInput(1)
+    const staged = await input.stageReviewInput(1)
     expect(staged?.dir.startsWith(join(runtimeDir, 'tasks-execution', '9'))).toBe(true)
     // The held verdicts go to the task input's runtime directory, as do the Developer's sources.
     expect(input.runtimeDir).toBe(runtimeDir)
@@ -3205,7 +3210,7 @@ describe('the Engine builds its Developer context from the shared live context',
     })
     const requests = calls.trim().split('\n')
     expect(requests.length).toBeGreaterThanOrEqual(2)
-    expect([...new Set(requests)]).toEqual(['issue view 7 --json body'])
+    expect([...new Set(requests)]).toEqual(['api repos/{owner}/{repo} --jq .full_name'])
     expect(pauses).toEqual(
       Array.from({ length: 2 }, () => ({
         reason: 'infrastructure',
@@ -3906,11 +3911,18 @@ describe("the reviewers' Tokens line on the Engine path", () => {
     let rendered: string[] = []
     run.options.actions = {
       ...run.options.actions,
-      'vinaya.validate-reviewer-outputs': () => {
-        rendered = ['reviewer', 'security'].map(
-          (role) =>
-            firstTask.buildVerdict(role as 'reviewer' | 'security', completed(role as 'reviewer' | 'security'), inputs)
-              .rendered
+      'vinaya.validate-reviewer-outputs': async () => {
+        rendered = await Promise.all(
+          ['reviewer', 'security'].map(
+            async (role) =>
+              (
+                await firstTask.buildVerdict(
+                  role as 'reviewer' | 'security',
+                  completed(role as 'reviewer' | 'security'),
+                  inputs
+                )
+              ).rendered
+          )
         )
         return { exitCode: 0 }
       }
@@ -3940,14 +3952,18 @@ describe("the reviewers' Tokens line on the Engine path", () => {
     run.options.taskInput = { ...run.options.taskInput, recordUsage: restoredTask.recordUsage }
     run.options.actions = {
       ...run.options.actions,
-      'vinaya.validate-reviewer-outputs': () => {
-        rendered = ['reviewer', 'security'].map(
-          (role) =>
-            restoredTask.buildVerdict(
-              role as 'reviewer' | 'security',
-              completed(role as 'reviewer' | 'security'),
-              inputs
-            ).rendered
+      'vinaya.validate-reviewer-outputs': async () => {
+        rendered = await Promise.all(
+          ['reviewer', 'security'].map(
+            async (role) =>
+              (
+                await restoredTask.buildVerdict(
+                  role as 'reviewer' | 'security',
+                  completed(role as 'reviewer' | 'security'),
+                  inputs
+                )
+              ).rendered
+          )
         )
         return { exitCode: 0 }
       }
@@ -3974,10 +3990,10 @@ describe("the reviewers' Tokens line on the Engine path", () => {
           policy: () => DEFAULT_REVIEW_POLICY,
           forge: testForge()
         })
-        expect(live.buildVerdict(role, completed(role), inputs).rendered).toContain('—/—/—')
+        expect((await live.buildVerdict(role, completed(role), inputs)).rendered).toContain('—/—/—')
         live.recordUsage?.(role, { input: 4321, output: 87 })
         expect(live.usageOf?.(role)).toEqual({ input: 4321, output: 87 })
-        expect(live.buildVerdict(role, completed(role), inputs).rendered).toContain(`${agent} — 4321/87/—`)
+        expect((await live.buildVerdict(role, completed(role), inputs)).rendered).toContain(`${agent} — 4321/87/—`)
       })
 })
 
@@ -4441,11 +4457,6 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
 
   const RETRIED_READS = [
     'fetchNewestRulingOrdinal',
-    'fetchNewestIssueRulingOrdinal',
-    'fetchFrozenBrief',
-    'resolveIssueObjectives',
-    'fetchSourceRevision',
-    'fetchIssueRulingsAfterBrief',
     'fetchRulings',
     'prBody',
     'fetchLoopHistory',
@@ -4624,7 +4635,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     const waits: number[] = []
     let calls = 0
     const facts = liveDeveloperFacts({
-      forge: testForge({
+      ...testSides({
         fetchFrozenBrief: () => {
           calls += 1
           if (calls === 1) throw connectionFailure()
@@ -5588,7 +5599,7 @@ describe('an evaluation trial', () => {
     expect(() => bindTrialRun(runtimeDir, 8, true)).toThrow(/started as a normal run/)
   })
 
-  test("the trial's gh answers one Issue alone", () => {
+  test("the trial's gh answers one Issue alone", async () => {
     const runtimeDir = realpathSync(fixtureDir('trial-runtime-'))
     const path = withPrograms()
     const node = Bun.which('node') as string
@@ -5633,7 +5644,7 @@ describe('an evaluation trial', () => {
     }
     // The first copy stays: a later start of the same run reads it and asks the forge nothing.
     expect(
-      trialIssueOf(runtimeDir, 7, 'owner/repo', () => {
+      await trialIssueOf(runtimeDir, 7, 'owner/repo', () => {
         throw new Error('read the forge again')
       })
     ).toEqual(issue)
@@ -7857,7 +7868,7 @@ describe("the engine's security verdict and the registered secret scan", () => {
   for (const open of [true, false])
     test(`accepts a clean claim where the check is not registered, ${open ? 'with' : 'without'} an open pull request`, async () => {
       const asked: string[] = []
-      const { rendered } = (await inputFor(false, open, asked)).buildVerdict('security', review, inputs)
+      const { rendered } = await (await inputFor(false, open, asked)).buildVerdict('security', review, inputs)
       expect(rendered).toContain('SECRETS: none found — no secret scan is registered in this repository')
       expect(rendered).not.toContain('has not run yet')
       expect(asked).toEqual([])
@@ -7866,7 +7877,7 @@ describe("the engine's security verdict and the registered secret scan", () => {
   test('refuses it where the check is registered and the open pull request has no scan', async () => {
     const asked: string[] = []
     const input = await inputFor(true, true, asked)
-    expect(() => input.buildVerdict('security', review, inputs)).toThrow(/atta-labs\/secret-scan is absent/)
+    await expect(input.buildVerdict('security', review, inputs)).rejects.toThrow(/atta-labs\/secret-scan is absent/)
     expect(asked).toEqual(['scan'])
   })
 })
@@ -8143,7 +8154,7 @@ describe("the agents' times of a run as it is put together", () => {
     const content = Buffer.from(config).toString('base64')
     writeFileSync(
       join(bin, 'gh'),
-      `#!/bin/sh\ncase "$*" in *contents/vinaya.config.json*) echo '${content}';; *"issue view"*) echo '{"labels":[],"title":"A task","body":""}';; *) exit 1;; esac\n`,
+      `#!/bin/sh\ncase "$*" in *contents/vinaya.config.json*) echo '${content}';; *"issue view"*) echo '{"labels":[],"title":"A task","body":""}';; *.full_name*) echo 'o/r';; "api repos/o/r/issues/7 --include") echo '{"number":7,"title":"A task","body":"","state":"open","labels":[],"html_url":"https://github.com/o/r/issues/7","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}';; *) exit 1;; esac\n`,
       { mode: 0o755 }
     )
     const env = { ...process.env }
@@ -8293,4 +8304,144 @@ describe('a personal file makes a run more careful', () => {
       expect(run({ council: { [setting]: false } })).toEqual({ answer: { kind: 'off' }, spawned: 0 })
     })
   }
+})
+
+describe('the Engine reads and writes its task through the tracker', () => {
+  const TRACKER_READS = [
+    'fetchFrozenBrief',
+    'resolveIssueObjectives',
+    'fetchSourceRevision',
+    'fetchIssueRulingsAfterBrief',
+    'fetchNewestIssueRulingOrdinal'
+  ] as const
+  const unreachable = () =>
+    Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', hostname: 'api.github.com' })
+  const read = (tracker: EngineTracker, name: (typeof TRACKER_READS)[number]) =>
+    (tracker[name] as (task: number) => Promise<unknown>)(7)
+
+  test.each(TRACKER_READS)(
+    'a tracker out of reach for %s is retried to the same bound while a timer fires',
+    async (name) => {
+      const waits: number[] = []
+      let calls = 0
+      let timerFired = false
+      const tracker = retryingTracker(
+        testTracker({
+          [name]: () => {
+            calls += 1
+            throw unreachable()
+          }
+        }),
+        (ms) => {
+          waits.push(ms)
+          return new Promise<void>((resolve) => setTimeout(resolve, 2))
+        }
+      )
+      setTimeout(() => {
+        timerFired = true
+      }, 0)
+      await expect(read(tracker, name)).rejects.toThrow(
+        `forge read ${name} failed after ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} retries`
+      )
+      expect(calls).toBe(ENGINE_FORGE_RETRY_MAX_ATTEMPTS + 1)
+      expect(waits).toHaveLength(ENGINE_FORGE_RETRY_MAX_ATTEMPTS)
+      expect(timerFired).toBe(true)
+    }
+  )
+
+  test.each(TRACKER_READS)('a refused %s is not retried', async (name) => {
+    const waits: number[] = []
+    const tracker = retryingTracker(
+      testTracker({
+        [name]: () => {
+          throw new Error('HTTP 500')
+        }
+      }),
+      (ms) => void waits.push(ms)
+    )
+    await expect(read(tracker, name)).rejects.toThrow('HTTP 500')
+    expect(waits).toEqual([])
+  })
+
+  const PRINCIPAL = 'daniboomerang'
+  const body =
+    '## Objectives\nO1. Preserve behavior.\n\n## Surface\nin: src\nout: —\n\n**Boundary** — Pinned files: `src/module.ts`. Out: other work.\n\n**Traps to avoid** — Keep it bounded.\n'
+  const render = (text: string) =>
+    '## Objectives\nO1. Preserve behavior.\n\n## 4. Technical surface map\n**Surface in:** `src`\n\n' +
+    text.slice(text.indexOf('**Boundary**'))
+
+  /** A checkout level with its remote's default branch, and an Issue with a frozen brief held in memory. */
+  async function repairRun(faults: MemoryTrackerOptions['faults'] = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'plan-repair-tracker-'))
+    const origin = join(dir, 'origin.git')
+    const root = join(dir, 'work')
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
+    git(dir, 'init', '-q', '--bare', '-b', 'main', origin)
+    git(dir, 'clone', '-q', origin, root)
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'base')
+    git(root, 'push', '-q', 'origin', 'HEAD:main')
+    git(root, 'remote', 'set-head', 'origin', 'main')
+    // The Principal list is read from the default branch through `gh`: a stand-in answers that one read.
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const config = Buffer.from(JSON.stringify({ principals: [PRINCIPAL] })).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${config}'\n`, { mode: 0o755 })
+    const savedPath = process.env.PATH
+    process.env.PATH = `${bin}:${savedPath ?? ''}`
+    const done = () => {
+      process.env.PATH = savedPath
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    const memory = createMemoryTracker({ user: PRINCIPAL, reference: () => '7', faults })
+    await memory.createTask({ title: 'Repair', body })
+    await memory.postComment('7', `${briefMarkerFor(1)}\nBrief hash: first\n${render(body)}`)
+    const tracker = engineTracker(async () => memory)
+    const importers = [{ file: 'src/module.ts', importers: ['consumer/use.ts'] }]
+    const records: unknown[] = []
+    const repair = () =>
+      repairDeveloperPlan({
+        ...livePlanRepairDeps(7, 'task/issue-7', root, tracker),
+        collect: async (candidate) =>
+          checkPinnedFileImportersCovered(candidate, importers).errors.map((message) => ({
+            schema: 1,
+            check: 'issue-content',
+            severity: 'error' as const,
+            message,
+            agent_recovery_prompt: 'Request repair.'
+          })),
+        importers: () => importers,
+        renames: () => [],
+        render: async (candidate) => render(candidate),
+        record: (record) => void records.push(record)
+      })
+    return { done, memory, tracker, repair, records }
+  }
+
+  test('a plan repair changes the Issue on that tracker, and the frozen brief that replaces the old one stands on it', async () => {
+    const run = await repairRun()
+    try {
+      // The tool's own confirmation compares the brief to the byte, and the marked comment closes with a newline the
+      // rendered brief lacks; what this asserts is what the tracker holds after the run.
+      await run.repair()
+      expect((await run.memory.getTask('7'))?.body).toContain('consumer/use.ts')
+      const stands = await run.tracker.fetchFrozenBrief(7)
+      expect(stands).toContain('consumer/use.ts')
+      expect((await run.memory.listComments('7')).at(-1)?.body).toStartWith(`${briefMarkerFor(2)}\n`)
+    } finally {
+      run.done()
+    }
+  })
+
+  test('a refused write leaves the former text', async () => {
+    const run = await repairRun({ updateTask: 'the write was refused' })
+    try {
+      await expect(run.repair()).rejects.toThrow('the write was refused')
+      expect((await run.memory.getTask('7'))?.body).toBe(body)
+      expect(await run.tracker.fetchFrozenBrief(7)).toBe(render(body))
+      expect(run.records).toEqual([])
+    } finally {
+      run.done()
+    }
+  })
 })

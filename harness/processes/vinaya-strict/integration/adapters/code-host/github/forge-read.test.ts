@@ -202,9 +202,9 @@ describe('callers over 1 MiB of comments', () => {
     expect(await fetchIssueComments(7)).toHaveLength(COUNT)
   })
 
-  it('developer dispatch: frozen brief and objectives readers reach the no-brief refusal, not a buffer error', () => {
-    expect(() => fetchFrozenBrief(7)).toThrow('carries no principal-authored, frozen')
-    expect(() => resolveIssueObjectives(7)).toThrow('carries no principal-authored, frozen')
+  it('developer dispatch: frozen brief and objectives readers reach the no-brief refusal, not a buffer error', async () => {
+    await expect(fetchFrozenBrief(7)).rejects.toThrow('carries no principal-authored, frozen')
+    await expect(resolveIssueObjectives(7)).rejects.toThrow('carries no principal-authored, frozen')
   })
 
   it('review publication binding the frozen brief', () => {

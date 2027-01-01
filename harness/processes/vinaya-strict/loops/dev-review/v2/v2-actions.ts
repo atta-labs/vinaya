@@ -155,6 +155,7 @@ import {
   recordOutput,
   renderRoundTestsSection,
   safeRead,
+  safeReadLater,
   requiredRead,
   type SendBack,
   startReviewRound,
@@ -590,7 +591,7 @@ export async function runLocalChecks(
   const gates = run(env)
   if (!gates.passed) return { exitCode: 1, stdout: gates.output }
   // The brief's named tests the candidate does not hold go back to the Developer before any reviewer is dispatched.
-  const missing = namedTestsMissing(task, fns)
+  const missing = await namedTestsMissing(task, fns)
   if (missing.length === 0) return testsBeforeReviewers(task, context, gates.output, kept)
   fns.log?.(`local checks: ${missing.length} named Test Plan test(s) missing`)
   const listing = [
@@ -699,7 +700,7 @@ async function testsBeforeReviewers(
   const passed = { exitCode: 0, stdout: gateOutput }
   const head = worktreeHeadOf(task)
   if (head === null || fns.runRoundTests === undefined) return passed
-  const { order, reason } = reviewOrderOf(task, head)
+  const { order, reason } = await reviewOrderOf(task, head)
   fns.log?.(
     `local checks: the round's tests run ${order === 'tests-first' ? 'before' : 'beside'} the reviewers: ${reason}`
   )
@@ -734,11 +735,11 @@ async function testsBeforeReviewers(
 }
 
 /** The named tests of the frozen brief's Test Plan that the candidate lacks; none when the brief cannot be read. */
-function namedTestsMissing(task: TaskInput, fns: V2Functions): NamedTestLine[] {
+async function namedTestsMissing(task: TaskInput, fns: V2Functions): Promise<NamedTestLine[]> {
   if (task.frozenBrief === undefined) return []
   let brief: string
   try {
-    brief = task.frozenBrief()
+    brief = await task.frozenBrief()
   } catch {
     return []
   }
@@ -769,13 +770,13 @@ function newestRedCheckSendBack(results: Results): SendBack | null {
  * then those the last red required check reported as failed, read from the lines its send-back recorded. A source
  * that cannot be read names nothing.
  */
-function roundNamedTests(task: TaskInput, results: Results, head: string): string[] {
+async function roundNamedTests(task: TaskInput, results: Results, head: string): Promise<string[]> {
   const listed = gitIn(task.worktreePath, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', head])
   if (listed.status !== 0) return []
   const tracked = listed.stdout.split('\0').filter(isTestFilePath)
   let brief = ''
   try {
-    brief = task.frozenBrief?.() ?? ''
+    brief = (await task.frozenBrief?.()) ?? ''
   } catch {
     // The round still runs its plan; only the brief's files go unnamed.
   }
@@ -835,7 +836,7 @@ async function runSelection(
   const request = { head, ...(context.signal ? { signal: context.signal } : {}) }
   let ran: RoundTestsResult
   try {
-    const named = smallRound ? roundNamedTests(task, context.results, head) : []
+    const named = smallRound ? await roundNamedTests(task, context.results, head) : []
     ran = await fns.runRoundTests(smallRound ? { ...request, reviewRound: { named } } : request)
     // The adapter refuses the whole selection for one named file its inventory does not hold.
     if (ran.namedRefused) {
@@ -3280,7 +3281,7 @@ export async function proveConflictRepair(
       const recheck = await recheckUnchangedCiHead(task, context, unchanged)
       if (recheck !== null) return recheck
     }
-    return reenterWithApprovals(task, results)
+    return await reenterWithApprovals(task, results)
   }
   const fns = v2Of(task)
   const previous = latestRecord(results)
@@ -3327,7 +3328,7 @@ export async function proveConflictRepair(
   const fields = { head, mainTip: freshTip, mergeable, answered: previous?.answered ?? null }
   if (failure === null) {
     // The proven head and the tip are both frozen here: the approval decision reads only these two revisions.
-    const carry = approvalCarryFor(task, owed.baseline ?? null, head as string, freshTip as string)
+    const carry = await approvalCarryFor(task, owed.baseline ?? null, head as string, freshTip as string)
     fns.log?.(
       carry.kind === 'carry'
         ? `The merge ${carry.head} leaves the pull request's own patch unchanged: the approvals of ${carry.judgedHead} carry to it, with no new review.`
@@ -3387,15 +3388,15 @@ export async function proveConflictRepair(
  * merge base with it and with zero context, so neither the lines the default branch brought in nor the lines around
  * the pull request's own changes count. A changed own patch carries its interdiff for the reviewers.
  */
-export function approvalCarryFor(
+export async function approvalCarryFor(
   task: TaskInput,
   baseline: PostedVerdictBodies | null,
   head: string,
   mainTip: string | null
-): RecordedApprovalCarry {
+): Promise<RecordedApprovalCarry> {
   const none = (reason: string): RecordedApprovalCarry => ({ kind: 'none', reason, head, mainTip, baseline })
   if (baseline === null) return none('no posted approvals were recorded with the conflict')
-  const current = safeRead(task.currentManifest)
+  const current = await safeReadLater(task.currentManifest)
   if (current === null || current.headSha !== head)
     return none('the review inputs of the repaired head could not be read')
   let policy: ReviewPolicy = DEFAULT_REVIEW_POLICY
@@ -3456,7 +3457,7 @@ export function newestApprovedPair(task: TaskInput, results: Results): PostedVer
  * unchanged; the run then goes on to the ready push. A changed candidate, a pair that is not clean, or no pair at
  * all takes the gates and both reviewers in full: new code is never judged by an interdiff here.
  */
-function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: number; stdout: string } {
+async function reenterWithApprovals(task: TaskInput, results: Results): Promise<{ exitCode: number; stdout: string }> {
   const none = ok(JSON.stringify({ proof: 'not-owed' }))
   const head = worktreeHeadOf(task)
   const baseline = head === null ? null : newestApprovedPair(task, results)
@@ -3480,7 +3481,7 @@ function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: nu
     fns.log?.(`A blocking verdict is posted for ${head}: no approval carries; both reviewers judge it in full.`)
     return none
   }
-  const carry = approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
+  const carry = await approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
   if (carry.kind !== 'carry') {
     const why = carry.kind === 'none' ? carry.reason : 'its own patch changed'
     fns.log?.(`No approval carries to ${head}: ${why}; both reviewers judge it in full.`)

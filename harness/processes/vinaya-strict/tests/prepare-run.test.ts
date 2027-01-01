@@ -35,7 +35,7 @@ import { handoffHaltReason } from '../executing/log-events'
 import { takeHandoffCause } from '../executing/pause-cause'
 import { developerSourceStoreDir, engineLiveDevToolsContext, liveTaskInput } from '../bin/run-engine'
 import { recordedHandoff } from './handoff-fakes'
-import { testForge } from './round-fakes'
+import { testForge, testSides } from './round-fakes'
 import { DEPENDENCY_WAIT_BOUND_MS, DEPENDENCY_WAIT_INTERVAL_MS } from '../tools/task-contract/plan-repair'
 
 const TASK = 10
@@ -169,7 +169,7 @@ describe('prepare-run reads the review policy', () => {
         policy: () => {
           throw new Error('unreadable')
         },
-        forge: testForge({
+        ...testSides({
           findOpenPrForBranch: () => null,
           fetchFrozenBrief: () => 'brief',
           resolveIssueObjectives: () => ({ text: '', objectives: [], version: 'objectives' }) as never,
@@ -177,7 +177,7 @@ describe('prepare-run reads the review policy', () => {
         })
       }
     )
-    expect(unreadable.inputVersions?.()).toMatchObject({ policyDigest: 'unknown' })
+    expect(await unreadable.inputVersions?.()).toMatchObject({ policyDigest: 'unknown' })
 
     const readable = setup({ reviewPolicy: () => ({}) as never })
     expect((await readable.run('vinaya.prepare-run')).exitCode).toBe(0)

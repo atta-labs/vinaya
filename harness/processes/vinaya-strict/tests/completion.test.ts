@@ -28,7 +28,7 @@ import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/l
 import { runIdentityOfTask } from '../bin/run-lifecycle'
 import { clearDriverLock } from '../loops/dev-review/driver/pause-resume'
 import { recordedHandoff } from './handoff-fakes'
-import { confidentTurn, heldReviews, PASSING_FORGE_GATES, testForge, vendorLines } from './round-fakes'
+import { confidentTurn, heldReviews, PASSING_FORGE_GATES, vendorLines, testSides } from './round-fakes'
 
 const PROCESS = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
 const AGENTS: readonly Agent[] = ['claude', 'codex']
@@ -571,7 +571,7 @@ describe.each(AGENTS)('the reviewer prompts (%s)', (agent) => {
         fetchTitle: () => 'A test task',
         policy: () => DEFAULT_REVIEW_POLICY,
         ...(resolveReviewerDoctrine ? { resolveReviewerDoctrine } : {}),
-        forge: testForge({
+        ...testSides({
           findOpenPrForBranch: () => ({ number: 70, branch: 'task/issue-7' }),
           fetchFrozenBrief: () => '# Frozen brief\n',
           resolveIssueObjectives: () => ({

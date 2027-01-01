@@ -108,7 +108,7 @@ describe('bindings read run state when their step runs', () => {
   const agentResult = (output: unknown) =>
     ({ kind: 'agent-spawn', nodeId: 'x', exitCode: 0, events: [output] }) as never
 
-  test('publish receives the pull request number and head found when it runs', () => {
+  test('publish receives the pull request number and head found when it runs', async () => {
     const published: Array<{ root: string; input: Record<string, unknown> }> = []
     let prNumber: number | null = null
     const task = {
@@ -127,10 +127,10 @@ describe('bindings read run state when their step runs', () => {
       }
     } as unknown as TaskInput
     const publish = createActions(task)['harness.publish'] as (context: never) => unknown
-    expect(() => publish({} as never)).toThrow('no open pull request')
+    await expect(publish({} as never) as Promise<unknown>).rejects.toThrow('no open pull request')
     // The pull request is opened after the task started, before the publish step runs.
     prNumber = 4242
-    publish({} as never)
+    await publish({} as never)
     expect(published).toEqual([
       {
         root: '/runtime',

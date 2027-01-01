@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join as joinPath } from 'node:path'
 import { initialLoopState } from '../tools/dev-review-policy/types'
 import { describe, expect, test } from 'bun:test'
-import { liveDeveloperFacts, type EngineForge } from '../bin/run-engine'
+import { liveDeveloperFacts } from '../bin/run-engine'
+import { testSides } from './round-fakes'
 import { briefCliInvocation } from '../tools/own-version'
 import { detectVendoredVinaya } from '../tools/self-host'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
@@ -1180,18 +1181,19 @@ async function builtFacts(files: Record<string, string>) {
   git('add', '-A')
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'base')
   git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-  const forge = {
+  const { forge, tracker } = testSides({
     fetchFrozenBrief: () => FACTS.brief,
     findOpenPrForBranch: () => null,
     fetchIssueRulingsAfterBrief: () => [],
     fetchNewestIssueRulingOrdinal: () => 0,
-    resolveIssueObjectives: () => FACTS.objectives,
+    resolveIssueObjectives: () => ({ text: '', edit: null, ...FACTS.objectives }),
     resolveDeveloperDoctrineText: async () => FACTS.doctrine,
     resolveHead: () => 'c'.repeat(40)
-  } as unknown as EngineForge
+  })
   try {
     const facts = await liveDeveloperFacts({
       forge,
+      tracker,
       policy: () => FACTS.policy,
       task: 7,
       repoRoot: repo,

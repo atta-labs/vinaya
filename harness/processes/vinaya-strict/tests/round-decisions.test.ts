@@ -10,7 +10,11 @@ import { objectivesVersion } from '../tools/task-contract/objectives'
 import { readManifest } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
-import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { engineTracker } from '../bin/run-engine'
+import { briefMarkerFor } from '../tools/task-contract/brief-validation'
+import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir, testSides } from './round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
   clearDriverLock,
@@ -108,6 +112,8 @@ interface Launch {
 }
 
 interface Scenario {
+  /** When set, the task is read from this tracker through the Engine's own task interface, not from stand-ins. */
+  memoryTask?: Tracker
   /** When set, the open pull request reads conflicting, in the files this answers at each read. */
   conflictFiles?: () => string[]
   /** The gate results in turn; the last repeats. */
@@ -340,7 +346,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const brief = `# Frozen brief\n\n## Objectives\n\nO1. Do the thing.\n\n**Revision:** ${world.remote}\n`
   const published: Array<Record<string, unknown>> = []
   const markers: string[] = []
-  const forge: EngineForge = testForge({
+  const { forge, tracker } = testSides({
     checkTaskDispatchReadiness: () => ({ ready: true, output: 'ready' }),
     createTaskWorktree: () => worktree,
     findOpenPrForBranch: () => (world.prOpen ? { number: PR, branch: BRANCH } : null),
@@ -379,11 +385,19 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
     pullRequestView: () => ({ number: PR, body: `Closes #${TASK}`, headRefOid: world.remote, state: 'OPEN' }),
     publishRound: (_runtime, input) => void published.push(input as unknown as Record<string, unknown>)
   })
+  if (scenario.memoryTask) {
+    await scenario.memoryTask.createTask({ title: 'A test task', body: brief })
+    // A posted brief closes its objectives with the next heading, which is where the reader stops.
+    const posted = brief.replace('**Revision:**', '## Pre-flight\n\n**Revision:**')
+    await scenario.memoryTask.postComment(String(TASK), `${briefMarkerFor(1)}\nBrief hash: x\n${posted}`)
+  }
+  const memory = scenario.memoryTask
   const task = await liveTaskInput({ task: TASK, agent, dryRun: false }, repo, runtimeDir, 'round-decisions', {
     fetchLabels: () => [],
     fetchTitle: () => 'A test task',
     policy: () => policy,
     forge,
+    tracker: memory ? engineTracker(async () => memory) : tracker,
     repository: 'attalabs/round-decisions'
   })
   task.checkProgram = gateCli
@@ -610,6 +624,25 @@ test("a run asks the remote for the default branch's name once across its rounds
 })
 
 for (const agent of AGENTS) {
+  test(`a whole round runs with an in-memory tracker behind the task interface (${agent})`, async () => {
+    // The Principal list is read from the default branch through `gh`: a stand-in answers that one read.
+    const bin = fixtureDir('round-decisions-gh-')
+    const config = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${config}'\n`, { mode: 0o755 })
+    const savedPath = process.env.PATH
+    process.env.PATH = `${bin}:${savedPath ?? ''}`
+    try {
+      const memory = createMemoryTracker({ user: 'daniboomerang', reference: () => String(TASK) })
+      const observed = await run(agent, { memoryTask: memory })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.published).toHaveLength(1)
+      expect(observed.prompts['code-reviewer'][0]).toContain('Do the thing.')
+      expect(observed.prompts['security-reviewer'][0]).toContain('Do the thing.')
+    } finally {
+      process.env.PATH = savedPath
+    }
+  }, 60_000)
+
   test(`launch schemas follow each review handoff (${agent})`, async () => {
     const observed = await run(agent, {
       policy: { maxRounds: 4 },

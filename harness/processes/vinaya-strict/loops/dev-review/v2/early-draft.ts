@@ -139,14 +139,14 @@ function owedCheck(fns: V2Functions): OwedCheck | null {
 }
 
 /** Why no draft may be opened for `head`, or what the draft waits for; null when this run wires no draft at all. */
-function draftPlan(
+async function draftPlan(
   task: TaskInput,
   head: string
-): { none: string } | { owed: OwedCheck; staged: StagedPullRequest } | null {
+): Promise<{ none: string } | { owed: OwedCheck; staged: StagedPullRequest } | null> {
   const fns = task.v2
   if (!fns?.readHeadWorkflows || !fns.findDraftPullRequest || !fns.openDraftPullRequest || !fns.readRequiredCi)
     return null
-  const { order, reason } = reviewOrderOf(task, head)
+  const { order, reason } = await reviewOrderOf(task, head)
   if (order !== 'tests-first') return { none: `the task keeps today's order: ${reason}` }
   let owed: OwedCheck | null
   try {
@@ -181,7 +181,7 @@ export async function draftRoundTests(task: TaskInput, context: ActionContext, h
   if (!fns?.openDraftPullRequest) return null
   // This step yields before it reads anything, so the reviewers listed beside it are not held behind the draft.
   await new Promise<void>((resolve) => setImmediate(resolve))
-  const plan = draftPlan(task, head)
+  const plan = await draftPlan(task, head)
   if (plan === null) return null
   if ('none' in plan) {
     fns.log?.(`draft: none is opened: ${plan.none}`)

@@ -309,9 +309,9 @@ describe('tasks that keep the old order', () => {
 
   test('a brief with no Surface line', async () => {
     const w = world()
-    w.task.frozenBrief = () => '## Objectives'
-    expect(reviewOrderOf(w.task, w.head)).toMatchObject({ order: 'beside' })
-    expect(reviewOrderOf(w.task, w.head).reason).toContain('Surface could not be read')
+    w.task.frozenBrief = async () => '## Objectives'
+    expect(await reviewOrderOf(w.task, w.head)).toMatchObject({ order: 'beside' })
+    expect((await reviewOrderOf(w.task, w.head)).reason).toContain('Surface could not be read')
   })
 
   test('a branch that changes a path in .github', async () => {
@@ -329,15 +329,15 @@ describe('tasks that keep the old order', () => {
     await kept({ functions: { roundTestsSetting } }, 'could not be read: the default branch is gone')
   })
 
-  test('changed files that cannot be read', () => {
+  test('changed files that cannot be read', async () => {
     const w = world()
     git(w.dir, 'update-ref', '-d', 'refs/remotes/origin/main')
-    expect(reviewOrderOf(w.task, w.head).order).toBe('beside')
+    expect((await reviewOrderOf(w.task, w.head)).order).toBe('beside')
   })
 
-  test('a plain task with the setting gets the new order', () => {
+  test('a plain task with the setting gets the new order', async () => {
     const w = world({ surface: 'src/**', mainFiles: { '.github/workflows/ci.yml': 'on: push\n' } })
-    expect(reviewOrderOf(w.task, w.head).order).toBe('tests-first')
+    expect((await reviewOrderOf(w.task, w.head)).order).toBe('tests-first')
   })
 })
 

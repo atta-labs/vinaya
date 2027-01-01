@@ -75,7 +75,7 @@ export interface VinayaReviewInputStager {
     round: number,
     repair?: RepairReview | null,
     openFindings?: readonly OpenFindingRow[]
-  ) => VinayaStagedReviewInput | null
+  ) => Promise<VinayaStagedReviewInput | null>
   /** A fresh copy for one role attempt, including that attempt's own input paths. */
   stageAttempt: (
     round: number,
@@ -83,7 +83,7 @@ export interface VinayaReviewInputStager {
     attempt: number,
     repair?: RepairReview | null,
     openFindings?: readonly OpenFindingRow[]
-  ) => VinayaStagedReviewInput | null
+  ) => Promise<VinayaStagedReviewInput | null>
 }
 
 /** The staged diff of a changed repair: the interdiff, introduced. */
@@ -128,7 +128,7 @@ export interface VinayaReviewInputDeps {
   readHead: (worktreePath: string) => string | null
   /** The merge base of `head` with main. */
   baseOf: (head: string) => string
-  brief: () => string
+  brief: () => string | Promise<string>
   /** The open pull request's body, or the empty string when there is none. */
   prBody: () => string
   diff: (base: string, head: string) => string
@@ -157,11 +157,13 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
   const priorFindings =
     deps.priorFindings ?? ((round: number) => buildPriorRoundFindingsText(deps.root, deps.task, round))
   // A fetch that fails becomes a placeholder naming the failure, as in the standalone loop's round.
+  const fetchFailure = (what: string, error: unknown): string =>
+    `(${what} could not be fetched this round: ${error instanceof Error ? error.message : String(error)})`
   const orPlaceholder = (read: () => string, what: string): string => {
     try {
       return read()
     } catch (error) {
-      return `(${what} could not be fetched this round: ${error instanceof Error ? error.message : String(error)})`
+      return fetchFailure(what, error)
     }
   }
   let staged: { round: number; head: string; repair: string; input: VinayaStagedReviewInput | null } | null = null
@@ -174,7 +176,7 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
   const locked = (input: VinayaStagedReviewInput | null): boolean =>
     input === null || (statSync(input.dir).mode & 0o200) === 0
   return {
-    stage(round, repairFor, openFindings = []) {
+    async stage(round, repairFor, openFindings = []) {
       const head = deps.judgedHead()
       // A repair review stands only for the repaired head it was decided about.
       const repair = repairFor && repairFor.head === head ? repairFor : null
@@ -209,8 +211,14 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
             `round ${round}: the reviewer diff of ${head} against its base could not be computed (${reason}); the reviewers get a placeholder naming it`
           )
         }
+        let brief: string
+        try {
+          brief = await deps.brief()
+        } catch (error) {
+          brief = fetchFailure("the task's frozen brief", error)
+        }
         const written = write(dir, {
-          brief: orPlaceholder(deps.brief, "the task's frozen brief"),
+          brief,
           prBody: orPlaceholder(deps.prBody, 'the pull request body'),
           diff,
           // The repair's baseline keeps its interdiff framing; the open identities follow it, as they follow the prior round.
@@ -221,8 +229,8 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
       staged = { round, head, repair: repairKey, input }
       return input
     },
-    stageAttempt(round, role, attempt, repair, openFindings) {
-      const candidate = this.stage(round, repair, openFindings)
+    async stageAttempt(round, role, attempt, repair, openFindings) {
+      const candidate = await this.stage(round, repair, openFindings)
       // The candidate folder is the same path for every head of a round, so the staged head is part of the key:
       // a copy built for an earlier head is never returned once the candidate was staged again for a later one.
       const key = `${round}:${role}:${attempt}:${candidate?.dir ?? ''}:${staged?.head ?? ''}:${staged?.repair ?? ''}`
@@ -241,16 +249,16 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
  * review round: the task Issue's rulings after its newest frozen brief, then the
  * pull request's. A failed Issue read falls back to the pull request's alone.
  */
-export function reviewerRulings(deps: {
+export async function reviewerRulings(deps: {
   task: number
   prNumber: number | null
-  fetchIssueRulingsAfterBrief: (task: number) => string[]
+  fetchIssueRulingsAfterBrief: (task: number) => string[] | Promise<string[]>
   fetchRulings: (prNumber: number) => string[]
   warn?: (line: string) => void
-}): string[] {
+}): Promise<string[]> {
   let issueRulings: string[] = []
   try {
-    issueRulings = deps.fetchIssueRulingsAfterBrief(deps.task)
+    issueRulings = await deps.fetchIssueRulingsAfterBrief(deps.task)
   } catch (error) {
     ;(deps.warn ?? ((line: string) => process.stderr.write(`${line}\n`)))(
       `reading the task Issue's rulings failed (${error instanceof Error ? error.message : String(error)}); reviewers get the pull request's rulings alone`
