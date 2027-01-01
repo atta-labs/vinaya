@@ -400,11 +400,14 @@ describe('selectTests decided by recorded reads', () => {
     expect(plan.records.recorded).toEqual([])
   })
 
-  it('a test with no record is decided statically while the others are decided by their records', () => {
+  it('a test with no record is required while the others are decided by their records', () => {
     const plan = select({ 'scratch/notes.txt': 'changed\n' }, record({ 'packages/app/tests/data.test.ts': null }))
     expect(plan.fallbacks.map((f) => f.id)).toEqual(['unattributed'])
     expect(plan.fallbacks[0]?.tests).toEqual(['packages/app/tests/data.test.ts'])
-    expect(plan.required.map((t) => t.test)).toEqual(['packages/app/tests/opaque.test.ts'])
+    expect(plan.required.map((t) => t.test)).toEqual([
+      'packages/app/tests/data.test.ts',
+      'packages/app/tests/opaque.test.ts'
+    ])
     expect(plan.records.fallbacks).toEqual([
       expect.objectContaining({ id: 'no-record', tests: ['packages/app/tests/data.test.ts'] })
     ])
@@ -645,7 +648,11 @@ describe('selectTests holds every rule a caller used to apply', () => {
   it('reuses a planned test whose earlier pass carries the key at the head, and never a failed one', () => {
     const repo = memoryRepository({ base, head: changeA })
     const records = {
-      record: recordOf({ 'app/tests/b.test.ts': { reads: ['app/tests/b.test.ts', 'app/src/b.ts'], listed: [] } }),
+      record: recordOf({
+        'app/tests/b.test.ts': { reads: ['app/tests/b.test.ts', 'app/src/b.ts'], listed: [] },
+        'site/tests/one.test.ts': { reads: ['site/tests/one.test.ts'], listed: [] },
+        'site/tests/two.test.ts': { reads: ['site/tests/two.test.ts'], listed: [] }
+      }),
       platform: 'linux'
     }
     const key = passEntryKey({ repo, revision: 'head', context: 'ctx', records, test: 'app/tests/b.test.ts' })
@@ -1022,6 +1029,21 @@ const TABLE_CHANGE = { 'data/table.txt': '2\n' }
 const USED_CHANGE = { 'src/lib.ts': ENTRY_LIB.replace('return 1', 'return 3') }
 const UNUSED_CHANGE = { 'src/lib.ts': ENTRY_LIB.replace('return 2', 'return 3') }
 
+it('selects tests with no entry or an earlier entry for an unrelated change', () => {
+  const change = { 'src/other.ts': 'export const other = 2\n' }
+  for (const entry of [null, { ...ENTRY_OF_A, fallback: 'earlier' as const }]) {
+    const { plan, planned } = selectEntry(change, entry)
+    expect(planned).toEqual([ENTRY_A, ENTRY_B])
+    expect(plan.records.fallbacks.map(({ id, tests }) => [id, tests])).toEqual([
+      [entry ? 'record-earlier' : 'no-record', [ENTRY_A]]
+    ])
+    expect(plan.required.find(({ test }) => test === ENTRY_A)?.reasons).toContainEqual(
+      expect.objectContaining({ kind: 'conservative-fallback', via: 'src/other.ts' })
+    )
+    expect(selectEntry({}, entry).planned).toEqual([])
+  }
+})
+
 /** A pass stored under the key a whole entry gives, offered to a selection that holds the same entry marked `fallback`. */
 function storedPass(fallback: NonNullable<RecordedTest['fallback']>) {
   // The entry lists no file the change touches, so a whole one keys the test by what it lists, unchanged.
@@ -1048,19 +1070,19 @@ describe('an outdated record adds its test', () => {
     selectEntry(change, entry, { outdated: true })
 
   it('is selected by a change to a file only its record knows', () => {
-    expect(outdated(TABLE_CHANGE, null).planned).toEqual([])
+    expect(outdated(TABLE_CHANGE, null).reasonsOfA).toEqual(['conservative-fallback'])
     const { planned, reasonsOfA } = outdated(TABLE_CHANGE)
     expect(planned).toEqual([ENTRY_A])
     expect(reasonsOfA).toEqual(['recorded-read'])
   })
 
   it('is selected by a file added in a folder it listed', () => {
-    expect(outdated({ 'folder/two.txt': 'two\n' }, null).planned).toEqual([])
+    expect(outdated({ 'folder/two.txt': 'two\n' }).reasonsOfA).toEqual(['recorded-read'])
     expect(outdated({ 'folder/two.txt': 'two\n' }).planned).toEqual([ENTRY_A])
   })
 
   it('keeps its static reasons beside that, and stays among the tests left to the static rules', () => {
-    const without = outdated(USED_CHANGE, null).reasonsOfA
+    const without = selectEntry(USED_CHANGE, { fallback: 'git-read', reads: [ENTRY_A], listed: [] }).reasonsOfA
     const { plan, reasonsOfA } = outdated(USED_CHANGE)
     expect(without.length).toBeGreaterThan(0)
     expect(reasonsOfA).toEqual([...without, 'recorded-read' as const].sort())
