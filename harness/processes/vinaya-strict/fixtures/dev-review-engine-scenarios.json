@@ -18,7 +18,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-lifecycle.ts",
-        "sha256": "0393fc508c91749a16595b2a1720a72fa6c17b1d5d5cff7534fb718d79f1050f"
+        "sha256": "158a5c4fc4c5323cea79c352f3c9e74b94b706ed0f50bcaf7b3c403c59d235d8"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/gate-reading.ts",
@@ -26,7 +26,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts",
-        "sha256": "3507468ec3113a21f6a5d4c6385c393910750b6fa3b29d9849bbe66f98d5224c"
+        "sha256": "45e13ff0b0b8678cd2ea57899919f333cadd0ead7f03e957901ea17c9059b090"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/live-check.ts",
