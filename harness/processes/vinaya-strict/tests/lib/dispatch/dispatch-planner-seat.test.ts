@@ -32,8 +32,12 @@ import {
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import {
   dispatchedPlannerSeat,
-  plannerDoctrineCommand
+  plannerDoctrineCommand,
+  planTrancheHasIssues,
+  readForgeLogin
 } from '@harness/workflow/loops/dev-review/run-control/planner-seat.js'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker.js'
+import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import * as programs from '@harness/workflow/tools/programs.js'
 
 const DISPATCH_MODULE = join(
@@ -250,5 +254,35 @@ describe('dispatchRole with a Planner seat', () => {
     expect(runFree(stripped)).toEqual(runFree(claude.argv))
     const codex = dispatchWithFakeVendor('codex')
     expect(codex.codexConfig ?? '').not.toContain(PLANNER_SEAT_SERVER_NAME)
+  })
+})
+
+describe('what a start asks the tracker', () => {
+  it('reads who is signed in, and nobody when that cannot be read', async () => {
+    const tracker = createMemoryTracker({ user: 'ada' })
+    expect(await readForgeLogin(async () => tracker)).toBe('ada')
+    const down = createMemoryTracker({ faults: { authenticatedUser: 'no answer' } })
+    expect(await readForgeLogin(async () => down)).toBeNull()
+    expect(
+      await readForgeLogin(async () => {
+        throw new Error('no repository')
+      })
+    ).toBeNull()
+  })
+
+  it('takes a plan name for used when an open or closed Issue carries its label', async () => {
+    const tracker = createMemoryTracker()
+    const source = async () => tracker
+    expect(await planTrancheHasIssues('demo', source)).toBe(false)
+    const task = await tracker.createTask({ title: 'One', labels: [trancheLabel('demo')] })
+    expect(await planTrancheHasIssues('demo', source)).toBe(true)
+    await tracker.updateTask(task.ref, { state: 'closed' })
+    expect(await planTrancheHasIssues('demo', source)).toBe(true)
+    expect(await planTrancheHasIssues('other', source)).toBe(false)
+  })
+
+  it('never reads a list it cannot read as an unused name', async () => {
+    const down = createMemoryTracker({ faults: { listTasks: 'no answer' } })
+    await expect(planTrancheHasIssues('demo', async () => down)).rejects.toThrow('no answer')
   })
 })

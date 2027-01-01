@@ -391,13 +391,13 @@ describe('the draft store', () => {
     expect(() => draftFilePath(dir, '../escape')).toThrow()
   })
 
-  it('submits and reads back through the planner operations, fingerprint included', () => {
-    const out = submitPlanDraft(draft(), dir)
+  it('submits and reads back through the planner operations, fingerprint included', async () => {
+    const out = await submitPlanDraft(draft(), dir)
     expect(out).toEqual({ ok: true, tranche: 'sample-plan', fingerprint: draftFingerprint(draft()), tasks: 3 })
     const read = readStoredPlanDraft('sample-plan', dir)
     expect(read.ok && read.fingerprint).toBe(draftFingerprint(draft()))
     expect(readStoredPlanDraft('nothing', dir).ok).toBe(false)
     expect(readStoredPlanDraft('../x', dir).ok).toBe(false)
-    expect(submitPlanDraft({ tranche: 'x' }, dir).ok).toBe(false)
+    expect((await submitPlanDraft({ tranche: 'x' }, dir)).ok).toBe(false)
   })
 })

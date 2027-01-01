@@ -88,8 +88,8 @@ export type PauseCommandDeps = {
   now: () => Date
   /** Who is pausing, read on this computer: pausing needs no network. */
   localAuthor: () => string
-  /** The login of the forge credential, read only to lift. */
-  readActor: () => string | null
+  /** The signed-in login, read only to lift. */
+  readActor: () => Promise<string | null>
   principals: () => string[]
 }
 
@@ -111,7 +111,7 @@ export const defaultPauseCommandDeps: PauseCommandDeps = {
   env: process.env,
   now: () => new Date(),
   localAuthor,
-  readActor: readForgeLogin,
+  readActor: () => readForgeLogin(),
   principals: () => resolveTrustedPrincipals()
 }
 
@@ -120,10 +120,10 @@ export type PauseCommandInput = { lift: boolean; reason?: string | undefined }
 export type PauseCommandResult = { ok: boolean; message: string }
 
 /** `vinaya pause`, with `--reason` or `--lift`. Neither works inside an agent session Vinaya started. */
-export function runPauseCommand(
+export async function runPauseCommand(
   input: PauseCommandInput,
   deps: PauseCommandDeps = defaultPauseCommandDeps
-): PauseCommandResult {
+): Promise<PauseCommandResult> {
   const marker = DISPATCHED_SESSION_MARKERS.find((name) => (deps.env[name] ?? '') !== '')
   if (marker !== undefined) {
     return {
@@ -143,7 +143,7 @@ export function runPauseCommand(
   }
   const held = readHostPause(folder)
   if (held === null) return { ok: true, message: 'This computer is not paused.' }
-  const actor = deps.readActor()
+  const actor = await deps.readActor()
   if (!isPrincipal(actor, deps.principals())) {
     return {
       ok: false,

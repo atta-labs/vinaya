@@ -28,7 +28,7 @@ function deps(overrides: Partial<PauseCommandDeps> = {}): PauseCommandDeps {
     env: {},
     now: () => new Date('2026-12-20T10:00:00.000Z'),
     localAuthor: () => 'ada',
-    readActor: () => {
+    readActor: async () => {
       codeHost.push('actor')
       return 'principal-1'
     },
@@ -41,8 +41,8 @@ function deps(overrides: Partial<PauseCommandDeps> = {}): PauseCommandDeps {
 }
 
 describe('pause record', () => {
-  test('a pause record is read back by a new process with its author, time and reason, with no code host request', () => {
-    const result = runPauseCommand({ lift: false, reason: 'disk is full' }, deps())
+  test('a pause record is read back by a new process with its author, time and reason, with no code host request', async () => {
+    const result = await runPauseCommand({ lift: false, reason: 'disk is full' }, deps())
     expect(result.ok).toBe(true)
     expect(codeHost).toEqual([])
     const script = `import { readHostPause } from ${JSON.stringify(join(import.meta.dir, 'host-pause.ts'))}; console.log(JSON.stringify(readHostPause(${JSON.stringify(folder)})))`
@@ -55,40 +55,40 @@ describe('pause record', () => {
     })
   })
 
-  test('a second pause record keeps the first and prints it', () => {
-    runPauseCommand({ lift: false, reason: 'first' }, deps())
-    const second = runPauseCommand({ lift: false, reason: 'second' }, deps({ localAuthor: () => 'grace' }))
+  test('a second pause record keeps the first and prints it', async () => {
+    await runPauseCommand({ lift: false, reason: 'first' }, deps())
+    const second = await runPauseCommand({ lift: false, reason: 'second' }, deps({ localAuthor: () => 'grace' }))
     expect(second.ok).toBe(true)
     expect(second.message).toContain('by ada')
     expect(second.message).toContain('reason: first')
     expect(readHostPause(folder)).toMatchObject({ pausedBy: 'ada', reason: 'first' })
   })
 
-  test('a Principal lifts the pause record; anyone else is refused', () => {
-    runPauseCommand({ lift: false }, deps())
+  test('a Principal lifts the pause record; anyone else is refused', async () => {
+    await runPauseCommand({ lift: false }, deps())
     for (const actor of ['someone-else', null]) {
-      const refused = runPauseCommand({ lift: true }, deps({ readActor: () => actor }))
+      const refused = await runPauseCommand({ lift: true }, deps({ readActor: async () => actor }))
       expect(refused.ok).toBe(false)
       expect(refused.message).toContain('configured Principal')
       expect(readHostPause(folder)).not.toBeNull()
     }
-    expect(runPauseCommand({ lift: true }, deps()).ok).toBe(true)
+    expect((await runPauseCommand({ lift: true }, deps())).ok).toBe(true)
     expect(readHostPause(folder)).toBeNull()
   })
 
-  test('a pause record is neither written nor lifted inside a dispatched session', () => {
+  test('a pause record is neither written nor lifted inside a dispatched session', async () => {
     for (const env of [{ VINAYA_ROLE: 'developer' }, { VINAYA_DRIVER_PID: '12' }]) {
-      expect(runPauseCommand({ lift: false }, deps({ env })).ok).toBe(false)
+      expect((await runPauseCommand({ lift: false }, deps({ env }))).ok).toBe(false)
       expect(existsSync(join(folder, HOST_PAUSE_FILE))).toBe(false)
     }
-    runPauseCommand({ lift: false }, deps())
+    await runPauseCommand({ lift: false }, deps())
     for (const env of [{ VINAYA_ROLE: 'developer' }, { VINAYA_DRIVER_PID: '12' }]) {
-      expect(runPauseCommand({ lift: true }, deps({ env })).ok).toBe(false)
+      expect((await runPauseCommand({ lift: true }, deps({ env }))).ok).toBe(false)
       expect(readHostPause(folder)).not.toBeNull()
     }
   })
 
-  test('a damaged pause record reads as paused and a Principal can lift it', () => {
+  test('a damaged pause record reads as paused and a Principal can lift it', async () => {
     const path = join(folder, HOST_PAUSE_FILE)
     for (const damage of [() => writeFileSync(path, '{"pausedBy":'), () => mkdirSync(path)]) {
       damage()
@@ -97,12 +97,12 @@ describe('pause record', () => {
       if (pause === null) throw new Error('unreachable')
       expect(hostPauseRefusalText(pause)).toContain('this computer is paused')
       expect(hostPauseRefusalText(pause)).toContain('vinaya pause --lift')
-      expect(runPauseCommand({ lift: true }, deps()).ok).toBe(true)
+      expect((await runPauseCommand({ lift: true }, deps())).ok).toBe(true)
       expect(readHostPause(folder)).toBeNull()
     }
   })
 
-  test('the pause record lies in the parent of the runtime folder', () => {
+  test('the pause record lies in the parent of the runtime folder', async () => {
     expect(hostPauseFolder(join(folder, 'acme-widgets'))).toBe(folder)
   })
 })

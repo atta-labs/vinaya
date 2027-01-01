@@ -21,6 +21,7 @@ import {
   type ReviewGateComment,
   type ReviewGateInput
 } from '@harness/workflow/tools/review-gate.js'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker.js'
 import { SECRET_SCAN_CHECK } from '../bin/review-post.js'
 import { lintReviewerPrompt, secretsRule } from '../driver/reviewer-dispatch.js'
 import { reviewerCandidateInputPaths } from '../driver/reviewer-isolation.js'
@@ -31,6 +32,7 @@ import {
   reviewWorktreeArgs,
   runVibeReview,
   secretScanStatusFromJobLog,
+  trackerActor,
   VIBE_CHANGE_COMMENT_MARKER
 } from './vibe-review.js'
 
@@ -92,6 +94,7 @@ function world(
     actor?: string
     /** The person stops being a configured Principal once a verdict is about to be posted. */
     demoted?: boolean
+    actorUnread?: boolean
     sourceUnavailable?: boolean
     postFails?: boolean
     checkoutFails?: boolean
@@ -221,7 +224,12 @@ function world(
       ok: true,
       input: options.demoted && dispatches.length > 0 ? { ...gate, principalAllowlist: ['someone-else'] } : gate
     }),
-    readActor: () => options.actor ?? 'principal',
+    readActor: trackerActor(async () =>
+      createMemoryTracker({
+        user: options.actor ?? 'principal',
+        faults: options.actorUnread ? { authenticatedUser: 'no answer' } : undefined
+      })
+    ),
     readObjectives: () => ({
       version: objectivesVer,
       text: objectives.map((o) => `${o.id}. ${o.text}`).join('\n'),
@@ -702,6 +710,7 @@ describe('a stopped vibe review records why it stopped', () => {
     ['the reviewed input changed meanwhile', { moved: true }, 'input_changed'],
     ['the person may not publish verdicts', { actor: 'drive-by' }, 'publisher_not_allowed'],
     ['the person lost the right during the review', { demoted: true }, 'publisher_not_allowed'],
+    ['the signed-in person could not be read', { actorUnread: true }, 'review_failed'],
     ['a verdict could not be posted', { postFails: true }, 'verdict_not_posted'],
     [
       'a posted verdict did not read back',
