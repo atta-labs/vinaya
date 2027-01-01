@@ -68,8 +68,21 @@ const PAGE_SIZE = 100
 const ROWS_WITHOUT_BODY =
   '[.[] | {number, html_url, created_at, updated_at, title, state, state_reason, labels: [.labels[] | {name}], ' +
   'milestone: (.milestone | if . then {number, title} else null end), assignees: [.assignees[] | {login}], ' +
+  'user: (.user | if . then {login} else null end), ' +
   'pull_request: (.pull_request != null)}]'
 const DEFAULT_TIMEOUT_MS = 30_000
+const MENTIONS_MAX_PAGES = 100
+
+/**
+ * A timeline page with everything no mention needs taken out before it is held: each event carries a whole Issue with
+ * its repository and user objects. One entry stays per event, so a page's length still says whether another follows.
+ */
+const MENTION_ROWS =
+  '[.[] | {event, source: (.source.issue as $i | if .event == "cross-referenced" and $i != null and ' +
+  '$i.pull_request == null then {issue: ($i | {number, html_url, created_at, updated_at, title, body, state, ' +
+  'state_reason, repository_url, labels: [.labels[] | {name}], ' +
+  'milestone: (.milestone | if . then {number, title} else null end), assignees: [.assignees[] | {login}], ' +
+  'user: (.user | if . then {login} else null end)})} else null end)}]'
 
 type RestIssue = {
   number: number
@@ -83,6 +96,8 @@ type RestIssue = {
   labels?: Array<string | { name?: string }> | null
   milestone?: { title?: string; number?: number } | null
   assignees?: Array<{ login?: string }> | null
+  user?: { login?: string } | null
+  repository_url?: string
   pull_request?: unknown
 }
 
@@ -103,6 +118,7 @@ type RestMilestone = {
   html_url: string
 }
 type RestLabel = { name: string; color?: string | null; description?: string | null }
+type MentionEvent = { event?: string; source?: { issue?: RestIssue } | null }
 type TimelineEvent = { event: string; label?: { name: string }; actor?: { login: string } | null; created_at?: string }
 type IssueSearchPage = { items: RestIssue[]; incomplete_results: boolean; total_count: number }
 type GraphqlLabelCount = { name: string; open: { totalCount: number }; all: { totalCount: number } }
@@ -241,6 +257,10 @@ function toTask(row: RestIssue): Task {
     body: row.body ? row.body : null,
     state: row.state,
     closeReason: closed ? closeReasonOf(row.state_reason) : null,
+    ...(closed && row.state_reason && closeReasonOf(row.state_reason) === null
+      ? { otherCloseReason: row.state_reason.toLowerCase() }
+      : {}),
+    ...(row.user?.login ? { author: row.user.login } : {}),
     labels: labelNames(row.labels),
     group: row.milestone?.title ?? null,
     ...(row.milestone?.number === undefined ? {} : { groupRef: String(row.milestone.number) }),
@@ -257,14 +277,17 @@ type GraphqlComment = {
   author: { login: string; __typename?: string } | null
 }
 
-/** REST names a GitHub App's comment author `<name>[bot]`; GraphQL names it `<name>`. */
+/** REST names a GitHub App's login `<name>[bot]`; GraphQL names it `<name>`. */
+const restLogin = (author: { login: string; __typename?: string }): string =>
+  author.__typename === 'Bot' ? `${author.login}[bot]` : author.login
+
 function fromGraphqlComment({ body, url, createdAt, author }: GraphqlComment, useProviderLogin: boolean): ForgeComment {
   if (author === null) return { body, url, createdAt, author: null }
   return {
     body,
     url,
     createdAt,
-    author: { login: !useProviderLogin && author.__typename === 'Bot' ? `${author.login}[bot]` : author.login }
+    author: { login: useProviderLogin ? author.login : restLogin(author) }
   }
 }
 
@@ -281,6 +304,7 @@ type GraphqlIssue = {
   labels: GraphqlPage<{ name: string }>
   milestone: { title: string; number?: number } | null
   assignees: { nodes: { login: string }[] }
+  author?: { login: string; __typename?: string } | null
 }
 
 const GRAPHQL_PAGE = 'pageInfo { hasNextPage endCursor }'
@@ -486,7 +510,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     const labelsField = `labels(first: ${PAGE_SIZE}, after: $cursor) { nodes { name } ${GRAPHQL_PAGE} }`
     const row = await read<GraphqlIssue>(`
       number title url createdAt updatedAt ${includeBody ? 'body' : ''} state stateReason milestone { title number }
-      assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}
+      author { login __typename } assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}
     `)
     if (row === null) return null
     const labels = [...row.labels.nodes]
@@ -508,7 +532,8 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       state_reason: row.stateReason,
       labels,
       milestone: row.milestone,
-      assignees: row.assignees.nodes
+      assignees: row.assignees.nodes,
+      user: row.author ? { login: restLogin(row.author) } : null
     }
   }
 
@@ -726,6 +751,13 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
             patch.push({ name: 'state_reason', value: update.closeReason })
           }
         }
+        if (update.group !== undefined && update.groupRef !== undefined) {
+          throw new Error('name the group by `group` or by `groupRef`, not both')
+        }
+        if (update.groupRef !== undefined) {
+          if (groupNumber(update.groupRef) === null) throw new Error(`no group ${update.groupRef}`)
+          patch.push({ name: 'milestone', value: update.groupRef, raw: true })
+        }
         if (update.group !== undefined) {
           patch.push({
             name: 'milestone',
@@ -860,6 +892,34 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
           if (typeof event.label?.name !== 'string') throw new Error('a labeling event carries no label name')
           return [{ label: event.label.name, actor: event.actor?.login ?? null, at: event.created_at ?? null }]
         })
+      }),
+
+    listMentions: (ref) =>
+      guarded('listMentions', async () => {
+        const number = parseNumber(ref)
+        if (number === null || (await readRow(number, false)) === null) throw noTask('listMentions', ref)
+        const own = `/repos/${repository}`.toLowerCase()
+        const tasks = new Map<number, Task>()
+        const subject = `Issue ${number} timeline`
+        for (let page = 1; page <= MENTIONS_MAX_PAGES; page++) {
+          const path = `${base}/issues/${number}/timeline?per_page=${PAGE_SIZE}&page=${page}`
+          // Each page is held under the ceiling by itself: a long history must not add up to a refused read.
+          const out = await runBoundedAsync(runner, ['api', path, '--include', '--jq', MENTION_ROWS], subject, 0)
+          const body = forgeResponseBody(out)
+          const headers = out.slice(0, out.length - body.length)
+          const batch = JSON.parse(body) as MentionEvent[]
+          if (!Array.isArray(batch)) throw new Error(`the response for ${subject} is not a list`)
+          for (const { event, source } of batch) {
+            const row = event === 'cross-referenced' ? source?.issue : undefined
+            if (!row || row.pull_request || row.number === number) continue
+            if (!row.repository_url?.toLowerCase().endsWith(own)) continue
+            tasks.set(row.number, toTask(row))
+          }
+          if (batch.length < PAGE_SIZE || (headers !== '' && !/^link:.*rel="next"/im.test(headers))) {
+            return [...tasks.values()]
+          }
+        }
+        throw new Error(`${subject} did not end within ${MENTIONS_MAX_PAGES} pages`)
       }),
 
     listGroups: () => guarded('listGroups', async () => (await milestones()).map(toGroup)),
