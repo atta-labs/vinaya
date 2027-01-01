@@ -2606,7 +2606,7 @@ export function parseIssueNumberFromRef(ref: string): number | null {
 /** How the gate resolves the Issue's target Milestone, which the bare task-number edge check reads — an edit reads the Issue's own current Milestone; a create has none yet, so `resolveMilestoneTitleForCreate` reads an explicit `--milestone` flag or, absent one, the same label-driven auto-attach target `resolveMilestoneAttachOutcome` itself resolves at write time. */
 export type MilestoneSource =
   | { kind: 'edit'; issueRef: string; ghArgs?: string[] }
-  | { kind: 'create'; ghArgs: string[] }
+  | { kind: 'create'; ghArgs?: string[]; milestone?: string }
 
 /** Extracts `--milestone`/`-m`'s value from argv, or `null` if absent — the value half of `hasExplicitMilestoneFlag`'s presence check. */
 function extractMilestoneFlagValue(args: string[]): string | null {
@@ -2662,8 +2662,11 @@ async function resolveLabelMilestoneFromForge(labels: string[]): Promise<string 
  * `resolveMilestoneAttachOutcome`: a lookup failure degrades to "no Milestone
  * known" rather than refusing a create over a hiccup.
  */
-async function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): Promise<string | null> {
-  const explicit = extractMilestoneFlagValue(ghArgs)
+async function resolveMilestoneTitleForCreate(
+  source: Extract<MilestoneSource, { kind: 'create' }>,
+  labels: string[]
+): Promise<string | null> {
+  const explicit = source.milestone ?? extractMilestoneFlagValue(source.ghArgs ?? [])
   if (explicit !== null) return explicit
   if (!isTaskIssueLabelSet(labels)) return null
   const slug = findTrancheSlug(labels)
@@ -3404,7 +3407,7 @@ export async function collectTaskIssueErrors(
         ? liveMilestone?.ok
           ? liveMilestone.title
           : null
-        : await resolveMilestoneTitleForCreate(milestoneSource.ghArgs, labels)
+        : await resolveMilestoneTitleForCreate(milestoneSource, labels)
   errors.push(...(await bareEdgeFindings(body, labels, milestoneTitle, deps.readMilestoneTranches)))
 
   // The pinned-file collision gate's own inputs. A body that pins no

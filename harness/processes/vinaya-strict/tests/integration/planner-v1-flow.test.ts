@@ -11,25 +11,31 @@
 
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout, beforeAll, afterAll } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import type { NewTask } from '@harness/kernel/adapters/tracker/tracker'
 import {
   type PlannerForge,
   type LiveIssue,
   checkStoredPlanDraft,
   draftPlanFromIssues,
+  editIssue,
+  makePlannerForge,
   approveStoredPlanReview,
   previewStoredPlanDraft,
   publishApprovedTasks,
   readStoredPlanDraft,
   readStoredPlanReviewStatus,
+  readStoredPlanReviewStatusWithDrift,
   startStoredPlanReview,
   submitPlanDraft
 } from '@harness/workflow/thinking/planner/tools/planner-operations'
 import { checkDraft } from '@harness/workflow/tools/plan-draft/check'
 import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
 import type { DraftPreview } from '@harness/workflow/tools/plan-draft/preview'
+import { publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
 import { readPlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import type { CoordinatorDeps } from '@harness/workflow/tools/plan-review/coordinator'
 import type { RoundLauncher } from '@harness/workflow/tools/plan-review/launch'
@@ -228,16 +234,19 @@ function makeStubForge() {
   }
 
   const forge: PlannerForge = {
-    readIssue: (n) => {
+    readIssue: async (n) => {
       const { title, body, labels } = read(n)
       return { title, body, labels: [...labels] }
     },
-    listOpenIssuesWithLabel: (label) =>
+    listOpenIssuesWithLabel: async (label) =>
       [...issues.values()]
         .filter((i) => i.labels.includes(label))
         .map(({ number, title, body, labels }) => ({ number, title, body, labels: [...labels] })),
-    readComments: (n) => read(n).comments.map((c) => ({ ...c })),
-    postComment: (n, marker, body) => {
+    listClosedIssuesWithLabel: async () => [],
+    listOpenIssues: async () =>
+      [...issues.values()].map((issue) => ({ ...issue, createdAt: new Date().toISOString() })),
+    readComments: async (n) => read(n).comments.map((c) => ({ ...c })),
+    postComment: async (n, marker, body) => {
       read(n).comments.push({ body: markedCommentBody(marker, body).trimEnd(), author: PRINCIPAL })
       return `${issueUrl(n)}#comment-${read(n).comments.length}`
     },
@@ -246,14 +255,12 @@ function makeStubForge() {
     frozenSectionChange: async () => [],
     validate: async () => ({ errors: [], blocking: false, renderSkipped: null }),
     ensureTrancheLabel: async () => [],
-    milestoneArgs: async (args) => ({ args, notice: null }),
-    ghWrite: (_cmd, args) => {
-      const at = (flag: string) => args.indexOf(flag)
-      const number = add({
-        title: args[at('--title') + 1] as string,
-        body: readFileSync(args[at('--body-file') + 1] as string, 'utf8'),
-        labels: args.flatMap((a, i) => (a === '--label' ? [args[i + 1] as string] : []))
-      })
+    findMilestone: async () => null,
+    updateTask: async () => {
+      throw new Error('this fixture does not edit through the Planner')
+    },
+    createTask: async ({ title, body, labels }) => {
+      const number = add({ title, body: body ?? '', labels: labels ?? [] })
       created.push(number)
       state.writes += 1
       if (state.breakWriteNumber === state.writes) {
@@ -261,7 +268,7 @@ function makeStubForge() {
         // The connection drops after the forge made the Issue and before its link came back.
         throw new Error('connection lost after the Issue was made')
       }
-      return { ok: true as const, url: issueUrl(number) }
+      return { number, url: issueUrl(number) }
     }
   }
   return { forge, issues, add, created, state, read }
@@ -391,7 +398,7 @@ function stubForgeReads(stub: StubForge): TrancheForgeReads {
   return {
     tranche: async (slug) => ({
       tasks: tasksFromIssues(
-        labeled(slug).map((i) => ({
+        (await labeled(slug)).map((i) => ({
           number: i.number,
           title: i.title,
           body: i.body,
@@ -403,7 +410,7 @@ function stubForgeReads(stub: StubForge): TrancheForgeReads {
     }),
     openIssues: async (slug) => ({
       ok: true,
-      issues: new Map([[slug, labeled(slug).map(({ number, body, labels }) => ({ number, body, labels }))]])
+      issues: new Map([[slug, (await labeled(slug)).map(({ number, body, labels }) => ({ number, body, labels }))]])
     }),
     taskFacts: async (_slug, tasks) => {
       const facts = new Map<string, EdgeFactsSubset>()
@@ -514,6 +521,110 @@ describe('a plan from a draft to a started task', () => {
   }, 120_000)
   afterEach(() => fx.cleanup(), 120_000)
 
+  it('drafts, approves, publishes and edits on the in-memory tracker without invoking gh', async () => {
+    const tranche = 'memory-plan'
+    const dir = mkdtempSync(join(fx.runtimeDir, 'refuse-gh-'))
+    const calls = join(dir, 'calls')
+    writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PLANNER_TEST_CALLS"\nexit 1\n', { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${dir}:${path ?? ''}`
+    process.env.PLANNER_TEST_CALLS = calls
+    try {
+      const tracker = createMemoryTracker({
+        reference: (_kind, sequence) => String(sequence),
+        user: PRINCIPAL,
+        labels: [{ name: 'edited' }],
+        groups: [
+          {
+            title: 'Memory milestone',
+            description: `### Tranche intents\n- ${tranche}: Preserve the plan text`,
+            state: 'open'
+          }
+        ]
+      })
+      const creates: NewTask[] = []
+      const source = async () => ({
+        ...tracker,
+        createTask: async (input: NewTask) => {
+          creates.push(input)
+          return tracker.createTask(input)
+        }
+      })
+      const forge: PlannerForge = {
+        ...makePlannerForge(source),
+        principals: () => [PRINCIPAL],
+        validate: async () => ({ errors: [], blocking: false, renderSkipped: null }),
+        frozenSectionChange: async () => [],
+        fetchLabels: async (issue) => ({ labels: (await tracker.getTask(issue))?.labels ?? [] })
+      }
+      const plan = planOf(tranche, fx.revision, [{ file: 'a' }])
+      const draft = submitPlanDraft(plan, fx.runtimeDir, undefined, () => false)
+      if (!draft.ok) throw new Error(draft.errors.join('\n'))
+      const deps: CoordinatorDeps = {
+        ...ctx.coordinator(tranche),
+        check: (stored) =>
+          checkDraft(stored, {
+            milestoneSource: null,
+            readPeers: () => ({ ok: true, value: { peers: [], open: [], capHit: false } }),
+            gate: { computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }) }
+          })
+      }
+      const review = await startStoredPlanReview(tranche, deps)
+      expect(review).toMatchObject({ ok: true, verdict: 'approved' })
+      expect(approveStoredPlanReview({ tranche, fingerprint: draft.fingerprint }, deps).ok).toBe(true)
+      const published = await publishApprovedTasks({ tranche }, {}, forge, fx.runtimeDir, deps)
+      const live = await tracker.getTask('1')
+      const stored = deps.readDraft(tranche) as PlanDraft
+      const expected = publishedIssueOf(stored, stored.tasks[0]!)
+      expect(creates).toEqual([{ ...expected, group: 'Memory milestone' }])
+      expect(live).toMatchObject(creates[0]!)
+      expect(published).toMatchObject({
+        ok: true,
+        tasks: [{ task: 1, issue: 1, url: live?.url, alreadyPublished: false }],
+        withoutReviewRecord: []
+      })
+      const readers = { ...forge, questionVersion: PLAN_REVIEW_QUESTION_VERSION }
+      expect(await readReviewRecord(1, readers)).toEqual({ state: 'current' })
+      // A label the tracker does not hold is refused, not created, on a create and on an edit.
+      const unknown = { ok: false, findings: [{ message: expect.stringContaining("'misspelled' not found") }] }
+      await expect(forge.createTask({ title: 'Another', labels: ['misspelled'] })).rejects.toThrow(
+        "'misspelled' not found"
+      )
+      expect(await editIssue({ issue: '1', addLabels: ['misspelled'] }, {}, forge)).toMatchObject(unknown)
+      expect(await tracker.listTasks({ state: 'all' })).toHaveLength(1)
+      expect((await tracker.listLabels()).map((l) => l.name)).not.toContain('misspelled')
+      // An explicit Milestone is matched regardless of case.
+      expect(await forge.createTask({ title: 'Cased', group: 'memory MILESTONE' })).toMatchObject({ number: 2 })
+      expect((await tracker.getTask('2'))?.group).toBe('Memory milestone')
+      await tracker.updateTask('2', { state: 'closed' })
+      const newTitle = `${expected.title} (edited)`
+      expect(await editIssue({ issue: '1', title: newTitle, addLabels: ['edited'] }, {}, forge)).toMatchObject({
+        ok: true,
+        written: true,
+        url: live?.url
+      })
+      expect(await tracker.getTask('1')).toMatchObject({
+        ...expected,
+        title: newTitle,
+        labels: [...expected.labels, 'edited'],
+        group: 'Memory milestone'
+      })
+      const status = await readStoredPlanReviewStatusWithDrift(tranche, deps, forge.readIssue, readers)
+      expect(status).toMatchObject({
+        ok: true,
+        status: { drift: { drifted: [{ task: 1, issue: 1, differs: 'title' }] }, records: [{ state: 'stale' }] }
+      })
+      expect(await draftPlanFromIssues({ tranche }, forge, fx.runtimeDir, () => fx.revision)).toMatchObject({
+        ok: true,
+        tasks: 1
+      })
+      expect(existsSync(calls)).toBe(false)
+    } finally {
+      process.env.PATH = path
+      delete process.env.PLANNER_TEST_CALLS
+    }
+  })
+
   it('hands the Developer the brief the preview showed for a one-task plan', async () => {
     const plan = planOf('solo-plan', fx.revision, [{ file: 'a' }])
     expect(submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 1 })
@@ -561,7 +672,9 @@ describe('a plan from a draft to a started task', () => {
 
     // The second Issue is made on the forge, then the connection drops before its link comes back.
     stub.state.breakWriteNumber = 2
-    await expect(publish(ctx, 'trio-plan')).rejects.toThrow('connection lost')
+    const interrupted = await publish(ctx, 'trio-plan')
+    expect(interrupted.ok).toBe(false)
+    expect(!interrupted.ok && interrupted.findings[0]?.message).toContain('connection lost')
     expect(stub.issues.size).toBe(2)
     expect(readPlanDraft(fx.runtimeDir, 'trio-plan')?.tasks.map((t) => t.issue)).toEqual([101, null, null])
 
@@ -598,7 +711,7 @@ describe('a plan from a draft to a started task', () => {
     expect(stub.read(written).comments).toEqual([])
 
     const tranche = `issue-${written}`
-    const drafted = draftPlanFromIssues({ issue: written }, stub.forge, fx.runtimeDir, () => fx.revision)
+    const drafted = await draftPlanFromIssues({ issue: written }, stub.forge, fx.runtimeDir, () => fx.revision)
     expect(drafted).toMatchObject({ ok: true, tasks: 1 })
     await checkReviewAndApprove(ctx, tranche)
     const published = await publish(ctx, tranche)

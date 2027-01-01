@@ -211,8 +211,8 @@ describe('callers over 1 MiB of comments', () => {
     expect(resolveBriefHashForPr('9', [])).toBeNull()
   })
 
-  it('objectives reader', () => {
-    const got = fetchIssueBodyAndComments('7')
+  it('objectives reader', async () => {
+    const got = await fetchIssueBodyAndComments('7')
     expect(got.number).toBe(7)
     expect(got.comments).toHaveLength(COUNT)
   })

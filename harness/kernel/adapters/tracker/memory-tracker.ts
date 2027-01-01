@@ -168,11 +168,13 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       const at = now()
       if (update.title !== undefined) task.title = update.title
       if (update.body !== undefined) task.body = update.body
-      if (update.labels !== undefined) {
-        for (const label of new Set(update.labels)) {
+      if (update.labels !== undefined || update.addLabels?.length || update.removeLabels?.length) {
+        const retained = (update.labels ?? task.labels).filter((label) => !update.removeLabels?.includes(label))
+        const next = [...retained, ...[...new Set(update.addLabels)].filter((label) => !retained.includes(label))]
+        for (const label of new Set(next)) {
           if (!task.labels.includes(label)) task.events.push({ label, actor: user, at })
         }
-        task.labels = [...update.labels]
+        task.labels = next
         ensureLabels(task.labels)
       }
       if (update.group !== undefined) task.group = update.group
@@ -185,6 +187,8 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
         update.title !== undefined ||
         update.body !== undefined ||
         update.labels !== undefined ||
+        update.addLabels?.length ||
+        update.removeLabels?.length ||
         update.group !== undefined ||
         update.assignees !== undefined ||
         update.state !== undefined
