@@ -25,6 +25,13 @@ test('interactive callers use working settings and unattended callers use the de
   })
 })
 
+test('unreadable default branch settings answer with the reason alone', () => {
+  expect(resolveOtlpAddress({ ...settings, unattended: true, trustAnchorConfig: null })).toEqual({
+    kind: 'none',
+    reason: 'default branch settings unavailable'
+  })
+})
+
 test('CI needs its credentials and a server address alone never resolves', () => {
   expect(resolveOtlpAddress({ ...settings, env: { GITHUB_ACTIONS: 'true', TOKEN: '' } })).toMatchObject({
     kind: 'none',
