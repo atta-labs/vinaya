@@ -143,7 +143,8 @@ try {
   assertCommandSettings(command, args)
 } catch (error) {
   console.error(`Error: ${error instanceof Error ? error.message : String(error)}`)
-  process.exit(1)
+  // `task run` exits 2 for every start it refuses, and a broken file is one of those refusals.
+  process.exit(command === 'task' && args[0] === 'run' ? 2 : 1)
 }
 
 try {
