@@ -1,13 +1,9 @@
-import type { Mock } from 'bun:test'
-import { describe, expect, it, mock } from 'bun:test'
-import { createGhMock } from '../../test-support/mock-gh'
+import { describe, expect, it } from 'bun:test'
+import { createTrancheTrackerMock, trackerGroups, trackerTask } from '../../test-support/mock-gh'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { deriveTrancheFromForge, readTrancheSnapshot, trancheFromIssues } from './derive-from-forge'
 
-mock.module('@harness/kernel/adapters/code-host/github/gh', () => createGhMock())
-
-const { ghApiGet, ghIssueListByAnyLabelAsync, ghIssueListByLabel } = await import(
-  '@harness/kernel/adapters/code-host/github/gh'
-)
-const { deriveTrancheFromForge, trancheFromIssues } = await import('./derive-from-forge')
+const tracker = createTrancheTrackerMock()
 
 const OWNER = 'atta-labs'
 const REPO = 'vinaya'
@@ -42,36 +38,30 @@ const ISSUES = [
  */
 describe('trancheFromIssues', () => {
   it('produces exactly what deriveTrancheFromForge produces for the same forge data', async () => {
-    mocked(ghApiGet).mockReturnValue(MILESTONES)
-    mocked(ghIssueListByAnyLabelAsync).mockResolvedValue(ISSUES)
-    mocked(ghIssueListByLabel).mockReturnValue([])
+    tracker.listGroups.mockResolvedValueOnce(trackerGroups(MILESTONES))
+    tracker.listTasks.mockResolvedValueOnce(ISSUES.map(trackerTask))
 
-    const fetched = await deriveTrancheFromForge(OWNER, REPO, SLUG)
+    const fetched = await deriveTrancheFromForge(OWNER, REPO, SLUG, undefined, tracker)
     const composed = trancheFromIssues(SLUG, ISSUES, { goal: 'Harden the seams.', lifecycle: 'active' })
 
     expect(composed).toEqual(fetched)
   })
 
   it('issues no forge call of its own', () => {
-    mocked(ghApiGet).mockClear()
-    mocked(ghIssueListByAnyLabelAsync).mockClear()
+    tracker.listGroups.mockClear()
+    tracker.listTasks.mockClear()
 
     trancheFromIssues(SLUG, ISSUES, { goal: 'Harden the seams.', lifecycle: 'active' })
 
-    expect(ghApiGet).not.toHaveBeenCalled()
-    expect(ghIssueListByAnyLabelAsync).not.toHaveBeenCalled()
+    expect(tracker.listGroups).not.toHaveBeenCalled()
+    expect(tracker.listTasks).not.toHaveBeenCalled()
   })
 
   it('degrades exactly as the fetching path does when no Milestone exists for the slug', async () => {
-    mocked(ghApiGet).mockReturnValue([])
-    mocked(ghIssueListByAnyLabelAsync).mockResolvedValue(ISSUES)
-    // findMilestoneForSlug's own label-Issue fallback (a sync, separate gh
-    // call from the task-listing fetch above) sees the same live Issues —
-    // both open, so lifecycle derives 'active', same as `trancheFromIssues`'s
-    // own no-Milestone-known default below.
-    mocked(ghIssueListByLabel).mockReturnValue(ISSUES)
+    tracker.listGroups.mockResolvedValueOnce([])
+    tracker.listTasks.mockResolvedValueOnce(ISSUES.map(trackerTask))
 
-    const fetched = await deriveTrancheFromForge(OWNER, REPO, SLUG)
+    const fetched = await deriveTrancheFromForge(OWNER, REPO, SLUG, undefined, tracker)
     const composed = trancheFromIssues(SLUG, ISSUES, undefined)
 
     expect(composed).toEqual(fetched)
@@ -88,5 +78,19 @@ describe('trancheFromIssues', () => {
   })
 })
 
-const mocked = <T extends (...args: never[]) => unknown>(value: T) =>
-  value as unknown as Mock<(...args: Parameters<T>) => ReturnType<T>>
+it('a failed Issue read rejects even with known Milestone facts', async () => {
+  tracker.listTasks.mockRejectedValueOnce(new Error('Issue list unavailable'))
+  await expect(deriveTrancheFromForge(OWNER, REPO, SLUG, { goal: '', lifecycle: 'active' }, tracker)).rejects.toThrow(
+    'Issue list unavailable'
+  )
+})
+
+it('a batch snapshot includes the complete label list beyond the former cap', async () => {
+  const source = createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
+  for (let id = 1; id <= 201; id++) {
+    await source.createTask({ title: `[${SLUG}] ${id} — Task`, labels: [`vinaya/tranche:${SLUG}`] })
+  }
+  const snapshot = await readTrancheSnapshot(OWNER, REPO, SLUG, undefined, source)
+  expect(snapshot.tranche.tasks).toHaveLength(201)
+  expect(snapshot.openIssues.get(201)?.title).toContain('201 — Task')
+})

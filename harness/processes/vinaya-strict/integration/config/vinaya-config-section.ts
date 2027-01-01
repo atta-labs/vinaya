@@ -30,7 +30,12 @@ import {
   fetchFailureReason,
   GIT_IDENTITY_TIMEOUT_MS,
   isMissingFileError,
+  isTrackedByGit,
+  locateLocalOverrideFile,
+  readStopFile,
+  type LocalOverrideLocation,
   NO_TRUST_ANCHOR_REPO_MESSAGE,
+  parseLocalOverrideFile,
   readLocalOverrideFile,
   type TrustAnchorFetcher
 } from '@harness/kernel/config/loader/config-loader.js'
@@ -564,6 +569,10 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // `principals` and `releaseActor`: a merge decision, so it is read only through `loadTrustAnchorConfig` (the
   // default branch) and never from the checkout, which would let a pull request turn it on for itself.
   factoryMode: z.boolean().optional(),
+  // Setting names no personal file may change, written as in the file; a group's name covers every setting in it.
+  // Whether each name is a setting is checked over the whole composed schema (`compose.ts`). It counts only as the
+  // default branch holds it, so it is read only through `loadTrustAnchorConfig`.
+  hardSettings: z.array(z.string(), { invalid_type_error: 'hardSettings: must be a list of setting names' }).optional(),
   riskyChanges: z.array(RiskyChangeSchema).optional(),
   // What a publication does with a non-protected path outside the task's Surface after a non-scope ruling
   // continued the run: `refuse` stops it, `record` publishes it and marks it in the beyond-Surface block. Absent
@@ -965,6 +974,11 @@ export function resolveAgentLocalPorts(config: VinayaSectionConfig | null): bool
   return config?.agentLocalPorts === true
 }
 
+/** The settings no personal file changes; none when the key or the configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
+export function resolveHardSettings(config: VinayaSectionConfig | null): readonly string[] {
+  return config?.hardSettings ?? []
+}
+
 /**
  * Resolves the effective review policy:
  * `config?.reviewPolicy` when set, else `DEFAULT_REVIEW_POLICY`
@@ -1046,6 +1060,181 @@ export const LOCAL_OVERRIDABLE_KEYS = [
   'reviewPolicy.readyPushTimeoutMinutes'
 ] as const
 
+/** The switches the local file may only turn off: an off value adds a stop, and nothing in the file removes one. */
+export const LOCAL_STOP_KEYS = ['planning.autoApprove', 'factoryMode'] as const
+export type LocalStopKey = (typeof LOCAL_STOP_KEYS)[number]
+
+/**
+ * The settings the local file may only make more careful: `scopeBoundary` only to `refuse`, the ports and the two
+ * council switches only to off, and the package servers only to fewer of the team's.
+ */
+export const LOCAL_NARROWING_KEYS = [
+  'scopeBoundary',
+  'agentLocalPorts',
+  'agentPackageServers',
+  'council.automatic',
+  'council.advisor'
+] as const
+export type LocalNarrowingKey = (typeof LOCAL_NARROWING_KEYS)[number]
+
+/** Whether a dotted key of the personal file is one of those, lies inside one, or is their group given no object. */
+export const isLocalNarrowingKey = (key: string): boolean =>
+  key === 'council' || LOCAL_NARROWING_KEYS.some((name) => key === name || key.startsWith(`${name}.`))
+
+/**
+ * The settings beside the limits that a person may choose in their own file. Each is read where that person starts
+ * something, so any value the team's file would accept is accepted here.
+ */
+export const LOCAL_CHOICE_KEYS = [
+  'dispatch.agent',
+  'batch.maxCapacity',
+  'planning.reviewModel',
+  'planning.reviewRoundLimit',
+  'dispatch.timeoutMs',
+  'dispatch.reviewerTimeoutMs',
+  'report.commandTimeoutMs',
+  'council.maxRuns'
+] as const
+export type LocalChoiceKey = (typeof LOCAL_CHOICE_KEYS)[number]
+
+/**
+ * The plan review's two settings count whatever role a process has and whichever worktree it runs in: the review, its
+ * status, its decision and its approval must all go by the same limit.
+ */
+const countsEverywhere = (key: string): boolean =>
+  key === 'planning.reviewRoundLimit' || key === 'planning.reviewModel' || key.startsWith('planning.reviewModel.')
+
+/** Whether a dotted key of the personal file is one of the choices, or lies inside one. */
+export const isLocalChoiceKey = (key: string): boolean =>
+  LOCAL_CHOICE_KEYS.some((name) => key === name || key.startsWith(`${name}.`))
+
+export type LocalChoiceValues = {
+  agent?: 'claude' | 'codex'
+  maxCapacity?: number
+  reviewModel?: { claude?: string; codex?: string }
+  reviewRoundLimit?: number
+  timeoutMs?: number
+  reviewerTimeoutMs?: number
+  commandTimeoutMs?: number
+  maxRuns?: number
+}
+
+/** The default branch's list of locked settings, or why it could not be read. */
+export type TeamList = { hardSettings: readonly string[] } | { unread: string }
+
+/** `council` is a kernel key, so its rule is said again here, with the words the team's file is refused with. */
+const COUNCIL_MAX_RUNS_RULE = 'council.maxRuns: must be a positive whole number'
+const councilMaxRunsSchema = z
+  .number({ invalid_type_error: COUNCIL_MAX_RUNS_RULE })
+  .int({ message: COUNCIL_MAX_RUNS_RULE })
+  .positive({ message: COUNCIL_MAX_RUNS_RULE })
+
+function localChoiceSchema(key: LocalChoiceKey): z.ZodTypeAny {
+  const { dispatch, batch, planning, report } = VINAYA_CONFIG_FRAGMENT
+  if (key === 'dispatch.agent') return dispatch.unwrap().shape.agent.unwrap()
+  if (key === 'dispatch.timeoutMs') return dispatch.unwrap().shape.timeoutMs.unwrap()
+  if (key === 'dispatch.reviewerTimeoutMs') return dispatch.unwrap().shape.reviewerTimeoutMs.unwrap()
+  // The bound is a rule of the whole `report` group, so it is asked of the group.
+  if (key === 'report.commandTimeoutMs') {
+    const group = report.unwrap()
+    return group
+      .innerType()
+      .shape.commandTimeoutMs.unwrap()
+      .superRefine((commandTimeoutMs, ctx) => {
+        const checked = group.safeParse({ commandTimeoutMs })
+        for (const issue of checked.success ? [] : checked.error.issues) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message })
+        }
+      })
+  }
+  if (key === 'council.maxRuns') return councilMaxRunsSchema
+  if (key === 'batch.maxCapacity') return batch.unwrap().shape.maxCapacity.unwrap()
+  if (key === 'planning.reviewModel') return planning.unwrap().shape.reviewModel.unwrap()
+  return planning.unwrap().shape.reviewRoundLimit.unwrap()
+}
+
+/**
+ * The one reader of the choices in `vinaya.config.local.json`: the values of `keys` that count for this process, or
+ * `null` when the file sets none of them that does. The agent and the ceiling follow the rules of the personal
+ * limits: not for a role or a CI job, not from a linked worktree. The plan review's two count from anywhere on this
+ * computer. A file git tracks counts for nothing, and `teamList` is asked only when the file does name one of
+ * `keys`: a locked value is left out before it is read, and an unread list leaves every value out. One line on
+ * standard error says each value that is not used. A value the team's file would refuse throws.
+ */
+export function resolveLocalChoices(
+  keys: readonly LocalChoiceKey[],
+  teamList: () => TeamList,
+  cwd: string = process.cwd(),
+  quiet = false
+): LocalChoiceValues | null {
+  const values: LocalChoiceValues = {}
+  for (const everywhere of [false, true]) {
+    const asked = keys.filter((key) => countsEverywhere(key) === everywhere)
+    if (asked.length === 0) continue
+    const found = locateLocalOverrideFile(
+      everywhere ? { ...LOCAL_FILE_RULES, suppressedBy: [] } : LOCAL_FILE_RULES,
+      cwd
+    )
+    if (!found) continue
+    const { path } = found
+    const unusable =
+      !everywhere && found.linkedWorktree
+        ? 'this command runs in a linked worktree'
+        : isTrackedByGit(found.root, LOCAL_OVERRIDE_FILENAME)
+          ? 'git tracks it'
+          : null
+    let raw: Record<string, unknown>
+    try {
+      raw = parseLocalOverrideFile(LOCAL_OVERRIDE_FILENAME, path).raw
+    } catch (error) {
+      if (unusable) continue
+      throw new Error(`${path}: ${(error as Error).message}`)
+    }
+    const named = asked.flatMap((key) => {
+      const [group, name] = key.split('.') as [string, string]
+      const held = raw[group]
+      if (!held || typeof held !== 'object' || Array.isArray(held) || !Object.hasOwn(held, name)) return []
+      return [{ key, value: (held as Record<string, unknown>)[name] }]
+    })
+    if (named.length === 0) continue
+    const team = unusable ? null : teamList()
+    for (const { key, value } of named) {
+      const say = (why: string) => sayPersonalLine(`${path}: ${key} is not used: ${why}.`, quiet)
+      if (team === null) {
+        say(unusable as string)
+        continue
+      }
+      if ('unread' in team) {
+        say(`the team's list of locked settings could not be read from the default branch (${team.unread})`)
+        continue
+      }
+      if (isHardSetting(key, team.hardSettings)) {
+        say('the team locked it')
+        continue
+      }
+      let own = value
+      // One agent's model can be locked alone: it is left out before the rest is read.
+      if (key === 'planning.reviewModel' && own && typeof own === 'object' && !Array.isArray(own)) {
+        own = Object.fromEntries(
+          Object.entries(own).filter(([agent]) => {
+            const locked = isHardSetting(`${key}.${agent}`, team.hardSettings)
+            if (locked) sayPersonalLine(`${path}: ${key}.${agent} is not used: the team locked it.`, quiet)
+            return !locked
+          })
+        )
+      }
+      const parsed = localChoiceSchema(key).safeParse(own)
+      if (!parsed.success) {
+        const why = parsed.error.issues.map((issue) => [...issue.path, issue.message].join(': ')).join('; ')
+        throw new Error(`${path}: ${key} is not valid (${why}) — fix the file, this never falls back to a default.`)
+      }
+      const name = key.split('.')[1] as keyof LocalChoiceValues
+      Object.assign(values, { [name]: parsed.data })
+    }
+  }
+  return Object.keys(values).length > 0 ? values : null
+}
+
 export type LocalPacingOverride = {
   /** Absolute path of the local file that was read. */
   path: string
@@ -1056,8 +1245,181 @@ export type LocalPacingOverride = {
   ignoredKeys: string[]
 }
 
+/** What the default branch says about personal values: the settings it locks, or `null` when that could not be read. */
+export type TeamLocks = {
+  hardSettings: readonly string[] | null
+  /** Print no line: the caller reports the same facts itself. */
+  quiet?: boolean
+}
+
+const LOCAL_FILE_RULES = {
+  fileName: LOCAL_OVERRIDE_FILENAME,
+  overridableKeys: LOCAL_OVERRIDABLE_KEYS,
+  suppressedBy: ['VINAYA_ROLE', 'GITHUB_ACTIONS']
+} as const
+
+/** Whether `hardSettings` covers `key`: by its own name, or by the name of a group holding it. */
+export function isHardSetting(key: string, hardSettings: readonly string[]): boolean {
+  return hardSettings.some((name) => key === name || key.startsWith(`${name}.`))
+}
+
+const printedPersonalLines = new Set<string>()
+function sayPersonalLine(line: string, quiet: boolean | undefined): void {
+  if (quiet || printedPersonalLines.has(line)) return
+  printedPersonalLines.add(line)
+  console.error(`⚠ ${line}`)
+}
+
 /**
- * The one reader of `vinaya.config.local.json`. Returns the allowlisted pacing
+ * The personal file a person at this checkout has, whether or not it counts:
+ * `null` when there is none, and for a dispatched agent's session or a CI job.
+ */
+export function findPersonalFile(cwd: string = process.cwd()): (LocalOverrideLocation & { tracked: boolean }) | null {
+  const found = locateLocalOverrideFile(LOCAL_FILE_RULES, cwd)
+  return found && { ...found, tracked: isTrackedByGit(found.root, LOCAL_OVERRIDE_FILENAME) }
+}
+
+/** Every dotted key the personal file at `path` sets; invalid JSON or a non-object throws. */
+export function personalFileKeys(path: string): string[] {
+  return parseLocalOverrideFile(LOCAL_OVERRIDE_FILENAME, path).keys
+}
+
+const isLocalStopKey = (key: string): boolean => (LOCAL_STOP_KEYS as readonly string[]).includes(key)
+
+/**
+ * How much of the file holds wherever a command runs: its stops and the plan review's choices. One that cannot be
+ * parsed counts as both stops, so as some.
+ */
+function heldEverywhereIn(path: string): 'none' | 'some' | 'only' {
+  const holds = (key: string) => isLocalStopKey(key) || isLocalNarrowingKey(key) || countsEverywhere(key)
+  try {
+    const keys = personalFileKeys(path)
+    if (keys.length > 0 && keys.every(holds)) return 'only'
+    return keys.some((key) => holds(key) || key === 'planning') ? 'some' : 'none'
+  } catch {
+    return 'some'
+  }
+}
+
+/** Every value the file gives `key`, as one dotted name or inside its group; a group that is no object is one. */
+function personalStopValues(raw: Record<string, unknown>, key: LocalStopKey | LocalNarrowingKey): unknown[] {
+  const values = Object.hasOwn(raw, key) ? [raw[key]] : []
+  const [group, name] = key.split('.') as [string, string?]
+  if (name === undefined || !Object.hasOwn(raw, group)) return values
+  const held = raw[group]
+  if (!held || typeof held !== 'object' || Array.isArray(held)) return [...values, held]
+  return Object.hasOwn(held, name) ? [...values, (held as Record<string, unknown>)[name]] : values
+}
+
+/**
+ * Why the personal file holds the switch `key` off, or `null` when it does not. Read again on every call, wherever on
+ * this computer the command runs. A locked switch is never held; otherwise a file that cannot be trusted holds it, as
+ * does any value but `true`, and `true` changes nothing. `hardSettings` is the default branch's list.
+ */
+export function resolveLocalStop(
+  key: LocalStopKey,
+  hardSettings: readonly string[],
+  cwd: string = process.cwd(),
+  quiet = false
+): string | null {
+  const file = readStopFile(LOCAL_OVERRIDE_FILENAME, cwd)
+  if (!file) return null
+  const values = 'raw' in file ? personalStopValues(file.raw, key) : []
+  if (isHardSetting(key, hardSettings)) {
+    if (values.length > 0) sayPersonalLine(`${file.path}: ${key} is not used: the team locked it.`, quiet)
+    return null
+  }
+  const holds = (why: string) => `the personal file ${file.path} holds it: ${why}`
+  if ('unusable' in file) return holds(`${file.unusable}, so it counts as a stop`)
+  if (values.length === 0) return null
+  if (values.includes(false)) return holds(`it sets ${key} to false`)
+  if (values.every((value) => value === true)) {
+    sayPersonalLine(`${file.path}: ${key} true changes nothing: a personal file can only add a stop.`, quiet)
+    return null
+  }
+  return holds(`its ${key} is neither true nor false, so it counts as a stop`)
+}
+
+/** What the personal file does to one of the settings it may only make more careful. */
+export type LocalNarrowing = {
+  path: string
+  /**
+   * `null` when the team's value holds. Else the careful value counts: `because` says why the file or its value
+   * cannot be trusted, and `servers` holds, for the package servers alone, the team's servers that stay.
+   */
+  held: { because: string | null; servers: string[] } | null
+  /** What the file asks for and does not get, each with its reason. */
+  notUsed: string[]
+}
+
+const CAREFUL_VALUES: Record<LocalNarrowingKey, string> = {
+  scopeBoundary: 'refuse',
+  agentLocalPorts: 'false',
+  agentPackageServers: 'no server',
+  'council.automatic': 'false',
+  'council.advisor': 'false'
+}
+
+/**
+ * The one reader of `LOCAL_NARROWING_KEYS` in `vinaya.config.local.json`, or `null` when there is no file. Read again
+ * on every call, wherever on this computer the command runs. A locked setting keeps the team's value whatever the
+ * file is; otherwise a file or a value that cannot be trusted counts as the careful value. `team` is what the default
+ * branch holds, its package servers in lower case. One line on standard error says each value that is not used, and
+ * why a careful value counts that the file does not ask for.
+ */
+export function resolveLocalNarrowing(
+  key: LocalNarrowingKey,
+  team: { hardSettings: readonly string[]; packageServers?: readonly string[] },
+  cwd: string = process.cwd(),
+  quiet = false
+): LocalNarrowing | null {
+  const file = readStopFile(LOCAL_OVERRIDE_FILENAME, cwd)
+  if (!file) return null
+  const { path } = file
+  const values = 'raw' in file ? personalStopValues(file.raw, key) : []
+  const notUsed: string[] = []
+  const refuse = (name: string, why: string) => {
+    notUsed.push(`${name} (${why})`)
+    sayPersonalLine(`${path}: ${name} is not used: ${why}.`, quiet)
+  }
+  if (isHardSetting(key, team.hardSettings)) {
+    if (values.length > 0) refuse(key, 'the team locked it')
+    return { path, held: null, notUsed }
+  }
+  const careful = (because: string): LocalNarrowing => {
+    sayPersonalLine(`${path}: ${key} takes its careful value (${CAREFUL_VALUES[key]}): ${because}.`, quiet)
+    return { path, held: { because, servers: [] }, notUsed }
+  }
+  if ('unusable' in file) return careful(file.unusable)
+  if (values.length === 0) return { path, held: null, notUsed }
+  const narrowed = (servers: string[] = []): LocalNarrowing => ({ path, held: { because: null, servers }, notUsed })
+
+  if (key === 'agentPackageServers') {
+    const isList = (value: unknown): value is string[] =>
+      Array.isArray(value) && value.every((host) => typeof host === 'string')
+    if (!values.every(isList)) return careful(`its ${key} is not a list of server names`)
+    // The same clean-up as the team's list gets.
+    const own = values.map((list) => new Set(list.map((host) => host.toLowerCase())))
+    const listed = team.packageServers ?? []
+    for (const host of new Set(own.flatMap((list) => [...list]))) {
+      if (!listed.includes(host)) {
+        refuse(`${key} ${host}`, "the team's list does not hold it, and a personal file can only remove a server")
+      }
+    }
+    return narrowed(listed.filter((host) => own.every((list) => list.has(host))))
+  }
+
+  const [asked, looser] = key === 'scopeBoundary' ? ['refuse', 'record'] : [false, true]
+  if (values.includes(asked)) return narrowed()
+  if (values.every((value) => value === looser)) {
+    refuse(`${key} ${looser}`, 'a personal file can only make it more careful')
+    return { path, held: null, notUsed }
+  }
+  return careful(`its ${key} is neither ${asked} nor ${looser}`)
+}
+
+/**
+ * The one reader of the pacing values in `vinaya.config.local.json`. Returns the allowlisted pacing
  * values a local run overrides, or `null` when no local file is honoured:
  * a process with `VINAYA_ROLE` set, a CI job (`GITHUB_ACTIONS`), a cwd inside a
  * linked task worktree, a repository with no primary working tree (bare or a
@@ -1066,25 +1428,56 @@ export type LocalPacingOverride = {
  * walking up from the cwd. Values are validated with `resolveReviewPolicy`'s
  * own rules and a bad value throws. Keys outside `LOCAL_OVERRIDABLE_KEYS` are
  * ignored with one warning naming them.
+ *
+ * A caller that applies the values passes `team`, read from the default branch.
+ * Then a file git tracks, and any file while the team's list is unread, counts
+ * for nothing; a value of a locked setting is left out; and one line says each.
  */
-export function resolveLocalPacingOverride(cwd: string = process.cwd()): LocalPacingOverride | null {
-  const file = readLocalOverrideFile(
-    {
-      fileName: LOCAL_OVERRIDE_FILENAME,
-      overridableKeys: LOCAL_OVERRIDABLE_KEYS,
-      suppressedBy: ['VINAYA_ROLE', 'GITHUB_ACTIONS']
-    },
-    cwd
-  )
+export function resolveLocalPacingOverride(cwd: string = process.cwd(), team?: TeamLocks): LocalPacingOverride | null {
+  let locked: (key: string) => boolean = () => false
+  if (team) {
+    const found = findPersonalFile(cwd)
+    if (!found) return null
+    const unused = found.linkedWorktree
+      ? 'this command runs in a linked worktree'
+      : found.tracked
+        ? 'git tracks it'
+        : team.hardSettings === null
+          ? "the team's list of locked settings could not be read from the default branch's configuration"
+          : null
+    if (unused) {
+      // A file that only holds what is used wherever a command runs gets no line: it would say the opposite.
+      const held = heldEverywhereIn(found.path)
+      const what = held === 'none' ? `${found.path} is` : `The limits in ${found.path} are`
+      if (held !== 'only') sayPersonalLine(`${what} not used: ${unused}.`, team.quiet)
+      return null
+    }
+    const hardSettings = team.hardSettings ?? []
+    locked = (key) => isHardSetting(key, hardSettings)
+  }
+  // A caller that passes `team` applies the values; the other personal settings have their own readers and lines.
+  const silenced = (key: string) =>
+    locked(key) || (team !== undefined && (isLocalStopKey(key) || isLocalChoiceKey(key) || isLocalNarrowingKey(key)))
+  const file = readLocalOverrideFile(LOCAL_FILE_RULES, cwd, silenced, team?.quiet)
   if (!file) return null
   const { path, raw, ignoredKeys } = file
-  const policy = (
+  if (team) {
+    for (const key of personalFileKeys(path)) {
+      if (locked(key)) sayPersonalLine(`${path}: ${key} is not used: the team locked it.`, team.quiet)
+    }
+  }
+  const personal = (
     raw as {
       reviewPolicy?: { maxRounds?: unknown; maxTaskMinutes?: unknown; readyPushTimeoutMinutes?: unknown }
     }
   ).reviewPolicy
+  // A locked value is left out before it is read, so even a bad one changes nothing.
+  const policy =
+    personal && typeof personal === 'object' && !Array.isArray(personal)
+      ? Object.fromEntries(Object.entries(personal).filter(([name]) => !locked(`reviewPolicy.${name}`)))
+      : null
   const result: LocalPacingOverride = { path, ignoredKeys }
-  if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+  if (policy) {
     if (policy.maxRounds !== undefined) {
       const v = policy.maxRounds
       if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {

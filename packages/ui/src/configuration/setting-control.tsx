@@ -2,8 +2,7 @@
 
 import { Button, Input, Select, SelectTrigger, SelectValue, Switch, Text } from '../components'
 import { Minus, Plus } from 'lucide-react'
-import type { SettingValue } from '@vinaya/configuration'
-import type { SettingControl } from '@vinaya/configuration'
+import { isNumberText, numberUnit, type SettingControl, type SettingValue } from '@vinaya/configuration'
 import { NOT_KNOWN, valueWords } from './words'
 
 /**
@@ -58,7 +57,8 @@ export function ReadOnlyControl({
     )
   }
   // a limit that is off answers in words, which a number's box cannot hold
-  if (control.kind === 'number' && /^[\d.]*$/.test(String(value))) {
+  if (control.kind === 'number' && isNumberText(String(value))) {
+    const unit = numberUnit(String(value), control.unit)
     return (
       <span className='flex items-center gap-3'>
         <span className='flex items-center rounded-md border border-muted-foreground/70 dark:bg-input/30'>
@@ -66,7 +66,7 @@ export function ReadOnlyControl({
             <Minus aria-hidden />
           </Button>
           <Input
-            aria-label={`${label}, ${control.unit}`}
+            aria-label={`${label}, ${unit}`}
             value={String(value)}
             readOnly
             tabIndex={-1}
@@ -77,7 +77,7 @@ export function ReadOnlyControl({
           </Button>
         </span>
         <Text as='span' size='md' tone='muted' className='w-16'>
-          {control.unit}
+          {unit}
         </Text>
       </span>
     )

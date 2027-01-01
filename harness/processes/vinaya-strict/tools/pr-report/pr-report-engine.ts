@@ -24,7 +24,7 @@ import { buildCheckEnv, CHECK_EXCLUDE_ENV } from '@harness/kernel/gates/checks/r
 import { ScanContext } from '@harness/kernel/gates/checks/scan-context'
 import { toolchainHomeEnv } from '@harness/kernel/isolation/confinement'
 import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'
-import { loadConfig } from '../../integration/config/compose'
+import { loadConfig, withPersonalSettings } from '../../integration/config/compose'
 import { collectBodyCheckErrors } from '../task-contract/forge/forge-write.js'
 import { EVIDENCE_SUMMARY_PREFIX, summariseNumstat } from '@harness/kernel/connectors/git/numstat'
 import { programFile } from '../programs.js'
@@ -564,6 +564,21 @@ export const DEFAULT_COMMAND_TIMEOUT_MS = 900_000
 
 export function resolveCommandTimeoutMs(): number {
   return loadConfig()?.report?.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS
+}
+
+/** The personal time as each folder's run first read it, so the commands of one run have one number. */
+const personalCommandTimes = new Map<string, number | undefined>()
+
+/**
+ * The longest time of one test command a task run starts itself: the personal file's of the computer the run was
+ * started on, else the team's. A report written outside a run asks `resolveCommandTimeoutMs`, never this.
+ */
+export function resolveRunCommandTimeoutMs(folder: string = process.cwd()): number {
+  if (!personalCommandTimes.has(folder)) {
+    const own = withPersonalSettings(null, ['report.commandTimeoutMs'], { folder })
+    personalCommandTimes.set(folder, own?.report?.commandTimeoutMs)
+  }
+  return personalCommandTimes.get(folder) ?? resolveCommandTimeoutMs()
 }
 
 export type GroupCCommandResult = {

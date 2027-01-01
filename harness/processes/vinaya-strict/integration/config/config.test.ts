@@ -2176,7 +2176,7 @@ describe('planning.autoApprove', () => {
 
   it("is read from the default branch's content, and a read that fails leaves it off and names why", () => {
     const read = (content: string) =>
-      readPlanAutoApprove(() => loadTrustAnchorConfigStrict(() => Buffer.from(content).toString('base64')))
+      readPlanAutoApprove(() => loadTrustAnchorConfigStrict(() => Buffer.from(content).toString('base64')), tmpdir())
     expect(read('{"planning":{"autoApprove":true}}')).toEqual({ on: true, unread: null })
     expect(read('{}')).toEqual({ on: false, unread: null })
     expect(read('{not json').on).toBe(false)
@@ -2214,6 +2214,15 @@ describe('planning.reviewModel', () => {
 
   it('has a row in the configuration reference', () => {
     expect(CONFIG_REFERENCE.some((f) => f.key === 'planning.reviewModel')).toBe(true)
+  })
+})
+
+describe('hardSettings: settings no personal file changes', () => {
+  it('is in the configuration reference and is read from a default branch that names settings', () => {
+    expect(CONFIG_REFERENCE.some((field) => field.key === 'hardSettings')).toBe(true)
+    const branch = (value: unknown) => () => Buffer.from(JSON.stringify(value)).toString('base64')
+    expect(loadTrustAnchorConfig(branch({ hardSettings: ['reviewPolicy'] }))?.hardSettings).toEqual(['reviewPolicy'])
+    expect(() => loadTrustAnchorConfigStrict(branch({ hardSettings: ['reviewpolicy'] }))).toThrow('hardSettings.0')
   })
 })
 
@@ -2260,5 +2269,28 @@ describe("commits: a project's own commit format", () => {
     const message = refusal({ pattern: '.', template: 'chore(controller-generated-outputs): {summary}' })
     expect(message).toContain('commits.template')
     expect(message).toContain('72')
+  })
+})
+
+describe('the general loading of the configuration and a personal file', () => {
+  it('reads the same with and without one', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'general-loading-')))
+    const before = process.cwd()
+    const own = { dispatch: { agent: 'codex' }, batch: { maxCapacity: 9 }, planning: { reviewRoundLimit: 7 } }
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo })
+      writeFileSync(
+        join(repo, 'vinaya.config.json'),
+        JSON.stringify({ dispatch: { agent: 'claude' }, batch: { maxCapacity: 2 } })
+      )
+      process.chdir(repo)
+      const without = [loadConfigCheckedStatic('repo-local'), readRepoCiSetup(repo)]
+      writeFileSync(join(repo, 'vinaya.config.local.json'), JSON.stringify(own))
+      expect([loadConfigCheckedStatic('repo-local'), readRepoCiSetup(repo)]).toEqual(without)
+      expect(without[0]).toMatchObject({ config: { dispatch: { agent: 'claude' }, batch: { maxCapacity: 2 } } })
+    } finally {
+      process.chdir(before)
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 })

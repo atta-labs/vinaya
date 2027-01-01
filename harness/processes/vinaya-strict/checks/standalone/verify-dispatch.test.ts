@@ -1,10 +1,10 @@
-import { fileURLToPath } from 'node:url'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as realChildProcess from 'node:child_process'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { createTrancheTrackerMock, trackerTask } from '../../tools/test-support/mock-gh'
 import { FROZEN_BRIEF_MARKER } from '../../tools/legacy-markers'
 import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
 
@@ -27,13 +27,8 @@ const spawnSyncMock = mock()
 // `mockImplementation`); a call this suite's own currentFindingCounts/
 // resolvePremiseBriefText tests never make.
 const execFileSyncMock = mock()
-// `tranchesAttachedToMilestone` (the forge-state modules)
-// fetches labels only, paginated, through the forge client's own ASYNC
-// buffered call (`promisify(execFile)`) — a different `node:child_process`
-// primitive than the sync one every other call in this suite uses, stubbed
-// here the same way `gh.test.ts` stubs it (the `promisify.custom` symbol),
-// so `checkBareEdgeQualification`'s own tests below never touch a real `gh`.
 const execFileAsyncMock = mock()
+const tracker = createTrancheTrackerMock()
 
 const actualChildProcess = { ...realChildProcess }
 const actual = actualChildProcess
@@ -54,30 +49,9 @@ mock.module('node:child_process', () => {
   }
 })
 
-// The process suite's preload has already loaded `gh.ts`, whose `promisify(execFile)` was bound to the real
-// `execFile` before the module mock above existed, so the paginated read is replaced at the `gh.ts` seam instead:
-// the same arguments reach `execFileAsyncMock` that the real walk would hand to `execFile`.
-const ghPath = fileURLToPath(new URL('../../../../kernel/adapters/code-host/github/gh.ts', import.meta.url))
-const realGh = { ...(await import(ghPath)) }
-mock.module(ghPath, () => ({
-  ...realGh,
-  ghApiGetAllPagesAsync: async (pathWithoutPage: string, opts?: { jq?: string }) => {
-    const [base = pathWithoutPage, query = ''] = pathWithoutPage.split('?')
-    const params = new URLSearchParams(query)
-    params.set('per_page', '100')
-    const all: unknown[] = []
-    for (let page = 1; page <= 100; page++) {
-      params.set('page', String(page))
-      const args = ['api', `${base}?${params.toString()}`]
-      if (opts?.jq) args.push('-q', opts.jq)
-      const { stdout } = await execFileAsyncMock('gh', args, {})
-      const batch = JSON.parse(stdout) as unknown[]
-      all.push(...batch)
-      if (batch.length < 100) return all
-    }
-    throw new Error('unterminated pagination')
-  }
-}))
+const trackerPath = '../../tools/task-contract/forge/task-tracker'
+const realTracker = { ...(await import(trackerPath)) }
+mock.module(trackerPath, () => ({ ...realTracker, repositoryTracker: async () => tracker }))
 
 const {
   checkBareEdgeQualification,
@@ -97,6 +71,7 @@ beforeEach(() => {
   spawnSyncMock.mockReset()
   execFileSyncMock.mockReset()
   execFileAsyncMock.mockReset()
+  tracker.listTasks.mockReset()
   resetResolveRepoCache()
 })
 
@@ -779,22 +754,25 @@ describe('resolvePremiseBriefText (security review, PR #503 round 2, BLOCKER)', 
 // unit-tested but never called from a real gate.
 describe('checkBareEdgeQualification', () => {
   const REPO = { owner: 'atta-labs', repo: 'vinaya' }
-  /** The exact `gh api` path `tranchesAttachedToMilestone` requests for Milestone #9 (issue-586, O1: labels only, page 1). */
-  const MILESTONE_9_PATH = 'repos/atta-labs/vinaya/issues?milestone=9&state=all&per_page=100&page=1'
-
-  /** Mocks a single short page of labels-only issues for Milestone #9 — the async, buffered `gh` call `tranchesAttachedToMilestone` now makes. */
   function mockMilestone9Issues(issues: Array<{ labels: Array<{ name: string }> }>): void {
-    execFileAsyncMock.mockImplementation((_bin: string, args: string[]) => {
-      if (args[0] === 'api' && args[1] === MILESTONE_9_PATH) {
-        return Promise.resolve({ stdout: JSON.stringify(issues), stderr: '' })
-      }
-      throw new Error(`unmocked execFile: ${args?.join(' ')}`)
-    })
+    tracker.getGroup = async () => ({ ref: '9', title: 'shared', state: 'open', description: null, url: '' })
+    tracker.listTasks.mockResolvedValue(
+      issues.map(({ labels }, i) =>
+        trackerTask({
+          number: i + 1,
+          title: 'Task',
+          body: '',
+          state: 'OPEN',
+          milestone: { title: 'shared' },
+          labels
+        })
+      )
+    )
   }
 
   it('is a no-op with no Milestone at all — never calls the forge', async () => {
     expect(await checkBareEdgeQualification(['1'], [], null, REPO)).toBeNull()
-    expect(execFileAsyncMock).not.toHaveBeenCalled()
+    expect(tracker.listTasks).not.toHaveBeenCalled()
   })
 
   it('is a no-op when the Milestone holds only one tranche — the ordinary case', async () => {
@@ -854,6 +832,14 @@ describe('checkBareEdgeQualification', () => {
         REPO
       )
     ).toBeNull()
+  })
+
+  it('reports a tracker failure as an infrastructure refusal', async () => {
+    mockMilestone9Issues([])
+    tracker.listTasks.mockRejectedValueOnce(new Error('group read failed'))
+    expect(await checkBareEdgeQualification(['1'], [], { number: 9, title: 'shared' }, REPO)).toContain(
+      'group read failed'
+    )
   })
 
   it('checks conflictsWith ids too, not only dependsOn', async () => {
@@ -1055,14 +1041,22 @@ describe('existing work skips the finding count', () => {
     writeFileSync(log, '')
 
     const issue = { number: 7, state: 'OPEN', body: '', labels: [], milestone: null }
-    const listed = { ...issue, title: '[gate-v1] 1 — Task', labels: [{ name: 'vinaya/tranche:gate-v1' }] }
+    const listed = {
+      ...issue,
+      state: 'open',
+      title: '[gate-v1] 1 — Task',
+      labels: [{ name: 'vinaya/tranche:gate-v1' }],
+      html_url: 'https://github.com/acme/widgets/issues/7',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z'
+    }
     writeFileSync(join(root, 'issue.json'), JSON.stringify(issue))
     writeFileSync(join(root, 'issues.json'), JSON.stringify([listed]))
     const gh = [
       '#!/bin/sh',
       'case "$1 $2" in',
       `'issue view') cat '${join(root, 'issue.json')}' ;;`,
-      `'issue list') cat '${join(root, 'issues.json')}' ;;`,
+      `'api repos/acme/widgets/issues?'*) cat '${join(root, 'issues.json')}' ;;`,
       "*) echo '[]' ;;",
       'esac'
     ]

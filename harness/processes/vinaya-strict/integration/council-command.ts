@@ -75,7 +75,7 @@ import {
   writeRulingFile
 } from '../tools/council/advise'
 import { chooseFinding } from '../tools/council/next'
-import { loadTrustAnchorConfigStrict } from './config/compose'
+import { loadTrustAnchorConfigStrict, type VinayaConfig, withPersonalSettings } from './config/compose'
 import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
 import {
   type InvestigationAgent,
@@ -143,6 +143,32 @@ export type CouncilConfig = {
     advisor?: AdvisorSetting
   }
   dispatch?: { agent?: 'claude' | 'codex' }
+}
+
+/** `dispatch.agent` as it counts for the person who starts an investigation in the repository at `folder`. */
+function configuredAgent(
+  config: CouncilConfig | undefined,
+  folder: string | null | undefined,
+  readTeam: () => CouncilConfig | null
+): AgentFlag | undefined {
+  const own = withPersonalSettings((config ?? null) as VinayaConfig | null, ['dispatch.agent'], {
+    ...(folder ? { folder } : {}),
+    readTeam: readTeam as () => VinayaConfig | null
+  })
+  return own?.dispatch?.agent
+}
+
+/** How many runs an investigation started in the repository at `folder` may read. */
+function configuredRunLimit(
+  config: CouncilConfig | undefined,
+  folder: string | null | undefined,
+  readTeam: () => CouncilConfig | null
+): number {
+  const own = withPersonalSettings((config ?? null) as VinayaConfig | null, ['council.maxRuns'], {
+    ...(folder ? { folder } : {}),
+    readTeam: readTeam as () => VinayaConfig | null
+  })
+  return own?.council?.maxRuns ?? DEFAULT_MAX_RUNS
 }
 
 export type CouncilDeps = {
@@ -350,8 +376,16 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
 
   const prepared = await prepareSession(live, deps)
   if (prepared === null) return 1
-  const agentFlag: AgentFlag = flags.agent ?? config?.dispatch?.agent ?? 'claude'
-  const outcome = await runSession(found, live, prepared, config, deps, {
+  let agentFlag: AgentFlag
+  let runLimit: number
+  try {
+    agentFlag = flags.agent ?? configuredAgent(config, live.place.repoRoot, deps.trustedConfig) ?? 'claude'
+    runLimit = configuredRunLimit(config, live.place.repoRoot, deps.trustedConfig)
+  } catch (error) {
+    deps.stderr(`vinaya council: ${(error as Error).message}\n`)
+    return 1
+  }
+  const outcome = await runSession(found, live, prepared, runLimit, deps, {
     agent: AGENT_OF[agentFlag],
     ...(flags.model === undefined ? {} : { model: flags.model })
   })
@@ -422,11 +456,10 @@ function runSession(
   found: Finding,
   live: Live,
   { repoRoot, runtimeDir, commit }: Prepared,
-  config: CouncilConfig | undefined,
+  runLimit: number,
   deps: CouncilDeps,
   chosen: { agent: InvestigationAgent; model?: string }
 ): ReturnType<typeof investigateFinding> {
-  const runLimit = config?.council?.maxRuns ?? DEFAULT_MAX_RUNS
   const kept = new Map<string, RunBehind>()
   for (const summary of live.summaries) {
     if (!summary.runId.known) continue
@@ -746,12 +779,21 @@ async function investigateDue(runtimeDir: string, setting: Automatic, deps: Coun
   // The read takes minutes, and the computer may have been paused meanwhile.
   if (heldByPause(runtimeDir, deps)) return 0
 
+  // Read before the start is recorded: a bad personal value starts nothing and uses none of the day's limit.
+  let runLimit: number
+  try {
+    runLimit = configuredRunLimit(config, live.place.repoRoot, deps.trustedConfig)
+  } catch (error) {
+    deps.stderr(`vinaya council: ${errorText(error)}\n`)
+    return 1
+  }
+
   const at = readAt.toISOString()
   recordStart(runtimeDir, { at, kind: found.kind, key: found.key, outcome: 'started' })
   deps.stdout(`${found.key} lost ${Math.floor(choice.minutes)} minutes since it was last looked into.\n`)
   let outcome: Awaited<ReturnType<typeof investigateFinding>>
   try {
-    outcome = await runSession(found, live, prepared, config, deps, {
+    outcome = await runSession(found, live, prepared, runLimit, deps, {
       agent: AGENT_OF[setting.agent],
       model: setting.model
     })

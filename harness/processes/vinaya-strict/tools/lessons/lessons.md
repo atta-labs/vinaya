@@ -1,0 +1,60 @@
+# Lessons from reviews
+
+`vinaya lessons find` looks for the mistakes that keep coming back in the team's product, in the remarks reviewers made on merged pull requests. It uses nothing of the Log: it works with recording off and without a Log server, and writes no review text to the Log. It shares the read-only session with the council, and nothing else.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/find.ts contains:export async function searchLessons( -->
+
+## What is read
+
+The newest merged pull requests, a hundred unless `--changes <number>` says otherwise. The closed pull requests are read newest first by creation, page by page, and no page is asked for after the last one needed.
+
+Of each pull request, only comments of the project's principals count (the list of the default branch's configuration; when it cannot be read, the search ends with its reason):
+
+- the findings of the newest verdict comment of each reviewer;
+- the entries of the newest comment that lists the remarks a later round no longer raised.
+
+Each remark gets an id, and the pull request it belongs to comes from the code host, never from an agent. When fewer than three pull requests hold a remark, no session starts. Before the first session the command says how many remarks and pull requests are read, because the sessions use the person's subscription.
+
+## The two sessions
+
+Both run on Claude Code or Codex (`--agent`, else the `dispatch.agent` key, else Claude Code), are fresh, and may only read the folder they are handed: no command of their own, no write, no network. Codex has no tool of its own for reading a file, so its session holds a shell limited to commands that read. The words of the remarks and the code are data, and both sessions are told so.
+
+The first session receives a copy of the repository at the checkout's commit (committed work only), the remarks as a file beside it, and the lessons already kept with their state. It proposes lessons, each with one sentence, the remarks it rests on, whether it is about the product's code or about Vinaya's own paperwork, and whether a program could check it.
+
+The second session receives the remarks and the proposed sentences alone, with no copy of the code. Among them stand three invented lessons, about things no software holds, chosen by the day and placed so that nothing gives them away; nothing handed to the session speaks of them. It names, for each sentence, the remarks that show it, and the sentences and kept lessons that say the same.
+
+A paused computer starts no session.
+
+## What is refused
+
+- A proposal whose sentence is not one line of at most 200 characters with no HTML comment and no control or formatting character.
+- A proposal that names a remark that does not exist, or whose remarks come from fewer than three pull requests.
+- A lesson for which the two sessions name fewer than three of the same pull requests.
+- A lesson that says what a kept lesson, or another one found, already says.
+- The whole result, when the second session finds a remark for an invented lesson.
+
+A result thrown away, a session that failed (an answer that skips a sentence included), too few reviews and an unreadable code host each keep nothing, say why and end with 1.
+
+## What is kept
+
+Each lesson that stays is one file under `lessons/` in the repository's runtime folder, outside the repository, written whole. Its id comes from its sentence, so a kept file is never written over. A file that cannot be read is named and stops nothing. A search changes nothing in the project: no lesson reaches its rules without a person.
+
+Lessons about Vinaya's own paperwork are listed apart and are never offered as a rule. `vinaya lessons list` and `vinaya lessons show <id>` print the kept lessons and start no session.
+
+## A person decides
+
+`vinaya lessons decide <id> --accept|--reject --reason <text>` keeps the decision in the lesson's file with the Git user name and the date; without a name or a reason nothing is decided. The newest decision stands. The decision stays on this computer: another person of the team may see a rejected lesson proposed by their own search. A search here does not keep a rejected lesson again. A lesson about Vinaya's paperwork can be rejected, never accepted.
+
+An accepted lesson gives one document, written under `lessons/` in the runtime folder, and the command prints its path and the `vinaya build` command that takes it, with the `dispatch.agent` key's agent, else Claude Code, as `--agent`. The command changes no file of the repository and starts no build. The document holds the sentence and the pull requests and quotes no remark. For a lesson a program can check it asks for that check, and for the sentence only if no check is possible. It asks for a pointer to `LESSONS.md` in the project's own agent instructions, outside what `vinaya upgrade` writes again.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export function lessonDocument( -->
+
+## The project's lessons
+
+`LESSONS.md` at the root of the project holds one lesson a line, `- <id>: <sentence>`, and nothing else but blank lines. It holds ten lessons at most. A lesson is accepted only while the lessons of the default branch's file, together with those accepted here that still wait for their merge, are fewer than ten. A lesson waits while the file does not hold it and no version of the file committed since the decision did, so removing a merged line frees its place. A lesson the file already held when it was accepted never waits. An accepted lesson that became a check, and so never becomes a line, keeps its place on this computer until it is rejected.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export async function waitingLessons( -->
+
+Vinaya starts its agents without the project's own instruction files, so the loop hands the lessons over itself: each new Developer session of a task is given the first ten lessons of the default branch's file, read from the forge. The task branch's file is not read. A continued session was told them at its start. A lesson past the tenth or a line that is no lesson is left out, and a failed read gives no lessons; each is one line in the task's driver log and the turn goes on. The reviewers are not given the list.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export function developerLessons( -->

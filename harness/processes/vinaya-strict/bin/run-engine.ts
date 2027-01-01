@@ -372,13 +372,15 @@ import {
 } from '../loops/dev-review/dispatch/dispatch'
 import {
   loadConfig,
+  withPersonalSettings,
   loadTrustAnchorConfigOrThrow,
   loadTrustAnchorConfigStrict,
   readRepoCommitFormat,
-  resolveAgentLocalPorts,
-  resolveAgentPackageServers,
+  readAgentLocalPortsSetting,
+  readAgentPackageServersSetting,
+  readCouncilStartSetting,
   resolveRoundTests,
-  resolveScopeBoundary,
+  readScopeBoundarySetting,
   type VinayaConfig
 } from '../integration/config/compose'
 import { recordTaskRunner, removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
@@ -501,6 +503,7 @@ import {
   type VinayaStagedReviewInput
 } from '../executing/review-input'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
+import { developerLessons, type GhRead, readProjectLessonsFile } from '../tools/lessons/store'
 import {
   developerPromptWithRulings,
   type DeveloperPromptFacts,
@@ -2152,8 +2155,9 @@ interface CouncilStartInput {
 
 /**
  * The live start of `vinaya council next`: the default branch's `council.automatic` is asked first, and only when it
- * is set is the command started, detached and never waited for. A setting that cannot be read starts nothing. Whether
- * an investigation is due is the command's own decision.
+ * is set, and the personal file of this computer does not turn it off, is the command started, detached and never
+ * waited for. A setting that cannot be read starts nothing. Whether an investigation is due is the command's own
+ * decision.
  */
 export function liveNextInvestigation(input: CouncilStartInput): () => NextInvestigationStart {
   return liveCouncilStart(input, { setting: 'automatic', args: ['next'], output: NEXT_INVESTIGATION_OUTPUT })
@@ -2184,7 +2188,8 @@ function liveCouncilStart(
     })
   return () => {
     try {
-      if (loadTrustAnchorConfigStrict(fetchConfig)?.council?.[command.setting] === undefined) return { kind: 'off' }
+      const config = loadTrustAnchorConfigStrict(fetchConfig)
+      if (!readCouncilStartSetting(command.setting, config, input.repoRoot)) return { kind: 'off' }
     } catch {
       return { kind: 'off' }
     }
@@ -2287,6 +2292,11 @@ export interface EngineRunOptions {
   execPath?: string
   /** The Developer's prompt facts, read each time its step starts; absent leaves the prompt as the Flow renders it. */
   developerFacts?: () => Promise<DeveloperPromptFacts>
+  /**
+   * The default branch's `LESSONS.md`, or null when it has none; read once for each new Developer session, and a failed
+   * read is a driver-log line. Absent, the Developer is given no lessons.
+   */
+  projectLessons?: () => Promise<string | null>
   /** Told when the Developer step starts, so the live context records the head and base that turn publishes against. */
   beginDeveloperTurn?: () => Promise<void | DeveloperTurnStart>
   /** Called when a newer ruling resumes the halted run, so the next round-test step runs the tests again. */
@@ -3708,6 +3718,20 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
                         throw new Error('the merge conflicts in files the Developer may not write')
                       }
                       const facts = await developerFacts()
+                      // A continued session was told them when it started.
+                      let projectLessons: string[] = []
+                      if (context?.resumeSessionId === undefined && options.projectLessons) {
+                        try {
+                          const read = developerLessons(await options.projectLessons())
+                          projectLessons = read.sentences
+                          if (read.leftOut !== null) narrate(read.leftOut)
+                        } catch (error) {
+                          const why = (error instanceof Error ? error.message : String(error)).split('\n')[0]
+                          narrate(
+                            `LESSONS.md could not be read from the default branch, so the Developer's prompt holds no project lessons — ${why}`
+                          )
+                        }
+                      }
                       // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
                       // Use it for both the launch schema and validation, even when the brief changed during the pause.
                       if (options.taskInput?.developerContext) {
@@ -3721,6 +3745,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
                         rendered,
                         {
                           ...facts,
+                          ...(projectLessons.length > 0 ? { projectLessons } : {}),
                           // The list the launchers are given; a trial's sandbox gets none, so it is told of none.
                           ...(options.trial === undefined && options.packageServers !== undefined
                             ? { packageServers: options.packageServers }
@@ -4159,11 +4184,12 @@ function refusal<T>(check: string, output: string): DevToolResult<T> {
 
 /**
  * The `scopeBoundary` mode from the default branch's configuration — never the checkout's, so a pull request cannot
- * switch its own guard to `record`. A configuration that cannot be read answers `refuse`.
+ * switch its own guard to `record`. A configuration that cannot be read answers `refuse`, and the personal file of
+ * this computer can make `record` into `refuse`, never the other way.
  */
 export function readTrustedScopeBoundary(): 'refuse' | 'record' {
   try {
-    return resolveScopeBoundary(loadTrustAnchorConfigOrThrow())
+    return readScopeBoundarySetting(loadTrustAnchorConfigOrThrow())
   } catch {
     return 'refuse'
   }
@@ -4171,11 +4197,12 @@ export function readTrustedScopeBoundary(): 'refuse' | 'record' {
 
 /**
  * The `agentLocalPorts` opt-in from the default branch's configuration — never the checkout's, so a pull request
- * cannot turn it on for itself. A configuration that cannot be read leaves it off.
+ * cannot turn it on for itself. A configuration that cannot be read leaves it off, and the personal file of this
+ * computer can turn it off.
  */
 export function readTrustedAgentLocalPorts(): boolean {
   try {
-    return resolveAgentLocalPorts(loadTrustAnchorConfigOrThrow())
+    return readAgentLocalPortsSetting(loadTrustAnchorConfigOrThrow())
   } catch {
     return false
   }
@@ -4183,11 +4210,12 @@ export function readTrustedAgentLocalPorts(): boolean {
 
 /**
  * The `agentPackageServers` hosts from the default branch's configuration — never the checkout's, so a pull request
- * cannot add a server for itself. A configuration that cannot be read adds none.
+ * cannot add a server for itself. A configuration that cannot be read adds none, and the personal file of this
+ * computer can remove servers.
  */
 export function readTrustedAgentPackageServers(): string[] {
   try {
-    return resolveAgentPackageServers(loadTrustAnchorConfigOrThrow())
+    return readAgentPackageServersSetting(loadTrustAnchorConfigOrThrow())
   } catch {
     return []
   }
@@ -6131,6 +6159,8 @@ async function runLive(
     supervised?: SupervisedChildStart
     publicationOrigin?: string
     trial?: TrialStart
+    /** Replaces the run itself once it is put together. */
+    engine?: typeof runEngine
   } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
@@ -6378,7 +6408,7 @@ async function runLive(
     policy: () => taskInput.reviewPolicy?.() ?? reviewPolicyForLoop(),
     lastPushRefusal: () => liveContext.state.lastPushRefusal
   })
-  const result = await runEngine({
+  const result = await (opts.engine ?? runEngine)({
     args,
     process: loaded,
     repoRoot,
@@ -6391,6 +6421,7 @@ async function runLive(
     ...(opts.revision ? { revision: opts.revision } : {}),
     startHost: startDevToolsHost,
     developerFacts: async () => ({ ...(await baseFacts()), flow: loaded.flowKey }),
+    projectLessons: liveProjectLessons(repository),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     allowLocalPorts: readTrustedAgentLocalPorts(),
     packageServers: readTrustedAgentPackageServers(),
@@ -6398,7 +6429,7 @@ async function runLive(
     lifecycle: {
       ...(opts.source ? { source: opts.source } : {}),
       ...(opts.supervised ? { supervised: opts.supervised } : {}),
-      dispatchConfig: loadConfig()?.dispatch,
+      dispatchConfig: runDispatchConfig(repoRoot),
       recovery: liveRecovery({ args, runtimeDir, taskInput }),
       // The same control store the push's effect records are written to.
       executionRound: {
@@ -6478,9 +6509,28 @@ async function runLive(
   return result.exitCode
 }
 
+/**
+ * The agents' times of a run started in the repository at `repoRoot`: the team's, with the personal file's laid over
+ * them. Asked where a run is put together and nowhere else, so one run has one number for each.
+ */
+function runDispatchConfig(repoRoot: string) {
+  return withPersonalSettings(loadConfig(), ['dispatch.timeoutMs', 'dispatch.reviewerTimeoutMs'], { folder: repoRoot })
+    ?.dispatch
+}
+
+/** The run's read of the default branch's `LESSONS.md`; it fails when the run has no repository to ask. */
+export function liveProjectLessons(repository: string | null, gh?: GhRead): () => Promise<string | null> {
+  return async () => {
+    if (repository === null) throw new Error('the run has no repository to read it from')
+    return readProjectLessonsFile(repository, undefined, gh)
+  }
+}
+
 export interface ShadowEngineRunOptions extends EngineRunOptions {
   /** The task's live runtime directory, which the shadow run's own (`runtimeDir`) must never be. */
   liveRuntimeDir: string
+  /** Replaces the run itself once it is put together. */
+  engine?: typeof runEngine
 }
 
 /**
@@ -6492,13 +6542,13 @@ export interface ShadowEngineRunOptions extends EngineRunOptions {
 export async function runShadowEngine(
   options: ShadowEngineRunOptions
 ): Promise<EngineRunResult & { record: ShadowRecord; recordPath: string }> {
-  const { liveRuntimeDir, ...run } = options
+  const { liveRuntimeDir, engine = runEngine, ...run } = options
   const refused = shadowRuntimeDirRefusal(run.runtimeDir, liveRuntimeDir)
   if (refused !== null) throw new Error(`run-engine: ${refused}`)
   const runDir = runDirectory(run.runtimeDir, run.args.task)
   const recorder = createShadowRecorder(refusedAttemptsPath(runDir))
   run.taskInput.bound = shadowBoundFunctions(run.taskInput.bound, recorder)
-  const result = await runEngine({
+  const result = await engine({
     ...run,
     nextInvestigation: undefined,
     advisor: undefined,
@@ -6563,7 +6613,8 @@ async function runShadowLive(
   args: EngineArgs & { shadow: string },
   loaded: LoadedProcess,
   repoRoot: string,
-  liveRuntimeDir: string
+  liveRuntimeDir: string,
+  engine?: typeof runEngine
 ): Promise<number> {
   const runtimeDir = resolve(args.shadow)
   const refused = shadowRuntimeDirRefusal(runtimeDir, liveRuntimeDir)
@@ -6611,6 +6662,7 @@ async function runShadowLive(
   taskInput.publicationRefusal = () => shadowContext.state.turnPublicationRefusal
   const folder = { kind: 'folder' as const, folder: join(runtimeDir, 'logs') }
   const result = await runShadowEngine({
+    ...(engine === undefined ? {} : { engine }),
     args,
     process: loaded,
     repoRoot: checkout,
@@ -6634,7 +6686,7 @@ async function runShadowLive(
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     allowLocalPorts: readTrustedAgentLocalPorts(),
     packageServers: readTrustedAgentPackageServers(),
-    lifecycle: { dispatchConfig: loadConfig()?.dispatch },
+    lifecycle: { dispatchConfig: runDispatchConfig(repoRoot) },
     devToolsContext: shadowContext.context,
     beginDeveloperTurn: shadowContext.beginTurn,
     completeDeveloperTurn: shadowContext.completeTurn
@@ -7093,6 +7145,8 @@ export interface EngineHost {
   supervise?: typeof superviseLive
   /** What a start by hand reads while it waits for room. Absent: no start waits. */
   room?: RoomGate
+  /** Replaces the run itself once a live or shadow run is put together. */
+  runEngine?: typeof runEngine
 }
 
 /** The host the runner's real entry runs on: a start by hand waits for room, and a person's signal ends the wait. */
@@ -7166,6 +7220,7 @@ export async function main(
               removeWorktree: liveRemoveWorktree
             })
           return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
+            ...(host.runEngine === undefined ? {} : { engine: host.runEngine }),
             rulingsOwed: true,
             ...resumedTrial
           })
@@ -7213,7 +7268,8 @@ export async function main(
     }
   }
   bindTrialRun(runtimeDir, args.task, trialAsked)
-  if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
+  if (args.shadow !== undefined)
+    return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir, host.runEngine)
   if (loaded.flowKey === 'v2' && !isChild)
     return (host.supervise ?? superviseLive)(args, runtimeDir, {
       source: sourceFor(runtimeDir, args.task),
@@ -7235,6 +7291,7 @@ export async function main(
         throw new Error('Engine source refresh failed: the child has no controller source')
       const transportEnv = engineSourceTransport(origin)
       return await runLive(args, loaded, repoRoot, runtimeDir, {
+        ...(host.runEngine === undefined ? {} : { engine: host.runEngine }),
         revision,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
@@ -7251,6 +7308,7 @@ export async function main(
   }
   const supervised = supervisedChildOf(process.env)
   return runLive(args, loaded, repoRoot, runtimeDir, {
+    ...(host.runEngine === undefined ? {} : { engine: host.runEngine }),
     ...(isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}),
     ...(supervised === undefined ? {} : { supervised }),
     ...trial

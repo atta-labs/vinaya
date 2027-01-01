@@ -1,5 +1,4 @@
-import type { SettingValue } from '@vinaya/configuration'
-import type { SettingControl } from '@vinaya/configuration'
+import { isNumberText, numberUnit, type SettingControl, type SettingValue } from '@vinaya/configuration'
 
 export const NOT_KNOWN = 'Not known'
 
@@ -10,5 +9,6 @@ export function valueWords(control: SettingControl, value: SettingValue | undefi
   if (control.kind === 'switch') return value ? 'On' : 'Off'
   if (control.kind === 'sides' && typeof value === 'boolean') return control.options[value ? 1 : 0]
   if (value === '') return standard
-  return control.kind === 'number' && /^[\d.]+$/.test(String(value)) ? `${value} ${control.unit}` : String(value)
+  const text = String(value)
+  return control.kind === 'number' && isNumberText(text) ? `${text} ${numberUnit(text, control.unit)}` : text
 }

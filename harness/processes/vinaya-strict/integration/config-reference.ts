@@ -717,7 +717,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'dispatch.timeoutMs',
     type: 'number (optional, positive integer)',
     semantics: [
-      'The wall-time ceiling for a Developer dispatch. Absent defaults to four hours (14400000ms). When it elapses, `dispatchRole` sends `SIGTERM`, then `SIGKILL` after the configured grace window if the child has not exited.'
+      'The wall-time ceiling for a Developer dispatch. Absent defaults to four hours (14400000ms). When it elapses, `dispatchRole` sends `SIGTERM`, then `SIGKILL` after the configured grace window if the child has not exited.',
+      '`vinaya.config.local.json` can set it for the task runs started on one computer, unless `hardSettings` locks it. A single agent started outside a task run keeps the value of this file.'
     ],
     example: `{ "dispatch": { "timeoutMs": 1800000 } }`
   },
@@ -725,7 +726,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'dispatch.reviewerTimeoutMs',
     type: 'number (optional, positive integer)',
     semantics: [
-      'The wall-time ceiling for code-reviewer and security dispatches, regardless of agent vendor. Absent defaults to twenty minutes (1200000ms). When it elapses, `dispatchRole` uses the same SIGTERM-then-SIGKILL escalation as every other dispatch.'
+      'The wall-time ceiling for code-reviewer and security dispatches, regardless of agent vendor. Absent defaults to twenty minutes (1200000ms). When it elapses, `dispatchRole` uses the same SIGTERM-then-SIGKILL escalation as every other dispatch.',
+      '`vinaya.config.local.json` can set it for the task runs started on one computer, unless `hardSettings` locks it. A single agent started outside a task run keeps the value of this file.'
     ],
     example: `{ "dispatch": { "reviewerTimeoutMs": 900000 } }`
   },
@@ -733,7 +735,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'dispatch.agent',
     type: '"claude" | "codex" (optional)',
     semantics: [
-      "A default vendor `vinaya-dispatch`'s own `--agent` flag overrides when given. Absent, `--agent` is required on the command line."
+      "A default vendor `vinaya-dispatch`'s own `--agent` flag overrides when given. Absent, `--agent` is required on the command line.",
+      '`vinaya.config.local.json` can name another default for one computer, unless `hardSettings` locks it; a run that goes on keeps the agent it recorded.'
     ],
     example: `{ "dispatch": { "agent": "claude" } }`
   },
@@ -802,12 +805,22 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "reviewPolicy": { "readyPushTimeoutMinutes": 60 } }`
   },
   {
+    key: 'hardSettings',
+    type: 'string[] (optional, setting names)',
+    semantics: [
+      'Settings no personal file may change, each written as in this file, such as `factoryMode` or `reviewPolicy.maxRounds`. The name of a group, such as `reviewPolicy`, locks every setting in it. A name that is no setting is refused with that name.',
+      "Counts only as the default branch holds it: a list in the working tree or in `vinaya.config.local.json` locks and unlocks nothing. A personal value of a locked setting is not used, higher or lower than the team's, and one line on standard error says so."
+    ],
+    example: `{ "hardSettings": ["reviewPolicy.maxRounds"] }`
+  },
+  {
     key: 'vinaya.config.local.json',
     type: 'file (optional, gitignored, primary checkout root)',
     semantics: [
-      'A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit. Every other key in it is ignored with one warning naming the ignored keys; a bad value refuses rather than falling back.',
-      "Read in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
-      'Never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a task worktree, or when the file is a symlink. `vinaya doctor` reports when one is in effect and which values it overrides.'
+      "A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. It may also set `planning.autoApprove` or `factoryMode` to `false`, which only adds a stop (below). It may also choose `dispatch.agent`, `batch.maxCapacity`, `planning.reviewModel`, `planning.reviewRoundLimit`, `dispatch.timeoutMs`, `dispatch.reviewerTimeoutMs`, `report.commandTimeoutMs` and `council.maxRuns`, each validated as in this file and read only where a person starts something. It may also make `scopeBoundary`, `agentLocalPorts`, `agentPackageServers`, `council.automatic` and `council.advisor` more careful, never looser: these hold wherever a command runs on this computer, and a file that cannot be trusted gives each unlocked one its careful value. For the eight choices, a session with a role, a CI job and a linked worktree use the team's values of all of them but the two plan review settings, which count there too. Every other key in it is ignored with one warning naming the ignored keys; a bad value that counts refuses rather than falling back.",
+      '`planning.autoApprove: false` and `factoryMode: false` hold wherever a command runs on this computer, a linked worktree and a process with `VINAYA_ROLE` set included, and are read again at each step. `true` changes nothing and one line says so. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a setting `hardSettings` locks. A repository with no primary checkout (bare, or a separate git folder) has no such file.',
+      "Applied in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
+      'A limit is never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a linked worktree, when git tracks the file, or when the file is a symlink. A linked worktree and a tracked file are each named in one line; an agent session and a CI job stay silent. `vinaya doctor` lists each value in use and each one not used, with its reason.'
     ],
     example: `{ "reviewPolicy": { "maxRounds": 5 } }`
   },
@@ -922,7 +935,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: 'number (optional, positive integer)',
     semantics: [
       "How many independent review rounds in a row may bring no progress before review stops and only the Principal decides. A round that does not approve makes progress when it leaves fewer blocking findings open than every round since the last approval; the first round, and the first round after an approval, always do. A larger number allows more rounds in a row without progress, not more rounds in all, which have no maximum. The count of rounds spent is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves it as it was. Once review has stopped, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
-      'Absent → `2`.'
+      'Absent → `2`.',
+      '`vinaya.config.local.json` can set it for one computer, unless `hardSettings` locks it.'
     ],
     example: `{ "planning": { "reviewRoundLimit": 2 } }`
   },
@@ -940,7 +954,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: '{ claude?: string, codex?: string } (optional)',
     semantics: [
       'The model a plan review round runs on, named per agent. A round takes the name given for the agent that reviews, which `planning.reviewAgent` decides; a name given for the other agent is not used. An empty name, a name that is not text and any other agent are refused when the configuration is read.',
-      "Absent, or no name for the reviewing agent → the agent's own default."
+      "Absent, or no name for the reviewing agent → the agent's own default.",
+      '`vinaya.config.local.json` can name it for one computer, unless `hardSettings` locks it.'
     ],
     example: `{ "planning": { "reviewModel": { "claude": "opus" } } }`
   },
@@ -952,7 +967,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       'Every step taken without a person needs a forge login on the Principal list and is refused inside an agent session Vinaya dispatched. `plan_approve` with `by: configuration`, and a publication that has only that approval, judge the key, the login and the session themselves.',
       'Absent means off. Read from the default branch’s configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read counts as off.',
       '`vinaya init` writes it as `true` into the configuration file it creates in a project without one. It adds or changes it in no file that exists, and neither does `vinaya upgrade`.',
-      'It changes nothing about the plan review’s questions and verdict, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.'
+      'It changes nothing about the plan review’s questions and verdict, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.',
+      '`vinaya.config.local.json` can set it to `false` on one computer, unless `hardSettings` locks it: the build then waits for a person.'
     ],
     example: `{ "planning": { "autoApprove": true } }`
   },
@@ -1049,7 +1065,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'report.commandTimeoutMs',
     type: 'number (optional)',
     semantics: [
-      'The wall-time budget, in milliseconds, for each `[agent]` Test Plan command the evidence runner executes. Defaults to `900000` (15 minutes), capped at `3600000` (1 hour) — a config load refuses a value above the cap. A command that exceeds it is recorded in `VINAYA:EVIDENCE` as `timeout` alongside the budget it exceeded, never silently dropped — raising this key up to the cap is the sanctioned way to give a genuinely slow command more room; the runner never reads a bigger number from anywhere else.'
+      'The wall-time budget, in milliseconds, for each `[agent]` Test Plan command the evidence runner executes. Defaults to `900000` (15 minutes), capped at `3600000` (1 hour) — a config load refuses a value above the cap. A command that exceeds it is recorded in `VINAYA:EVIDENCE` as `timeout` alongside the budget it exceeded, never silently dropped — raising this key up to the cap is the sanctioned way to give a genuinely slow command more room; the runner never reads a bigger number from anywhere else.',
+      '`vinaya.config.local.json` can set it for one computer, under the same cap, unless `hardSettings` locks it: it counts for the test commands a task run starts itself, never for a report `vinaya-pr` writes on its own.'
     ],
     example: `{ "report": { "commandTimeoutMs": 1800000 } }`
   },
@@ -1071,7 +1088,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'batch.maxCapacity',
     type: 'positive integer (optional)',
     semantics: [
-      'Caps the capacity of a new `batch run`. Omit this key to cap capacity at one. The command reports the configured maximum on refusal.'
+      'Caps the capacity of a new `batch run`. Omit this key to cap capacity at one. The command reports the configured maximum on refusal.',
+      '`vinaya.config.local.json` can set it higher or lower for one computer, unless `hardSettings` locks it.'
     ],
     example: `{ "batch": { "maxCapacity": 4 } }`
   },
@@ -1079,7 +1097,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'factoryMode',
     type: 'boolean (optional)',
     semantics: [
-      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean or unstable at the head the run published, every check and commit status the code host requires for it has completed passing and every other check is only queued, in progress or cancelled before a step ran (a failure, a time-out or a cancellation after a step blocks, and so does the Principal's test plan wait while it holds), the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch."
+      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean or unstable at the head the run published, every check and commit status the code host requires for it has completed passing and every other check is only queued, in progress or cancelled before a step ran (a failure, a time-out or a cancellation after a step blocks, and so does the Principal's test plan wait while it holds), the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch.",
+      '`vinaya.config.local.json` can set it to `false` on one computer, unless `hardSettings` locks it: nothing started there merges, and the pull request reads ready to merge.'
     ],
     example: `{ "factoryMode": true }`
   },
@@ -1096,7 +1115,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'scopeBoundary',
     type: '"refuse" | "record" (optional)',
     semantics: [
-      "Chooses what a publication does with a path outside the task's Surface that is not a protected administrative path, once a non-scope Principal ruling has continued the run. `refuse` stops the publication, naming the path and the ruling. `record` publishes the path, writes one driver-log line per such path naming the ruling, and marks the path in the pull request body's beyond-Surface block as added after that ruling. Absent means `refuse`; any other value is refused by the schema. A protected administrative path the Surface does not cover, a continuing ruling that cannot be read and a Surface that cannot be read refuse in both modes. Read from the default branch's configuration only, so a pull request cannot switch its own guard to `record`."
+      "Chooses what a publication does with a path outside the task's Surface that is not a protected administrative path, once a non-scope Principal ruling has continued the run. `refuse` stops the publication, naming the path and the ruling. `record` publishes the path, writes one driver-log line per such path naming the ruling, and marks the path in the pull request body's beyond-Surface block as added after that ruling. Absent means `refuse`; any other value is refused by the schema. A protected administrative path the Surface does not cover, a continuing ruling that cannot be read and a Surface that cannot be read refuse in both modes. Read from the default branch's configuration only, so a pull request cannot switch its own guard to `record`.",
+      '`vinaya.config.local.json` can set it to `refuse` on one computer, never to `record`, unless `hardSettings` locks it.'
     ],
     example: `{ "scopeBoundary": "record" }`
   },
@@ -1108,7 +1128,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       "On macOS it opens every port of the machine, not only the test's own: a local proxy, a debugger, a database or a development server that has internet can then be used by the agent, and through it the agent may reach what its own list refuses. A server that listens on all addresses may be called from other machines. Turn it on only for a machine where nothing of that kind runs, or where the owner accepts it.",
       "Hosts outside the role's list stay refused on Claude Code. An older Codex on macOS is an exception: with the option on, Codex 0.160.0 also lets the agent connect to port 53 of any host, on the internet or on the local network, past the role's list, so what the agent can read can be sent out that way. Codex 0.174.0 does not. The versions between them were not tried, so treat any Codex below 0.174.0 as open and update it before turning the option on.",
       "On Linux, Claude Code's documentation says that its key has no effect, because each sandboxed command has its own localhost. Codex's documentation says that its key allows wider local and private network access and names no difference between systems; it was not tried on Linux.",
-      'It applies to a task run and to an evaluation trial. The older role dispatch, single-role evaluations, plan reviews and the Council do not read it and keep the refusal.'
+      'It applies to a task run and to an evaluation trial. The older role dispatch, single-role evaluations, plan reviews and the Council do not read it and keep the refusal.',
+      '`vinaya.config.local.json` can set it to `false` on one computer, never to `true`, unless `hardSettings` locks it.'
     ],
     example: `{ "agentLocalPorts": true }`
   },
@@ -1120,7 +1141,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       'PyPI needs `pypi.org` and `files.pythonhosted.org`, both. Maven Central needs `repo.maven.apache.org`. The Gradle wrapper needs `services.gradle.org`, `github.com` and `release-assets.githubusercontent.com`. A plugin from the Gradle plugin server needs `plugins.gradle.org` and `plugins-artifacts.gradle.org`.',
       "With servers listed, `pip`, Maven and Gradle keep their downloads in the role's scratch folder. Maven works on Claude Code from version 3.9 on, and not when the run's folder has a space in its path. Neither Maven nor Gradle works on Codex yet. On macOS Gradle also needs `agentLocalPorts`, because it opens a port of its own on this machine before it does anything.",
       'A listed server can also receive what an agent can read, including a password a package tool saved in your home folder, such as in `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.pypirc` or `pip.conf`, so list only servers you trust with that.',
-      'Reviewers, evaluation trials, plan reviews, the Council and the older role dispatch never get the list.'
+      'Reviewers, evaluation trials, plan reviews, the Council and the older role dispatch never get the list.',
+      '`vinaya.config.local.json` can remove servers on one computer, unless `hardSettings` locks the list: only the names both lists hold are kept, and a server only that file names is never added.'
     ],
     example: `{ "agentPackageServers": ["pypi.org", "files.pythonhosted.org"] }`
   },
@@ -1194,6 +1216,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: 'object (optional)',
     semantics: [
       'The `council` key sets how many runs one investigation reads and turns on `vinaya council next` and `vinaya council advise`. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
+      '`vinaya.config.local.json` can set `maxRuns` for the investigations started on one computer, unless `hardSettings` locks it. It can also set `automatic` and `advisor` to `false`, so no run on that computer starts the command by itself; a typed command still works.',
       '`maxRuns` is read from the working tree by the commands, which only read and never write the configuration.',
       '`automatic` turns `vinaya council next` on; without it that command starts no session. All five fields are required and no other is taken; a configuration that breaks this is refused, naming the field. `agent` is `claude` or `codex`. `model` is the model the session runs, required so that no start runs on a default of the vendor. `merges` is how many tasks must have merged since the last start for an investigation to be due, a whole number of at least 1. `minutes` is the lost time that makes one due earlier, and the least a picked finding must have lost, a whole number of at least 10, since a smaller loss is left out of the findings. `perDay` is the most investigations the command starts in any 24 hours, a whole number of at least 1.',
       "`automatic` is read from the default branch's configuration only, never the working tree, because it spends the person's subscription.",

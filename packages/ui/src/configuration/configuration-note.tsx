@@ -94,7 +94,7 @@ export function ConfigurationNote({
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
             Vinaya ignores {ownFile.ignored === 1 ? '1 other setting' : `${ownFile.ignored} other settings`} in your own
-            file, {OWN_FILE}. Only {own.length} can be yours.
+            file, {OWN_FILE}.
           </Text>
         </div>
       )}

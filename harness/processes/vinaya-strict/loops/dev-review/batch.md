@@ -25,7 +25,7 @@ included. The log file is private to the user and lives in the batch's runtime
 folder.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:const maxCapacity = loaded.config?.batch?.maxCapacity -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:return withPersonalSettings(config, ['batch.maxCapacity'])?.batch?.maxCapacity -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:loadConfigChecked('repo-local') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:VINAYA_REPO does not match the checkout origin -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (capacityError) throw new Error(capacityError) -->
@@ -33,19 +33,26 @@ folder.
 defaults to one. A new batch request above that maximum is refused with the
 configured value. Start from the target repository's checkout.
 
+`batch.maxCapacity` in your own `vinaya.config.local.json` is the ceiling for a
+batch you start on that computer, higher or lower than the team's, unless
+`hardSettings` locks it. A value the team's file would refuse ends the start,
+naming the file and the setting. A batch that already runs keeps the number it
+started with, whatever the file says later. A session with a role, a CI job and
+a linked worktree use the team's ceiling, as with the personal limits.
+
 ## Plan validation
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/sources/forge-adapter.ts contains:return readTrancheSnapshot(config.owner, config.repo, slug) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/derive-from-forge.ts contains:if (issues.length >= LABELED_ISSUE_LIMIT) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/derive-from-forge.ts contains:fetchTrancheIssuesAsync(owner, repo, slug, source), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:for (const { from, to, kind } of graph.unknownEdges) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:...cycleFindings( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/plan-draft/check.ts contains:One closed path per cyclic dependency component -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:for (const check of [checkIssueRationale, checkEdgeIdsWholeNumbers, checkEdgesInBackticks]) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:requireTrancheQualifiedEdges( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:the title does not identify a tranche task -->
-The forge source supplies the tranche's task Issues and their edges. The
-command refuses a snapshot that reaches the forge read limit because it may
-be incomplete. The batch holds the open tasks. Closed siblings still count
+The forge source supplies the tranche's task Issues and their edges through
+`readTrancheSnapshot`. The tracker reads every page of labeled Issues, and a
+failed read prevents the batch from starting. The batch holds the open tasks. Closed siblings still count
 as tranche members. The command refuses an empty batch and reports a cycle
 for each cyclic group of open tasks, unknown edge targets, and Issue
 rationale findings before writing a record. An edge that names an Issue outside
@@ -898,7 +905,7 @@ recorded as a forge write. After a merge the same tick reads the pull request
 again and starts the dependent tasks that became ready (see Continuation).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return 'config' in held ? resolveFactoryMode(held.config) : false -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const setting = readFactoryModeSetting(held.config, personalFolder) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried } -->
 Factory mode is the repository configuration key `factoryMode`, off when
 absent. It is read from the default branch's configuration only, as the
@@ -906,6 +913,24 @@ Principal list is, so a pull request cannot turn it on for itself. With it off,
 a task that meets every merge condition is shown as ready to merge and the batch
 merges nothing; it continues once a later tick reads the pull request merged by
 a person.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/compose.ts contains:return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return `${hold}, waiting for a person to merge` -->
+A developer can stop this on their own computer: `factoryMode: false` in
+`vinaya.config.local.json`, at the primary checkout's root, keeps a batch or a
+run started there from merging. The pull request reads ready to merge, and the
+batch status, the batch's log line and a lone run's driver log say that the
+personal file holds it. As with factory mode off, no cancelled workflow is
+started again and no comment tells anybody. The file is read again at each
+step, so adding the line holds a batch that is already running, and removing it
+lets a later step merge. `true` changes nothing, and one line says a personal
+file can only add a stop. When the team's `hardSettings` names `factoryMode`,
+the team's value counts and one line says so. The list is taken from the same
+read of the default branch as factory mode. A file that cannot be read, is no
+valid JSON, is a link or is tracked by git counts as the stop, with its reason,
+unless the setting is locked. A batch on a server reads the server's own file:
+a file on your computer does not reach it. It stops no merge a person makes on
+the code host.
 
 With factory mode on, a pull request that touches a part listed in the default
 branch's `riskyChanges` reads ready to merge once every other condition holds.

@@ -8,6 +8,7 @@ import {
   gitCommonDir,
   resolveCiTrustAnchorProbeRef as kernelResolveCiTrustAnchorProbeRef,
   type TrustAnchorFetcher,
+  type TrustAnchorRead,
   trustAnchorRepo,
   trustAnchorRepoAsync
 } from '@harness/kernel/config/loader/config-loader.js'
@@ -40,6 +41,7 @@ import {
   CANONICAL_HOOK_BLOCK_PREFIXES,
   createTrustedPrincipalsResolver,
   decisionRecordsPathIssue,
+  findPersonalFile,
   getTokensCollectTrust,
   gitBlobHash,
   globalPrincipalsIgnoredWarning,
@@ -47,9 +49,13 @@ import {
   globalRolesIgnoredWarning,
   globalTokensCollectIgnoredWarning,
   isDefaultedAgentVendorPath,
+  isHardSetting,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_OVERRIDE_FILENAME,
   type LocalPacingOverride,
+  personalFileKeys,
+  resolveHardSettings as sectionResolveHardSettings,
+  type TeamLocks,
   PRINCIPALS_FIX,
   type PrincipalsUnresolvedKind,
   PrincipalsUnresolvedError,
@@ -61,6 +67,20 @@ import {
   resolvePlanAutoApprove as sectionResolvePlanAutoApprove,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
+  LOCAL_STOP_KEYS,
+  type LocalStopKey,
+  resolveLocalStop,
+  isLocalChoiceKey,
+  LOCAL_CHOICE_KEYS,
+  type LocalChoiceKey,
+  type LocalChoiceValues,
+  resolveLocalChoices,
+  isLocalNarrowingKey,
+  LOCAL_NARROWING_KEYS,
+  type LocalNarrowing,
+  type LocalNarrowingKey,
+  resolveLocalNarrowing,
+  type TeamList,
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
   resolveReviewModel as sectionResolveReviewModel,
@@ -132,6 +152,7 @@ export const CONFIG_KEY_ORDER = [
   'dispatch',
   'batch',
   'factoryMode',
+  'hardSettings',
   'riskyChanges',
   'scopeBoundary',
   'agentLocalPorts',
@@ -163,6 +184,43 @@ const VinayaConfigObjectSchema = z.object(
 )
 
 /**
+ * Every setting's name as written in the file, group names included, taken from
+ * the schema itself: objects (and each object of a union) are walked, anything
+ * else is a setting with nothing to name inside it.
+ */
+function settingNames(schema: z.ZodTypeAny, prefix: string, names: Set<string>): Set<string> {
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+    return settingNames(schema.unwrap(), prefix, names)
+  if (schema instanceof z.ZodDefault) return settingNames(schema.removeDefault(), prefix, names)
+  if (schema instanceof z.ZodEffects) return settingNames(schema.innerType(), prefix, names)
+  if (schema instanceof z.ZodUnion) {
+    for (const option of schema.options as z.ZodTypeAny[]) settingNames(option, prefix, names)
+  }
+  if (schema instanceof z.ZodObject) {
+    for (const [key, value] of Object.entries(schema.shape as z.ZodRawShape)) {
+      const name = prefix ? `${prefix}.${key}` : key
+      names.add(name)
+      settingNames(value, name, names)
+    }
+  }
+  return names
+}
+
+const SETTING_NAMES = settingNames(VinayaConfigObjectSchema, '', new Set())
+
+/** A misspelled lock would lock nothing, so a name that is no setting is refused. */
+function hardSettingsNameSettings(config: { hardSettings?: string[] | undefined }, ctx: z.RefinementCtx): void {
+  config.hardSettings?.forEach((name, index) => {
+    if (SETTING_NAMES.has(name)) return
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['hardSettings', index],
+      message: `"${name}" is not a setting — write its name as in the file, such as reviewPolicy.maxRounds`
+    })
+  })
+}
+
+/**
  * The configuration schema: the composed object, then every cross-key rule —
  * the kernel's, then Vinaya's — in one pass, so the issues they add keep one
  * order.
@@ -170,6 +228,7 @@ const VinayaConfigObjectSchema = z.object(
 export const VinayaConfigSchema = VinayaConfigObjectSchema.superRefine((config, ctx) => {
   for (const refine of KERNEL_CONFIG_REFINEMENTS) refine(config, ctx)
   for (const refine of VINAYA_CONFIG_SECTION.refinements) refine(config, ctx)
+  hardSettingsNameSettings(config, ctx)
 })
 
 /** Every top-level key of the configuration, for introspection. */
@@ -383,21 +442,137 @@ export function loadTrustAnchorConfigStrict(
   return config
 }
 
+/** Whether the last `loadTrustAnchorConfigOrThrow` found a file it could not use, asked once. */
+export const takeUnusableTrustAnchor: () => boolean = loader.takeUnusableTrustAnchor
+
+/** The default branch's configuration, telling a failed read from a repository without one; never blocks. */
+export const loadTrustAnchorConfigRead: (fetcher?: () => Promise<string>) => Promise<TrustAnchorRead<VinayaConfig>> =
+  loader.loadTrustAnchorConfigRead
+
 export const fetchDefaultTrustAnchorConfig: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
 
+/** A switch as it counts on this computer. `personal` says why the personal file holds off one the team has on. */
+export type SwitchReading = { on: boolean; personal?: string }
+
+/** The one place a switch's team value meets the personal file, which can only turn it off. */
+function withPersonalStop(
+  key: LocalStopKey,
+  on: boolean,
+  config: VinayaConfig | null,
+  folder: string | undefined
+): SwitchReading {
+  const personal = resolveLocalStop(key, sectionResolveHardSettings(config), folder)
+  return on && personal !== null ? { on: false, personal } : { on }
+}
+
 /**
- * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's. A configuration
- * that cannot be read leaves it off, with `unread` naming why.
+ * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's, which the personal
+ * file of the repository at `folder` can turn off. A configuration that cannot be read leaves it off, with `unread`
+ * naming why.
  */
-export function readPlanAutoApprove(load: () => VinayaConfig | null = () => loadTrustAnchorConfigStrict()): {
-  on: boolean
-  unread: string | null
-} {
+export function readPlanAutoApprove(
+  load: () => VinayaConfig | null = () => loadTrustAnchorConfigStrict(),
+  folder?: string
+): SwitchReading & { unread: string | null } {
   try {
-    return { on: sectionResolvePlanAutoApprove(load()), unread: null }
+    const config = load()
+    const on = sectionResolvePlanAutoApprove(config)
+    return { ...withPersonalStop('planning.autoApprove', on, config, folder), unread: null }
   } catch (error) {
     return { on: false, unread: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/**
+ * Factory mode as it counts on this computer: the default branch's `config`, which the personal file of the
+ * repository at `folder` can turn off.
+ */
+export function readFactoryModeSetting(config: VinayaConfig | null, folder?: string): SwitchReading {
+  return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder)
+}
+
+/** The one place the team's value of a setting a personal file can only make more careful meets that file. */
+function personalCare(key: LocalNarrowingKey, config: VinayaConfig | null, folder: string | undefined) {
+  const team = {
+    hardSettings: sectionResolveHardSettings(config),
+    packageServers: sectionResolveAgentPackageServers(config)
+  }
+  return resolveLocalNarrowing(key, team, folder)?.held ?? null
+}
+
+// The four readers below take the default branch's `config`, never the checkout's, and answer for this computer: the
+// personal file of the repository at `folder` can only make each value more careful.
+
+export function readScopeBoundarySetting(config: VinayaConfig | null, folder?: string): 'refuse' | 'record' {
+  return personalCare('scopeBoundary', config, folder) ? 'refuse' : sectionResolveScopeBoundary(config)
+}
+
+export function readAgentLocalPortsSetting(config: VinayaConfig | null, folder?: string): boolean {
+  return personalCare('agentLocalPorts', config, folder) ? false : sectionResolveAgentLocalPorts(config)
+}
+
+export function readAgentPackageServersSetting(config: VinayaConfig | null, folder?: string): string[] {
+  return personalCare('agentPackageServers', config, folder)?.servers ?? sectionResolveAgentPackageServers(config)
+}
+
+/** Whether a run on this computer may start the council command of this setting by itself. */
+export function readCouncilStartSetting(
+  setting: 'automatic' | 'advisor',
+  config: VinayaConfig | null,
+  folder?: string
+): boolean {
+  if (config?.council?.[setting] === undefined) return false
+  return personalCare(`council.${setting}`, config, folder) === null
+}
+
+const readTeamForChoices = (): VinayaConfig | null => loadTrustAnchorConfigStrict()
+
+/** The team's list as each reader of the default branch gave it, so the code host is asked once a process. */
+const teamLists = new WeakMap<() => VinayaConfig | null, TeamList>()
+
+function teamListOnce(load: () => VinayaConfig | null): TeamList {
+  let list = teamLists.get(load)
+  if (!list) {
+    try {
+      list = { hardSettings: sectionResolveHardSettings(load()) }
+    } catch (error) {
+      list = { unread: error instanceof Error ? error.message : String(error) }
+    }
+    teamLists.set(load, list)
+  }
+  return list
+}
+
+/**
+ * `config` with the personal values of `keys` laid over it, for the reader that starts something for the person who
+ * wrote them (`resolveLocalChoices` holds the rules); `config` itself when none counts. Only such a reader calls
+ * this: the loading of the configuration never does, so no personal value reaches a written file or a check.
+ * `readTeam` reads the default branch's configuration, asked only when the file names one of `keys`.
+ */
+export function withPersonalSettings(
+  config: VinayaConfig | null,
+  keys: readonly LocalChoiceKey[],
+  options: { folder?: string; readTeam?: () => VinayaConfig | null } = {}
+): VinayaConfig | null {
+  const own = resolveLocalChoices(keys, () => teamListOnce(options.readTeam ?? readTeamForChoices), options.folder)
+  if (!own) return config
+  const { agent, maxCapacity, reviewModel, reviewRoundLimit } = own
+  const { timeoutMs, reviewerTimeoutMs, commandTimeoutMs, maxRuns } = own
+  const result = { ...config } as VinayaConfig
+  if (agent !== undefined) result.dispatch = { ...result.dispatch, agent }
+  if (timeoutMs !== undefined) result.dispatch = { ...result.dispatch, timeoutMs }
+  if (reviewerTimeoutMs !== undefined) result.dispatch = { ...result.dispatch, reviewerTimeoutMs }
+  if (commandTimeoutMs !== undefined) result.report = { ...result.report, commandTimeoutMs }
+  if (maxRuns !== undefined) result.council = { ...result.council, maxRuns }
+  if (maxCapacity !== undefined) result.batch = { ...result.batch, maxCapacity }
+  if (reviewModel !== undefined || reviewRoundLimit !== undefined) {
+    result.planning = {
+      ...result.planning,
+      ...(reviewModel === undefined ? {} : { reviewModel: { ...result.planning?.reviewModel, ...reviewModel } }),
+      ...(reviewRoundLimit === undefined ? {} : { reviewRoundLimit })
+    }
+  }
+  return result
 }
 
 /** `loadTrustAnchorConfig` for a caller that must never block the event loop. */
@@ -421,6 +596,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 
 // ── Resolvers, under the types they always had ─────────────────────────────
 
+export const resolveHardSettings: (config: VinayaConfig | null) => readonly string[] = sectionResolveHardSettings
 export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
 export const resolvePlanAutoApprove: (config: VinayaConfig | null) => boolean = sectionResolvePlanAutoApprove
 export const resolveAgentLocalPorts: (config: VinayaConfig | null) => boolean = sectionResolveAgentLocalPorts
@@ -460,8 +636,19 @@ export {
   gitCommonDir,
   isDefaultedAgentVendorPath,
   isSafeRepoRelPath,
+  findPersonalFile,
+  isHardSetting,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_OVERRIDE_FILENAME,
+  LOCAL_STOP_KEYS,
+  resolveLocalStop,
+  isLocalChoiceKey,
+  LOCAL_CHOICE_KEYS,
+  resolveLocalChoices,
+  isLocalNarrowingKey,
+  LOCAL_NARROWING_KEYS,
+  resolveLocalNarrowing,
+  personalFileKeys,
   MANAGED_MANIFEST_VERSION,
   PRINCIPALS_FIX,
   PrincipalsUnresolvedError,
@@ -478,7 +665,14 @@ export type {
   BriefBuiltin,
   BriefSchema,
   BriefSection,
+  LocalChoiceKey,
+  LocalChoiceValues,
+  LocalNarrowing,
+  LocalNarrowingKey,
   LocalPacingOverride,
+  TeamList,
+  TeamLocks,
+  TrustAnchorRead,
   LogsDestination,
   PrincipalsUnresolvedKind,
   ProjectEntry,

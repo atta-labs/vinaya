@@ -1,11 +1,12 @@
 import { type RoomGate, runWaitPath } from '../loops/dev-review/run-control/run-wait'
+import { decideLesson, keepLesson } from '../tools/lessons/store'
 import { writeHostPause } from '../loops/dev-review/run-control/host-pause'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 import { createV2Actions } from '../loops/dev-review/v2/v2-actions'
 import { fixtureGit } from './inner-repository-fixture'
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import {
   agentTurnsOf,
@@ -24,6 +25,7 @@ import {
   readResumeRulingKind,
   readTrustedAgentLocalPorts,
   readTrustedAgentPackageServers,
+  readTrustedScopeBoundary,
   recordDeveloperOutcome,
   recordGuardCounts,
   refusalReceiptOf,
@@ -134,6 +136,8 @@ import {
   rerunsSpent,
   type RerunIntent
 } from '../executing/actions'
+import * as executingActions from '../executing/actions'
+import * as operatingSystem from 'node:os'
 import { initialLoopState } from '../tools/dev-review-policy/types'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { parse as parseYaml } from 'yaml'
@@ -231,6 +235,7 @@ import {
   liveLateEscalation,
   type EngineForge,
   liveDeveloperFacts,
+  liveProjectLessons,
   liveRecovery,
   runDirectory,
   type EngineArgs,
@@ -252,6 +257,7 @@ import {
   type NextInvestigationStart
 } from '../bin/run-engine'
 import { cliEntryFor } from '../tools/programs'
+import { resetRuntimeDirCache } from '@harness/kernel/run-paths'
 
 test('a replacement child uses the startup rate-limit exit only when its supervisor advertises it', async () => {
   const olderSupervisor = { [ENGINE_CHILD_ENV]: '1' }
@@ -2731,6 +2737,30 @@ describe('agent-step failures and the live task context', () => {
         })
         await fromCheckoutWith(undefined, async () => {
           expect((await effective(agent, 'v2', () => null)).cap).toBe(8)
+        })
+      })
+
+      test(`a personal file and a default branch that cannot be read pause the run before its first round (${agent})`, async () => {
+        await fromCheckoutWith({ reviewPolicy: { maxRounds: 9 } }, async () => {
+          const { options, calls, handoff } = stubRun()
+          const input = await inputFor(agent, 'v1', () => {
+            throw new Error('the forge read failed')
+          })
+          const task = {
+            ...options.taskInput,
+            runtimeDir: options.runtimeDir,
+            issueNumber: 7,
+            reviewPolicy: input.reviewPolicy
+          } as TaskInput
+          const result = await runEngine({
+            ...options,
+            args: { ...options.args, agent },
+            taskInput: task,
+            actions: { ...options.actions, 'vinaya.prepare-run': createActions(task)['vinaya.prepare-run']! }
+          })
+          expect(readTrace(result.tracePath).pauseReason).toBe('infrastructure')
+          expect(handoff.calls).toContain('pause-state:infrastructure')
+          expect(calls.filter((call) => call.startsWith('spawn:'))).toEqual([])
         })
       })
 
@@ -7902,6 +7932,305 @@ describe('the Developer session of a run moved to the other agent', () => {
       expect(task.launches[1]!.args.slice(0, 3)).toEqual([...resumeForm(from), sessionOf(from)])
       // Only the leg on the other agent left it behind.
       expect(task.leftBehind()).toHaveLength(1)
+    })
+  }
+})
+
+describe("the project's lessons reach the Developer", () => {
+  const savedCodexHome = process.env.CODEX_HOME
+  beforeAll(() => {
+    const home = fixtureDir('lessons-codex-home-')
+    writeFileSync(join(home, 'auth.json'), '{}\n')
+    process.env.CODEX_HOME = home
+  })
+  afterAll(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = savedCodexHome
+  })
+
+  const line = (n: number) => `- ${String(n).padStart(12, '0')}: Lesson number ${n} stands.`
+
+  /** A run whose reviews send the Developer back once, over a forge that answers `LESSONS.md` as given. */
+  async function lessonsRun(agent: 'claude' | 'codex', main: string | Error, runtimeDir?: string) {
+    const asked: string[] = []
+    const gh = async (args: string[]) => {
+      asked.push(args.join(' '))
+      if (main instanceof Error) throw main
+      // Any other ref would be the task branch's own file.
+      const content = args.join(' ').includes('ref=') ? '- ffffffffffff: From the task branch.' : main
+      return Buffer.from(content).toString('base64')
+    }
+    const { options } = stubRun(runtimeDir === undefined ? {} : { runtimeDir })
+    const stubbed = options.actions!
+    const prompts: string[] = []
+    let revise = true
+    const result = await runEngine({
+      ...options,
+      args: { task: 7, agent, dryRun: false },
+      actions: {
+        ...stubbed,
+        'vinaya.assess-round': async (context) => {
+          const outcome = await stubbed['vinaya.assess-round']!(context)
+          if (!revise) return outcome
+          revise = false
+          return { exitCode: 1 }
+        }
+      },
+      developerFacts: async () => FACTS,
+      projectLessons: liveProjectLessons('o/r', gh),
+      spawnFn: (_command, args, spawnOptions) => {
+        const settings = args[args.indexOf('--settings') + 1]
+        const role = args.includes('--settings')
+          ? (settings ?? '').split('/').at(-2)!
+          : (spawnOptions?.env?.CODEX_HOME ?? '').split('/').at(-1)!
+        if (role !== 'developer') return stubAgent(role, AGENT_LINES[role] ?? [])
+        const child = stubAgent(role, [
+          JSON.stringify({ type: 'system', session_id: 'dev-session' }),
+          JSON.stringify({ type: 'thread.started', thread_id: 'dev-session' }),
+          JSON.stringify({ type: 'result', session_id: 'dev-session' })
+        ])
+        const index = prompts.push('') - 1
+        const stdin = child.stdin!
+        const write = stdin.write.bind(stdin)
+        stdin.write = ((chunk: string) => {
+          prompts[index] += String(chunk)
+          return write(chunk)
+        }) as typeof stdin.write
+        return child
+      }
+    })
+    const log = readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')
+      .split('\n')
+      .filter((entry) => entry.includes('LESSONS.md'))
+    return { result, prompts, log, asked }
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent}: the default branch's lessons reach the first prompt once, read once for the session`, async () => {
+      const runtimeDir = fixtureDir('lessons-run-')
+      const waiting = keepLesson(runtimeDir, {
+        sentence: 'Accepted here and not merged.',
+        about: 'product',
+        checkable: false,
+        pullRequests: [1, 2, 3],
+        agent: 'claude-code',
+        commit: 'c'.repeat(40),
+        date: '2027-01-01T00:00:00.000Z'
+      })!
+      decideLesson(runtimeDir, waiting.id, 'accepted', { name: 'boss', date: waiting.date, reason: 'yes' })
+      const run = await lessonsRun(agent, `${line(1)}\n`, runtimeDir)
+      expect(run.result.exitCode).toBe(0)
+      expect(run.prompts).toHaveLength(2)
+      expect(run.prompts[0]).toContain('- Lesson number 1 stands.')
+      expect(run.prompts[1]).not.toContain('Lesson number 1 stands.')
+      for (const prompt of run.prompts) {
+        expect(prompt).not.toContain('From the task branch.')
+        expect(prompt).not.toContain('Accepted here and not merged.')
+      }
+      expect(run.asked).toEqual(['api repos/o/r/contents/LESSONS.md --jq .content'])
+      expect(run.log).toEqual([])
+    })
+
+    test(`${agent}: a failed read is one driver-log line and the turn goes on`, async () => {
+      const run = await lessonsRun(agent, new Error('gh: HTTP 502'))
+      expect(run.result.exitCode).toBe(0)
+      expect(run.prompts[0]).not.toContain("The project's lessons")
+      expect(run.log).toHaveLength(1)
+      expect(run.log[0]).toContain('could not be read')
+    })
+  }
+
+  test('twelve lessons and a line that is none give ten and one driver-log line', async () => {
+    const file = [...Array.from({ length: 12 }, (_, i) => line(i + 1)), 'Just prose.'].join('\n')
+    const run = await lessonsRun('claude', file)
+    expect(run.prompts[0]!.match(/- Lesson number \d+ stands\./g)).toHaveLength(10)
+    expect(run.prompts[0]).not.toContain('Lesson number 11 ')
+    expect(run.prompts[0]).not.toContain('Just prose.')
+    expect(run.log).toHaveLength(1)
+    expect(run.log[0]).toContain('2 lesson(s) past the first 10 and 1 line(s) that are no lesson')
+  })
+
+  test('a project without the file gives no lessons and no line', async () => {
+    const run = await lessonsRun('claude', new Error('gh: Not Found (HTTP 404)'))
+    expect(run.prompts[0]).not.toContain("The project's lessons")
+    expect(run.log).toEqual([])
+  })
+})
+
+describe("the agents' times of a run as it is put together", () => {
+  const team = { timeoutMs: 1_000_000, reviewerTimeoutMs: 200_000 }
+  const own = { timeoutMs: 3_000_000, reviewerTimeoutMs: 400_000 }
+
+  /**
+   * Starts task 7 through the runner's own entry, from a checkout whose team file sets `team` and whose personal file
+   * holds `personal`, and gives back the launch ceilings the agent starters get from the run it put together. The
+   * personal file is changed after the run is put together and before the starters are made.
+   */
+  async function startersOf(kind: 'live' | 'shadow', personal: object | null): Promise<(number | undefined)[]> {
+    const root = realpathSync(fixtureDir('engine-times-'))
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root, stdio: 'pipe' })
+    git('init', '-q')
+    git('remote', 'add', 'origin', 'https://github.com/o/r.git')
+    const config = JSON.stringify({ dispatch: team })
+    writeFileSync(join(root, 'vinaya.config.json'), config)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const file = join(root, 'vinaya.config.local.json')
+    if (personal !== null) writeFileSync(file, JSON.stringify(personal))
+    const bin = fixtureDir('engine-times-gh-')
+    const content = Buffer.from(config).toString('base64')
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\ncase "$*" in *contents/vinaya.config.json*) echo '${content}';; *"issue view"*) echo '{"labels":[],"title":"A task","body":""}';; *) exit 1;; esac\n`,
+      { mode: 0o755 }
+    )
+    const env = { ...process.env }
+    const cwd = process.cwd()
+    let put: EngineRunOptions | undefined
+    // A live start records its runtime folder under the home folder, so the test gives it one of its own.
+    const home = spyOn(operatingSystem, 'homedir').mockReturnValue(fixtureDir('engine-times-home-'))
+    try {
+      for (const name of ['VINAYA_ROLE', 'GITHUB_ACTIONS', 'GITHUB_REPOSITORY']) delete process.env[name]
+      Object.assign(process.env, {
+        PATH: `${bin}:${env.PATH ?? ''}`,
+        VINAYA_RUNTIME_DIR: fixtureDir('engine-times-runtime-')
+      })
+      // A live version-2 run is put together by the child its supervisor starts; a shadow run by the start itself.
+      if (kind === 'live') process.env[ENGINE_CHILD_ENV] = '1'
+      else delete process.env[ENGINE_CHILD_ENV]
+      process.chdir(root)
+      const argv = ['--task', '7', '--agent', 'claude']
+      await main(kind === 'live' ? argv : [...argv, '--shadow', fixtureDir('engine-times-shadow-')], {
+        env: {},
+        platform: 'linux',
+        readTaskHold: () => null,
+        runEngine: async (options) => {
+          put = options
+          return { exitCode: 0, tracePath: join(root, 'no-trace.json'), outcome: null }
+        }
+      })
+      if (personal !== null) writeFileSync(file, JSON.stringify({ dispatch: { timeoutMs: 7, reviewerTimeoutMs: 7 } }))
+      const made: (number | undefined)[] = []
+      const real = executingActions.createRoleLaunchers
+      const spy = spyOn(executingActions, 'createRoleLaunchers').mockImplementation((options) => {
+        const launchers = real(options)
+        made.push(...['developer', 'code-reviewer', 'security-reviewer'].map((role) => launchers[role]?.timeoutMs))
+        return launchers
+      })
+      try {
+        await runEngine({ ...stubRun().options, lifecycle: { dispatchConfig: put?.lifecycle?.dispatchConfig } })
+      } finally {
+        spy.mockRestore()
+      }
+      return made.slice(0, 3)
+    } finally {
+      home.mockRestore()
+      process.chdir(cwd)
+      for (const name of Object.keys(process.env)) if (!(name in env)) delete process.env[name]
+      Object.assign(process.env, env)
+      resetRuntimeDirCache()
+    }
+  }
+
+  for (const kind of ['live', 'shadow'] as const) {
+    test(`a ${kind} run's starters carry the personal times, and keep them when the file changes`, async () => {
+      expect(await startersOf(kind, { dispatch: own })).toEqual([3_000_000, 400_000, 400_000])
+    })
+
+    test(`a ${kind} run's starters carry the team's times without a personal file`, async () => {
+      expect(await startersOf(kind, null)).toEqual([1_000_000, 200_000, 200_000])
+    })
+  }
+})
+
+describe('a personal file makes a run more careful', () => {
+  /** A repository whose primary checkout holds `personal`, or no file for `null`. */
+  const checkoutWith = (personal: object | null): string => {
+    const checkout = repositoryWithEntry('')
+    execFileSync('git', ['init', '-q'], { cwd: checkout })
+    if (personal !== null) writeFileSync(join(checkout, 'vinaya.config.local.json'), JSON.stringify(personal))
+    return checkout
+  }
+
+  /** The runner's own reads in `checkout`, with a `gh` that answers `config` for the default branch. */
+  const readsIn = <T>(checkout: string, config: object, read: () => T): T => {
+    const bin = fixtureDir('engine-personal-gh-')
+    const content = Buffer.from(JSON.stringify(config)).toString('base64')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${content}'\n`, { mode: 0o755 })
+    const set = { PATH: `${bin}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'owner/name', GITHUB_ACTIONS: 'false' }
+    const saved = Object.keys(set).map((name) => [name, process.env[name]] as const)
+    const cwd = process.cwd()
+    Object.assign(process.env, set)
+    process.chdir(checkout)
+    try {
+      return read()
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  }
+
+  const WIDE = { scopeBoundary: 'record', agentLocalPorts: true }
+
+  for (const [agent, file, key] of [
+    ['claude', 'role-settings.json', 'allowLocalBinding'],
+    ['codex', 'config.toml', 'allow_local_binding']
+  ] as const) {
+    test(`a personal refuse and a personal false win over the team's wider values on ${agent}`, async () => {
+      const checkout = checkoutWith({ scopeBoundary: 'refuse', agentLocalPorts: false })
+      const read = () => [readTrustedScopeBoundary(), readTrustedAgentLocalPorts()] as const
+      expect(readsIn(checkoutWith(null), WIDE, read)).toEqual(['record', true])
+      const [boundary, allowLocalPorts] = readsIn(checkout, WIDE, read)
+      expect(boundary).toBe('refuse')
+      expect(allowLocalPorts).toBe(false)
+      const { options } = stubRun()
+      await runEngine({ ...options, args: { ...options.args, agent }, allowLocalPorts })
+      const launch = join(options.runtimeDir, 'engine-runs', '7', 'generated', 'developer', file)
+      expect(readFileSync(launch, 'utf8')).not.toContain(key)
+    })
+  }
+
+  test('of the team’s two servers one stays, the third is named as not used, and an empty list leaves none', () => {
+    const config = { agentPackageServers: ['pypi.org', 'files.pythonhosted.org'] }
+    const said = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const own = checkoutWith({ agentPackageServers: ['pypi.org', 'third.example.org'] })
+      expect(readsIn(own, config, readTrustedAgentPackageServers)).toEqual(['pypi.org'])
+      expect(said.mock.calls.map((call) => String(call[0]))).toEqual([
+        expect.stringContaining('agentPackageServers third.example.org is not used')
+      ])
+      expect(readsIn(checkoutWith({ agentPackageServers: [] }), config, readTrustedAgentPackageServers)).toEqual([])
+    } finally {
+      said.mockRestore()
+    }
+  })
+
+  for (const [setting, start] of [
+    ['automatic', (input: Parameters<typeof liveNextInvestigation>[0]) => liveNextInvestigation(input)],
+    ['advisor', (input: Parameters<typeof liveNextInvestigation>[0]) => liveAdvisor({ ...input, task: 7 })]
+  ] as const) {
+    test(`a personal false for council.${setting} starts no process`, () => {
+      const run = (personal: object | null) => {
+        let spawned = 0
+        const answer = start({
+          repoRoot: checkoutWith(personal),
+          runtimeDir: fixtureDir('council-personal-runtime-'),
+          repository: 'owner/repo',
+          fetchConfig: configFile({ council: { automatic: AUTOMATIC, advisor: ADVISOR } }),
+          spawn: (() => {
+            spawned += 1
+            return { pid: 1, on: () => {}, unref: () => {} }
+          }) as never
+        })()
+        return { answer, spawned }
+      }
+      expect(run(null)).toEqual({ answer: { kind: 'started' }, spawned: 1 })
+      expect(run({ council: { [setting]: false } })).toEqual({ answer: { kind: 'off' }, spawned: 0 })
     })
   }
 })

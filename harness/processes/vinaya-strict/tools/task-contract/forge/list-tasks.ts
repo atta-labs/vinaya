@@ -1,9 +1,7 @@
 import type { Task, TaskIssueRef } from '../tranche-types'
-import {
-  type GhIssue,
-  ghIssueListByAnyLabel,
-  ghIssueListByAnyLabelAsync
-} from '@harness/kernel/adapters/code-host/github/gh'
+import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
+import type { Task as TrackerTask, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { repositoryTracker } from './task-tracker'
 import { findTrancheSlug, trancheLabel } from './labels'
 import { parseRationaleDeps } from './parse-rationale-deps'
 import { hasUnterminatedFence, stripCode } from '@harness/kernel/adapters/code-host/github/strip-code'
@@ -264,14 +262,7 @@ function compareTaskIds(a: string, b: string): number {
   return a.localeCompare(b)
 }
 
-/** Shared `GhIssue[] → Task[]` transform (`taskFromIssue` map + `compareTaskIds`
- * sort), the single source both the sync and async list functions call so the
- * two can never derive a different task list.
- *
- * Exported so a caller that has ALREADY fetched a slug's labeled Issues (see
- * `fetchTrancheIssuesAsync`) can derive the task list without paying a second
- * identical `gh issue list` — the pure half of `listTasksForSlug`, split out
- * rather than reimplemented, so the two can still never disagree. */
+/** Derive and sort tasks from an already-read Issue list. */
 export function tasksFromIssues(issues: GhIssue[]): Task[] {
   const tasks: Task[] = []
   for (const issue of issues) {
@@ -329,38 +320,49 @@ export function resolveDuplicateTasks(
  * that tranche. Issue title's bracketed slug is not re-validated against
  * `slug` — the `vinaya/tranche:<slug>` label is the authoritative membership
  * signal; a title typo should not silently drop a real task. */
-export function listTasksForSlug(owner: string, repo: string, slug: string): Task[] {
-  return tasksFromIssues(ghIssueListByAnyLabel(owner, repo, [trancheLabel(slug)]))
+export async function listTasksForSlugAsync(
+  owner: string,
+  repo: string,
+  slug: string,
+  tracker?: Tracker
+): Promise<Task[]> {
+  return tasksFromIssues(await fetchTrancheIssuesAsync(owner, repo, slug, tracker))
 }
 
-/** Async twin of `listTasksForSlug` — non-blocking `gh` exec, same transform. */
-export async function listTasksForSlugAsync(owner: string, repo: string, slug: string): Promise<Task[]> {
-  return tasksFromIssues(await fetchTrancheIssuesAsync(owner, repo, slug))
+/** The shared label read for tasks, lifecycle and Milestone attachment facts. */
+export async function fetchTrancheIssuesAsync(
+  owner: string,
+  repo: string,
+  slug: string,
+  tracker?: Tracker
+): Promise<GhIssue[]> {
+  const source = tracker ?? (await repositoryTracker(`${owner}/${repo}`))
+  return (await source.listTasks({ labels: [trancheLabel(slug)], state: 'all' })).map(issueFromTrackerTask)
 }
 
-/**
- * The raw `vinaya/tranche:<slug>`-labeled Issue list — the ONE fetch that
- * `tasksFromIssues` (the task list) and `issueMilestonesFromIssues` (L4's
- * Milestone-attachment facts) both derive from.
- *
- * Both derivations previously ran their own copy of this identical query, so
- * a caller needing both paid two round trips per slug (measured: 6.4 s + 6.9 s
- * across 6 tranches in `verify-coherence.ts`'s sweep). Fetch once, derive
- * twice. `--state all` and the `--json` field set are `gh.ts`'s single arg
- * vector, so what comes back here is byte-identical to what either wrapper
- * fetched before.
- */
-export async function fetchTrancheIssuesAsync(owner: string, repo: string, slug: string): Promise<GhIssue[]> {
-  return ghIssueListByAnyLabelAsync(owner, repo, [trancheLabel(slug)])
+function issueFromTrackerTask(task: TrackerTask): GhIssue {
+  return {
+    number: Number(task.ref),
+    title: task.title,
+    body: task.body,
+    state: task.state === 'open' ? 'OPEN' : 'CLOSED',
+    labels: task.labels.map((name) => ({ name })),
+    milestone:
+      task.group === null
+        ? null
+        : { title: task.group, ...(task.groupRef === undefined ? {} : { number: Number(task.groupRef) }) },
+    stateReason:
+      task.closeReason === 'completed' ? 'COMPLETED' : task.closeReason === 'not_planned' ? 'NOT_PLANNED' : null
+  }
 }
 
 /**
  * Resolves an arbitrary Issue's title + labels to its Vinaya task identity, if
- * it has one — the REVERSE of `taskFromIssue`/`listTasksForSlug` (those start
+ * it has one — the REVERSE of `taskFromIssue`/`listTasksForSlugAsync` (those start
  * from a known tranche slug and list its tasks; this starts from an
  * unknown Issue and asks "is this a task Issue, and if so which task?").
  *
- * Same authoritative-signal discipline as `listTasksForSlug`'s doc comment:
+ * Same authoritative-signal discipline as `listTasksForSlugAsync`'s doc comment:
  * the `vinaya/tranche:<slug>` label — not the title's bracketed text — is the
  * slug source. The title only needs to match the `[<slug>] <id> — ...`
  * shape closely enough to yield a task id; a bracket/label slug mismatch

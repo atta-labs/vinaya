@@ -399,6 +399,19 @@ function extractFindingSeverities(
 }
 
 /**
+ * The words of each finding of a verdict comment, read with the same line shape as
+ * `extractFindingSeverities`: the severity, the place and the description without its
+ * `F<n> <class>[ <state>]:` head. A finding with no words is left out. Which comment of a pull
+ * request counts is the caller's choice (`newestVerdictBodies`).
+ */
+export function extractFindingRemarks(comment: string): { severity: string; location: string; words: string }[] {
+  return [...comment.matchAll(FINDING_SEVERITY_LINE)].flatMap((m) => {
+    const words = ((m[3] as string | undefined) ?? '').trim().replace(FINDING_DESCRIPTION_STATE, '').trim()
+    return words === '' ? [] : [{ severity: m[1] as string, location: m[2] as string, words }]
+  })
+}
+
+/**
  * VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
  * `headSha` is `null` in two distinct situations that both mean "cannot
  * confirm this verdict covers the current head": no verdict comment matched

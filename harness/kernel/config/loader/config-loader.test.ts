@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
   createConfigLoader,
   isMissingFileError,
+  isTrackedByGit,
+  locateLocalOverrideFile,
   readLocalOverrideFile,
+  readStopFile,
   resolveCiTrustAnchorProbeRef,
   schemaIssueDetail
 } from './config-loader'
@@ -147,6 +151,65 @@ describe('the configuration loader', () => {
       delete process.env.KERNEL_LOADER_TEST_SUPPRESS
     }
   })
+
+  test('the async read tells a failed read from a repository without the file, and prints nothing', async () => {
+    const fails = (message: string, code?: string) => async () => {
+      throw Object.assign(new Error(message), code ? { code } : {})
+    }
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      expect(await loader.loadTrustAnchorConfigRead(async () => encode({ name: 'a' }))).toEqual({
+        kind: 'config',
+        config: { name: 'a' }
+      })
+      expect(await loader.loadTrustAnchorConfigRead(fails('gh: Not Found (HTTP 404)'))).toEqual({ kind: 'missing' })
+      expect(await loader.loadTrustAnchorConfigRead(fails('could not connect'))).toEqual({
+        kind: 'unreadable',
+        reason: 'could not connect'
+      })
+      expect((await loader.loadTrustAnchorConfigRead(fails('"gh" not found in $PATH', 'ENOENT'))).kind).toBe(
+        'unreadable'
+      )
+      expect((await loader.loadTrustAnchorConfigRead(async () => encode({ size: 'big' }))).kind).toBe('unreadable')
+      expect(out).not.toHaveBeenCalled()
+    } finally {
+      out.mockRestore()
+    }
+  })
+
+  test('the throwing read says once that it found a file it could not use', () => {
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      expect(loader.loadTrustAnchorConfigOrThrow(() => encode({ size: 'big' }))).toBeNull()
+      expect(loader.takeUnusableTrustAnchor()).toBe(true)
+      expect(loader.takeUnusableTrustAnchor()).toBe(false)
+      expect(loader.loadTrustAnchorConfigOrThrow(() => encode({}))).toEqual({})
+      expect(loader.takeUnusableTrustAnchor()).toBe(false)
+    } finally {
+      out.mockRestore()
+    }
+  })
+
+  test('a local override file is found from a linked worktree, marked as such, and known to git or not', () => {
+    const repo = join(root, 'checkout')
+    mkdirSync(repo)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+    git('init', '-q')
+    git('-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
+    const linked = join(repo, '.worktrees', 'wt')
+    git('worktree', 'add', '-q', '-b', 'wt', linked)
+    const options = { fileName: 'personal.json', overridableKeys: [], suppressedBy: [] }
+    expect(locateLocalOverrideFile(options, repo)).toBeNull()
+    writeFileSync(join(repo, 'personal.json'), '{}')
+    expect(locateLocalOverrideFile(options, repo)?.linkedWorktree).toBe(false)
+    expect(locateLocalOverrideFile(options, linked)?.linkedWorktree).toBe(true)
+    expect(readLocalOverrideFile(options, linked)).toBeNull()
+    expect(isTrackedByGit(repo, 'personal.json')).toBe(false)
+    git('add', '-f', 'personal.json')
+    expect(isTrackedByGit(repo, 'personal.json')).toBe(true)
+    // A question git does not answer never lets the file in.
+    expect(isTrackedByGit(join(root, 'home'), 'personal.json')).toBe(true)
+  })
 })
 
 describe('the pre-merge probe ref', () => {
@@ -159,5 +222,72 @@ describe('the pre-merge probe ref', () => {
     expect(resolveCiTrustAnchorProbeRef({ ...job, GITHUB_ACTIONS: undefined }, VARIABLE)).toBeNull()
     expect(resolveCiTrustAnchorProbeRef({ ...job, GH_TOKEN: 'x' }, VARIABLE)).toBeNull()
     expect(resolveCiTrustAnchorProbeRef({ ...job, GITHUB_TOKEN: 'x' }, VARIABLE)).toBeNull()
+  })
+})
+
+describe('a personal file whose every doubt is a stop', () => {
+  const NAME = 'vinaya.config.local.json'
+
+  test('is found from a linked worktree and with a role set, and each doubt has its reason', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-')))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+    const role = process.env.VINAYA_ROLE
+    try {
+      git('init', '-q')
+      git('-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
+      const worktree = join(root, 'wt')
+      git('worktree', 'add', '-q', '-b', 'wt', worktree)
+      expect(readStopFile(NAME, worktree)).toBeNull()
+      const path = join(root, NAME)
+      writeFileSync(path, '{"factoryMode":false}')
+      process.env.VINAYA_ROLE = 'developer'
+      expect(readStopFile(NAME, worktree)).toEqual({ path, raw: { factoryMode: false } })
+      writeFileSync(path, '{')
+      expect(readStopFile(NAME, root)).toEqual({ path, unusable: 'it is not valid JSON' })
+      git('add', '-f', NAME)
+      expect(readStopFile(NAME, root)).toMatchObject({ unusable: expect.stringContaining('git tracks it') })
+      git('rm', '-q', '--cached', NAME)
+      rmSync(path)
+      symlinkSync(join(root, 'nowhere'), path)
+      expect(readStopFile(NAME, root)).toEqual({ path, unusable: 'it is a link' })
+    } finally {
+      if (role === undefined) delete process.env.VINAYA_ROLE
+      else process.env.VINAYA_ROLE = role
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('without git, no file is no stop and a file is one', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-nogit-')))
+    const path = process.env.PATH
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'pipe' })
+      const linked = join(root, 'linked')
+      mkdirSync(join(root, '.git', 'worktrees', 'linked'), { recursive: true })
+      mkdirSync(linked)
+      writeFileSync(join(linked, '.git'), `gitdir: ${join(root, '.git', 'worktrees', 'linked')}\n`)
+      writeFileSync(join(root, '.git', 'worktrees', 'linked', 'commondir'), '../..\n')
+      process.env.PATH = '/nonexistent-dir-for-this-test'
+      expect(readStopFile(NAME, root)).toBeNull()
+      expect(readStopFile(NAME, linked)).toBeNull()
+      writeFileSync(join(root, NAME), '{"factoryMode":false}')
+      for (const cwd of [root, linked])
+        expect(readStopFile(NAME, cwd)).toMatchObject({ path: join(root, NAME), unusable: expect.any(String) })
+    } finally {
+      process.env.PATH = path
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('has no place outside a repository or in one without a primary checkout', () => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-bare-')))
+    try {
+      writeFileSync(join(bare, NAME), '{')
+      expect(readStopFile(NAME, bare)).toBeNull()
+      execFileSync('git', ['init', '-q', '--bare'], { cwd: bare, stdio: 'pipe' })
+      expect(readStopFile(NAME, bare)).toBeNull()
+    } finally {
+      rmSync(bare, { recursive: true, force: true })
+    }
   })
 })

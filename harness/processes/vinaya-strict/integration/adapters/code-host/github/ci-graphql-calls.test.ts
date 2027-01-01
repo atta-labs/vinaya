@@ -71,6 +71,15 @@ if (args[0] === 'api' && args[1] === 'rate_limit') out = d.rateLimit
 else if (args[0] === 'api' && /^repos\\/[^/]+\\/[^/]+\\/pulls\\/\\d+$/.test(path) && path.endsWith('/' + pr)) out = d.rest.pull
 else if (args[0] === 'api' && path.includes('/issues/' + pr + '/comments')) out = args.includes('--slurp') ? d.rest.pullComments : page === 1 ? d.rest.pullComments.flat() : []
 else if (args[0] === 'api' && path.includes('/issues/' + issue + '/comments')) out = page === 1 ? d.rest.issueComments : []
+else if (args[0] === 'api' && path.includes('/milestones?')) out = []
+else if (args[0] === 'api' && path.includes('/labels?')) out = d.rest.issue.labels
+else if (args[0] === 'api' && path.includes('/issues?')) {
+  const label = new URLSearchParams(path.split('?')[1]).get('labels')
+  out = d.rest.issue.labels.some(({ name }) => name === label) && page === 1 ? [d.rest.issue] : []
+}
+else if (args[0] === 'api' && args[1] === 'graphql' && joined.includes('open: issues(states: OPEN)')) out = {
+  data: { repository: { labels: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: d.rest.issue.labels.map(({ name }) => ({ name, open: { totalCount: Number(d.rest.issue.state === 'open') }, all: { totalCount: 1 } })) } } }
+}
 else if (args[0] === 'api' && /\\/issues\\/\\d+$/.test(path) && path.endsWith('/' + issue)) out = d.rest.issue
 else if (args[0] === 'pr' && args[1] === 'view' && (args[2] === String(pr) || args[2] === undefined || args[2].startsWith('-') || args[2] === ${JSON.stringify(BRANCH)})) out = { ...d.gh.pull, comments: d.gh.pullComments }
 else if (args[0] === 'issue' && args[1] === 'view' && args[2] === String(issue)) out = { ...d.gh.issue, comments: d.gh.issueComments }

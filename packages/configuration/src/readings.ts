@@ -15,6 +15,7 @@ import {
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy'
 import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture'
 import type { SettingReading, SettingValue } from './answer'
+import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, type NumberUnit } from './settings'
 
 /**
  * Turns one parsed configuration into what the Configuration screen shows. Pure: whatever depends on the computer
@@ -54,15 +55,35 @@ export type ReadingContext = {
 
 export type Readings = { readings: Record<string, SettingReading>; changedHere: number }
 
+/** A locked setting by its name on the screen; the name of a group of settings stays as the file writes it. */
+const settingName = (key: string): string =>
+  CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings)).find(
+    (setting) => setting.id === key
+  )?.name ?? key
+
 const AT_EACH_START = 'At each start'
 const OWN_FOLDER = 'Your own folder'
 const OWN_COMMAND = 'Your own command'
 const NO_LIMIT = 'No limit'
 const RUNS_ON = { laptop: 'On this computer', team: 'On a team server', public: 'On the Vinaya website' }
 
-const digits = (value: number): string => String(Math.round(value * 100) / 100)
+function digits(value: number): string {
+  const rounded = Math.round(value * 100) / 100
+  // Keep enough precision near one for the displayed number to select the right unit.
+  return String(rounded === 1 ? value : rounded)
+}
 const minutesOf = (ms: number): string => digits(ms / 60_000)
 const hoursOf = (ms: number): string => digits(ms / 3_600_000)
+
+function silenceWords(quiet: number, dead: number): string {
+  const unit = NUMBER_UNITS.minutes
+  const quietValue = digits(quiet)
+  const deadValue = digits(dead)
+  const quietUnit = numberUnit(quietValue, unit)
+  const deadUnit = numberUnit(deadValue, unit)
+  if (quietUnit === unit.plural && deadUnit === unit.plural) return `${quietValue} and ${deadValue} ${unit.plural}`
+  return `${quietValue} ${quietUnit} and ${deadValue} ${deadUnit}`
+}
 
 const counted = (count: number, one: string, many: string, none = 'None'): string =>
   count === 0 ? none : `${count} ${count === 1 ? one : many}`
@@ -118,10 +139,19 @@ function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readin
   }
   let changedHere = 0
   // a limit of 0 is one the factory does not apply; a word stands for it, with no unit
-  const limit = (team: number, mine: number | undefined, show: (n: number) => string, unit: string): SettingReading => {
+  const limit = (
+    team: number,
+    mine: number | undefined,
+    show: (n: number) => string,
+    unit: NumberUnit
+  ): SettingReading => {
     if (mine === undefined || mine === team) return { value: show(team) }
     changedHere += 1
-    return { value: show(mine), team: team === 0 && unit === 'hours' ? show(team) : `${show(team)} ${unit}` }
+    const teamValue = show(team)
+    return {
+      value: show(mine),
+      team: teamValue === NO_LIMIT ? teamValue : `${teamValue} ${numberUnit(teamValue, unit)}`
+    }
   }
   const readings: Record<string, SettingReading> = {
     'reviewPolicy.codeReviewThreshold': { value: CODE_THRESHOLD_WORDS[policy.codeReviewThreshold] },
@@ -130,19 +160,19 @@ function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readin
       config?.reviewPolicy?.maxRounds ?? FACTORY_DEFAULTS.maxRounds,
       local?.maxRounds,
       digits,
-      'rounds'
+      NUMBER_UNITS.rounds
     ),
     'reviewPolicy.maxTaskMinutes': limit(
       policy.maxTaskMinutes,
       local?.maxTaskMinutes,
       (n) => (n === 0 ? NO_LIMIT : digits(n / 60)),
-      'hours'
+      NUMBER_UNITS.hours
     ),
     'reviewPolicy.readyPushTimeoutMinutes': limit(
       policy.readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
       local?.readyPushTimeoutMinutes,
       digits,
-      'minutes'
+      NUMBER_UNITS.minutes
     )
   }
   return { readings, changedHere }
@@ -187,6 +217,8 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
   const entries: Entry[] = [
     ['planning.autoApprove', resolvePlanAutoApprove(config)],
     ['factoryMode', resolveFactoryMode(config)],
+    ['riskyChanges', config.riskyChanges?.map(({ name }) => name).join(', ') || 'None'],
+    ['hardSettings', (config.hardSettings ?? []).map(settingName).join(', ') || 'None'],
     ['scopeBoundary', resolveScopeBoundary(config) === 'record'],
     ['principals', (config.principals ?? []).join(', ')],
     ['releaseActor', resolveReleaseActor(config)],
@@ -281,7 +313,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ],
     ['use-good-ideas-without-asking-me', false],
     ['where-this-website-runs', RUNS_ON[context.mode]],
-    ['missionControl', `${digits(quiet)} and ${digits(dead)} minutes`]
+    ['missionControl', silenceWords(quiet, dead)]
   ]
 
   const readings: Record<string, SettingReading> = { ...review.readings }

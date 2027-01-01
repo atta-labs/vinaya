@@ -10,6 +10,7 @@ import {
   readLayoutFile,
   shardFilesToRun
 } from './ci-test-selection'
+import { lastJson, personalCheckout } from '../tests/lib/personal-checkout'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 
@@ -385,4 +386,25 @@ describe('eligibility follows the workspace members discovery finds', () => {
       native: [`${ROOT}/packages/v/src/v.test.ts`]
     })
   })
+})
+
+describe('the configuration a pull request’s test selection reads', () => {
+  it('is the team’s, with a personal file that differs', () => {
+    const team = { dispatch: { agent: 'claude' }, batch: { maxCapacity: 3 }, prePush: { alwaysRun: ['a.test.ts'] } }
+    const checkout = personalCheckout({
+      team,
+      personal: { dispatch: { agent: 'codex' }, batch: { maxCapacity: 9 }, prePush: { alwaysRun: [] } }
+    })
+    try {
+      const compose = JSON.stringify(join(import.meta.dir, 'config', 'compose'))
+      const read = checkout.run(`import { loadConfig } from ${compose}
+console.log(JSON.stringify(loadConfig()))
+process.exit(0)
+`)
+      expect(lastJson(read)).toEqual(team)
+      expect(checkout.ghCalls()).toEqual([])
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
 })

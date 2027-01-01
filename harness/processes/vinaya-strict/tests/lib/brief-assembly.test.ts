@@ -1659,8 +1659,11 @@ describe('a start builds its reads with the repeats', () => {
     number: 11,
     title: '[fixture] 1 — Fix(cli): The fixture task',
     body: 'fixture body',
-    state: 'OPEN',
+    state: 'open',
     labels: [{ name: 'vinaya/tranche:fixture' }],
+    html_url: 'https://github.com/acme/widgets/issues/11',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
     milestone: null
   }
 
@@ -1676,7 +1679,7 @@ describe('a start builds its reads with the repeats', () => {
       if (lose !== 'gh') writeFileSync(lost, '')
       writeFileSync(
         join(dir, 'gh'),
-        `#!/bin/sh\nif [ ! -f '${lost}' ]; then : > '${lost}'; echo 'error connecting to api.github.com' >&2; exit 1; fi\nif [ "$1" = "api" ]; then echo '[]'; exit 0; fi\ncat '${join(dir, 'issues.json')}'\n`
+        `#!/bin/sh\nif [ ! -f '${lost}' ]; then : > '${lost}'; echo 'error connecting to api.github.com' >&2; exit 1; fi\ncase "$2" in\n  repos/acme/widgets/issues?*) cat '${join(dir, 'issues.json')}' ;;\n  *) echo '[]' ;;\nesac\n`
       )
       chmodSync(join(dir, 'gh'), 0o755)
       writeFileSync(join(dir, 'issues.json'), JSON.stringify([ISSUE]))
@@ -1717,11 +1720,13 @@ console.log(JSON.stringify({ answer, waits, requests }, (_, v) => (v instanceof 
   })
 
   it('answers the read of the open Issues after one lost connection', async () => {
-    const data = { repository: { tranche_fixture: { nodes: [{ number: 11, body: 'b', labels: { nodes: [] } }] } } }
-    const out = await runRead("reads.openIssues('fixture')", 'network', data)
-    expect(out.answer).toEqual({ ok: true, issues: [['fixture', [{ number: 11, body: 'b', labels: [] }]]] })
+    const out = await runRead("reads.openIssues('fixture')", 'gh', null)
+    expect(out.answer).toEqual({
+      ok: true,
+      issues: [['fixture', [{ number: 11, body: ISSUE.body, labels: ['vinaya/tranche:fixture'] }]]]
+    })
     expect(out.waits).toEqual([2000])
-    expect(out.requests).toBe(2)
+    expect(out.requests).toBe(0)
   })
 
   it('answers the read of the merge facts after one lost connection', async () => {

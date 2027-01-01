@@ -246,7 +246,7 @@ import {
   lookupGreenRun,
   recordGreenTestRun,
   replaceEvidenceBlock,
-  resolveCommandTimeoutMs,
+  resolveRunCommandTimeoutMs,
   type TestRunCache,
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
@@ -2812,7 +2812,7 @@ export async function runExplicitCommandsLive(input: {
         commandDone(command, 'timeout', 0)
         return finish('timed-out')
       }
-      const limit = Math.min(input.commandTimeoutMs ?? resolveCommandTimeoutMs(), remaining)
+      const limit = Math.min(input.commandTimeoutMs ?? resolveRunCommandTimeoutMs(), remaining)
       const { ownedRun, runToken, registry } = await openSupervisedRun(input.registryDir)
       const commandStarted = now()
       const stream = `cmd-${index}`

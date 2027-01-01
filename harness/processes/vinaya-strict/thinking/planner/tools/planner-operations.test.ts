@@ -1,7 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { lastJson, personalCheckout } from '@harness/workflow/tests/lib/personal-checkout'
 import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
 import { publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'
@@ -1937,6 +1939,8 @@ describe('publishApprovedTasks', () => {
       readActor: () => 'maintainer',
       principals: () => ['maintainer'],
       env: {},
+      // In no repository, so that no case reads this checkout's own personal file.
+      personalFolder: tmpdir(),
       ...over
     })
     const fingerprint = draftFingerprint(plan())
@@ -1960,6 +1964,30 @@ describe('publishApprovedTasks', () => {
       for (const p of forge.posted)
         expect(p.body).toContain('Approved by: configuration (planning.autoApprove), plan review round 1')
       cleanup()
+    })
+
+    it("refuses the configuration's approval for a personal false, and the Principal's then publishes", async () => {
+      const deps = setup(undefined, plan(), null)
+      const { forge, written } = recordingForge()
+      const folder = mkdtempSync(join(tmpdir(), 'plan-personal-'))
+      try {
+        execFileSync('git', ['init', '-q', folder])
+        const held = gate(undefined, { personalFolder: folder })
+        // An approval the configuration gave before the line was added no longer publishes.
+        expect(approve(deps, gate()).ok).toBe(true)
+        writeFileSync(join(folder, 'vinaya.config.local.json'), '{"planning":{"autoApprove":false}}')
+        const refused = approve(deps, held)
+        expect(refused.ok).toBe(false)
+        if (!refused.ok) expect(refused.findings[0]?.message).toContain('vinaya.config.local.json holds it')
+        expect((await publish(deps, forge, held)).ok).toBe(false)
+        expect(written).toEqual([])
+        expect(approveStoredPlanReview({ tranche: TRANCHE, fingerprint }, deps, held).ok).toBe(true)
+        expect((await publish(deps, forge, held)).ok).toBe(true)
+        expect(written).toHaveLength(3)
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+        cleanup()
+      }
     })
 
     it('is refused with the key off, absent or unreadable, storing nothing', () => {
@@ -2884,4 +2912,89 @@ describe('the model of a plan review', () => {
       rmSync(checkout, { recursive: true, force: true })
     }
   })
+})
+
+describe("the personal model and limit of a plan's review", () => {
+  const module = (path: string) => JSON.stringify(join(import.meta.dirname, path))
+  const OPERATIONS = module('planner-operations')
+  const TOOLS = module('planner-tools')
+  const COORDINATOR = module('../../../tools/plan-review/coordinator')
+  const STORE = module('../../../tools/plan-draft/store')
+  const DRAFT = module('../../../tools/plan-draft/draft')
+  const team = { planning: { reviewRoundLimit: 3, reviewModel: { claude: 'team-model', codex: 'team-model' } } }
+  const personal = { planning: { reviewRoundLimit: 1, reviewModel: { claude: 'own-model', codex: 'own-model' } } }
+  const draft: PlanDraft = {
+    schemaVersion: 1,
+    tranche: 'demo',
+    revision: 'a'.repeat(40),
+    reviewQuestionVersion: 'q1',
+    tasks: [{ number: 1, issue: null, title: 'First', body: 'Boundary.', labels: [] }],
+    scope: [{ item: 'Alpha', disposition: { kind: 'delivered', task: 1 } }]
+  }
+  /** Two rounds that left the same finding open: review stops at a limit of 1 and goes on at 3. */
+  const SEED = `import { writePlanDraft } from ${STORE}
+import { draftFingerprint } from ${DRAFT}
+import { emptyReviewState, writeReviewState } from ${COORDINATOR}
+const draft = ${JSON.stringify(draft)}
+const dir = process.env.VINAYA_RUNTIME_DIR
+writePlanDraft(dir, draft)
+const fingerprint = draftFingerprint(draft)
+const round = (n) => ({ round: n, fingerprint, agent: 'codex', scope: null, verdict: 'not_approved', approvedTasks: [], taskHashes: {},
+  review: { schemaVersion: 1, draftFingerprint: fingerprint, questionVersion: 'q1', revision: draft.revision, summary: 's', answers: [], findings: [], confirmations: [] } })
+writeReviewState(dir, { ...emptyReviewState('demo'), rounds: [round(1), round(2)], findings: [
+  { id: 'f1', round: 1, question: 1, task: null, state: 'open', resolution: 'fix it', evidence: [], resolvedInRound: null }
+] })
+`
+  /** The dependencies the review starts with, then its status, decision and approval, in this order. */
+  const ASK = `import { approveStoredPlanReview, decideStoredPlanReview, readStoredPlanReviewStatus, realCoordinatorDeps } from ${OPERATIONS}
+const deps = realCoordinatorDeps()
+const status = readStoredPlanReviewStatus('demo')
+const fingerprint = status.status.fingerprint
+const approved = approveStoredPlanReview({ tranche: 'demo', fingerprint })
+const decided = decideStoredPlanReview({ tranche: 'demo', fingerprint, choice: 'allow_one_more' })
+console.log(JSON.stringify({
+  model: deps.model, limit: deps.roundLimit,
+  status: [status.status.roundLimit, status.status.limitReached],
+  approved: approved.ok, decided: decided.ok ? decided.status.roundLimit : decided.findings[0].message
+}))
+`
+
+  it('counts for the review, its status, its decision and its approval, also with a role in a linked worktree', () => {
+    const checkout = personalCheckout({ team, personal })
+    try {
+      const worktree = join(checkout.root, '..', 'worktree')
+      execFileSync('git', ['worktree', 'add', '-q', worktree, '-b', 'side'], { cwd: checkout.root, stdio: 'ignore' })
+      const own = { model: 'own-model', limit: 1, status: [1, true], approved: false, decided: 1 }
+      for (const asked of [{}, { cwd: worktree, env: { VINAYA_ROLE: 'planner' } }]) {
+        expect(checkout.run(SEED).status).toBe(0)
+        expect(lastJson(checkout.run(ASK, asked))).toEqual(own)
+      }
+    } finally {
+      checkout.cleanup()
+    }
+  }, 90_000)
+
+  for (const [setting, value] of [
+    ['planning.reviewRoundLimit', { planning: { reviewRoundLimit: 0 } }],
+    ['planning.reviewModel', { planning: { reviewModel: { gemini: 'x' } } }]
+  ] as const) {
+    it(`ends the start of a review with a failed result when ${setting} is not valid`, () => {
+      const checkout = personalCheckout({ team, personal: value })
+      try {
+        expect(checkout.run(SEED).status).toBe(0)
+        const result = lastJson(
+          checkout.run(`import { plannerToolHandlers } from ${TOOLS}
+console.log(JSON.stringify(await plannerToolHandlers().plan_review_start({ tranche: 'demo' }, {})))
+process.exit(0)
+`)
+        ) as { ok: boolean; error: { message: string } }
+        expect(result.ok).toBe(false)
+        expect(result.error.message).toContain(checkout.file)
+        expect(result.error.message).toContain(`${setting} is not valid`)
+        expect(existsSync(join(checkout.runtimeDir, 'locks'))).toBe(false)
+      } finally {
+        checkout.cleanup()
+      }
+    }, 60_000)
+  }
 })

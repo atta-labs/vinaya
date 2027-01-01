@@ -91,6 +91,7 @@ import {
   type PendingRound,
   type RoundOutcome,
   type RoundRecord,
+  type RoundRemark,
   type RoundStats,
   type TaskClock,
   taskStartFields,
@@ -357,7 +358,8 @@ function buildRoundRecord(
   round: number,
   verdicts: VerdictObservation[],
   confidence: Confidence | null,
-  outcome: RoundOutcome
+  outcome: RoundOutcome,
+  remarks: RoundRemark[] = []
 ): RoundRecord {
   // Every column this round MEASURED, seeded at zero before a single finding
   // is counted — so a round the loop assessed and found nothing in is a
@@ -388,7 +390,7 @@ function buildRoundRecord(
       }
     }
   }
-  return { round, countsBySeverity, confidence, outcome, ...(deferred.length > 0 ? { deferred } : {}) }
+  return { round, countsBySeverity, confidence, outcome, remarks, ...(deferred.length > 0 ? { deferred } : {}) }
 }
 
 /**
@@ -431,6 +433,30 @@ function locationFile(location: string | undefined): string {
  */
 export function findingKey(role: VerdictObservation['role'], f: VerdictObservation['findings'][number]): string {
   return `${role}:${locationFile(f.location)}:${f.fingerprint ?? f.id}`
+}
+
+/**
+ * A reviewed round's remarks: every finding its reviewers returned and did not mark `resolved`, each with the key
+ * rounds are compared by and, when this round issued one, its loop identity. `identities` name findings by seat and
+ * position, which a finding the Engine appends after the returned ones never shifts.
+ */
+function roundRemarks(verdicts: VerdictObservation[], identities: readonly FindingIdentity[]): RoundRemark[] {
+  return verdicts.flatMap((verdict) =>
+    verdict.findings.flatMap((finding, index) => {
+      if (finding.state === 'resolved') return []
+      const id = identities.find((issued) => issued.role === verdict.role && issued.index === index)?.id
+      return [
+        {
+          role: verdict.role,
+          severity: finding.severity,
+          file: locationFile(finding.location),
+          words: finding.description ?? '',
+          key: findingKey(verdict.role, finding),
+          ...(id === undefined ? {} : { id })
+        }
+      ]
+    })
+  )
 }
 
 /** Every finding of a round, blocking or not, as sorted, de-duplicated keys. */
@@ -1080,6 +1106,8 @@ function assessVerdicts(
       ? null
       : settleBudgets(state, obs.round, pending.stats.head, obs.verdicts, obs.contested ?? [])
   events.push(findingsComparedEvent(state, fc, settled?.compared))
+  // What the reviewers returned, under the identities this round issued, for the closing comment.
+  const remarks = roundRemarks(obs.returned ?? obs.verdicts, settled?.ledger.reports.at(-1)?.identities ?? [])
   const carried: Pick<LoopState, 'lastIds' | 'lastBlockingFindings' | 'findingMemory' | 'findingLedger'> = {
     lastIds: carriedIds,
     lastBlockingFindings: currentBlocking,
@@ -1092,7 +1120,7 @@ function assessVerdicts(
     events.push(stopConditionMetEvent(state, obs.round, 'escalated'))
     events.push(pausedEvent(state, obs.round, 'escalation', 'escalation'))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'escalated'))
-    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'escalated')
+    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'escalated', remarks)
     const preFinalize: LoopState = {
       ...state,
       rounds: [...state.rounds, record],
@@ -1111,7 +1139,7 @@ function assessVerdicts(
   if (clean) {
     events.push(stopConditionMetEvent(state, obs.round, 'green'))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'green'))
-    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'green')
+    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'green', remarks)
     const preFinalize: LoopState = {
       ...state,
       rounds: [...state.rounds, record],
@@ -1130,7 +1158,7 @@ function assessVerdicts(
     events.push(stopConditionMetEvent(state, obs.round, 'reappearance'))
     events.push(pausedEvent(state, obs.round, 'principal_item', 'reappearance'))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))
-    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'stopped')
+    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'stopped', remarks)
     const preFinalize: LoopState = {
       ...state,
       rounds: [...state.rounds, record],
@@ -1159,7 +1187,7 @@ function assessVerdicts(
     events.push(stopConditionMetEvent(state, obs.round, condition))
     events.push(pausedEvent(state, obs.round, 'principal_item', condition))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))
-    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'stopped')
+    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'stopped', remarks)
     const preFinalize: LoopState = {
       ...state,
       rounds: [...state.rounds, record],
@@ -1216,7 +1244,7 @@ function assessVerdicts(
   }
 
   events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))
-  const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'changes_requested')
+  const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'changes_requested', remarks)
   const newState: LoopState = {
     ...state,
     rounds: [...state.rounds, record],

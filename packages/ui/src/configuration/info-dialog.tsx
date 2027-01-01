@@ -18,8 +18,7 @@ function inConfigFile({ setting, section }: About): boolean {
 
 function whoWords({ setting, reading }: About): string {
   // asked of the list, because a visitor's page takes the mark off the setting itself
-  if (!OWN_SETTINGS.some((own) => own.id === setting.id))
-    return 'The team, for everyone. You cannot change it only for yourself.'
+  if (!OWN_SETTINGS.some((own) => own.id === setting.id)) return 'The team, for everyone.'
   if (reading?.team === undefined) {
     return `The team, for everyone. And each developer, only for their own computer, in the file ${OWN_FILE} in the project folder.`
   }

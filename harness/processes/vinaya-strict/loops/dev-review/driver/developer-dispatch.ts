@@ -55,7 +55,9 @@ import {
   loadConfigChecked,
   loadTrustAnchorConfig,
   loadTrustAnchorConfigOrThrow,
+  resolveHardSettings,
   resolveReviewPolicy,
+  takeUnusableTrustAnchor,
   resolveTrustedPrincipals,
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose.js'
@@ -337,11 +339,17 @@ const POLICY_READ_ATTEMPTS = 2
  * `try` on the first attempt. This is the ONLY caller with the fail-loud
  * behaviour; `reviewPolicy` above keeps the shared fail-to-defaults contract.
  *
+ * The settings the team locks come from that same read: a personal value of one is not used. A file on the default
+ * branch that cannot be used names no list, so then no personal value is used.
+ *
  * `load` is injectable for tests only; production callers pass nothing.
  */
 export function reviewPolicyForLoop(load: () => VinayaConfig | null = loadTrustAnchorConfigOrThrow): ReviewPolicy {
-  const policy = resolveReviewPolicy(readTrustAnchorConfigWithRetry(load))
-  const local = resolveLocalPacingOverride()
+  takeUnusableTrustAnchor()
+  const config = readTrustAnchorConfigWithRetry(load)
+  const hardSettings = takeUnusableTrustAnchor() ? null : resolveHardSettings(config)
+  const policy = resolveReviewPolicy(config)
+  const local = resolveLocalPacingOverride(process.cwd(), { hardSettings })
   if (!local) return policy
   // Only the pacing fields move; the thresholds stay on the default branch's policy.
   return {

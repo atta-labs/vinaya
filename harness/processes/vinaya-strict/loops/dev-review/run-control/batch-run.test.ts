@@ -52,7 +52,9 @@ import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
 import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
 import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
-import { type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
+import { defaultMergeStepDeps, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
+
+import { lastJson, personalCheckout } from '@harness/workflow/tests/lib/personal-checkout'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
@@ -1172,11 +1174,15 @@ describe('the batch over every plan and what it merges', () => {
   }
 
   /** The batch over every plan over tasks whose runs all published, each pull request numbered as its task. */
-  function published(tasks: PlanTask[], factoryMode = true) {
+  function published(
+    tasks: PlanTask[],
+    factoryMode = true,
+    over: { step?: MergeStepDeps; log?: (line: string) => void; stop?: AbortController } = {}
+  ) {
     const record = recordBatch(runtimeDir, repo, { tranche: EVERY_PLAN_BATCH, agent: 'claude', capacity: 3 }, [])
     const asked: string[] = []
     const writes: number[] = []
-    const step = mergeStep(factoryMode, writes)
+    const step = over.step ?? mergeStep(factoryMode, writes)
     const controller = createBatchController(record, {
       runtimeDir,
       repo,
@@ -1196,7 +1202,8 @@ describe('the batch over every plan and what it merges', () => {
         return stepMerge(step, (task as PlanTask).plan?.tranche ?? '', { id: task.id }, pullRequest)
       },
       everyPlan: { plans: { read: async () => tasks, setAside: () => false }, otherLoops: (read) => [...read] },
-      sleep: async () => {}
+      sleep: async () => over.stop?.abort(),
+      ...(over.log ? { log: over.log } : {})
     })
     return { controller, asked, writes, record }
   }
@@ -1215,6 +1222,28 @@ describe('the batch over every plan and what it merges', () => {
     await world.controller.tick()
     expect(world.asked).toEqual(['3'])
     expect(world.writes).toEqual([3])
+  })
+
+  test("the batch's log line names the personal file that holds a merge", async () => {
+    const folder = join(scratch, 'personal')
+    git(scratch, 'init', folder)
+    writeFileSync(join(folder, 'vinaya.config.local.json'), '{"factoryMode":false}')
+    const writes: number[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    const step: MergeStepDeps = {
+      ...mergeStep(true, writes),
+      ...(({ readFactoryMode, readPersonalHold }) => ({ readFactoryMode, readPersonalHold }))(
+        defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), folder)
+      )
+    }
+    const world = published([planTask(3)], true, { step, log: (line) => lines.push(line), stop })
+    claim(world.record, planTask(3), true)
+    await world.controller.run(stop.signal)
+    const line = lines.join('\n')
+    expect(line).toContain('merge 3: ready to merge: the personal file ')
+    expect(line).toContain('vinaya.config.local.json holds it')
+    expect(writes).toEqual([])
   })
 
   test('every plan: with factory mode off nothing is merged', async () => {
@@ -1444,4 +1473,72 @@ describe('a recorded batch with an edge that names no Issue', () => {
     await w.run(corrected)
     expect(w.seen.started).toEqual(['1'])
   })
+})
+
+describe('a batch run: the personal ceiling', () => {
+  const RUN = JSON.stringify(join(import.meta.dir, 'batch-run'))
+  const START = JSON.stringify(join(import.meta.dir, 'batch-start'))
+  const RECORD = JSON.stringify(join(import.meta.dir, 'batch-record'))
+  const team = { batch: { maxCapacity: 3 } }
+
+  /** The real loading and the real start of a batch; says what came of it without reading any plan. */
+  function started(checkout: ReturnType<typeof personalCheckout>, capacity: number) {
+    return lastJson(
+      checkout.run(`import { runBatch } from ${RUN}
+import { startBatch } from ${START}
+let outcome = 'not started'
+try {
+  await runBatch({ tranche: 'published-plan', agent: 'codex', capacity: ${capacity} }, {
+    startBatch: async (input, deps) => {
+      const source = { snapshot: async () => { throw new Error('the capacity was accepted') } }
+      const record = await startBatch(input, { ...deps, source })
+      outcome = 'goes on with ' + record.capacity
+      throw new Error(outcome)
+    },
+    recordStart: () => {}
+  })
+} catch (error) {
+  console.log(JSON.stringify(String(error.message)))
+}
+process.exit(0)
+`)
+    ) as string
+  }
+
+  test('a ceiling above the team’s accepts more, and one below it accepts less', () => {
+    const checkout = personalCheckout({ team, personal: { batch: { maxCapacity: 6 } } })
+    try {
+      expect(started(checkout, 5)).not.toContain('exceeds the configured maximum')
+      checkout.write({ batch: { maxCapacity: 2 } })
+      expect(started(checkout, 3)).toContain('batch.maxCapacity = 2')
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
+
+  test('a batch created before the file changed goes on with its recorded capacity', () => {
+    const checkout = personalCheckout({ team, personal: { batch: { maxCapacity: 2 } } })
+    try {
+      const made = checkout.run(`import { recordBatch } from ${RECORD}
+recordBatch(${JSON.stringify(checkout.runtimeDir)}, { owner: 'acme', repo: 'widgets' }, { tranche: 'published-plan', agent: 'codex', capacity: 5 }, [])
+`)
+      expect(made.status).toBe(0)
+      expect(started(checkout, 5)).toBe('goes on with 5')
+      checkout.write({ batch: { maxCapacity: 0 } })
+      expect(started(checkout, 5)).toBe('goes on with 5')
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
+
+  test('a ceiling that is not valid ends the start, naming the file and the setting', () => {
+    const checkout = personalCheckout({ team, personal: { batch: { maxCapacity: 0 } } })
+    try {
+      const outcome = started(checkout, 1)
+      expect(outcome).toContain(checkout.file)
+      expect(outcome).toContain('batch.maxCapacity is not valid')
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
 })

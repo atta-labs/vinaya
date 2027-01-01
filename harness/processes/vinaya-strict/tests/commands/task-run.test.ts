@@ -27,6 +27,10 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/start-refusal.js'
 import type { RunTaskDeps } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
 import { DispatchTaskError } from '@harness/workflow/tools/task-contract/dispatch-task.js'
+import { recordedRunAgent, runTask } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
+import { writePauseState } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
+import { lastJson, personalCheckout } from '../lib/personal-checkout.js'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -558,5 +562,102 @@ describe('vinaya task run: the record of a start', () => {
         })
     })
     expect(await run(ARGS, unwritable.deps)).toEqual(recorded)
+  })
+})
+
+const TASK_RUN_MODULE = JSON.stringify(join(CLI_ROOT, 'src', 'commands', 'task-run'))
+
+/** The input a `task run --background` start hands on, from a checkout with its own personal file. */
+function startedWith(checkout: ReturnType<typeof personalCheckout>, flags: string[]) {
+  return lastJson(
+    checkout.run(`import { taskRunCommand } from ${TASK_RUN_MODULE}
+await taskRunCommand(['a-plan', '1', '--background', ...${JSON.stringify(flags)}], {
+  engineRefusal: () => null,
+  runDeps: {},
+  recordStart: () => {},
+  startBackground: async (input) => {
+    process.stdout.write('\\n' + JSON.stringify({ agent: input.agent, defaulted: input.agentDefaulted ?? false }) + '\\n')
+    process.exit(0)
+  }
+})
+`)
+  )
+}
+
+describe('vinaya task run — the personal agent', () => {
+  it('is the default of a new start, and a flag still wins', () => {
+    const checkout = personalCheckout({
+      team: { dispatch: { agent: 'claude' } },
+      personal: { dispatch: { agent: 'codex' } }
+    })
+    try {
+      expect(startedWith(checkout, [])).toEqual({ agent: 'codex', defaulted: true })
+      expect(startedWith(checkout, ['--agent', 'claude'])).toEqual({ agent: 'claude', defaulted: false })
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
+
+  it('ends the start when it is not valid, naming the file and the setting, with nothing started', () => {
+    const checkout = personalCheckout({
+      team: { dispatch: { agent: 'claude' } },
+      personal: { dispatch: { agent: 'gemini' } }
+    })
+    try {
+      // The stand-in code host answers, so the team's list of locked settings is read.
+      const r = spawnSyncBudgeted(
+        process.execPath,
+        [INDEX, 'task', 'run', 'a-plan', '1'],
+        { cwd: checkout.root, env: checkout.env, encoding: 'utf8' },
+        SUBPROCESS_BUDGET_MS
+      )
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain(checkout.file)
+      expect(r.stderr).toContain('dispatch.agent is not valid')
+      expect(existsSync(checkout.runtimeDir)).toBe(false)
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
+
+  /** The agent a run asks the model for, which is the one it goes on to start. */
+  async function agentOfRun(recorded: 'codex' | null, defaulted: boolean): Promise<string> {
+    let seen = ''
+    const before = process.env.VINAYA_UNATTENDED
+    try {
+      await runTask({ issue: 7, agent: 'claude', ...(defaulted ? { agentDefaulted: true } : {}) }, {
+        runnerConfig: () => null,
+        prepareIssueTask: async () => ({ issue: 7 }),
+        recordedAgent: async () => recorded,
+        resolveModelForDispatch: async (agent: string) => {
+          seen = agent
+          throw new Error('stop here')
+        }
+      } as unknown as RunTaskDeps)
+    } catch (error) {
+      if ((error as Error).message !== 'stop here') throw error
+    } finally {
+      if (before === undefined) delete process.env.VINAYA_UNATTENDED
+      else process.env.VINAYA_UNATTENDED = before
+    }
+    return seen
+  }
+
+  it('leaves a run that goes on with the agent it recorded', async () => {
+    expect(await agentOfRun('codex', true)).toBe('codex')
+    expect(await agentOfRun(null, true)).toBe('claude')
+    expect(await agentOfRun('codex', false)).toBe('claude')
+  })
+
+  it("reads the recorded agent from the run's held pause", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'recorded-agent-'))
+    expect(await recordedRunAgent(7, root)).toBeNull()
+    writePauseState(root, { task: 7, agent: 'codex' } as Parameters<typeof writePauseState>[1])
+    expect(await recordedRunAgent(7, root)).toBe('codex')
+  })
+
+  it('is left off the printed background command when the command named none', () => {
+    const notice = attachedRunNotice({ issue: 7, agent: 'codex', agentDefaulted: true }, true)
+    expect(notice).not.toContain('--agent')
   })
 })

@@ -151,7 +151,12 @@ async function classifyReadiness(trancheSlug: string, taskId: string): Promise<D
     })
 
     const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || ''
-    const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token)
+    const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token, (reason) =>
+      warn(
+        `the open Issues of tranche "${trancheSlug}" could not be read (${reason ?? 'reason withheld'}), so the Issue rationale was not checked.`,
+        'Confirm `gh auth status` passes and the forge is reachable, then re-run `vinaya-check first-push-dispatch`.'
+      )
+    )
     const openIssues = openIssuesBySlug.get(trancheSlug) ?? []
 
     const issueFacts = task.issue !== null ? snapshot.facts.get(task.id) : undefined

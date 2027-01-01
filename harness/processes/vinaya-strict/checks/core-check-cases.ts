@@ -160,6 +160,8 @@ case "$1 $2" in
   "issue view") if [ -f "$HOME/gh-issue-view.json" ]; then cat "$HOME/gh-issue-view.json"; else echo "[]"; fi ;;
   "auth status") exit 0 ;;
   "auth token") exit 1 ;;
+  "api graphql") case "$*" in *"labels(first:"*) echo '{"data":{"repository":{"labels":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;; *) echo "[]" ;; esac ;;
+  "api repos/acme/widget/issues?"*) if [ -f "$HOME/gh-issue-rows.json" ]; then cat "$HOME/gh-issue-rows.json"; else echo "[]"; fi ;;
   "api repos/{owner}/{repo}/git/ref/heads/"*) if [ -f "$HOME/gh-ref-sha.txt" ]; then cat "$HOME/gh-ref-sha.txt"; else exit 1; fi ;;
   "api repos/{owner}/{repo}/issues/"*"/comments"*) if [ -f "$HOME/gh-issue-comments.json" ]; then cat "$HOME/gh-issue-comments.json"; else echo "[]"; fi ;;
   "api repos/{owner}/{repo}/issues/"*"/timeline") if [ -f "$HOME/gh-timeline.json" ]; then cat "$HOME/gh-timeline.json"; else echo "[]"; fi ;;
@@ -252,7 +254,13 @@ export function createFixture(base?: (repo: CaseRepo) => void): Fixture {
     git('commit', '-m', message, '--allow-empty', '--no-verify')
   }
   const serveForge: CaseRepo['serveForge'] = (forge) => {
-    if (forge.issues) writeFileSync(join(home, 'gh-issues.json'), JSON.stringify(forge.issues))
+    if (forge.issues) {
+      writeFileSync(join(home, 'gh-issues.json'), JSON.stringify(forge.issues))
+      writeFileSync(
+        join(home, 'gh-issue-rows.json'),
+        JSON.stringify((forge.issues as (typeof TASK_ISSUE)[]).map(restIssueRow))
+      )
+    }
     if (forge.pullRequests) writeFileSync(join(home, 'gh-pr-list.json'), JSON.stringify(forge.pullRequests))
     if (forge.pullRequestView) writeFileSync(join(home, 'gh-pr-view.json'), JSON.stringify(forge.pullRequestView))
     if (forge.issueView) writeFileSync(join(home, 'gh-issue-view.json'), JSON.stringify(forge.issueView))
@@ -486,6 +494,16 @@ const TASK_ISSUE = {
   labels: [{ name: 'vinaya/tranche:demo' }],
   milestone: null,
   stateReason: null
+}
+/** The same Issue as the REST listing answers it, which the tracker reads through `gh api`. */
+function restIssueRow(issue: typeof TASK_ISSUE) {
+  return {
+    ...issue,
+    state: issue.state.toLowerCase(),
+    html_url: `https://github.com/acme/widget/issues/${issue.number}`,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z'
+  }
 }
 const OPEN_PULL_REQUEST_FOR_BRANCH = [{ number: 7, state: 'OPEN' }]
 const MERGED_PULL_REQUEST_FOR_BRANCH = [{ number: 7, state: 'MERGED' }]

@@ -78,6 +78,22 @@ import {
   type BriefSection,
   GLOBAL_CONFIG_PATH,
   resolveLocalPacingOverride,
+  findPersonalFile,
+  isHardSetting,
+  LOCAL_OVERRIDABLE_KEYS,
+  LOCAL_CHOICE_KEYS,
+  isLocalChoiceKey,
+  resolveLocalChoices,
+  LOCAL_STOP_KEYS,
+  resolveLocalStop,
+  isLocalNarrowingKey,
+  LOCAL_NARROWING_KEYS,
+  resolveLocalNarrowing,
+  resolveAgentPackageServers,
+  loadTrustAnchorConfigRead,
+  personalFileKeys,
+  resolveHardSettings,
+  type TrustAnchorRead,
   globalChecksIgnoredWarning,
   isDefaultedAgentVendorPath,
   type ManagedManifest,
@@ -183,6 +199,8 @@ export type DoctorDeps = {
   agentSandboxProbe?: AgentSandboxProbeDeps
   /** The OpenTelemetry address this host resolves, through the sender's own rule, and the variables its credential is read from — see `OtlpAddressTarget`. Omitted, no `[logs-otlp]` finding is reported: only `realDeps` reads the host's settings. */
   resolveOtlpTarget?: () => Promise<OtlpAddressTarget>
+  /** The default branch's configuration, for the settings the team locks. Omitted, the real read, made only when there is a personal file. */
+  readDefaultBranchConfig?: () => Promise<TrustAnchorRead<VinayaConfig>>
 }
 
 /**
@@ -1238,27 +1256,172 @@ function diagnoseGlobalConfigChecks(): Finding[] {
 // — declaring capability by host identity is the exact false positive the
 // probe exists to remove.
 // ---------------------------------------------------------------------------
-/** Reports a local pacing override in effect, through the same resolver the loop uses. */
-export function diagnoseLocalOverride(cwd: string = process.cwd()): Finding[] {
+/**
+ * The personal choices beside the limits, each asked of the reader a start asks, one setting at a time so that a bad
+ * one hides no other. `keys` are the file's own dotted keys.
+ */
+function localChoiceReport(
+  cwd: string,
+  keys: readonly string[],
+  hardSettings: readonly string[],
+  linkedWorktree: boolean
+): { inUse: string[]; notUsed: string[]; invalid: boolean } {
+  const inUse: string[] = []
+  const notUsed: string[] = []
+  let invalid = false
+  for (const key of LOCAL_CHOICE_KEYS) {
+    const set = keys.filter((name) => name === key || name.startsWith(`${key}.`))
+    if (set.length === 0) continue
+    try {
+      const values = resolveLocalChoices([key], () => ({ hardSettings }), cwd, true)
+      const value = values?.[key.split('.')[1] as keyof typeof values]
+      if (typeof value === 'object') {
+        for (const [agent, model] of Object.entries(value)) inUse.push(`${key}.${agent}=${model}`)
+      } else if (value !== undefined) inUse.push(`${key}=${value}`)
+      const locked = set.filter((name) => isHardSetting(name, hardSettings))
+      for (const name of locked) notUsed.push(`${name} (locked by the team)`)
+      if (value === undefined && locked.length === 0) {
+        notUsed.push(`${key} (${linkedWorktree ? 'this command runs in a linked worktree' : 'not set'})`)
+      }
+    } catch (error) {
+      invalid = true
+      notUsed.push(`${key} (${(error as Error).message})`)
+    }
+  }
+  return { inUse, notUsed, invalid }
+}
+
+/** The settings a personal file can only make more careful, each asked of the reader a run asks. */
+function localNarrowingReport(
+  cwd: string,
+  config: Parameters<typeof resolveHardSettings>[0]
+): { inUse: string[]; notUsed: string[] } {
+  const team = { hardSettings: resolveHardSettings(config), packageServers: resolveAgentPackageServers(config) }
+  const inUse: string[] = []
+  const notUsed: string[] = []
+  for (const key of LOCAL_NARROWING_KEYS) {
+    const found = resolveLocalNarrowing(key, team, cwd, true)
+    if (!found) continue
+    notUsed.push(...found.notUsed)
+    if (!found.held) continue
+    const { because, servers } = found.held
+    const value =
+      key === 'scopeBoundary' ? 'refuse' : key === 'agentPackageServers' ? servers.join(', ') || 'none' : 'false'
+    inUse.push(`${key}=${value}${because ? ` (${because})` : ''}`)
+  }
+  return { inUse, notUsed }
+}
+
+/**
+ * Lists each personal value in use and each one not used, with its reason, through the same resolvers the loop uses.
+ * The team's locked settings are read from the default branch, and only when there is a personal file to judge; a
+ * read that fails leaves no value shown as in use. A stop the file holds is named wherever it holds.
+ */
+export async function diagnoseLocalOverride(
+  cwd: string = process.cwd(),
+  readDefaultBranch: DoctorDeps['readDefaultBranchConfig'] = loadTrustAnchorConfigRead
+): Promise<Finding[]> {
+  const stops = (hard: readonly string[]) =>
+    LOCAL_STOP_KEYS.flatMap((key) => {
+      const reason = resolveLocalStop(key, hard, cwd, true)
+      return reason === null ? [] : [{ key, reason }]
+    })
+  const readBranch = () => (readDefaultBranch ?? loadTrustAnchorConfigRead)()
+  /** What holds wherever a command runs, once the team's locks are read, as sentences to add to a finding. */
+  const heldEverywhere = async (): Promise<string> => {
+    const any = localNarrowingReport(cwd, null)
+    if (stops([]).length === 0 && any.inUse.length === 0 && any.notUsed.length === 0) return ''
+    const read = await readBranch()
+    const config = read.kind === 'config' ? read.config : null
+    const held = stops(resolveHardSettings(config))
+      .map(({ key, reason }) => ` ${key} is off here: ${reason}.`)
+      .join('')
+    const { inUse, notUsed } = localNarrowingReport(cwd, config)
+    if (inUse.length === 0 && notUsed.length === 0) return held
+    return `${held} Made more careful here: ${inUse.join(', ') || 'nothing'}. Not used: ${notUsed.join('; ') || 'nothing'}.`
+  }
   try {
-    const local = resolveLocalPacingOverride(cwd)
+    const found = findPersonalFile(cwd)
+    if (!found) {
+      const held = await heldEverywhere()
+      return held ? [warn('local-override', held.trim())] : []
+    }
+    const { path } = found
+    // A stop holds where the limits do not, so then only the limits are called unused.
+    const unused = (held: string) => (held ? `The limits in ${path} are not used` : `${path} is not used`)
+    if (found.linkedWorktree) {
+      const held = await heldEverywhere()
+      // The plan review's choices count here too. A file that cannot be parsed names none.
+      let own: string[] = []
+      try {
+        own = personalFileKeys(path).filter((key) => key.startsWith('planning.review'))
+      } catch {}
+      let choices = ''
+      let invalid = false
+      if (own.length > 0 && !found.tracked) {
+        const read = await readBranch()
+        if (read.kind !== 'unreadable') {
+          const hard = resolveHardSettings(read.kind === 'config' ? read.config : null)
+          const report = localChoiceReport(cwd, own, hard, true)
+          invalid = report.invalid
+          choices = ` In use for a plan's review: ${report.inUse.join(', ') || 'nothing'}. Not used: ${report.notUsed.join('; ') || 'nothing'}.`
+        }
+      }
+      const line = `${unused(held || choices)}: this command runs in a linked worktree.${choices}${held}`
+      return [(invalid ? warn : info)('local-override', line)]
+    }
+    if (found.tracked) {
+      const listed = personalFileKeys(path)
+        .filter((key) => !isLocalNarrowingKey(key))
+        .map((key) => `${key} (a file git tracks)`)
+        .join('; ')
+      const held = await heldEverywhere()
+      return [info('local-override', `${unused(held)}: git tracks it. Not used: ${listed || 'nothing'}.${held}`)]
+    }
+    const keys = personalFileKeys(path)
+    const read = await readBranch()
+    if (read.kind === 'unreadable') {
+      return [
+        warn(
+          'local-override',
+          `The team's list of locked settings could not be read from the default branch (${read.reason}), so no value of ${path} is shown as in use.`
+        )
+      ]
+    }
+    const config = read.kind === 'config' ? read.config : null
+    const hardSettings = resolveHardSettings(config)
+    const local = resolveLocalPacingOverride(cwd, { hardSettings, quiet: true })
     if (!local) return []
-    const values = [
-      local.maxRounds !== undefined ? `reviewPolicy.maxRounds=${local.maxRounds}` : null,
-      local.maxTaskMinutes !== undefined ? `reviewPolicy.maxTaskMinutes=${local.maxTaskMinutes}` : null,
-      local.readyPushTimeoutMinutes !== undefined
-        ? `reviewPolicy.readyPushTimeoutMinutes=${local.readyPushTimeoutMinutes}`
-        : null
-    ].filter((v): v is string => v !== null)
-    const ignored = local.ignoredKeys.length > 0 ? `; ignoring ${local.ignoredKeys.join(', ')}` : ''
+    const held = stops(hardSettings).map(({ key }) => key as string)
+    const choices = localChoiceReport(cwd, keys, hardSettings, false)
+    const inUse = [
+      ...choices.inUse,
+      ...LOCAL_OVERRIDABLE_KEYS.flatMap((key) => {
+        const value = local[key.slice('reviewPolicy.'.length) as 'maxRounds']
+        return value === undefined ? [] : [`${key}=${value}`]
+      }),
+      ...held.map((key) => `${key}=false`)
+    ]
+    const narrowing = localNarrowingReport(cwd, config)
+    inUse.push(...narrowing.inUse)
+    const notUsed = keys.flatMap((key) => {
+      if (isLocalChoiceKey(key) || isLocalNarrowingKey(key)) return []
+      if (isHardSetting(key, hardSettings)) return [`${key} (locked by the team)`]
+      if ((LOCAL_STOP_KEYS as readonly string[]).includes(key)) {
+        return held.includes(key) ? [] : [`${key} (a personal file can only add a stop)`]
+      }
+      return local.ignoredKeys.includes(key) ? [`${key} (not a setting that can be personal)`] : []
+    })
+    notUsed.push(...choices.notUsed, ...narrowing.notUsed)
     return [
-      info(
+      (choices.invalid ? warn : info)(
         'local-override',
-        `${local.path} is in effect for local runs, overriding ${values.join(', ') || 'nothing'}${ignored}.`
+        `${path} — in use for local runs: ${inUse.join(', ') || 'nothing'}. Not used: ${notUsed.join('; ') || 'nothing'}.`
       )
     ]
   } catch (err) {
-    return [warn('local-override', (err as Error).message)]
+    const message = (err as Error).message
+    return [warn('local-override', `${message}${await heldEverywhere().catch(() => '')}`)]
   }
 }
 
@@ -2167,7 +2330,7 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
     { local: true, run: () => diagnoseEnvDeclarations(repo.repoRoot, config) },
     { local: true, run: () => diagnoseCheckClassification(config) },
     { local: false, run: () => diagnoseGlobalConfigChecks() },
-    { local: false, run: () => diagnoseLocalOverride() },
+    { local: false, run: (d) => diagnoseLocalOverride(process.cwd(), d.readDefaultBranchConfig) },
     { local: false, run: (d) => diagnoseTokenMetering(d) },
     { local: false, run: () => diagnoseGhReachable() },
     { local: false, run: (d) => diagnoseEnvironment(d, hasDrift) },
@@ -2236,5 +2399,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 38, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 48, retiresVia: 'sharedCommandShell' }
 }

@@ -69,6 +69,16 @@ describe('cliOperationTarget (O4)', () => {
     expect(cliOperationTarget(['pr', 'create', '--body-file', 'x.md'])).toBe('pr')
   })
 
+  it('names the lessons group alone, never an argument or a remark', () => {
+    for (const args of [
+      ['lessons', 'find', '--changes', '5'],
+      ['lessons', 'show', 'a null check is missing'],
+      ['lessons']
+    ]) {
+      expect(cliOperationTarget(args)).toBe('lessons')
+    }
+  })
+
   it('maps a bare invocation and the help flags to help', () => {
     expect(cliOperationTarget([])).toBe('help')
     expect(cliOperationTarget(['--help'])).toBe('help')

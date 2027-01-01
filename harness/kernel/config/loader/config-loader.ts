@@ -19,6 +19,15 @@ export const GIT_IDENTITY_TIMEOUT_MS = 5_000
 /** A test seam for the trust-anchor read: returns the file's content base64-encoded, as the forge contents API does. */
 export type TrustAnchorFetcher = () => string
 
+/** How long the asynchronous trust-anchor fetch may take before its child is killed. */
+export const TRUST_ANCHOR_FETCH_TIMEOUT_MS = 10_000
+
+/** The default branch's configuration as read: parsed, absent, or not to be had, with why. */
+export type TrustAnchorRead<Config> =
+  | { kind: 'config'; config: Config }
+  | { kind: 'missing' }
+  | { kind: 'unreadable'; reason: string }
+
 export type ConfigLoadResult<Config> = { ok: true; config: Config | null } | { ok: false; path: string; error: string }
 
 /** Everything that varies from one process's configuration to another's. */
@@ -185,6 +194,138 @@ function flattenKeys(value: unknown, prefix: string, out: string[]): void {
   }
 }
 
+/** Where a local override file lies, and whether the command looking for it runs in a linked worktree. */
+export type LocalOverrideLocation = { path: string; root: string; linkedWorktree: boolean }
+
+/**
+ * Finds a local override file, or `null` when there is none to speak of: a
+ * suppressing environment variable is set, the repository has no primary
+ * working tree, or the file is missing or a symlink. The file is looked up at
+ * the primary checkout's root (the parent of the git common directory), never
+ * by walking up. A linked worktree finds it too, and says so.
+ */
+export function locateLocalOverrideFile(
+  options: Pick<LocalOverrideOptions, 'fileName' | 'suppressedBy'>,
+  cwd: string = process.cwd()
+): LocalOverrideLocation | null {
+  if (options.suppressedBy.some((name) => process.env[name])) return null
+  const common = gitCommonDir(cwd)
+  if (!common || basename(common) !== '.git') return null
+  const root = dirname(common)
+  const path = join(root, options.fileName)
+  let stat: ReturnType<typeof lstatSync>
+  try {
+    stat = lstatSync(path)
+  } catch {
+    return null
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return null
+  // A linked worktree has its own git dir, distinct from the shared common dir.
+  return { path, root, linkedWorktree: gitAbsoluteDir(cwd) !== common }
+}
+
+/**
+ * Whether git tracks `fileName` at `root`, in any spelling of its case. Only
+ * git's own "no such path" answer means untracked: any other failure counts as
+ * tracked, so a question left unanswered never lets the file in.
+ */
+export function isTrackedByGit(root: string, fileName: string): boolean {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', `:(top,icase)${fileName}`], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: GIT_IDENTITY_TIMEOUT_MS
+    })
+    return true
+  } catch (err) {
+    return (err as { status?: number }).status !== 1
+  }
+}
+
+/** A personal file that can only add a stop: its object, or why nothing in it can be trusted. */
+export type StopFile = { path: string } & ({ raw: Record<string, unknown> } | { unusable: string })
+
+/**
+ * The git common directory as the folders themselves record it, for when git cannot be asked: `null` outside a
+ * repository. A record that cannot be read throws.
+ */
+function commonDirOnDisk(cwd: string): string | null {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const dotGit = join(dir, '.git')
+    if (!existsSync(dotGit)) {
+      if (dir === dirname(dir)) return null
+      continue
+    }
+    if (lstatSync(dotGit).isDirectory()) return realpathSync(dotGit)
+    // A linked worktree or a separate git folder: a `gitdir:` line, and for a worktree a `commondir` beside it.
+    const gitDir = resolve(
+      dir,
+      readFileSync(dotGit, 'utf-8')
+        .replace(/^gitdir:/, '')
+        .trim()
+    )
+    const shared = join(gitDir, 'commondir')
+    return realpathSync(existsSync(shared) ? resolve(gitDir, readFileSync(shared, 'utf-8').trim()) : gitDir)
+  }
+}
+
+/**
+ * Reads the file at the primary checkout's root for a caller whose every doubt is a stop, or `null` when there is no
+ * file and no place for one (no repository, or one without a primary checkout). No environment variable and no linked
+ * worktree turns it off. A file that cannot be read, is no JSON object, is a link or is tracked by git is `unusable`.
+ */
+export function readStopFile(fileName: string, cwd: string = process.cwd()): StopFile | null {
+  let common: string | null
+  try {
+    common = gitCommonDir(cwd) ?? commonDirOnDisk(cwd)
+  } catch {
+    return { path: fileName, unusable: 'the primary checkout could not be found' }
+  }
+  if (common === null) return null
+  if (basename(common) !== '.git') return null
+  const root = dirname(common)
+  const path = join(root, fileName)
+  let text: string
+  try {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) return { path, unusable: 'it is a link' }
+    if (!stat.isFile()) return { path, unusable: 'it is not a regular file' }
+    if (isTrackedByGit(root, fileName)) return { path, unusable: 'git tracks it, or could not say that it does not' }
+    text = readFileSync(path, 'utf-8')
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    return { path, unusable: `it cannot be read (${code ?? 'unknown error'})` }
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { path, unusable: 'it is not valid JSON' }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { path, unusable: 'it is not a JSON object' }
+  return { path, raw: raw as Record<string, unknown> }
+}
+
+/** A local override file's object and every dotted key in it. Invalid JSON or a non-object throws. */
+export function parseLocalOverrideFile(
+  fileName: string,
+  path: string
+): { raw: Record<string, unknown>; keys: string[] } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(path, 'utf-8'))
+  } catch (err) {
+    throw new Error(`${fileName}: invalid JSON — ${(err as Error).message}`)
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${fileName}: must be a JSON object — fix the file, this never falls back to a default.`)
+  }
+  const keys: string[] = []
+  flattenKeys(raw, '', keys)
+  return { raw: raw as Record<string, unknown>, keys }
+}
+
 /** A local override file that was honoured: its path, its parsed object, and the dotted keys outside the allowlist. */
 export type LocalOverrideFile = { path: string; raw: Record<string, unknown>; ignoredKeys: string[] }
 
@@ -199,53 +340,33 @@ export type LocalOverrideOptions = {
 const emittedLocalOverrideWarnings = new Set<string>()
 
 /**
- * Reads a local override file, or returns `null` when none is honoured: a
- * suppressing environment variable is set, the working directory is inside a
- * linked worktree, the repository has no primary working tree, or the file is
- * missing or a symlink. The file is looked up at the primary checkout's root
- * (the parent of the git common directory), never by walking up. Invalid JSON
- * or a non-object throws; keys outside the allowlist are ignored with one
- * warning naming them. Validating the allowed values is the caller's.
+ * Reads a local override file, or returns `null` when none is honoured: none
+ * is found (`locateLocalOverrideFile`), or the working directory is inside a
+ * linked worktree. Invalid JSON or a non-object throws; keys outside the
+ * allowlist are ignored with one warning naming them, except those `silenced`
+ * claims, which the caller reports in its own words. Validating the allowed
+ * values is the caller's.
  */
 export function readLocalOverrideFile(
   options: LocalOverrideOptions,
-  cwd: string = process.cwd()
+  cwd: string = process.cwd(),
+  silenced: (key: string) => boolean = () => false,
+  quiet = false
 ): LocalOverrideFile | null {
-  if (options.suppressedBy.some((name) => process.env[name])) return null
-  const common = gitCommonDir(cwd)
-  if (!common || basename(common) !== '.git') return null
-  const root = dirname(common)
-  // A linked worktree has its own git dir, distinct from the shared common dir.
-  if (gitAbsoluteDir(cwd) !== common) return null
-  const path = join(root, options.fileName)
-  let stat: ReturnType<typeof lstatSync>
-  try {
-    stat = lstatSync(path)
-  } catch {
-    return null
-  }
-  if (!stat.isFile() || stat.isSymbolicLink()) return null
-
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf-8'))
-  } catch (err) {
-    throw new Error(`${options.fileName}: invalid JSON — ${(err as Error).message}`)
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error(`${options.fileName}: must be a JSON object — fix the file, this never falls back to a default.`)
-  }
-  const keys: string[] = []
-  flattenKeys(raw, '', keys)
+  const found = locateLocalOverrideFile(options, cwd)
+  if (!found || found.linkedWorktree) return null
+  const { path } = found
+  const { raw, keys } = parseLocalOverrideFile(options.fileName, path)
   const ignoredKeys = keys.filter((k) => !options.overridableKeys.includes(k))
-  if (ignoredKeys.length > 0) {
-    const message = `${path} may only set ${options.overridableKeys.join(', ')} — ignoring ${ignoredKeys.join(', ')}`
+  const named = ignoredKeys.filter((k) => !silenced(k))
+  if (named.length > 0 && !quiet) {
+    const message = `${path} may only set ${options.overridableKeys.join(', ')} — ignoring ${named.join(', ')}`
     if (!emittedLocalOverrideWarnings.has(message)) {
       emittedLocalOverrideWarnings.add(message)
       console.error(`⚠ ${message}`)
     }
   }
-  return { path, raw: raw as Record<string, unknown>, ignoredKeys }
+  return { path, raw, ignoredKeys }
 }
 
 /** `path: message` per failing key, joined by `; ` — the detail both loaders report. */
@@ -422,26 +543,41 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
     })
   }
 
-  /** `fetchTrustAnchorConfig`'s async twin — the same read, as an async child that never blocks the event loop. */
+  /**
+   * `fetchTrustAnchorConfig`'s async twin — the same read, as an async child
+   * that never blocks the event loop, ended after
+   * `TRUST_ANCHOR_FETCH_TIMEOUT_MS`.
+   */
   async function fetchTrustAnchorConfigAsync(): Promise<string> {
-    const probeRef = resolveCiTrustAnchorProbeRef(process.env, options.probeRefVariable)
-    if (probeRef) {
-      const { stdout } = await execFileAsync('git', ['show', `${probeRef}:${localFileName}`], {
-        encoding: 'utf-8',
-        timeout: 10_000
-      })
-      return Buffer.from(stdout, 'utf-8').toString('base64')
+    let kill = () => {}
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // `SIGKILL` so a hung or unauthenticated client is not left holding the event loop open.
+        kill()
+        reject(new Error(`the read did not answer within ${TRUST_ANCHOR_FETCH_TIMEOUT_MS / 1000} seconds`))
+      }, TRUST_ANCHOR_FETCH_TIMEOUT_MS)
+    })
+    const run = async (command: string, args: string[]): Promise<string> => {
+      const child = execFileAsync(command, args, { encoding: 'utf-8', env: process.env })
+      kill = () => child.child.kill('SIGKILL')
+      return (await child).stdout
     }
-    const repo = await trustAnchorRepoAsync()
-    if (!repo) throw new Error(NO_TRUST_ANCHOR_REPO_MESSAGE)
-    const { stdout } = await execFileAsync(
-      'gh',
-      ['api', `repos/${repo}/contents/${localFileName}`, '--jq', '.content'],
-      // `SIGKILL` so a hung or unauthenticated client that outlived the timeout
-      // is killed rather than left holding the event loop open.
-      { encoding: 'utf-8', timeout: 10_000, killSignal: 'SIGKILL' }
-    )
-    return stdout
+    const read = async (): Promise<string> => {
+      const probeRef = resolveCiTrustAnchorProbeRef(process.env, options.probeRefVariable)
+      if (probeRef) {
+        const raw = await run('git', ['show', `${probeRef}:${localFileName}`])
+        return Buffer.from(raw, 'utf-8').toString('base64')
+      }
+      const repo = await trustAnchorRepoAsync()
+      if (!repo) throw new Error(NO_TRUST_ANCHOR_REPO_MESSAGE)
+      return run('gh', ['api', `repos/${repo}/contents/${localFileName}`, '--jq', '.content'])
+    }
+    try {
+      return await Promise.race([read(), expired])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   // The fallback line goes to standard output, never standard error: a check's
@@ -496,12 +632,18 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
     return parseTrustAnchorContent(base64, warn)
   }
 
+  // Set when the last `loadTrustAnchorConfigOrThrow` found a file it could not use; read and cleared by
+  // `takeUnusableTrustAnchor`.
+  let unusableTrustAnchor = false
+
   /**
    * `loadTrustAnchorConfig`, but a genuine read failure — anything other than
    * the file being absent — is thrown rather than swallowed into defaults. A
-   * missing file, or a present one that parses to no usable value, is `null`.
+   * missing file, or a present one that parses to no usable value, is `null`;
+   * the second is told apart through `takeUnusableTrustAnchor`.
    */
   function loadTrustAnchorConfigOrThrow(fetcher: TrustAnchorFetcher = fetchTrustAnchorConfig): Config | null {
+    unusableTrustAnchor = false
     let base64: string
     try {
       base64 = fetcher()
@@ -509,7 +651,42 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
       if (isMissingFileError(err)) return null
       throw new Error(`could not read the trust-anchor config from the default branch: ${firstLine(err)}`)
     }
-    return parseTrustAnchorContent(base64)
+    return parseTrustAnchorContent(base64, (why) => {
+      unusableTrustAnchor = true
+      warnTrustAnchorFallback(why)
+    })
+  }
+
+  /** Whether the last throwing read found a file it could not use, asked once. */
+  function takeUnusableTrustAnchor(): boolean {
+    const unusable = unusableTrustAnchor
+    unusableTrustAnchor = false
+    return unusable
+  }
+
+  /**
+   * The default branch's file, telling a failed read from a repository without
+   * the file, for a caller that must not take one for the other. Parsed by the
+   * same rules as the other readers; prints nothing.
+   */
+  async function loadTrustAnchorConfigRead(
+    fetcher: () => Promise<string> = fetchTrustAnchorConfigAsync
+  ): Promise<TrustAnchorRead<Config>> {
+    let base64: string
+    try {
+      base64 = await fetcher()
+    } catch (err) {
+      // A client that could not be started answered nothing, though its message may say "not found".
+      const started = (err as { code?: unknown }).code !== 'ENOENT'
+      if (started && isMissingFileError(err)) return { kind: 'missing' }
+      return { kind: 'unreadable', reason: fetchFailureReason(err) }
+    }
+    let unusable = ''
+    const config = parseTrustAnchorContent(base64, (why) => {
+      unusable = why
+    })
+    if (unusable) return { kind: 'unreadable', reason: unusable }
+    return config === null ? { kind: 'missing' } : { kind: 'config', config }
   }
 
   /** `loadTrustAnchorConfig` for a caller that must never block the event loop. Same fetch, same fallbacks, same warnings. */
@@ -541,6 +718,8 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
     parseTrustAnchorContent,
     loadTrustAnchorConfig,
     loadTrustAnchorConfigOrThrow,
+    takeUnusableTrustAnchor,
+    loadTrustAnchorConfigRead,
     loadTrustAnchorConfigAsync
   }
 }
@@ -559,5 +738,7 @@ export type ConfigLoader<Config> = {
   parseTrustAnchorContent(content: string, warn?: (why: string) => void): Config | null
   loadTrustAnchorConfig(fetcher?: TrustAnchorFetcher, options?: { quiet?: boolean }): Config | null
   loadTrustAnchorConfigOrThrow(fetcher?: TrustAnchorFetcher): Config | null
+  takeUnusableTrustAnchor(): boolean
+  loadTrustAnchorConfigRead(fetcher?: () => Promise<string>): Promise<TrustAnchorRead<Config>>
   loadTrustAnchorConfigAsync(fetcher?: () => Promise<string>, options?: { quiet?: boolean }): Promise<Config | null>
 }

@@ -35,6 +35,8 @@ export type Task = {
   labels: string[]
   /** The title of the group the task belongs to, or `null` when it belongs to none. */
   group: string | null
+  /** The reference of that group, which tells apart groups that share a title; left out when there is none. */
+  groupRef?: GroupRef
   /** Login names. */
   assignees: string[]
 }
@@ -75,6 +77,10 @@ export type TaskQuery = {
   labels?: string[]
   /** The title of the group. */
   group?: string
+  /** The group itself. An adapter rejects a reference it does not know. */
+  groupRef?: GroupRef
+  /** Leave every task's `body` `null`, so a large list costs less to hold. */
+  omitBody?: boolean
   /** A phrase in the title, body or comments. Callers verify search hits. */
   text?: string
   /** Defaults to `open`. */

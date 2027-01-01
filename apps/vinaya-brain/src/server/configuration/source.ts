@@ -34,10 +34,13 @@ export function createTeamConfigReader(deps: SourceDeps = {}) {
 
 export type LocalFile = { limits: LocalLimits | null; refused: boolean; ignored: number }
 
-/** The limits this computer's own file sets at the repository root, and what of that file does not count. */
-export function readLocalFile(root: string): LocalFile {
+/**
+ * The limits this computer's own file sets at the repository root, and what of that file does not count. A limit the
+ * team locks (`hardSettings`) is the team's, whatever the file says.
+ */
+export function readLocalFile(root: string, hardSettings: readonly string[]): LocalFile {
   try {
-    const own = resolveLocalPacingOverride(root)
+    const own = resolveLocalPacingOverride(root, { hardSettings, quiet: true })
     return { limits: own, refused: false, ignored: own?.ignoredKeys.length ?? 0 }
   } catch {
     return { limits: null, refused: true, ignored: 0 }

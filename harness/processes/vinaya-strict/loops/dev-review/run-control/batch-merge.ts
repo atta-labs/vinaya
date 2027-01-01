@@ -9,7 +9,7 @@ import {
   fetchDefaultTrustAnchorConfig,
   loadTrustAnchorConfig,
   resolveCiTrustAnchorProbeRef,
-  resolveFactoryMode,
+  readFactoryModeSetting,
   loadTrustAnchorConfigStrict,
   resolveReleaseActor,
   resolveTrustedPrincipals,
@@ -180,7 +180,13 @@ type CheckedBase = { ref: string; oid: string }
 /** The default-branch configuration an inspection read: its blob, and whether it listed any part. */
 type ReadPolicy = { revision: string; listed: boolean }
 const CHANGED_FILES_UNREADABLE = 'the changed files of the published head could not be read; read again next tick'
-type ReadyToMerge = { kind: 'ready_to_merge'; head: string; riskyTouches?: RiskyTouch[] } & MergeWarnings
+type ReadyToMerge = {
+  kind: 'ready_to_merge'
+  head: string
+  riskyTouches?: RiskyTouch[]
+  /** Why the personal file holds the merge, with factory mode on for the team. */
+  personalHold?: string
+} & MergeWarnings
 
 export type MergeDecision =
   | ({ kind: 'merge'; head: string; checkedBase?: CheckedBase; policy?: ReadPolicy } & MergeWarnings)
@@ -1392,6 +1398,8 @@ export type MergeStepDeps = {
   hostPause?: () => HostPause | null
   /** Factory mode from the default branch's configuration. Off when the read fails. */
   readFactoryMode: () => boolean
+  /** Why the personal file held factory mode off at the last `readFactoryMode`, or `null`. */
+  readPersonalHold?: () => string | null
   /** The required check the default branch's configuration names, or `null`. Throws when it cannot be read. */
   readRequiredCheck: () => RequiredCiPolicy | null
   /** The advisory workflow files of the default branch's configuration; none when absent or when the read fails. */
@@ -1433,7 +1441,11 @@ function listsParts(text: string | undefined): boolean {
   }
 }
 
-export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: TrustAnchorFetcher): MergeStepDeps {
+export function defaultMergeStepDeps(
+  repo: BatchScope['repo'],
+  trustAnchor?: TrustAnchorFetcher,
+  personalFolder?: string
+): MergeStepDeps {
   const slug = `${repo.owner}/${repo.repo}`
   const api = (path: string, query: string): string =>
     execFileSync('gh', ['api', '--hostname', 'github.com', `repos/${slug}/${path}`, '--jq', query], {
@@ -1508,12 +1520,18 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
       return null
     }
   }
+  let personalHold: string | null = null
   return {
     repo,
     readFactoryMode: () => {
       held = readConfig()
-      return 'config' in held ? resolveFactoryMode(held.config) : false
+      personalHold = null
+      if (!('config' in held)) return false
+      const setting = readFactoryModeSetting(held.config, personalFolder)
+      personalHold = setting.personal ?? null
+      return setting.on
     },
+    readPersonalHold: () => personalHold,
     readRequiredCheck: () => {
       const read = held ?? readConfig()
       held = null
@@ -1655,7 +1673,13 @@ export function inspectMerge(
     advisoryWorkflows
   }
   const chosen = decideMerge(input)
-  const decision = chosen.kind === 'merge' && policy !== undefined ? { ...chosen, policy } : chosen
+  const personalHold = chosen.kind === 'ready_to_merge' ? (deps.readPersonalHold?.() ?? null) : null
+  const decision =
+    chosen.kind === 'merge' && policy !== undefined
+      ? { ...chosen, policy }
+      : chosen.kind === 'ready_to_merge' && personalHold !== null
+        ? { ...chosen, personalHold }
+        : chosen
   if (riskyChanges.length > 0 && publishedHead !== null && reading.head === publishedHead) {
     const baseRef = reading.baseRef
     const changed = () => (baseRef === undefined ? null : (deps.readChangedFiles?.(baseRef, publishedHead) ?? null))
@@ -1850,6 +1874,10 @@ export function describeMergeOutcome(outcome: MergeStepOutcome): string {
   return warnings !== undefined && warnings.length > 0 ? `${line}; warning: ${warnings.join('; ')}` : line
 }
 
+export function describePersonalWait(hold: string): string {
+  return `${hold}, waiting for a person to merge`
+}
+
 export function describeRiskyWait(touches: readonly RiskyTouch[]): string {
   const plain = (text: string) => sanitizeForgeText(text, 500).replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
   return `waiting for a person to merge: ${touches
@@ -1862,8 +1890,9 @@ function describeOutcomeWithoutWarnings(outcome: MergeStepOutcome): string {
     case 'merged':
       return `merged at ${outcome.head}${outcome.recordError ? `; the forge write was not recorded: ${outcome.recordError}` : ''}`
     case 'ready_to_merge':
-      return outcome.riskyTouches
-        ? `ready to merge: ${describeRiskyWait(outcome.riskyTouches)}`
+      if (outcome.riskyTouches) return `ready to merge: ${describeRiskyWait(outcome.riskyTouches)}`
+      return outcome.personalHold !== undefined
+        ? `ready to merge: ${describePersonalWait(outcome.personalHold)}`
         : 'ready to merge: factory mode is off, waiting for a person to merge'
     case 'waiting':
       return `not mergeable yet: ${outcome.reasons.join('; ')}`

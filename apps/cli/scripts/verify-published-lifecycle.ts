@@ -479,6 +479,12 @@ export const EXEMPTIONS: Record<string, string> = {
     'Prints a stored proposal, and a clean machine holds none. Its behaviour is exercised with stored proposals in apps/cli/tests/council-command.test.ts.',
   'council decide':
     'Rewrites a stored proposal under a Git user name, and a clean machine holds neither. Its behaviour is exercised with a stored proposal and an injected Git user in apps/cli/tests/council-command.test.ts.',
+  'lessons find':
+    "Reads merged pull requests' reviews from the forge and starts real agent sessions, which a clean machine has neither of. Every behaviour is exercised with a stand-in code host, session and folders in apps/cli/tests/lessons-command.test.ts and harness/processes/vinaya-strict/tools/lessons/find.test.ts.",
+  'lessons show':
+    'Prints a kept lesson, and a clean machine holds none. Its behaviour is exercised with kept lessons in apps/cli/tests/lessons-command.test.ts.',
+  'lessons decide':
+    'Decides on a kept lesson under a Git user name, and a clean machine holds none; accepting also reads LESSONS.md from the forge. Its behaviour is exercised with kept lessons, a stand-in default branch and an injected Git user in apps/cli/tests/lessons-command.test.ts.',
   pause:
     "`pause` writes the pause record of the whole machine, in the parent of the task runtime folder outside the scratch root, so a real run would stop the invoking user's own work. Writing, keeping, lifting and its refusals are proven in harness/processes/vinaya-strict/loops/dev-review/run-control/host-pause.test.ts.",
   'batch run':
@@ -870,6 +876,16 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     return {
       status: ok ? 'pass' : 'fail',
       detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
+  'lessons list': ({ bin, fixtureDir, homeDir }) => {
+    // Read only: under the scratch `HOME` no lesson is kept, so the command says so and exits 0.
+    const r = run(bin, ['lessons', 'list'], fixtureDir, isolatedEnv(homeDir))
+    const ok = r.status === 0 && /no lessons are kept/i.test(r.stdout)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: ok ? 'exit 0, no lessons are kept' : `exit ${r.status}: ${r.stdout}${r.stderr}`
     }
   },
 
@@ -1287,6 +1303,7 @@ export const RUN_ORDER = [
   'findings',
   'council list',
   'council send',
+  'lessons list',
   'upgrade',
   'doctrine',
   'vinaya-commit-msg',

@@ -62,7 +62,12 @@ import {
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { runPath } from '@harness/kernel/run-paths'
 import { batchRecordPath, recordBatch, recordBatchCompletion } from '../loops/dev-review/run-control/batch-record'
-import type { MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
+import {
+  defaultMergeStepDeps,
+  type MergeStepDeps,
+  type MergeStepOutcome,
+  stepMerge
+} from '../loops/dev-review/run-control/batch-merge'
 import {
   engineRateLimitPauseDetail,
   FORGE_OUTAGE_PAUSE_DETAIL,
@@ -1864,6 +1869,69 @@ describe('a run no batch holds merges its own published pull request', () => {
       'PR #500: not mergeable yet: a required check is pending',
       'PR #500: merged at h1'
     ])
+  })
+
+  test('the driver log line names the personal file that holds the merge', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'run-personal-'))
+    try {
+      execFileSync('git', ['init', '-q', folder])
+      writeFileSync(join(folder, 'vinaya.config.local.json'), '{"factoryMode":false}')
+      const head = 'a'.repeat(40)
+      const deps: MergeStepDeps = {
+        ...defaultMergeStepDeps(
+          { owner: 'acme', repo: 'widgets' },
+          () => Buffer.from('{"factoryMode":true}').toString('base64'),
+          folder
+        ),
+        hostPause: () => null,
+        readPrincipals: () => [],
+        readPublishedHead: () => head,
+        isReleasePr: () => false,
+        readReading: () => ({
+          number: 502,
+          branch: 'task/plan/5',
+          author: 'someone',
+          head,
+          mergeable: 'MERGEABLE',
+          mergeState: 'CLEAN',
+          facts: { head, ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+          checks: {
+            head,
+            runs: [
+              {
+                name: 'unit',
+                required: true,
+                status: 'COMPLETED',
+                conclusion: 'SUCCESS',
+                stepCount: 1,
+                checkSuiteId: null,
+                startedAt: null
+              }
+            ],
+            statuses: []
+          },
+          workflowRuns: [],
+          unconsumedSendBack: false,
+          rulingAfterPublication: false
+        }),
+        merge: async () => {
+          throw new Error('no merge in this test')
+        },
+        notice: undefined
+      }
+      const lines: string[] = []
+      await watchPublishedPullRequest(
+        502,
+        watchOf(['OPEN', 'MERGED'], (pr) => stepMerge(deps, '', { id: '7' }, pr, 'task/plan/5')),
+        new AbortController().signal,
+        (l) => lines.push(l)
+      )
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toStartWith('PR #502: ready to merge: the personal file ')
+      expect(lines[0]).toContain('vinaya.config.local.json holds it')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 
   test('a merge step that throws is narrated and never ends the watch', async () => {
