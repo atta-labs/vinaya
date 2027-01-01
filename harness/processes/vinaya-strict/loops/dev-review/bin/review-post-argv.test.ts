@@ -136,7 +136,10 @@ function brokenGhPath(): { dir: string; env: Record<string, string> } {
   const gh = join(dir, 'gh')
   writeFileSync(gh, '#!/bin/sh\necho "gh: unreachable (test stub)" >&2\nexit 1\n')
   chmodSync(gh, 0o755)
-  return { dir, env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' } }
+  return {
+    dir,
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', GH_REPO: 'acme/widget' }
+  }
 }
 
 /**
@@ -218,12 +221,8 @@ if (args[0] === 'api' && /^repos\\/\\{owner\\}\\/\\{repo\\}\\/issues\\/\\d+\\/co
   process.stdout.write('[]')
   process.exit(0)
 }
-if (args[0] === 'issue' && args[1] === 'view' && args.includes('comments')) {
-  // resolveBriefHashForPr (task 4, #478, O1) always reaches this call —
-  // this PR's own "Closes #1" resolves to a real Issue number. No
-  // principal-authored frozen-brief comment here is the legitimate
-  // "nothing to bind against yet" case, not an error.
-  process.stdout.write('{"comments":[]}')
+if (args[0] === 'api' && /^repos\\/acme\\/widget\\/issues\\/\\d+\\/comments\\?/.test(args[1])) {
+  process.stdout.write('[]')
   process.exit(0)
 }
 if (args[0] === 'pr' && args[1] === 'comment') {
@@ -240,16 +239,33 @@ process.exit(1)
 `
   )
   chmodSync(gh, 0o755)
-  return { dir, env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' } }
+  return {
+    dir,
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', GH_REPO: 'acme/widget' }
+  }
 }
 
 function seedComments(stateDir: string, comments: Array<{ body: string; author: string }>): void {
   writeFileSync(join(stateDir, 'comments.json'), JSON.stringify(comments))
 }
 
+/** The task's row, as the tracker reads it. */
+function issueRow(body: string) {
+  return {
+    number: 1,
+    title: 't',
+    body,
+    state: 'open',
+    labels: [],
+    html_url: 'https://github.com/acme/widget/issues/1',
+    created_at: '2026-10-18T09:00:00Z',
+    updated_at: '2026-10-18T09:00:00Z'
+  }
+}
+
 /**
  * Same shape as `workingGhPath`, plus a caller-chosen PR body (`resolveObjectivesForPr`'s
- * `gh pr view --json body` read) and an optional Issue body (`gh issue view`,
+ * `gh pr view --json body` read) and an optional Issue body (the tracker's read,
  * only reached when `prBody` carries a `Closes #N` at/above `OBJECTIVES_SINCE_ISSUE`)
  * — for the objectives-resolution tests below, which need to control what
  * `resolveObjectivesForPr` sees.
@@ -309,18 +325,12 @@ if (args[0] === 'api' && /^repos\\/\\{owner\\}\\/\\{repo\\}\\/issues\\/\\d+\\/co
   process.stdout.write('[]')
   process.exit(0)
 }
-if (args[0] === 'issue' && args[1] === 'view' && args.includes('comments')) {
-  // \`resolveBriefHashForPr\` (task 4, #478, O1) — a DIFFERENT real call from
-  // the \`--json body\` one below (\`resolveObjectivesForPr\`), which always
-  // runs first and refuses before this is ever reached when \`issueBody\` is
-  // undefined (the Issue-not-found case). When the Issue DOES resolve, no
-  // principal-authored \`vinaya:brief:v<k>\` comment here is the legitimate
-  // "nothing to bind against yet" case, not an error.
-  process.stdout.write('{"comments":[]}')
+if (args[0] === 'api' && /^repos\\/acme\\/widget\\/issues\\/\\d+\\/comments\\?/.test(args[1])) {
+  process.stdout.write('[]')
   process.exit(0)
 }
-if (args[0] === 'issue' && args[1] === 'view') {
-  ${issueBody === undefined ? "process.stderr.write('GraphQL: could not resolve to an Issue with the number of 1.')\n  process.exit(1)" : `process.stdout.write(${JSON.stringify(issueBody)})\n  process.exit(0)`}
+if (args[0] === 'api' && /^repos\\/acme\\/widget\\/issues\\/\\d+$/.test(args[1])) {
+  ${issueBody === undefined ? "process.stderr.write('gh: Not Found (HTTP 404)')\n  process.exit(1)" : `process.stdout.write(${JSON.stringify(JSON.stringify(issueRow(issueBody)))})\n  process.exit(0)`}
 }
 if (args[0] === 'pr' && args[1] === 'view' && args.includes('comments')) {
   const list = readComments()
@@ -341,7 +351,10 @@ process.exit(1)
 `
   )
   chmodSync(gh, 0o755)
-  return { dir, env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' } }
+  return {
+    dir,
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', GH_REPO: 'acme/widget' }
+  }
 }
 
 describe('deriveCodeReviewVerdict — the command decides, not the caller', () => {
@@ -963,12 +976,8 @@ if (args[0] === 'api' && /^repos\\/\\{owner\\}\\/\\{repo\\}\\/issues\\/\\d+\\/co
   process.stdout.write('[]')
   process.exit(0)
 }
-if (args[0] === 'issue' && args[1] === 'view' && args.includes('comments')) {
-  // resolveBriefHashForPr (task 4, #478, O1) always reaches this call —
-  // this PR's own "Closes #1" resolves to a real Issue number. No
-  // principal-authored frozen-brief comment here is the legitimate
-  // "nothing to bind against yet" case, not an error.
-  process.stdout.write('{"comments":[]}')
+if (args[0] === 'api' && /^repos\\/acme\\/widget\\/issues\\/\\d+\\/comments\\?/.test(args[1])) {
+  process.stdout.write('[]')
   process.exit(0)
 }
 if (args[0] === 'pr' && args[1] === 'comment') {
@@ -985,7 +994,7 @@ process.exit(1)
 `
     )
     chmodSync(gh, 0o755)
-    const env = { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' }
+    const env = { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', GH_REPO: 'acme/widget' }
     try {
       const exported = spawnSync(
         'bun',
@@ -2860,7 +2869,12 @@ describe('readSecretScan where the repository registers no check', () => {
       const run = spawnSync('bun', [script], {
         cwd: CLI_ROOT,
         encoding: 'utf8',
-        env: { ...env, PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' }
+        env: {
+          ...env,
+          PATH: `${dir}:${process.env.PATH ?? ''}`,
+          GITHUB_REPOSITORY: 'acme/widget',
+          GH_REPO: 'acme/widget'
+        }
       })
       expect(run.stdout).toContain('{"status":"unregistered"}')
       const calls = readFileSync(log, 'utf8')

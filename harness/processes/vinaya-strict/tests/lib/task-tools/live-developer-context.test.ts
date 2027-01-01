@@ -65,7 +65,12 @@ import {
   type RefusalReceipt,
   tallyRefusals
 } from '@harness/workflow/executing/developer/developer-turn-result'
-import { defaultCommitWorktree } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import {
+  defaultBuildVendoredCliIfMissing,
+  defaultCommitWorktree
+} from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import { dispatchDevTool } from '@harness/kernel/tools/dev-tools-server'
+import { vinayaToolGrantPolicy } from '@harness/workflow/integration/policies/vinaya-policies'
 import { readUnpushedWorkDetail } from '@harness/workflow/loops/dev-review/driver/unpushed-work'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
@@ -1287,6 +1292,42 @@ describe('publication preconditions on the shared live context', () => {
     expect(result.ok).toBe(true)
     expect(world.bodyWrites).toHaveLength(1)
     expect(world.bodyWrites[0]).toContain(OUTSIDE)
+  })
+})
+
+describe('a build that fails before the publication commit', () => {
+  test("answers the Developer with the build's error line, and neither commits nor pushes", async () => {
+    const worktree = join(runtimeRoot, 'vendoring')
+    mkdirSync(join(worktree, 'apps', 'cli'), { recursive: true })
+    fixtureGit(worktree, 'init', '-q')
+    writeFileSync(join(worktree, 'package.json'), JSON.stringify({ workspaces: ['apps/*'] }))
+    const missingExport = 'error: No matching export in "src/a.ts" for import "gone"'
+    writeFileSync(
+      join(worktree, 'apps', 'cli', 'package.json'),
+      JSON.stringify({
+        name: '@attalabs/vinaya',
+        bin: './dist/index.js',
+        scripts: { build: 'bun run bundle', bundle: 'sh build.sh' }
+      })
+    )
+    writeFileSync(join(worktree, 'apps', 'cli', 'build.sh'), `echo 'bundling'\necho '${missingExport}' >&2\nexit 1\n`)
+    const world = makeWorld()
+    const context = createLiveDeveloperContext({
+      ...paramsFor(world, createLivePublicationState(BASE), {
+        ...fakeDeps(world),
+        buildVendoredCliIfMissing: defaultBuildVendoredCliIfMissing
+      }),
+      worktree
+    })
+    const answer = await dispatchDevTool(vinayaToolGrantPolicy(), context, 'developer', 'publish_changes', {
+      header: HEADER
+    })
+    expect(answer).toMatchObject({
+      ok: false,
+      error: { output: `vendored CLI build failed before publication commit:\n${missingExport}` }
+    })
+    expect(world.commits).toEqual([])
+    expect(world.pushes).toEqual([])
   })
 })
 

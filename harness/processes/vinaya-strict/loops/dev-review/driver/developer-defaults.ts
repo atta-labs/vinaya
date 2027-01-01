@@ -37,6 +37,8 @@ import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/c
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
 import { scopeTarget } from '@harness/kernel/tools/host/broker.js'
 import { writeFileSync } from 'node:fs'
+import { closeSync, openSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
 import { findOpenDraftPrForBranch, findOpenPrForBranch } from './developer-dispatch.js'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import type { GrantedRole } from '@harness/workflow/integration/policies/roles.js'
@@ -173,22 +175,62 @@ export function controllerCommitEnv(sourceEnv: NodeJS.ProcessEnv = process.env):
   return env
 }
 
+/** How many lines of a failed build's output reach the Developer. */
+const BUILD_REFUSAL_MAX_LINES = 10
+
+/** A longer line is cut, so a bundler that prints a minified source line cannot fill the Developer's context. */
+const BUILD_REFUSAL_MAX_LINE_CHARS = 300
+
+/**
+ * A line by which a compiler or bundler reports an error: `error:` (also `SyntaxError:` and the like), `error TS…`,
+ * `error[…]` or `[ERROR]`. A path or a name that only holds the word, and a count such as `0 errors`, is none.
+ */
+const BUILD_ERROR_LINE = /(?<![\w./\\-])[a-z]*error(?::|\[\w+\]| TS\d+)|\[error\]/i
+
+/** The package runner's own line after a script that a build script ran itself: it names the script, not the error. */
+const SCRIPT_EXIT_LINE = /^error: script ".*" exited with code \d+$/
+
+/** The first error lines of a failed build's output, else its last lines; empty when it printed nothing. */
+function buildFailureLines(output: string): string {
+  const lines = stripVTControlCharacters(output)
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '')
+  const errors = lines.filter((line) => BUILD_ERROR_LINE.test(line) && !SCRIPT_EXIT_LINE.test(line))
+  const kept = errors.length > 0 ? errors.slice(0, BUILD_REFUSAL_MAX_LINES) : lines.slice(-BUILD_REFUSAL_MAX_LINES)
+  return kept.map((line) => line.slice(0, BUILD_REFUSAL_MAX_LINE_CHARS)).join('\n')
+}
+
 export function defaultBuildVendoredCliIfMissing(worktreePath: string): void {
   const vendored = detectVendoredVinaya(worktreePath)
   if (vendored === null || existsSync(join(worktreePath, vendored.bin))) return
-  const result = spawnSync('bun', ['run', '--cwd', vendored.dir, 'build'], {
-    cwd: worktreePath,
-    env: controllerCommitEnv(),
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  // A child process the step started: the memo is emptied after it.
-  clearGitReadMemo('vendored CLI build')
-  if (result.error || result.status !== 0) {
-    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim()
-    throw new Error(
-      `vendored CLI build failed before publication commit: ${firstErrorLine(output, result.error?.message ?? `exit ${result.status ?? 'unknown'}`)}`
-    )
+  // Both outputs go to one file, which keeps the order the build printed them in.
+  const outputDir = mkdtempSync(join(tmpdir(), 'vinaya-build-output-'))
+  try {
+    const outputPath = join(outputDir, 'output.log')
+    const outputFile = openSync(outputPath, 'w')
+    let result: ReturnType<typeof spawnSync>
+    try {
+      // `--silent`: the runner prints neither the command nor the exit status, so a silent build reads as silent.
+      result = spawnSync('bun', ['run', '--silent', '--cwd', vendored.dir, 'build'], {
+        cwd: worktreePath,
+        env: controllerCommitEnv(),
+        stdio: ['ignore', outputFile, outputFile]
+      })
+    } finally {
+      closeSync(outputFile)
+      // A child process the step started: the memo is emptied after it.
+      clearGitReadMemo('vendored CLI build')
+    }
+    if (result.error || result.status !== 0) {
+      const lines = buildFailureLines(readFileSync(outputPath, 'utf8'))
+      const cause = result.error?.message ?? `exit ${result.status ?? 'unknown'}`
+      throw new Error(
+        `vendored CLI build failed before publication commit:${lines === '' ? ` ${cause}` : `\n${lines}`}`
+      )
+    }
+  } finally {
+    rmSync(outputDir, { recursive: true, force: true })
   }
 }
 

@@ -4496,7 +4496,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     'fetchConflictingFiles'
   ] as const
 
-  test.each(RETRIED_READS)('the wrapped forge retries %s once after a connection failure', (name) => {
+  test.each(RETRIED_READS)('the wrapped forge retries %s once after a connection failure', async (name) => {
     const waits: number[] = []
     let calls = 0
     const forge = retryingForge(
@@ -4509,12 +4509,12 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
       } as Partial<EngineForge>),
       (ms) => waits.push(ms)
     )
-    expect((forge[name] as (...args: unknown[]) => unknown)(1)).toBe('value')
+    expect(await (forge[name] as (...args: unknown[]) => unknown)(1)).toBe('value')
     expect(calls).toBe(2)
     expect(waits).toEqual([15_000])
   })
 
-  test.each(RETRIED_READS)('the wrapped forge throws %s at once on a non-connection failure', (name) => {
+  test.each(RETRIED_READS)('the wrapped forge throws %s at once on a non-connection failure', async (name) => {
     const waits: number[] = []
     const forge = retryingForge(
       testForge({
@@ -4524,11 +4524,11 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
       } as Partial<EngineForge>),
       (ms) => waits.push(ms)
     )
-    expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow('HTTP 500')
+    await expect((async () => (forge[name] as (...args: unknown[]) => unknown)(1))()).rejects.toThrow('HTTP 500')
     expect(waits).toEqual([])
   })
 
-  test.each(RETRIED_READS)('the wrapped forge stops %s naming the read and the spent bound', (name) => {
+  test.each(RETRIED_READS)('the wrapped forge stops %s naming the read and the spent bound', async (name) => {
     const waits: number[] = []
     let calls = 0
     const forge = retryingForge(
@@ -4542,7 +4542,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     )
     let thrown: unknown
     try {
-      ;(forge[name] as (...args: unknown[]) => unknown)(1)
+      await (forge[name] as (...args: unknown[]) => unknown)(1)
     } catch (err) {
       thrown = err
     }
@@ -4554,7 +4554,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     expect(waits).toHaveLength(ENGINE_FORGE_RETRY_MAX_ATTEMPTS)
   })
 
-  test.each(RETRIED_READS)('the wrapped forge stops an unauthorized %s at once, naming the read', (name) => {
+  test.each(RETRIED_READS)('the wrapped forge stops an unauthorized %s at once, naming the read', async (name) => {
     const waits: number[] = []
     const forge = retryingForge(
       testForge({
@@ -4564,10 +4564,12 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
       } as Partial<EngineForge>),
       (ms) => waits.push(ms)
     )
-    expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow(
+    await expect((async () => (forge[name] as (...args: unknown[]) => unknown)(1))()).rejects.toThrow(
       `forge read ${name} failed at once, with no retry`
     )
-    expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow('HTTP 401: Bad credentials')
+    await expect((async () => (forge[name] as (...args: unknown[]) => unknown)(1))()).rejects.toThrow(
+      'HTTP 401: Bad credentials'
+    )
     expect(waits).toEqual([])
   })
 
@@ -4670,7 +4672,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     expect(waits).toEqual([15_000])
   })
 
-  test('the recovery reads retry the loop history and take the injected wait', () => {
+  test('the recovery reads retry the loop history and take the injected wait', async () => {
     const waits: number[] = []
     let calls = 0
     const recovery = liveRecovery({
@@ -4687,7 +4689,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
       forgeRetrySleep: (ms) => waits.push(ms),
       repo: null
     })
-    recovery.fetchLoopHistory(1)
+    await recovery.fetchLoopHistory(1)
     expect(calls).toBe(2)
     expect(waits).toEqual([15_000])
   })

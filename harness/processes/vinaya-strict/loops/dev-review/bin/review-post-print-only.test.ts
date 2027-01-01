@@ -63,7 +63,7 @@ function runCliRaw(args: string[], cwd: string, env: Record<string, string | und
  * reconcile against), `pr view --json body` (`Closes #1` — below
  * `OBJECTIVES_SINCE_ISSUE`, so `resolveObjectivesForPr` resolves `skip` and
  * neither an `Objectives version:` line nor an `OBJECTIVES:` block renders)
- * and `issue view --json comments` (empty — `resolveBriefHashForPr`, task 4,
+ * and the task's comments as the tracker reads them (empty — `resolveBriefHashForPr`, task 4,
  * `#478`, O1, always reaches this call since `Closes #1` names a real Issue;
  * no principal-authored frozen brief here is the legitimate "nothing to
  * bind against yet" case, so `Brief hash:` renders `(none)`, never a
@@ -102,11 +102,6 @@ if [ "$1" = "api" ]; then
     repos/*/issues/*/comments*) echo '[]'; exit 0 ;;
   esac
 fi
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  case "$*" in
-    *comments*) echo '{"comments": []}'; exit 0 ;;
-  esac
-fi
 if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
   echo "gh stub: pr comment reached — --print-only must never post" >&2
   exit 1
@@ -115,7 +110,10 @@ exit 1
 `
   )
   chmodSync(gh, 0o755)
-  return { dir, env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' } }
+  return {
+    dir,
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget', GH_REPO: 'acme/widget' }
+  }
 }
 
 const tempDirs: string[] = []
