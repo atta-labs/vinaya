@@ -186,6 +186,87 @@ describe("the controller's commit and build run with a short environment", () =>
   }
 })
 
+describe('what a failed build before the publication commit tells the Developer', () => {
+  const OPENING = 'vendored CLI build failed before publication commit:'
+
+  /** Runs the real build step over a small workspace and returns the message it throws. */
+  function refusalOf(scripts: Record<string, string>, buildScript = '', path?: string): string {
+    const worktree = mkdtempSync(join(tmpdir(), 'failed-build-'))
+    const saved = process.env.PATH
+    try {
+      mkdirSync(join(worktree, 'apps', 'cli'), { recursive: true })
+      writeFileSync(join(worktree, 'package.json'), JSON.stringify({ workspaces: ['apps/*'] }))
+      writeFileSync(
+        join(worktree, 'apps', 'cli', 'package.json'),
+        JSON.stringify({ name: '@attalabs/vinaya', bin: './dist/index.js', scripts })
+      )
+      writeFileSync(join(worktree, 'apps', 'cli', 'build.sh'), buildScript)
+      if (path !== undefined) process.env.PATH = path
+      try {
+        defaultBuildVendoredCliIfMissing(worktree)
+      } catch (err) {
+        return (err as Error).message
+      }
+      throw new Error('the build step did not refuse')
+    } finally {
+      process.env.PATH = saved
+      rmSync(worktree, { recursive: true, force: true })
+    }
+  }
+
+  /** Numbered lines, the odd ones on standard output and the even ones on standard error. */
+  const alternating = (line: (n: number) => string, between: (n: number) => string = () => ':') =>
+    [
+      ...Array.from({ length: 14 }, (_, i) => {
+        const n = i + 1
+        return `${between(n)}\necho '${line(n)}'${n % 2 === 0 ? ' >&2' : ''}`
+      }),
+      'exit 1'
+    ].join('\n')
+
+  test('the error line alone, past the echoed command and the progress lines', () => {
+    const missingExport = 'error: No matching export in "src/a.ts" for import "gone"'
+    const message = refusalOf(
+      { build: 'bun run bundle', bundle: 'sh build.sh' },
+      `echo 'bundling 1/3'\necho 'checked src/error.ts: 0 errors'\necho '${missingExport}' >&2\nexit 1`
+    )
+    expect(message).toBe(`${OPENING}\n${missingExport}`)
+  })
+
+  test('the first ten error lines of both outputs, in the order printed', () => {
+    const line = (n: number) => `src/a.ts(${n},1): error TS2305: number ${n}`
+    const message = refusalOf(
+      { build: 'sh build.sh' },
+      alternating(line, (n) => `echo 'progress ${n}'`)
+    )
+    expect(message).toBe([OPENING, ...Array.from({ length: 10 }, (_, i) => line(i + 1))].join('\n'))
+  })
+
+  test('the last ten lines that are not empty when no line reports an error', () => {
+    const line = (n: number) => (n === 9 ? `step ${n}: 0 errors` : `step ${n}`)
+    const message = refusalOf(
+      { build: 'sh build.sh' },
+      alternating(line, (n) => (n === 12 ? 'echo' : ':'))
+    )
+    expect(message).toBe([OPENING, ...Array.from({ length: 10 }, (_, i) => line(i + 5))].join('\n'))
+  })
+
+  test('a very long line is cut', () => {
+    const message = refusalOf({ build: 'sh build.sh' }, `echo 'error: ${'x'.repeat(5000)}'\nexit 1`)
+    expect(message.length).toBe(OPENING.length + 1 + 300)
+  })
+
+  test('the exit status of a build that fails silently', () => {
+    expect(refusalOf({ build: 'exit 3' })).toBe(`${OPENING} exit 3`)
+  })
+
+  test('the start error of a build that cannot be started', () => {
+    const message = refusalOf({ build: 'exit 3' }, '', '/nonexistent')
+    expect(message).toStartWith(`${OPENING} `)
+    expect(message).toContain('Executable not found')
+  })
+})
+
 type Hostile = { root: string; inner: InnerRepository; base: string; tip: string }
 
 /** A task branch and a default branch that moved, both recording an inner repository that names a program. */
