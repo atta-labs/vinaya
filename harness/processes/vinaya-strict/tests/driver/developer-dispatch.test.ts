@@ -17,7 +17,8 @@ import {
   assembleDeveloperDoctrine,
   checkTaskDispatchReadiness,
   CodeHostBudgetsSpentError,
-  fetchIssueComments,
+  fetchTaskComments,
+  fetchIssueRulings,
   fetchPrBody,
   findOpenDefaultBranchPrForBranch,
   findOpenPrForBranch,
@@ -1218,6 +1219,7 @@ describe('reads through whichever GitHub budget is not spent', () => {
     'FAKE_GH_LIST',
     'FAKE_GH_GQL_COMMENTS',
     'FAKE_GH_REST_COMMENTS',
+    'GH_REPO',
     'VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS'
   ]
   let binDir: string
@@ -1227,6 +1229,12 @@ describe('reads through whichever GitHub budget is not spent', () => {
     binDir = mkdtempSync(join(tmpdir(), 'vinaya-fake-gh-'))
     const script = `#!/bin/sh
 case "$*" in
+  "repo view "*)
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo 'acme/widgets' ;;
+  "api repos/{owner}/{repo} --jq .full_name")
+    if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
+    echo 'acme/widgets' ;;
   "pr view "*"--json body")
     if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
     echo '{"body":"Closes #7 via graphql"}' ;;
@@ -1237,10 +1245,16 @@ case "$*" in
   "api repos/{owner}/{repo}/pulls/"*)
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
     echo '{"body":"Closes #7 via rest"}' ;;
-  "api repos/{owner}/{repo}/issues/"*)
+  "api repos/{owner}/{repo}/issues/"*|"api repos/acme/widgets/issues/"*)
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
     if [ -n "$FAKE_GH_REST_COMMENTS" ]; then echo "$FAKE_GH_REST_COMMENTS"; exit 0; fi
-    echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
+    case "$*" in
+      *--include*) echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"https://github.com/acme/widgets/issues/7#issuecomment-3","created_at":"2026-12-22T11:00:00Z"}]' ;;
+      *) echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
+    esac ;;
+  "api graphql --include "*)
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo '{"data":{"repository":{"issueOrPullRequest":{"__typename":"Issue","comments":{"nodes":[{"body":"graphql comment","author":{"login":"principal-1"},"url":"https://github.com/acme/widgets/issues/7#issuecomment-3","createdAt":"2026-12-22T10:00:00Z"}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}' ;;
   "api -i graphql "*)
     printf 'HTTP/2.0 200 OK\\nX-Ratelimit-Remaining: 0\\nX-Ratelimit-Reset: 1800000000\\n\\n{}\\n'; exit 1 ;;
   "api rate_limit")
@@ -1262,6 +1276,7 @@ esac
       if (key !== 'PATH') delete process.env[key]
     }
     process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS = '1'
+    process.env.GH_REPO = 'acme/widgets'
     installGh()
     process.env.PATH = `${binDir}:${saved.PATH ?? ''}`
   })
@@ -1298,10 +1313,12 @@ esac
     expect(() => fetchPrBody(7)).toThrow(/Could not resolve/)
   })
 
-  it('reads the ruling comments through GraphQL, as the same rows, when REST refuses on the rate limit', () => {
+  it('reads the ruling comments through GraphQL, as the same rows, when REST refuses on the rate limit', async () => {
     process.env.FAKE_GH_REST = REFUSE_REST
-    expect(readRulingCommentRows(7, 'pr')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
-    expect(readRulingCommentRows(7, 'issue')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+    expect(await readRulingCommentRows(7, 'pr')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+    expect(await readRulingCommentRows(7, 'issue')).toEqual([
+      { body: 'graphql comment', user: { login: 'principal-1' } }
+    ])
   })
 
   it('reads pull request comments through REST, as the same rows, when GraphQL refuses on the rate limit', () => {
@@ -1312,40 +1329,90 @@ esac
     expect(() => readPrComments(7)).toThrow(CodeHostBudgetsSpentError)
   })
 
-  it('reads Issue comments through REST when GraphQL refuses, and refuses when both do', () => {
+  it('keeps reading task comments on the remaining budget, and refuses when both are spent', async () => {
     process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
-    expect(fetchIssueComments(7, 'test')[0]?.body).toBe('rest comment')
+    expect((await fetchTaskComments(7, 'test'))[0]?.body).toBe('rest comment')
     process.env.FAKE_GH_REST = REFUSE_REST
-    expect(() => fetchIssueComments(7, 'test')).toThrow(CodeHostBudgetsSpentError)
+    await expect(fetchIssueRulings(7)).rejects.toThrow(CodeHostBudgetsSpentError)
   })
 
-  it('reads the creation time of each comment from REST and from GraphQL, and of none when the read carries none', () => {
+  /** With `GH_REPO` unset the repository is looked up; a directory of its own, so no earlier answer is kept. */
+  async function lookingUpTheRepository(read: () => Promise<void>): Promise<void> {
+    const cwd = process.cwd()
+    delete process.env.GH_REPO
+    process.chdir(binDir)
+    try {
+      await read()
+    } finally {
+      process.chdir(cwd)
+    }
+  }
+
+  it('names the repository through REST when the lookup is refused on the GraphQL budget', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    await lookingUpTheRepository(async () => {
+      expect((await fetchTaskComments(7, 'test'))[0]?.body).toBe('rest comment')
+    })
+  })
+
+  it('refuses naming both resets when both budgets refuse the repository lookup', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    await lookingUpTheRepository(async () => {
+      await expect(fetchIssueRulings(7)).rejects.toThrow(CodeHostBudgetsSpentError)
+      await expect(fetchIssueRulings(7)).rejects.toThrow(
+        /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+      )
+    })
+  })
+
+  it('asks the budget for its reset when the refused task comment reads carry none', async () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    await expect(fetchIssueRulings(7)).rejects.toThrow(
+      /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+    )
+  })
+
+  it('reads the creation time of each comment from REST and from GraphQL, and of none when the read carries none', async () => {
     process.env.FAKE_GH_REST_COMMENTS = JSON.stringify([
-      { body: 'r', user: { login: 'p' }, html_url: 'u', created_at: '2026-12-22T11:00:00Z' }
+      {
+        body: 'r',
+        user: { login: 'p' },
+        html_url: 'https://github.com/acme/widgets/issues/7#issuecomment-3',
+        created_at: '2026-12-22T11:00:00Z'
+      }
     ])
-    expect(readTimedComments({ issue: 7 })).toEqual([
-      { body: 'r', author: 'p', url: 'u', createdAt: '2026-12-22T11:00:00Z' }
+    expect(await readTimedComments({ issue: 7 })).toEqual([
+      {
+        body: 'r',
+        author: 'p',
+        url: 'https://github.com/acme/widgets/issues/7#issuecomment-3',
+        createdAt: '2026-12-22T11:00:00Z'
+      }
     ])
     delete process.env.FAKE_GH_REST_COMMENTS
     process.env.FAKE_GH_REST = REFUSE_REST
     process.env.FAKE_GH_GQL_COMMENTS = JSON.stringify({
       comments: [{ body: 'g', author: { login: 'p' }, url: 'u', createdAt: '2026-12-22T10:00:00Z' }]
     })
-    expect(readTimedComments({ pr: 7 })).toEqual([
+    expect(await readTimedComments({ pr: 7 })).toEqual([
       { body: 'g', author: 'p', url: 'u', createdAt: '2026-12-22T10:00:00Z' }
     ])
     delete process.env.FAKE_GH_GQL_COMMENTS
-    expect(readTimedComments({ pr: 7 })).toEqual([{ body: 'graphql comment', author: 'principal-1', url: 'u' }])
+    expect(await readTimedComments({ pr: 7 })).toEqual([{ body: 'graphql comment', author: 'principal-1', url: 'u' }])
   })
 
-  it('reads the ruling comments through REST while that budget has calls left', () => {
-    expect(readRulingCommentRows(7, 'pr')).toMatchObject([{ body: 'rest comment', user: { login: 'principal-1' } }])
+  it('reads the ruling comments through REST while that budget has calls left', async () => {
+    expect(await readRulingCommentRows(7, 'pr')).toMatchObject([
+      { body: 'rest comment', user: { login: 'principal-1' } }
+    ])
   })
 
-  it('refuses when both budgets refuse the ruling read', () => {
+  it('refuses when both budgets refuse the ruling read', async () => {
     process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
     process.env.FAKE_GH_REST = REFUSE_REST
-    expect(() => readRulingCommentRows(7, 'pr')).toThrow(CodeHostBudgetsSpentError)
+    await expect(readRulingCommentRows(7, 'pr')).rejects.toThrow(CodeHostBudgetsSpentError)
   })
 
   it('falls back only on a rate-limit refusal, whichever budget answers first', () => {

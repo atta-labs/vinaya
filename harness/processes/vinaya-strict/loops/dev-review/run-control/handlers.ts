@@ -86,14 +86,14 @@ export function statusToolState(row: Pick<TaskStatusRow, 'state' | 'engine'>): s
  * filtered after the fact could spend every slot on rows the caller never asked
  * about and then report the named row's own columns as unread.
  */
-function currentTaskStatusRows(selector: TaskStatusSelector = null): TaskStatusRow[] {
+async function currentTaskStatusRows(selector: TaskStatusSelector = null): Promise<TaskStatusRow[]> {
   // `'skip'`: every caller of this function reads a row's Issue and its
   // pull-request NUMBER and nothing else, so the pull-request columns' own forge
   // read would be one `gh pr view` per invocation whose payload is discarded.
-  return gatherTaskStatusList(selector, 'skip').rows
+  return (await gatherTaskStatusList(selector, 'skip')).rows
 }
 
-export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatusResult> {
+export async function taskStatusHandler(input: unknown): Promise<TaskToolCallResult<TaskStatusResult>> {
   const parsed = TaskStatusInputSchema.safeParse(input)
   if (!parsed.success) return fail(taskToolError('validation', parsed.error.issues[0]?.message ?? 'invalid input'))
   const { task, cursor, limit } = parsed.data
@@ -101,7 +101,7 @@ export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatus
   // The one read this handler makes — its rows AND the table rendered from them.
   // `task_status` is the one caller that wants the pull-request columns, so it is
   // the one that asks for them.
-  const view = gatherTaskStatusList(task ?? null, 'read')
+  const view = await gatherTaskStatusList(task ?? null, 'read')
   // `view.rows` already carries only what `task` selected (the reader filtered
   // before building), and this keeps the same rule as the one predicate either
   // side of that boundary applies.
@@ -166,11 +166,11 @@ export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatus
  * it (see `TaskStatusListView.briefFrozenIssues` on why it rides on the view
  * rather than on each row).
  */
-export function resolveIssueForRef(ref: TaskToolRef): number | null {
+export async function resolveIssueForRef(ref: TaskToolRef): Promise<number | null> {
   if ('issue' in ref) return ref.issue
   // `'skip'` for the same reason `currentTaskStatusRows` skips: this resolution
   // reads an Issue number and the frozen-brief set, never a column.
-  const { rows, briefFrozenIssues } = gatherTaskStatusList(ref, 'skip')
+  const { rows, briefFrozenIssues } = await gatherTaskStatusList(ref, 'skip')
   const row = rows.find((r) => r.tranche === ref.tranche && r.id === ref.id && briefFrozenIssues.has(r.issue))
   return row ? row.issue : null
 }
@@ -191,8 +191,8 @@ export function resolveIssueForRef(ref: TaskToolRef): number | null {
  * out of the outbox. A pull request cannot be read out of the outbox, so this
  * one always reads the rows.
  */
-export function resolveRowForRef(ref: TaskToolRef): TaskStatusRow | null {
-  return currentTaskStatusRows(ref).find((row) => refMatchesRow(ref, row)) ?? null
+export async function resolveRowForRef(ref: TaskToolRef): Promise<TaskStatusRow | null> {
+  return (await currentTaskStatusRows(ref)).find((row) => refMatchesRow(ref, row)) ?? null
 }
 
 // --- start-side resolution: open tranche-labeled Issues, frozen or not -------
@@ -305,12 +305,12 @@ function errorOutputOf(err: unknown): string {
   return (text.trim() || (err instanceof Error ? err.message : String(err))).trim()
 }
 
-export function taskEscalationReadHandler(input: unknown): TaskToolCallResult<TaskEscalationReadResult> {
+export async function taskEscalationReadHandler(input: unknown): Promise<TaskToolCallResult<TaskEscalationReadResult>> {
   const parsed = TaskEscalationReadInputSchema.safeParse(input)
   if (!parsed.success) return fail(taskToolError('validation', parsed.error.issues[0]?.message ?? 'invalid input'))
   const { task, cursor, limit } = parsed.data
 
-  const issue = resolveIssueForRef(task)
+  const issue = await resolveIssueForRef(task)
   if (issue === null) return fail(taskToolError('precondition', `no open task matches ${describeTaskRef(task)}`))
 
   // A task with no pause record ever written is not an error (the catalog's

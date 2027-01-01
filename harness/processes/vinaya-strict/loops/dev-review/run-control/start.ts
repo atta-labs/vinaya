@@ -295,7 +295,7 @@ export type TaskStartDeps = {
    */
   loopState: (issue: number, ref: TaskToolRef, ownRequestId: string) => TaskLoopState
   /** For a paused task, what that pause is waiting for — read from the same records the continuation reads, so this gate never names a tool that would not move the run. See `PauseDisposition`. */
-  pauseDisposition: (issue: number) => PauseDisposition
+  pauseDisposition: (issue: number) => PauseDisposition | Promise<PauseDisposition>
   /** The agent a held run was dispatched with, from its own pause record — `null` when there is no pause record or it names none. What a CONTINUATION must be relaunched under; the loop refuses any other. */
   heldAgent: (issue: number) => AgentVendor | null
   /** The agent the task's run recorded, held pause or checkpoint; `null` for a task with neither. */
@@ -313,7 +313,7 @@ export type TaskStartDeps = {
    */
   resume: (input: { task: TaskToolRef }, ctx: CallerContext) => Promise<TaskToolCallResult<TaskResumeResult>>
   /** O2: where a ruling for a still-`awaiting_ruling` pause goes and the ordinal it must carry — read ONLY to build that refusal, so it names the place, the marker and the command. `null` when this host could not resolve it. */
-  rulingPlacement: (issue: number) => RulingPlacement | null
+  rulingPlacement: (issue: number) => RulingPlacement | null | Promise<RulingPlacement | null>
   /** Is this pid still running? Asked of the pid a claim's own launch recorded — the one liveness signal that exists BEFORE a driver lock does, and so the one that tells a still-preparing run apart from a dead claim. */
   isPidAlive: (pid: number) => boolean
   /** A live re-read of a pid's own identity, for {@link claimLaunchIsAlive} — what keeps a recycled pid from reading as this launch's child. `null` when no process answers at that pid. */
@@ -913,10 +913,10 @@ export function defaultHeldAgent(issue: number, root: string = runtimeDirForThis
 export type PauseRulingDeps = {
   fetchRulings: (pr: number) => string[]
   fetchNewestRulingOrdinal: (pr: number) => number
-  fetchIssueRulings: (issue: number) => string[]
-  fetchNewestIssueRulingOrdinal: (issue: number) => number
+  fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
+  fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   /** The kind of the ruling an identity names; absent, the forge's own (`fetchRulingKind`). */
-  fetchRulingKind?: typeof fetchRulingKind
+  fetchRulingKind?: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
 }
 
 export const defaultPauseRulingDeps: PauseRulingDeps = {
@@ -952,7 +952,11 @@ type RulingAssessment = { authenticated: boolean; placement: RulingPlacement }
  * too. A non-positive `prNumber` is the pre-pull-request sentinel, normalized to
  * `null` the same way every other reader of this record normalizes it.
  */
-function assessPostedRuling(issue: number, root: string, deps: PauseRulingDeps): RulingAssessment | null {
+async function assessPostedRuling(
+  issue: number,
+  root: string,
+  deps: PauseRulingDeps
+): Promise<RulingAssessment | null> {
   const held = readPauseState(root, issue)
   if (held === null) return null
   const pr = typeof held.prNumber === 'number' && held.prNumber > 0 ? held.prNumber : null
@@ -960,8 +964,9 @@ function assessPostedRuling(issue: number, root: string, deps: PauseRulingDeps):
   const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
   const escalation = readEscalationRecord(issue, escalationId, csDeps)
   if (escalation === null) return null
-  const rulings = pr === null ? deps.fetchIssueRulings(issue) : deps.fetchRulings(pr)
-  const newestOrdinal = pr === null ? deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(pr)
+  const rulings = pr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(pr)
+  const newestOrdinal =
+    pr === null ? await deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(pr)
   return {
     authenticated: rulingAuthenticatesResume(rulings.length, newestOrdinal, escalation.rulingOrdinal),
     placement: { pr, issue, nextOrdinal: newestOrdinal + 1 }
@@ -982,15 +987,15 @@ function assessPostedRuling(issue: number, root: string, deps: PauseRulingDeps):
  * read failure reads as `awaiting_ruling`, exactly the refusal `task_resume`
  * would give.
  */
-export function resolvePauseDisposition(
+export async function resolvePauseDisposition(
   issue: number,
   root: string = runtimeDirForThisRepo(),
   deps: PauseRulingDeps = defaultPauseRulingDeps
-): PauseDisposition {
+): Promise<PauseDisposition> {
   const base = defaultPauseDisposition(issue, root)
   if (base !== 'awaiting_ruling') return base
   try {
-    return assessPostedRuling(issue, root, deps)?.authenticated ? 'ruled' : 'awaiting_ruling'
+    return (await assessPostedRuling(issue, root, deps))?.authenticated ? 'ruled' : 'awaiting_ruling'
   } catch {
     return 'awaiting_ruling'
   }
@@ -1000,30 +1005,30 @@ export function resolvePauseDisposition(
  * Whether the newest ruling on a `ruled` pause is of the kind `cancel`, so that no start continues it. A read that
  * fails answers false: `task_resume` reads the kind again and refuses what it cannot read.
  */
-export function pauseRuledCancel(
+export async function pauseRuledCancel(
   issue: number,
   root: string = runtimeDirForThisRepo(),
   deps: PauseRulingDeps = defaultPauseRulingDeps
-): boolean {
+): Promise<boolean> {
   try {
-    const assessed = assessPostedRuling(issue, root, deps)
+    const assessed = await assessPostedRuling(issue, root, deps)
     if (!assessed?.authenticated) return false
     const { pr, nextOrdinal } = assessed.placement
     const newest = pr === null ? `issue-${issue}-${nextOrdinal - 1}` : `${pr}-${nextOrdinal - 1}`
-    return (deps.fetchRulingKind ?? fetchRulingKind)(newest) === 'cancel'
+    return (await (deps.fetchRulingKind ?? fetchRulingKind)(newest)) === 'cancel'
   } catch {
     return false
   }
 }
 
 /** Where the Planner posts the ruling that would unblock a still-awaiting pause (O2) — `null` when there is no pause or no escalation to place it against. */
-export function defaultRulingPlacement(
+export async function defaultRulingPlacement(
   issue: number,
   root: string = runtimeDirForThisRepo(),
   deps: PauseRulingDeps = defaultPauseRulingDeps
-): RulingPlacement | null {
+): Promise<RulingPlacement | null> {
   try {
-    return assessPostedRuling(issue, root, deps)?.placement ?? null
+    return (await assessPostedRuling(issue, root, deps))?.placement ?? null
   } catch {
     return null
   }
@@ -1626,10 +1631,10 @@ export function createTaskStartHandler(
         let disposition: PauseDisposition = 'none'
         try {
           const state = deps.loopState(issue, target, requestId)
-          disposition = state.kind === 'running' ? 'none' : deps.pauseDisposition(issue)
+          disposition = state.kind === 'running' ? 'none' : await deps.pauseDisposition(issue)
           // O2: only a still-unruled pause needs its placement, so the refusal
           // can name where the ruling goes, the marker and the command.
-          const placement = disposition === 'awaiting_ruling' ? deps.rulingPlacement(issue) : null
+          const placement = disposition === 'awaiting_ruling' ? await deps.rulingPlacement(issue) : null
           refusal = startRefusalForState(state, target, disposition, placement)
         } catch (err) {
           // Neither read is allowed to escape past the claim this call already

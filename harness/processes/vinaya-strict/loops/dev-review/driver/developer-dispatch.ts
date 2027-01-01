@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
-import type { Task, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import type { Task, TaskCommentReadOptions, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import {
   createGhRepository,
   createRepositoryTracker,
@@ -90,11 +90,9 @@ import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/t
 import { ghAttemptTimeoutMs, resolveParentBranch, retryTrackerAttempts, sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
-  type ForgeComment,
   type RestComment,
   readRestCommentRows,
-  isForgeReadOversize,
-  readIssueComments
+  isForgeReadOversize
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import {
   execErrorText,
@@ -102,6 +100,7 @@ import {
   type RateLimitReader,
   rateLimitMessage
 } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
+import { GitHubTrackerBudgetsSpentError } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 
 /** A ruling marker line in either spelling — a ruling posted before the rename still reaches the Developer. */
 const RULING_MARKER = {
@@ -237,14 +236,17 @@ export function rulingOrdinalsAround(
 }
 
 /** The conversation comments of a pull request or the task Issue with their creation times, through whichever budget is not spent. */
-export function readTimedComments(target: { pr: number } | { issue: number }): MarkerComment[] {
-  const number = 'pr' in target ? target.pr : target.issue
-  const subject = 'pr' in target ? `PR #${number}` : `Issue #${number}`
+export async function readTimedComments(
+  target: { pr: number } | { issue: number },
+  source: TrackerSource = engineTrackerSource
+): Promise<MarkerComment[]> {
+  if ('issue' in target) return fetchPauseRulingComments(target.issue, 'fetchRulingOrdinalsAround', source)
+  const number = target.pr
+  const subject = `PR #${number}`
   return readThroughEitherBudget(
     `${subject}'s comments`,
     {
-      viaGraphql: () =>
-        markerComments(sh('gh', ['pr' in target ? 'pr' : 'issue', 'view', String(number), '--json', 'comments'])),
+      viaGraphql: () => markerComments(sh('gh', ['pr', 'view', String(number), '--json', 'comments'])),
       viaRest: () => readRestCommentRows(number, subject).map(restRowToMarkerComment)
     },
     'REST'
@@ -252,12 +254,18 @@ export function readTimedComments(target: { pr: number } | { issue: number }): M
 }
 
 /** The ruling ordinals of a pull request or the task Issue around the time of a pause. */
-export function fetchRulingOrdinalsAround(
+export async function fetchRulingOrdinalsAround(
   target: { pr: number } | { issue: number },
-  pausedAt: string
-): RulingOrdinalsAround {
+  pausedAt: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<RulingOrdinalsAround> {
   const number = 'pr' in target ? target.pr : target.issue
-  return rulingOrdinalsAround(readTimedComments(target), principalAllowlist(), number, Date.parse(pausedAt))
+  return rulingOrdinalsAround(
+    await readTimedComments(target, source),
+    principalAllowlist(),
+    number,
+    Date.parse(pausedAt)
+  )
 }
 
 /** A pull request's conversation comments, through the GraphQL budget or, when that refuses on a rate limit, the REST one. */
@@ -460,12 +468,30 @@ export async function readTask(
 export async function fetchTaskComments(
   issueNumber: number,
   caller: string,
-  source: TrackerSource = engineTrackerSource
+  source: TrackerSource = engineTrackerSource,
+  options?: TaskCommentReadOptions
 ): Promise<MarkerComment[]> {
   try {
-    const comments = await readTracker(source, (tracker) => tracker.listComments(String(issueNumber)), 1)
+    const comments = await readTracker(source, (tracker) => tracker.listComments(String(issueNumber), options), 1)
     return comments.map(({ body, author, url, createdAt }) => ({ body, author, url, createdAt }))
   } catch (err) {
+    // The tracker has already tried both routes. Keep the cancel's existing refusal and reset wording.
+    for (let failure = err; options !== undefined && failure instanceof Error; failure = failure.cause) {
+      if (failure instanceof GitHubTrackerBudgetsSpentError) {
+        // The refused response's own reset header; without one, the budget is asked as every other refusal asks it.
+        const reset = (error: unknown, resource: 'core' | 'graphql'): RateLimitReader | undefined => {
+          const stdout = (error as { stdout?: unknown }).stdout
+          const headers = typeof stdout === 'string' ? stdout.split(/\r?\n\r?\n/, 1)[0] : undefined
+          const at = Number(/^x-ratelimit-reset:[ \t]*(\d+)\s*$/im.exec(headers ?? '')?.[1])
+          return Number.isFinite(at) ? () => JSON.stringify({ resources: { [resource]: { reset: at } } }) : undefined
+        }
+        throw new CodeHostBudgetsSpentError(
+          `Issue #${issueNumber}'s comments`,
+          rateLimitMessage(`GraphQL: ${execErrorText(failure.graphql)}`, reset(failure.graphql, 'graphql')),
+          rateLimitMessage(execErrorText(failure.rest), reset(failure.rest, 'core'))
+        )
+      }
+    }
     const root = rootCause(err)
     if (isForgeReadOversize(root)) throw new Error(`${caller}: ${root.message}`)
     throw new Error(
@@ -473,6 +499,11 @@ export async function fetchTaskComments(
       { cause: err }
     )
   }
+}
+
+/** Pauses use the same exact author spelling their readers used before the tracker move. */
+function fetchPauseRulingComments(issueNumber: number, caller: string, source: TrackerSource = engineTrackerSource) {
+  return fetchTaskComments(issueNumber, caller, source, { author: 'provider', fallbackOnThrottle: true })
 }
 
 /** The newest developer-stop comment and its stable identity on the task Issue. */
@@ -524,8 +555,11 @@ export function fetchRulings(prNumber: number): string[] {
  * comment, or more than one, carries that ordinal, or when `rulingId` names no
  * ruling at all.
  */
-export function fetchRulingText(rulingId: string): string | null {
-  const comments = fetchRulingComments(rulingId, 'fetchRulingText')
+export async function fetchRulingText(
+  rulingId: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<string | null> {
+  const comments = await fetchRulingComments(rulingId, 'fetchRulingText', source)
   return comments === null ? null : principalRulingTextById(comments, principalAllowlist(), rulingId)
 }
 
@@ -534,8 +568,11 @@ export function fetchRulingText(rulingId: string): string | null {
  * by reference and ordinal, with the same refusals as `fetchRulingText`: `null` when the identity names no ruling or
  * matches none or several.
  */
-export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRulingKindById> {
-  const comments = fetchRulingComments(rulingId, 'fetchRulingKind')
+export async function fetchRulingKind(
+  rulingId: string,
+  source: TrackerSource = engineTrackerSource
+): Promise<ReturnType<typeof principalRulingKindById>> {
+  const comments = await fetchRulingComments(rulingId, 'fetchRulingKind', source)
   return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
 }
 
@@ -544,13 +581,23 @@ export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRu
  * limit, the GraphQL read of the same comments reshaped as REST rows — the same comment bodies and author logins,
  * so both paths hand the same principal allowlist the same comments.
  */
-export function readRulingCommentRows(number: number, target: 'pr' | 'issue'): RestComment[] {
-  const subject = target === 'pr' ? `PR #${number}` : `Issue #${number}`
+export async function readRulingCommentRows(
+  number: number,
+  target: 'pr' | 'issue',
+  source: TrackerSource = engineTrackerSource
+): Promise<RestComment[]> {
+  if (target === 'issue') {
+    return (await fetchPauseRulingComments(number, 'rulingNamesEscalation', source)).map((c) => ({
+      body: c.body,
+      user: c.author === null ? null : { login: c.author }
+    }))
+  }
+  const subject = `PR #${number}`
   return readThroughEitherBudget(
     `${subject}'s comments`,
     {
       viaGraphql: () =>
-        markerComments(sh('gh', [target === 'pr' ? 'pr' : 'issue', 'view', String(number), '--json', 'comments'])).map(
+        markerComments(sh('gh', ['pr', 'view', String(number), '--json', 'comments'])).map(
           (c): RestComment => ({ body: c.body, user: c.author === null ? null : { login: c.author } })
         ),
       viaRest: () => readRestCommentRows(number, subject)
@@ -560,21 +607,23 @@ export function readRulingCommentRows(number: number, target: 'pr' | 'issue'): R
 }
 
 /** Authenticates a ruling bound to one pause raised without an ordinal snapshot. */
-export function rulingNamesEscalation(
+export async function rulingNamesEscalation(
   rulingId: string,
   author: string,
   task: number,
   pr: number | null,
   escalationId: string,
-  readComments: (number: number, target: 'pr' | 'issue') => RestComment[] = readRulingCommentRows,
+  readComments: (
+    number: number,
+    target: 'pr' | 'issue'
+  ) => RestComment[] | Promise<RestComment[]> = readRulingCommentRows,
   readAllowlist = principalAllowlist
-): boolean {
+): Promise<boolean> {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null || identity.target !== (pr === null ? 'issue' : 'pr') || identity.ref !== (pr ?? task))
     return false
   const allowlist = readAllowlist()
-  // Issue and pull-request conversation comments use the same REST endpoint.
-  const comments = readComments(identity.ref, identity.target)
+  const comments = await readComments(identity.ref, identity.target)
   const matches = comments.filter((comment) => {
     const login = comment.user?.login
     const marker = parseRulingMarker(comment.body?.split('\n')[0] ?? '')
@@ -596,10 +645,14 @@ export function rulingNamesEscalation(
   )
 }
 
-function fetchRulingComments(rulingId: string, caller: string): MarkerComment[] | null {
+async function fetchRulingComments(
+  rulingId: string,
+  caller: string,
+  source: TrackerSource
+): Promise<MarkerComment[] | null> {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null) return null
-  if (identity.target === 'issue') return fetchIssueComments(identity.ref, caller)
+  if (identity.target === 'issue') return fetchPauseRulingComments(identity.ref, caller, source)
   try {
     return markerComments(sh('gh', ['pr', 'view', String(identity.ref), '--json', 'comments']))
   } catch (err) {
@@ -656,21 +709,15 @@ export function fetchNewestRulingAuthor(prNumber: number): string | null {
   )
 }
 
-/**
- * The Issue-target counterparts of the three readers above — for the one pause
- * that has no pull request to read a ruling from (the before-any-push
- * escalation, whose pause comment goes on the task Issue). Each reads the
- * SAME `fetchIssueComments` this file's frozen-brief/objectives/developer-stop
- * readers already use, and hands it to the IDENTICAL pure parser and the
- * IDENTICAL `principalAllowlist()` its pull-request sibling uses — never a
- * second parser and never a wider trust boundary, so an Issue comment
- * authenticates a resume or a cancel on exactly the terms a pull-request one
- * does: principal-authored, and carrying the `vinaya:principal:ruling:<k>-<n>`
- * marker on its own first line. A non-principal Issue commenter is refused
- * here for the same reason `filterDeveloperStops` refuses one.
- */
-export function fetchIssueRulings(issueNumber: number): string[] {
-  return filterPrincipalRulings(fetchIssueComments(issueNumber, 'fetchIssueRulings'), principalAllowlist())
+/** Principal ruling bodies on the task, in tracker comment order. */
+export async function fetchIssueRulings(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string[]> {
+  return filterPrincipalRulings(
+    await fetchPauseRulingComments(issueNumber, 'fetchIssueRulings', source),
+    principalAllowlist()
+  )
 }
 
 /**
@@ -753,45 +800,28 @@ export async function fetchTaskRulingOrdinal(
   )
 }
 
-/** The newest principal ruling ordinal on Issue `issueNumber` — `0` when none. `fetchNewestRulingOrdinal`'s Issue-target counterpart; see `fetchIssueRulings`. */
-export function fetchNewestIssueRulingOrdinal(issueNumber: number): number {
+/** The newest principal ruling ordinal on Issue `issueNumber` — `0` when none. */
+export async function fetchNewestIssueRulingOrdinal(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<number> {
   return newestPrincipalRulingOrdinal(
-    fetchIssueComments(issueNumber, 'fetchNewestIssueRulingOrdinal'),
+    await fetchPauseRulingComments(issueNumber, 'fetchNewestIssueRulingOrdinal', source),
     principalAllowlist(),
     issueNumber
   )
 }
 
-/** The GitHub login that authored Issue `issueNumber`'s newest principal ruling, or `null`. `fetchNewestRulingAuthor`'s Issue-target counterpart; see `fetchIssueRulings`. */
-export function fetchNewestIssueRulingAuthor(issueNumber: number): string | null {
+/** The author of the task's newest principal ruling, or `null` when none exists. */
+export async function fetchNewestIssueRulingAuthor(
+  issueNumber: number,
+  source: TrackerSource = engineTrackerSource
+): Promise<string | null> {
   return newestPrincipalRulingAuthor(
-    fetchIssueComments(issueNumber, 'fetchNewestIssueRulingAuthor'),
+    await fetchPauseRulingComments(issueNumber, 'fetchNewestIssueRulingAuthor', source),
     principalAllowlist(),
     issueNumber
   )
-}
-
-export function fetchIssueComments(issueNumber: number, caller: string): MarkerComment[] {
-  try {
-    return readThroughEitherBudget(
-      `Issue #${issueNumber}'s comments`,
-      {
-        viaGraphql: () => markerComments(sh('gh', ['issue', 'view', String(issueNumber), '--json', 'comments'])),
-        viaRest: () => readIssueComments(issueNumber, `Issue #${issueNumber}`).map(toMarkerComment)
-      },
-      'REST'
-    )
-  } catch (err) {
-    if (err instanceof CodeHostBudgetsSpentError) throw err
-    if (isForgeReadOversize(err)) throw new Error(`${caller}: ${err.message}`)
-    throw new Error(
-      `${caller}: could not fetch Issue #${issueNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-}
-
-function toMarkerComment(c: ForgeComment): MarkerComment {
-  return { body: c.body, author: c.author?.login ?? null, url: c.url }
 }
 
 /**

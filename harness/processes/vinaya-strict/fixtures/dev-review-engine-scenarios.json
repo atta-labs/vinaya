@@ -10,7 +10,7 @@
     "loopSurface": [
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-dispatch.ts",
-        "sha256": "4ec0236ae4908988f5381e0ce079840d85f184d68e55948b146de01b5ddef9d6"
+        "sha256": "0a726efcbc16aac2fd8dc3b44dca7004130f9ebe03eaedd2f7df5e767f4dcce5"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-publication.ts",
@@ -38,7 +38,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts",
-        "sha256": "b26cf82ac7c235b6d1aced134fef474777e327cb473c0060094d8feb54695667"
+        "sha256": "fb5b54a0892435d2d219eb0829418124b162b9a51f53023669397a922f56944a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts",
@@ -78,7 +78,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/cancel.ts",
-        "sha256": "da0b962a558257e3da640974d38870fba085157c661547a01b5f75674a5c466f"
+        "sha256": "1b9ec9136864ce33c75d1aa5b70c86af505a3528c68225c98810783e4c322043"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-defaults.ts",

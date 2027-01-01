@@ -287,10 +287,10 @@ function hostLoops(reads: BatchReadDeps) {
       unreadable.add(folder)
     }
   }
-  const readRun: BatchReadDeps['readRun'] = (task, batch) => {
+  const readRun = async (task: BatchTask, batch: BatchRecord): Promise<BatchRunReading> => {
     if (unreadable.has(task.issue)) return WORKING
     try {
-      return reads.readRun(task, batch)
+      return await reads.readRun(task, batch)
     } catch {
       unreadable.add(task.issue)
       return WORKING
@@ -299,11 +299,11 @@ function hostLoops(reads: BatchReadDeps) {
 
   // Every other working loop of this host: a task of no listed plan, or one the snapshot holds only as an edge.
   const usesPlace = (run: BatchRunReading) => run.driverLive && !run.pause && run.publishedRound === null
-  const addOtherLoops = (
+  const addOtherLoops = async (
     snapshot: readonly BatchTaskSnapshot[],
     batch: BatchRecord,
     own: ReadonlySet<number>
-  ): BatchTaskSnapshot[] => {
+  ): Promise<BatchTaskSnapshot[]> => {
     const tasks = new Map(snapshot.map((task) => [task.id, task]))
     for (const folder of new Set([...folders, ...unreadable])) {
       if (own.has(folder)) {
@@ -315,7 +315,7 @@ function hostLoops(reads: BatchReadDeps) {
         }
         continue
       }
-      const run = readRun({ id: String(folder), issue: folder, dependsOn: [], conflictsWith: [] }, batch)
+      const run = await readRun({ id: String(folder), issue: folder, dependsOn: [], conflictsWith: [] }, batch)
       if (!unreadable.has(folder) && !usesPlace(run)) continue
       const id = tasks.has(`#${folder}`) ? `#${folder}` : String(folder)
       const edge = tasks.get(id)
@@ -350,7 +350,7 @@ async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Pl
     const hold = planHold(plan)
     if (task && hold !== null && isCandidate(task)) gathered.set(task.id, { ...task, labelHold: hold })
   }
-  const counted = addOtherLoops([...gathered.values()], batch, new Set(listed.keys()))
+  const counted = await addOtherLoops([...gathered.values()], batch, new Set(listed.keys()))
   const tasks = new Map(counted.map((task) => [task.id, task]))
 
   const decided: BatchSnapshot = { ...snapshot, tasks: [...tasks.values()] }
@@ -460,6 +460,6 @@ export function createPlanReader(deps: QueueDeps, log: (line: string) => void = 
 /** The working loops of this host that take places of the batch over every plan beside its own tasks. */
 export function createOtherLoops(
   reads: BatchReadDeps
-): (tasks: readonly BatchTaskSnapshot[], batch: BatchRecord) => BatchTaskSnapshot[] {
+): (tasks: readonly BatchTaskSnapshot[], batch: BatchRecord) => Promise<BatchTaskSnapshot[]> {
   return (tasks, batch) => hostLoops(reads).addOtherLoops(tasks, batch, new Set(batch.tasks.map((task) => task.issue)))
 }

@@ -2129,29 +2129,29 @@ describe('the ruling that continued a halted run', () => {
     })
   const fakeKind = (): string | null => null
 
-  test('a non-scope ruling is reported with its identity and kind', () => {
-    expect(read(resolution())).toEqual({ rulingId: '7-2', kind: 'continue' })
-    expect(read(resolution({ authenticatedFrom: 'issue-8-1' }), 'answer')).toEqual({
+  test('a non-scope ruling is reported with its identity and kind', async () => {
+    expect(await read(resolution())).toEqual({ rulingId: '7-2', kind: 'continue' })
+    expect(await read(resolution({ authenticatedFrom: 'issue-8-1' }), 'answer')).toEqual({
       rulingId: 'issue-8-1',
       kind: 'answer'
     })
   })
 
-  test('a scope ruling, a legacy untyped one and an unknown kind lift the guard', () => {
+  test('a scope ruling, a legacy untyped one and an unknown kind lift the guard', async () => {
     for (const kind of ['widen-surface', 'change-objectives', 'waive', 'untyped', 'malformed'])
-      expect(read(resolution(), kind)).toBeNull()
+      expect(await read(resolution(), kind)).toBeNull()
   })
 
-  test('no pause, no resolution, a cancel, a self-recovery and a non-ruling identity continue by no ruling', () => {
-    expect(read(resolution(), 'continue', null)).toBeNull()
-    expect(read(null)).toBeNull()
-    expect(read(resolution({ decision: 'cancel' }))).toBeNull()
-    expect(read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
-    expect(read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
+  test('no pause, no resolution, a cancel, a self-recovery and a non-ruling identity continue by no ruling', async () => {
+    expect(await read(resolution(), 'continue', null)).toBeNull()
+    expect(await read(null)).toBeNull()
+    expect(await read(resolution({ decision: 'cancel' }))).toBeNull()
+    expect(await read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
+    expect(await read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
   })
 
-  test('a ruling that is missing or ambiguous is refused rather than read as scope or operational', () => {
-    expect(() => read(resolution(), null)).toThrow('no single principal ruling comment')
+  test('a ruling that is missing or ambiguous is refused rather than read as scope or operational', async () => {
+    await expect(read(resolution(), null)).rejects.toThrow('no single principal ruling comment')
   })
 })
 

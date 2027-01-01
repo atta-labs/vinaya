@@ -355,7 +355,12 @@ export type WidenSurfaceDeps = {
   /** `task brief --supersede --surface-in`'s own lib path: widens `## Surface`, re-renders and posts the next frozen brief. */
   supersede: (input: PrepareTaskOrIssueInput) => Promise<PrepareTaskResult>
   /** Consumes the escalation's single resolution (`resolveEscalation`, decision `resume`). */
-  recordResolution: (issue: number, escalationId: string, authenticatedBy: string, authenticatedFrom: string) => void
+  recordResolution: (
+    issue: number,
+    escalationId: string,
+    authenticatedBy: string,
+    authenticatedFrom: string
+  ) => void | Promise<void>
   /** The write gate over the Issue's live body — the widened one, once the supersede has written it. */
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   /** The paths the index of the checkout the widen runs from tracks as files; absent, `git ls-files` there. Throws when unreadable. */
@@ -431,8 +436,8 @@ const defaultWidenSurfaceDeps: WidenSurfaceDeps = {
   resolveAuthorization: () => realResolveDispatchAuthorization(),
   gradeWidenedSurface: realGradeWidenedSurface,
   supersede: realPrepareTaskOrIssue,
-  recordResolution: (issue, escalationId, authenticatedBy, authenticatedFrom) => {
-    resolveEscalation(
+  recordResolution: async (issue, escalationId, authenticatedBy, authenticatedFrom) => {
+    await resolveEscalation(
       issue,
       escalationId,
       null,
@@ -999,7 +1004,7 @@ async function widenSurfaceBeforeRun(
   )
 
   try {
-    widen.recordResolution(issue, escalationId, login, `widen-surface:${superseded.commentUrl}`)
+    await widen.recordResolution(issue, escalationId, login, `widen-surface:${superseded.commentUrl}`)
   } catch (err) {
     if (err instanceof ReplayedResolutionError) {
       throw new RunTaskError(

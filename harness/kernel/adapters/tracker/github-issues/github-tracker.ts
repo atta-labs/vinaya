@@ -163,20 +163,38 @@ function budgetRefusal(budget: RateLimitBudget, err: unknown): string {
   return `${budget}${when}: ${describe(err)}`
 }
 
-/** Only a spent-budget refusal permits a second route for the same read. */
-async function readThroughEitherBudget<T>(rest: () => Promise<T>, graphql: () => Promise<T>): Promise<T> {
+/** The two refusals are available to callers that already report GitHub's budget resets. */
+export class GitHubTrackerBudgetsSpentError extends Error {
+  constructor(
+    readonly rest: unknown,
+    readonly graphql: unknown
+  ) {
+    super(
+      `both GitHub budgets refused the read (${budgetRefusal('REST', rest)}; ${budgetRefusal('GraphQL', graphql)})`,
+      { cause: graphql }
+    )
+  }
+}
+
+/** A spent budget permits a second route. Legacy readers can opt in to a throttle fallback too. */
+async function readThroughEitherBudget<T>(
+  rest: () => Promise<T>,
+  graphql: () => Promise<T>,
+  fallbackOnThrottle = false
+): Promise<T> {
+  const allowsFallback = (err: unknown) =>
+    fallbackOnThrottle
+      ? !(err instanceof SyntaxError) && isGithubRateLimitError(execErrorText(err))
+      : isSpentBudgetRefusal(err)
   try {
     return await rest()
   } catch (restError) {
-    if (!isSpentBudgetRefusal(restError)) throw restError
+    if (!allowsFallback(restError)) throw restError
     try {
       return await graphql()
     } catch (graphqlError) {
-      if (!isSpentBudgetRefusal(graphqlError)) throw graphqlError
-      throw new Error(
-        `both GitHub budgets refused the read (${budgetRefusal('REST', restError)}; ${budgetRefusal('GraphQL', graphqlError)})`,
-        { cause: graphqlError }
-      )
+      if (!allowsFallback(graphqlError)) throw graphqlError
+      throw new GitHubTrackerBudgetsSpentError(restError, graphqlError)
     }
   }
 }
@@ -233,13 +251,13 @@ type GraphqlComment = {
 }
 
 /** REST names a GitHub App's comment author `<name>[bot]`; GraphQL names it `<name>`. */
-function fromGraphqlComment({ body, url, createdAt, author }: GraphqlComment): ForgeComment {
+function fromGraphqlComment({ body, url, createdAt, author }: GraphqlComment, useProviderLogin: boolean): ForgeComment {
   if (author === null) return { body, url, createdAt, author: null }
   return {
     body,
     url,
     createdAt,
-    author: { login: author.__typename === 'Bot' ? `${author.login}[bot]` : author.login }
+    author: { login: !useProviderLogin && author.__typename === 'Bot' ? `${author.login}[bot]` : author.login }
   }
 }
 
@@ -487,7 +505,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     }
   }
 
-  const readGraphqlComments = async (number: number): Promise<ForgeComment[]> => {
+  const readGraphqlComments = async (number: number, useProviderLogin: boolean): Promise<ForgeComment[]> => {
     const read = graphqlIssueReader(number, true)
     const comments: ForgeComment[] = []
     let cursor: string | undefined
@@ -497,7 +515,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         cursor
       )
       if (row === null) throw noTask('listComments', String(number))
-      comments.push(...row.comments.nodes.map(fromGraphqlComment))
+      comments.push(...row.comments.nodes.map((comment) => fromGraphqlComment(comment, useProviderLogin)))
       cursor = nextCursor(row.comments, cursor)
     } while (cursor !== undefined)
     return comments
@@ -750,13 +768,17 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         return toTask(latest)
       }),
 
-    listComments: (ref) =>
+    listComments: (ref, options) =>
       guarded('listComments', async () => {
         const number = parseNumber(ref)
         if (number === null) throw noTask('listComments', ref)
         try {
           const comments = await readIssueCommentsAsync(number, `Issue ${number}`, runner, context, (rest) =>
-            readThroughEitherBudget(rest, () => readGraphqlComments(number))
+            readThroughEitherBudget(
+              rest,
+              () => readGraphqlComments(number, options?.author === 'provider'),
+              options?.fallbackOnThrottle
+            )
           )
           return comments.map((c) => toComment({ ...c, author: c.author?.login ?? null }))
         } catch (err) {
