@@ -358,6 +358,13 @@
             "ALL_SPAN_NAMES",
             "ATTRIBUTE_NAMES",
             "ActionVerified",
+            "AdviceAnswered",
+            "AdviceAsked",
+            "AdviceChecked",
+            "AdviceDecided",
+            "AdviceNotAsked",
+            "AdvicePause",
+            "AdviceTurn",
             "AgentFailed",
             "AgentReturned",
             "AgentSent",
@@ -747,9 +754,24 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:2cac2014ec1b8f6103da914e89ba06835c043fbf80e2db84076920edc32be49e"],
+            "ATTRIBUTE_NAMES": ["sha256:8d69f4dbb40c98469bd6d7a56daab426db7d1a64c6da883b1b62e5b43ddcea0b"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
+            ],
+            "AdviceAnswered": [
+              "type AdviceAnswered = AdviceAsked & AdviceTurn & { outcome?: (typeof ADVICE_ANSWER_OUTCOMES)[number]; };"
+            ],
+            "AdviceAsked": ["type AdviceAsked = AdvicePause & { adviceId: string; };"],
+            "AdviceChecked": [
+              "type AdviceChecked = AdviceAsked & AdviceTurn & { outcome?: (typeof ADVICE_CHECK_OUTCOMES)[number]; };"
+            ],
+            "AdviceDecided": [
+              "type AdviceDecided = AdviceAsked & { decision: (typeof ADVICE_DECISIONS)[number]; /** Who decided. */ by: string; /** The kind of the ruling posted; kept only for a decision that posted one. */ rulingKind?: LogRulingKind; };"
+            ],
+            "AdviceNotAsked": ["type AdviceNotAsked = AdvicePause & { reason?: string; };"],
+            "AdvicePause": ["type AdvicePause = { issue: number; round: number; key: string; };"],
+            "AdviceTurn": [
+              "type AdviceTurn = { agent?: string; model?: string; /** A short code: lower-case words joined by `_`. */ reason?: string; durationMs?: number; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; };"
             ],
             "AgentFailed": [
               "type AgentFailed = { /** timeout, crash, refused, wrote outside its place or usage limit */ errorType: string; /** When a usage limit resets, as an ISO time. */ resetAt?: string; attempt?: number; agent?: SpanParent; endTime?: TimeInput; };"
@@ -855,7 +877,7 @@
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
             "EMIT_USAGE": ["const EMIT_USAGE: string"],
-            "EVENT_NAMES": ["sha256:112e4badd07aae21872bf19159b6028960e1f9dd4ee1aecfa4ea92c22e20d323"],
+            "EVENT_NAMES": ["sha256:f90c333d5790fd47a51f6ee07b9204ea29b38bd0e7533c0caa1f033d759eeb8b"],
             "EarlierOpenStart": ["type EarlierOpenStart = { spanKey: string; startTimeUnixNano: string; };"],
             "EarlierOtlpDocuments": [
               "type EarlierOtlpDocuments = { traces: { resourceSpans: { resource: Resource; scopeSpans: { scope: typeof scope; spans: Span[]; }[]; }[]; }; logs: { resourceLogs: { resource: Resource; scopeLogs: { scope: typeof scope; logRecords: LogRecord[]; }[]; }[]; }; };"
@@ -957,7 +979,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:bb6ca13e18ea9098db319d5919066916e29422cfbc3713a43abeb2b835d452c7"],
-            "LogHandle": ["sha256:4b381b0493330531e9f41252efd62dbce1b61b94361b1f9b6737af3b11987e10"],
+            "LogHandle": ["sha256:989fc2ac2cdb09fe1ad8267583bc80ddb90614acb290df0f2492bb9e10b0dd32"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -1294,11 +1316,11 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:2cac2014ec1b8f6103da914e89ba06835c043fbf80e2db84076920edc32be49e"],
+            "ATTRIBUTE_NAMES": ["sha256:8d69f4dbb40c98469bd6d7a56daab426db7d1a64c6da883b1b62e5b43ddcea0b"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
-            "EVENT_NAMES": ["sha256:112e4badd07aae21872bf19159b6028960e1f9dd4ee1aecfa4ea92c22e20d323"],
+            "EVENT_NAMES": ["sha256:f90c333d5790fd47a51f6ee07b9204ea29b38bd0e7533c0caa1f033d759eeb8b"],
             "EventName": ["type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];"],
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
             "GENAI_CONVENTIONS_VERSION": [
@@ -2026,6 +2048,13 @@
         "./writer": {
           "symbols": [
             "ActionVerified",
+            "AdviceAnswered",
+            "AdviceAsked",
+            "AdviceChecked",
+            "AdviceDecided",
+            "AdviceNotAsked",
+            "AdvicePause",
+            "AdviceTurn",
             "AgentFailed",
             "AgentReturned",
             "AgentSent",
@@ -2101,6 +2130,21 @@
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
+            "AdviceAnswered": [
+              "type AdviceAnswered = AdviceAsked & AdviceTurn & { outcome?: (typeof ADVICE_ANSWER_OUTCOMES)[number]; };"
+            ],
+            "AdviceAsked": ["type AdviceAsked = AdvicePause & { adviceId: string; };"],
+            "AdviceChecked": [
+              "type AdviceChecked = AdviceAsked & AdviceTurn & { outcome?: (typeof ADVICE_CHECK_OUTCOMES)[number]; };"
+            ],
+            "AdviceDecided": [
+              "type AdviceDecided = AdviceAsked & { decision: (typeof ADVICE_DECISIONS)[number]; /** Who decided. */ by: string; /** The kind of the ruling posted; kept only for a decision that posted one. */ rulingKind?: LogRulingKind; };"
+            ],
+            "AdviceNotAsked": ["type AdviceNotAsked = AdvicePause & { reason?: string; };"],
+            "AdvicePause": ["type AdvicePause = { issue: number; round: number; key: string; };"],
+            "AdviceTurn": [
+              "type AdviceTurn = { agent?: string; model?: string; /** A short code: lower-case words joined by `_`. */ reason?: string; durationMs?: number; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; };"
+            ],
             "AgentFailed": [
               "type AgentFailed = { /** timeout, crash, refused, wrote outside its place or usage limit */ errorType: string; /** When a usage limit resets, as an ISO time. */ resetAt?: string; attempt?: number; agent?: SpanParent; endTime?: TimeInput; };"
             ],
@@ -2160,7 +2204,7 @@
             "InputVersions": [
               "type InputVersions = { brief?: string | number | undefined; objectives?: string | number | undefined; ruling?: string | number | undefined; policy?: string | number | undefined; };"
             ],
-            "LogHandle": ["sha256:4b381b0493330531e9f41252efd62dbce1b61b94361b1f9b6737af3b11987e10"],
+            "LogHandle": ["sha256:989fc2ac2cdb09fe1ad8267583bc80ddb90614acb290df0f2492bb9e10b0dd32"],
             "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; /** Replaces the settings files' `logs.keepUnsentDays`. */ keepUnsentDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
