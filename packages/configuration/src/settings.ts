@@ -56,7 +56,7 @@ export type Setting = {
   doc: string
   /** The docs do not explain it yet; `doc` is the nearest page. */
   undocumented?: boolean
-  /** A developer's own file may change it, for their computer only. The factory allows no other setting there. */
+  /** One of the review's limits, which a developer's own file may change for their computer and the screen shows as theirs. */
   own?: true
 }
 
@@ -108,6 +108,16 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             standard: 'None',
             key: 'riskyChanges',
             doc: 'features/configuration/the-file-and-its-keys#riskychanges'
+          },
+          {
+            id: 'hardSettings',
+            name: 'Settings nobody may change alone',
+            line: 'For these, every developer uses the team’s value.',
+            control: { kind: 'plain' },
+            gives: 'The rules that matter most are the same for the whole team.',
+            standard: 'None',
+            key: 'hardSettings',
+            doc: 'features/configuration/the-file-and-its-keys#hardsettings'
           },
           {
             id: 'scopeBoundary',

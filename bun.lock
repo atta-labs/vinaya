@@ -13,7 +13,7 @@
     },
     "apps/cli": {
       "name": "@attalabs/vinaya",
-      "version": "0.50.0",
+      "version": "0.54.0",
       "bin": {
         "vinaya": "dist/index.js",
         "vinaya-select-tests": "dist/lib/pre-push-select-tests.js",
@@ -50,7 +50,7 @@
         "vinaya-supervised-command": "dist/programs/supervised-command.js",
       },
       "dependencies": {
-        "@attalabs/vinaya-log-sdk": "0.50.0",
+        "@attalabs/vinaya-log-sdk": "0.54.0",
         "gray-matter": "^4.0.3",
         "safe-regex2": "5.1.1",
         "zod": "3.25.76",
@@ -81,6 +81,37 @@
         "wrangler": "4.72.0",
       },
     },
+    "apps/vinaya-brain": {
+      "name": "@vinaya/brain",
+      "version": "0.0.10",
+      "dependencies": {
+        "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@tailwindcss/postcss": "^4.0.0",
+        "@vinaya/cms": "workspace:*",
+        "@vinaya/configuration": "workspace:*",
+        "@vinaya/mission-control": "workspace:*",
+        "@vinaya/mission-control-reading": "workspace:*",
+        "@vinaya/statistics": "workspace:*",
+        "@vinaya/statistics-reading": "workspace:*",
+        "@vinaya/ui": "workspace:*",
+        "lucide-react": "^1.7.0",
+        "next": "^16.2.1",
+        "react": "^19.2.4",
+        "react-dom": "^19.2.4",
+        "server-only": "^0.0.1",
+        "tailwindcss": "^4.0.0",
+        "ws": "^8.18.0",
+      },
+      "devDependencies": {
+        "@types/jsdom": "^30.0.0",
+        "@types/node": "^26.0.0",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@types/ws": "^8.18.2",
+        "jsdom": "^26.1.0",
+        "typescript": "^5.7.0",
+      },
+    },
     "apps/vinaya-portal": {
       "name": "@vinaya/portal",
       "version": "0.0.1",
@@ -89,6 +120,7 @@
         "@tailwindcss/postcss": "^4.0.0",
         "@vercel/analytics": "^2.0.1",
         "@vinaya/cms": "workspace:*",
+        "@vinaya/configuration": "workspace:*",
         "@vinaya/mission-control": "workspace:*",
         "@vinaya/mission-control-reading": "workspace:*",
         "@vinaya/statistics": "workspace:*",
@@ -121,39 +153,9 @@
         "typescript": "^5.7.0",
       },
     },
-    "apps/vinaya-brain": {
-      "name": "@vinaya/brain",
-      "version": "0.0.4",
-      "dependencies": {
-        "@attalabs/vinaya-log-sdk": "workspace:*",
-        "@tailwindcss/postcss": "^4.0.0",
-        "@vinaya/cms": "workspace:*",
-        "@vinaya/mission-control": "workspace:*",
-        "@vinaya/mission-control-reading": "workspace:*",
-        "@vinaya/statistics": "workspace:*",
-        "@vinaya/statistics-reading": "workspace:*",
-        "@vinaya/ui": "workspace:*",
-        "lucide-react": "^1.7.0",
-        "next": "^16.2.1",
-        "react": "^19.2.4",
-        "react-dom": "^19.2.4",
-        "server-only": "^0.0.1",
-        "tailwindcss": "^4.0.0",
-        "ws": "^8.18.0",
-      },
-      "devDependencies": {
-        "@types/jsdom": "^30.0.0",
-        "@types/node": "^26.0.0",
-        "@types/react": "^19.0.0",
-        "@types/react-dom": "^19.0.0",
-        "@types/ws": "^8.18.2",
-        "jsdom": "^26.1.0",
-        "typescript": "^5.7.0",
-      },
-    },
     "harness/kernel": {
       "name": "@attalabs/harness",
-      "version": "0.0.9",
+      "version": "0.0.15",
       "dependencies": {
         "@attalabs/test-selection": "workspace:*",
         "@attalabs/vinaya-engine": "workspace:*",
@@ -205,9 +207,20 @@
         "typescript": "^5.7.0",
       },
     },
+    "packages/configuration": {
+      "name": "@vinaya/configuration",
+      "version": "0.0.0",
+      "dependencies": {
+        "@attalabs/harness": "workspace:*",
+        "@attalabs/process-vinaya": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "^5.7.0",
+      },
+    },
     "packages/log-sdk": {
       "name": "@attalabs/vinaya-log-sdk",
-      "version": "0.50.0",
+      "version": "0.54.0",
       "bin": {
         "vinaya-log": "dist/bin/vinaya-log.js",
       },
@@ -236,7 +249,7 @@
     },
     "packages/mission-control-reading": {
       "name": "@vinaya/mission-control-reading",
-      "version": "0.0.1",
+      "version": "0.0.7",
       "dependencies": {
         "@attalabs/harness": "workspace:*",
         "@attalabs/process-vinaya": "workspace:*",
@@ -259,7 +272,7 @@
     },
     "packages/statistics-reading": {
       "name": "@vinaya/statistics-reading",
-      "version": "0.0.1",
+      "version": "0.0.7",
       "dependencies": {
         "@attalabs/harness": "workspace:*",
         "@attalabs/vinaya-log-sdk": "workspace:*",
@@ -273,7 +286,7 @@
     },
     "packages/test-selection": {
       "name": "@attalabs/test-selection",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "bin": {
         "test-selection": "dist/cli.js",
         "test-selection-record": "dist/record-command.js",
@@ -296,11 +309,12 @@
     },
     "packages/ui": {
       "name": "@vinaya/ui",
-      "version": "0.0.4",
+      "version": "0.0.10",
       "dependencies": {
         "@ariakit/react": "0.4.40",
         "@attalabs/harness": "workspace:*",
         "@vinaya/cms": "workspace:*",
+        "@vinaya/configuration": "workspace:*",
         "@vinaya/mission-control": "workspace:*",
         "@vinaya/statistics": "workspace:*",
         "class-variance-authority": "^0.7.1",
@@ -828,7 +842,11 @@
 
     "@vercel/nft": ["@vercel/nft@1.11.2", "", { "dependencies": { "@mapbox/node-pre-gyp": "^2.0.0", "@rollup/pluginutils": "^5.1.3", "acorn": "^8.6.0", "acorn-import-attributes": "^1.9.5", "async-sema": "^3.1.1", "bindings": "^1.4.0", "estree-walker": "2.0.2", "glob": "^14.0.6", "graceful-fs": "^4.2.9", "node-gyp-build": "^4.2.2", "picomatch": "^4.0.4", "resolve-from": "^5.0.0" }, "bin": { "nft": "out/cli.js" } }, "sha512-joJ/I0qH6GN+aB+GH1Eq5ID2BEbp0PbBNjXmOz1EpaE3uYN7PwQ2Gou6hfw5zwRTYj6EcHzLlk78gkJY15lp2w=="],
 
+    "@vinaya/brain": ["@vinaya/brain@workspace:apps/vinaya-brain"],
+
     "@vinaya/cms": ["@vinaya/cms@workspace:packages/cms"],
+
+    "@vinaya/configuration": ["@vinaya/configuration@workspace:packages/configuration"],
 
     "@vinaya/mission-control": ["@vinaya/mission-control@workspace:packages/mission-control"],
 
@@ -839,8 +857,6 @@
     "@vinaya/statistics": ["@vinaya/statistics@workspace:packages/statistics"],
 
     "@vinaya/statistics-reading": ["@vinaya/statistics-reading@workspace:packages/statistics-reading"],
-
-    "@vinaya/brain": ["@vinaya/brain@workspace:apps/vinaya-brain"],
 
     "@vinaya/ui": ["@vinaya/ui@workspace:packages/ui"],
 

@@ -1,5 +1,5 @@
+import { LiveConfiguration } from '@vinaya/ui'
 import { Suspense } from 'react'
-import { LiveConfiguration } from '@/ui/configuration/live-configuration'
 
 export default function ConfigurationPage() {
   return (

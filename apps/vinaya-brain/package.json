@@ -13,6 +13,7 @@
     "@attalabs/vinaya-log-sdk": "workspace:*",
     "@tailwindcss/postcss": "^4.0.0",
     "@vinaya/cms": "workspace:*",
+    "@vinaya/configuration": "workspace:*",
     "@vinaya/mission-control": "workspace:*",
     "@vinaya/mission-control-reading": "workspace:*",
     "@vinaya/statistics-reading": "workspace:*",

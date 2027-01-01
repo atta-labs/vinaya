@@ -1,4 +1,4 @@
-import { CONFIGURATION_ROUTE } from '../lib/configuration/answer.ts'
+import { CONFIGURATION_ROUTE } from '@vinaya/configuration'
 import { createConfigurationRoute } from './configuration/route.ts'
 import { registerFindings } from './findings/register.ts'
 import { createBrainHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'

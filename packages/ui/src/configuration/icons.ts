@@ -15,9 +15,9 @@ import {
   VinayaBrainIcon,
   VinayaHarnessIcon,
   WhoDecidesIcon
-} from '@vinaya/ui'
+} from '../components'
 import type { ComponentType } from 'react'
-import type { ConfigurationPart } from '@/lib/configuration/settings'
+import type { ConfigurationPart } from '@vinaya/configuration'
 
 type Icon = ComponentType<IconProps>
 

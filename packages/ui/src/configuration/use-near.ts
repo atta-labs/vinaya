@@ -1,6 +1,6 @@
 'use client'
 
-import { BAR_MOVED, barRoom } from '@vinaya/ui'
+import { BAR_MOVED, barRoom } from '../brain/bar-away'
 import { useEffect, useRef, useState } from 'react'
 import { rowId } from './setting-row'
 

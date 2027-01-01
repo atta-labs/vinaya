@@ -1,6 +1,6 @@
-import { LOCAL_COPY_SEND_BOUND_MS } from '@harness/kernel/log/local-copy-writer.ts'
-import { thresholdsOf } from '@harness/kernel/telemetry/findings-live.ts'
+import { thresholdsOf } from '@harness/kernel/telemetry/findings-live'
 import {
+  isHardSetting,
   resolveAgentLocalPorts,
   resolveAgentPackageServers,
   resolveCollisionThreshold,
@@ -12,11 +12,11 @@ import {
   resolveReviewRoundLimit,
   resolveScopeBoundary,
   type VinayaConfig
-} from '@harness/workflow/integration/config/compose.ts'
-import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy.ts'
-import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture.ts'
-import type { SettingReading, SettingValue } from '../../lib/configuration/answer.ts'
-import { NUMBER_UNITS, numberUnit, type NumberUnit } from '../../lib/configuration/settings.ts'
+} from '@harness/workflow/integration/config/compose'
+import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy'
+import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture'
+import type { SettingReading, SettingValue } from './answer'
+import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, type NumberUnit, OWN_SETTINGS } from './settings'
 
 /**
  * Turns one parsed configuration into what the Configuration screen shows. Pure: whatever depends on the computer
@@ -25,8 +25,8 @@ import { NUMBER_UNITS, numberUnit, type NumberUnit } from '../../lib/configurati
  */
 
 /*
- * The defaults below are exported by modules that run the factory. Importing those into the Brain pulls the whole
- * engine into its bundle and fails its typecheck, so they are written again here; a test reads each source file and
+ * The defaults below are exported by modules that run the factory. Importing those into a web app pulls the whole
+ * engine into its bundle and fails its build, so they are written again here; a test reads each source file and
  * fails when a value there changes.
  */
 export const FACTORY_DEFAULTS = {
@@ -38,14 +38,16 @@ export const FACTORY_DEFAULTS = {
   // the Engine's own; `resolveReviewPolicy` alone answers the older flow's 3
   maxRounds: 8,
   keepDays: 90,
-  keepUnsentDays: 30
+  keepUnsentDays: 30,
+  sendBoundMs: 3_000
 } as const
 
 /** The limits this computer's own file sets. */
 export type LocalLimits = { maxRounds?: number; maxTaskMinutes?: number; readyPushTimeoutMinutes?: number }
 
 export type ReadingContext = {
-  mode: 'laptop' | 'team'
+  /** Where the page is served from: one computer, a team's server, or the public site. */
+  mode: 'laptop' | 'team' | 'public'
   /** `null` when there is no honoured local file. */
   local: LocalLimits | null
   /** Whether a key for the log server is set in the environment; never the key. */
@@ -54,10 +56,17 @@ export type ReadingContext = {
 
 export type Readings = { readings: Record<string, SettingReading>; changedHere: number }
 
+/** A locked setting by its name on the screen; the name of a group of settings stays as the file writes it. */
+const settingName = (key: string): string =>
+  CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings)).find(
+    (setting) => setting.id === key
+  )?.name ?? key
+
 const AT_EACH_START = 'At each start'
 const OWN_FOLDER = 'Your own folder'
 const OWN_COMMAND = 'Your own command'
 const NO_LIMIT = 'No limit'
+const RUNS_ON = { laptop: 'On this computer', team: 'On a team server', public: 'On the Vinaya website' }
 
 function digits(value: number): string {
   const rounded = Math.round(value * 100) / 100
@@ -210,6 +219,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ['planning.autoApprove', resolvePlanAutoApprove(config)],
     ['factoryMode', resolveFactoryMode(config)],
     ['riskyChanges', config.riskyChanges?.map(({ name }) => name).join(', ') || 'None'],
+    ['hardSettings', (config.hardSettings ?? []).map(settingName).join(', ') || 'None'],
     ['scopeBoundary', resolveScopeBoundary(config) === 'record'],
     ['principals', (config.principals ?? []).join(', ')],
     ['releaseActor', resolveReleaseActor(config)],
@@ -262,7 +272,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ['stop-all-new-work', 'A command'],
     [
       'vinaya.config.local.json',
-      context.mode === 'team'
+      context.mode !== 'laptop'
         ? 'On each computer'
         : review.changedHere === 0
           ? 'None changed'
@@ -280,7 +290,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     [
       'logs.keepUnsentDays',
       digits(logs?.keepUnsentDays ?? FACTORY_DEFAULTS.keepUnsentDays),
-      [digits(logs?.sendSeconds ?? LOCAL_COPY_SEND_BOUND_MS / 1000)]
+      [digits(logs?.sendSeconds ?? FACTORY_DEFAULTS.sendBoundMs / 1000)]
     ],
     ['logs.folder', folderText(logs?.folder)],
 
@@ -303,11 +313,15 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
       advisor ? [modelName(advisor.model), modelName(advisor.checkerModel), digits(advisor.perDay)] : ['', '', '']
     ],
     ['use-good-ideas-without-asking-me', false],
-    ['where-this-website-runs', context.mode === 'team' ? 'On a team server' : 'On this computer'],
+    ['where-this-website-runs', RUNS_ON[context.mode]],
     ['missionControl', silenceWords(quiet, dead)]
   ]
 
   const readings: Record<string, SettingReading> = { ...review.readings }
   for (const [id, value, more] of entries) readings[id] = more ? { value, more } : { value }
+  for (const { id, key } of OWN_SETTINGS) {
+    const reading = readings[id]
+    if (reading && isHardSetting(key, config.hardSettings ?? [])) readings[id] = { ...reading, locked: true }
+  }
   return { readings, changedHere: review.changedHere }
 }

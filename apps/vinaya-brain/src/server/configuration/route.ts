@@ -1,12 +1,12 @@
 import type { ServerResponse } from 'node:http'
+import type { ConfigurationAnswer } from '@vinaya/configuration'
+import { readingsOf, type SourceDeps } from '@vinaya/configuration/reading'
 import { credentialVarNames } from '@vinaya/mission-control-reading'
 import { filtersFromParams } from '@vinaya/statistics'
-import type { ConfigurationAnswer } from '../../lib/configuration/answer.ts'
 import { chosenRepository } from '../../lib/scope.ts'
 import type { RouteHandler } from '../host.ts'
 import { type BrainRepository, repositoryWireId } from '../repositories.ts'
-import { readingsOf } from './readings.ts'
-import { createTeamConfigReader, readLocalFile, type SourceDeps } from './source.ts'
+import { createTeamConfigReader, readLocalFile } from './source.ts'
 
 /**
  * The Configuration screen's route. It only reads: `GET` and `HEAD`. The answer never holds a header, an environment
@@ -58,7 +58,8 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
     const logs = team.config?.logs || undefined
     const headers = [logs?.headers, logs?.readHeaders, logs?.otlp?.headers]
     const keyNames = [...LOG_KEY_NAMES, ...headers.flatMap((each) => credentialVarNames(each ?? {}))]
-    const own = deps.mode === 'laptop' ? readLocalFile(repository.root) : null
+    // a folder's own file stands in for the team's here too: its locks count as every other value of it does
+    const own = deps.mode === 'laptop' ? readLocalFile(repository.root, team.config?.hardSettings ?? []) : null
     const answer: ConfigurationAnswer = {
       state: 'read',
       source: team.source,

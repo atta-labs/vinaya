@@ -33,6 +33,7 @@ export const statisticsSinceText = (now: number): string =>
   now - DAYS_MS > STATISTICS_SINCE_MS ? `Last ${STATISTICS_DAYS} days` : 'Since 0.49.0, 12 December 2026'
 export const LIVE_STATISTICS_ROUTE = '/api/live/statistics'
 export const LIVE_FINDINGS_ROUTE = '/api/live/findings'
+export const LIVE_CONFIGURATION_ROUTE = '/api/live/configuration'
 
 /** The periods the public Findings offer: the reading holds no run older than the Statistics period, so no "all". */
 export const LIVE_FINDINGS_PERIODS = ['7d', '30d'] as const

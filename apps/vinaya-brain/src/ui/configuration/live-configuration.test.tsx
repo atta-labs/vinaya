@@ -2,12 +2,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:te
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { ConfigurationAnswer, SettingReading } from '@/lib/configuration/answer'
-import { CONFIGURATION_PARTS, type SettingControl } from '@/lib/configuration/settings'
+import {
+  CONFIGURATION_PARTS,
+  type ConfigurationAnswer,
+  type SettingControl,
+  type SettingReading
+} from '@vinaya/configuration'
 import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 
 mockNextNavigation()
-const { LiveConfiguration } = await import('./live-configuration')
+const { LiveConfiguration } = await import('@vinaya/ui')
 
 const sample = (control: SettingControl) => {
   if (control.kind === 'switch' || control.kind === 'sides' || control.kind === 'soon') return true
@@ -77,12 +81,12 @@ afterEach(async () => {
   await act(async () => root.unmount())
 })
 
-async function show(reply: ConfigurationAnswer, address = '') {
+async function show(reply: ConfigurationAnswer, address = '', props: { visitor?: boolean } = {}) {
   answers = [Response.json(reply)]
   await act(async () =>
     root.render(
       <TestSearchParams.Provider value={new URLSearchParams(address)}>
-        {createElement(LiveConfiguration)}
+        {createElement(LiveConfiguration, props)}
       </TestSearchParams.Provider>
     )
   )
@@ -196,14 +200,38 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
     answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }),
     'part=log'
   )
-  expect(text()).toContain('These are the team’s settings.')
+  expect(text()).toContain('These are the team’s settings, read from the main branch on GitHub.')
   expect(text()).not.toContain('On this computer')
   expect(text()).not.toContain('Longest wait at the end')
 })
 
-test('the note says when nothing is changed here, when the own file is refused, and what in it is ignored', async () => {
+test('a visitor sees every setting and no sign about a computer of their own', async () => {
+  await show(answer(), '', { visitor: true })
+  expect(text()).toContain('These are the settings Vinaya’s own team uses, read from the main branch on GitHub.')
+  expect(text()).not.toMatch(/can be yours|is yours|On this computer,/)
+  expect(container.querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(container.querySelectorAll('[data-setting]').length).toBeGreaterThan(20)
+  await act(async () =>
+    row('reviewPolicy.maxRounds').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click()
+  )
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The team, for everyone.')
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('vinaya.config.local.json')
+})
+
+test('a limit the team locks carries no sign, and its window says the team locked it', async () => {
+  const id = 'reviewPolicy.maxRounds'
+  await show(answer({ readings: { ...readings, [id]: { value: '8', locked: true } } }))
+  expect(row(id).querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(row('reviewPolicy.maxTaskMinutes').querySelector('[data-slot="own-badge"]')).not.toBeNull()
+  await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The team locked it')
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('vinaya.config.local.json')
+})
+
+test('there is no note when nothing is changed here, and it says when the own file is refused, and what in it is ignored', async () => {
   await show(answer())
-  expect(text()).toContain('3 can be yours, only on your computer.')
+  expect(text()).not.toContain('On this computer')
+  expect(container.querySelector('[data-slot="configuration-note"]')).toBeNull()
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(answer({ ownFile: { refused: true, ignored: 0 } }))
@@ -216,7 +244,7 @@ test('the note says when nothing is changed here, when the own file is refused, 
 
 test('the note says where the configuration was read, and a missing setting is not known', async () => {
   await show(answer({ source: 'folder', readings: {} }))
-  expect(text()).toContain('These come from this computer’s project folder, not from GitHub.')
+  expect(text()).toContain('These settings come from this computer’s project folder, not from GitHub.')
   expect(row('factoryMode').textContent).toContain('Not known')
   expect(row('riskyChanges').textContent).toContain('Not known')
 })

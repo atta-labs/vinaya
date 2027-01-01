@@ -1,9 +1,10 @@
 'use client'
 
-import { Button, cn, Text } from '@vinaya/ui'
+import { Button, Text } from '../components'
+import { cn } from '../lib/utils'
 import { Info } from 'lucide-react'
-import type { SettingReading } from '@/lib/configuration/answer'
-import type { Setting } from '@/lib/configuration/settings'
+import type { SettingReading } from '@vinaya/configuration'
+import type { Setting } from '@vinaya/configuration'
 import { OwnBadge } from './own-badge'
 import { ReadOnlyControl } from './setting-control'
 

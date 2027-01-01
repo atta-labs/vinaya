@@ -1,21 +1,12 @@
 'use client'
 
-import {
-  BAR_HEIGHT,
-  BAR_SLIDE,
-  Button,
-  cn,
-  Heading,
-  Sheet,
-  SheetContent,
-  SheetTitle,
-  Text,
-  useBarIsAway
-} from '@vinaya/ui'
+import { BAR_HEIGHT, BAR_SLIDE, useBarIsAway } from '../brain/bar-away'
+import { Button, Heading, Sheet, SheetContent, SheetTitle, Text } from '../components'
+import { cn } from '../lib/utils'
 import { Info, Menu } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import type { ConfigurationPart, SettingSection } from '@/lib/configuration/settings'
+import type { ConfigurationAnswer } from '@vinaya/configuration'
+import type { ConfigurationPart, SettingSection } from '@vinaya/configuration'
 import { ConfigurationNote } from './configuration-note'
 import { PART_ICONS } from './icons'
 import { type About, InfoDialog } from './info-dialog'
@@ -61,10 +52,13 @@ function ScreenName() {
 export function ConfigurationView({
   answer,
   part,
+  visitor,
   onPart
 }: {
   answer: Read
   part: ConfigurationPart
+  /** The reader is not of the team whose settings these are. */
+  visitor: boolean
   onPart: (id: string) => void
 }) {
   const [about, setAbout] = useState<About | null>(null)
@@ -179,11 +173,10 @@ export function ConfigurationView({
                 </section>
               )
             })}
-            {answer.source === 'github' && (
-              <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
-                Read from the main branch on GitHub.
-              </Text>
-            )}
+            <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
+              {visitor ? 'These are the settings Vinaya’s own team uses' : 'These are the team’s settings'}
+              {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here.
+            </Text>
           </div>
         </div>
         <div
@@ -195,7 +188,7 @@ export function ConfigurationView({
           <PageRail section={section} near={near} onPick={pick} marks={marks} />
         </div>
       </div>
-      <InfoDialog about={about} onClose={() => setAbout(null)} />
+      <InfoDialog about={about} visitor={visitor} onClose={() => setAbout(null)} />
       <OwnDialog
         section={own}
         readings={answer.readings}

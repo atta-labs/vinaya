@@ -1,4 +1,4 @@
-import { Badge } from '@vinaya/ui'
+import { Badge } from '../components'
 import { Laptop } from 'lucide-react'
 
 /**

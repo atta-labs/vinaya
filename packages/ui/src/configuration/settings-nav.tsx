@@ -1,18 +1,10 @@
 'use client'
 
-import {
-  cn,
-  NextLink,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  Text
-} from '@vinaya/ui'
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, Tabs, TabsList, TabsTrigger, Text } from '../components'
+import { NextLink } from '../lib/next-link'
+import { cn } from '../lib/utils'
 import { Laptop } from 'lucide-react'
-import { CONFIGURATION_PARTS, type ConfigurationPart, type SettingSection } from '@/lib/configuration/settings'
+import { CONFIGURATION_PARTS, type ConfigurationPart, type SettingSection } from '@vinaya/configuration'
 import { PART_ICONS, SECTION_ICONS } from './icons'
 import { rowId } from './setting-row'
 

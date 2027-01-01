@@ -1,9 +1,14 @@
 'use client'
 
-import { addressWith, NotRead, ReadingLog, Screen, useAnswer } from '@vinaya/ui'
+import { ReadingLog } from '../brain/reading-log'
+import { addressWith, NotRead, Screen, useAnswer } from '../findings/parts'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { type ConfigurationAnswer, CONFIGURATION_ROUTE } from '@/lib/configuration/answer'
-import { CONFIGURATION_PARTS } from '@/lib/configuration/settings'
+import {
+  CONFIGURATION_PARTS,
+  CONFIGURATION_ROUTE,
+  type ConfigurationAnswer,
+  type ConfigurationPart
+} from '@vinaya/configuration'
 import { ConfigurationView } from './configuration-view'
 
 /** The query parameter that names the open part, so a reload and a link keep it. */
@@ -11,14 +16,32 @@ export const PART_PARAM = 'part'
 
 const TITLE = 'Configuration could not be read'
 
-/** The chosen repository's configuration, as the server read it. The page reads only and changes nothing. */
-export function LiveConfiguration() {
+/** The part where only the settings `mayOwn` keeps can be a developer's own, so no sign or text speaks of another. */
+const ownOnlyWhere = (part: ConfigurationPart, mayOwn: (setting: string) => boolean): ConfigurationPart => ({
+  ...part,
+  sections: part.sections.map((section) => ({
+    ...section,
+    settings: section.settings.map(({ own, ...setting }) => (own && mayOwn(setting.id) ? { ...setting, own } : setting))
+  }))
+})
+
+/**
+ * A repository's configuration, as the server read it. The page reads only and changes nothing. The Brain and the public
+ * site's live Brain both draw it: `endpoint` answers it, and `visitor` is for a reader who has no computer of the team.
+ */
+export function LiveConfiguration({
+  endpoint = CONFIGURATION_ROUTE,
+  visitor = false
+}: {
+  endpoint?: string
+  visitor?: boolean
+}) {
   const params = useSearchParams()
   const pathname = usePathname()
   const router = useRouter()
   const repository = params.get('repository')
   const query = repository ? `?${new URLSearchParams({ repository })}` : ''
-  const { read, retry } = useAnswer<ConfigurationAnswer>(`${CONFIGURATION_ROUTE}${query}`)
+  const { read, retry } = useAnswer<ConfigurationAnswer>(`${endpoint}${query}`)
 
   if (read.state === 'reading') {
     return (
@@ -36,11 +59,13 @@ export function LiveConfiguration() {
     )
   }
 
+  const { readings } = read.value
   const part = CONFIGURATION_PARTS.find((each) => each.id === params.get(PART_PARAM)) ?? CONFIGURATION_PARTS[0]!
   return (
     <ConfigurationView
       answer={read.value}
-      part={part}
+      part={ownOnlyWhere(part, (id) => !visitor && !readings[id]?.locked)}
+      visitor={visitor}
       onPart={(id) => {
         router.replace(addressWith(pathname, params, { [PART_PARAM]: id }), { scroll: false })
         window.scrollTo(0, 0)

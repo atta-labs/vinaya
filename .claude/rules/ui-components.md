@@ -45,6 +45,8 @@ Mission Control's components — the board and its feed, the task drawer, the te
 
 Statistics' components — the board with its filters and answer cards, the short list of every question, and one answer opened with its table and the runs behind a figure — are feature components in `packages/ui/src/statistics/`. A page imports the screens from the package root: `StatisticsBoard`, `StatisticsQuestionList`, `StatisticsAnswerPage` and `StatisticsAnswerCard`. The reading, empty and source-not-reached states are internal: `StatisticsBoard` draws them itself, from the picture it is given. Their data, with no React in it — the filters, the picture, the endpoint's reply, page links and the snapshot of real answers — is its own package, `@vinaya/statistics` under `packages/statistics`. The server side, which turns runs into that picture, is `@vinaya/statistics-reading` under `packages/statistics-reading`; no component imports it.
 
+The Configuration screen, `LiveConfiguration`, is in `packages/ui/src/configuration/`; the Brain and the public site's live Brain both draw it. Its settings, their words and the endpoint's reply are the package `@vinaya/configuration` under `packages/configuration`; the server side is that package's `/reading` entry, which no component imports.
+
 ## Rule 1 — every component is built in the library, on an Ariakit primitive
 
 Every UI component lives in `packages/ui/src` and takes its behaviour from an [Ariakit](https://ariakit.org) primitive (`@ariakit/react`). Focus management, keyboard handling, ARIA state, dismissal and positioning come from Ariakit; a component never reimplements them by hand, and the library imports no other headless library (no Radix, Base UI, Headless UI or React Aria).

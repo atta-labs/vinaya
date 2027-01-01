@@ -1,9 +1,10 @@
 'use client'
 
-import { Button, cn, Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, Text } from '@vinaya/ui'
+import { Button, Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, Text } from '../components'
+import { cn } from '../lib/utils'
 import { Laptop } from 'lucide-react'
-import type { SettingReading } from '@/lib/configuration/answer'
-import { OWN_FILE, type Setting, type SettingSection } from '@/lib/configuration/settings'
+import type { SettingReading } from '@vinaya/configuration'
+import { OWN_FILE, type Setting, type SettingSection } from '@vinaya/configuration'
 import { valueWords } from './words'
 
 /** What the computer sign on a section means, and each of its settings that can carry it. */

@@ -10,6 +10,8 @@ export type SettingReading = {
   more?: readonly SettingValue[]
   /** Present when this computer's own file changes the team's value: what the team has, in words. */
   team?: string
+  /** Present when the team locks a setting a developer's own file could otherwise change. */
+  locked?: true
 }
 
 /**

@@ -1,15 +1,18 @@
 'use client'
 
-import { Button, Card, Text } from '@vinaya/ui'
-import { Info, Laptop, TriangleAlert } from 'lucide-react'
-import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import { type ConfigurationPart, OWN_FILE } from '@/lib/configuration/settings'
+import { Button, Card, Text } from '../components'
+import { Laptop, TriangleAlert } from 'lucide-react'
+import type { ConfigurationAnswer } from '@vinaya/configuration'
+import { type ConfigurationPart, OWN_FILE } from '@vinaya/configuration'
 import { OwnBadge } from './own-badge'
 import { valueWords } from './words'
 
 type Read = Extract<ConfigurationAnswer, { state: 'read' }>
 
-/** Whose values the open part shows, and each one of them this computer changes, beside what the team has. */
+/**
+ * What a reader of the open part would otherwise miss: each value this computer changes, beside what the team has, and
+ * any trouble with the files the values come from. With none of these there is no note.
+ */
 export function ConfigurationNote({
   answer,
   part,
@@ -23,19 +26,15 @@ export function ConfigurationNote({
   const own = part.sections.flatMap((section) => section.settings.filter((setting) => setting.own))
   const mine = own.filter((setting) => readings[setting.id]?.team !== undefined)
   const left = own.length - mine.length
+  const trouble = own.length > 0 && ownFile !== undefined && (ownFile.refused || ownFile.ignored > 0)
+  if (source === 'github' && mine.length === 0 && !trouble) return null
   return (
     <Card variant='inset' data-slot='configuration-note' className='mt-8 flex flex-col gap-3 px-4 py-3'>
-      <div className='flex items-start gap-3'>
-        <Info aria-hidden className='mt-0.5 size-4 shrink-0' />
-        <Text as='span' size='sm' tone='foreground'>
-          These are the team’s settings. You can only read them here.
-        </Text>
-      </div>
       {source === 'folder' && (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
-            These come from this computer’s project folder, not from GitHub.
+            These settings come from this computer’s project folder, not from GitHub.
           </Text>
         </div>
       )}
@@ -78,20 +77,13 @@ export function ConfigurationNote({
             )}
           </div>
         </div>
-      ) : (
-        <div className='flex items-start gap-3'>
-          <Laptop aria-hidden className='mt-0.5 size-4 shrink-0' />
-          <Text as='span' size='sm' tone='foreground'>
-            {own.length} can be yours, only on your computer. Look for <OwnBadge mine={false} />
-          </Text>
-        </div>
-      )}
+      ) : null}
       {own.length > 0 && ownFile !== undefined && ownFile.ignored > 0 && (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
             Vinaya ignores {ownFile.ignored === 1 ? '1 other setting' : `${ownFile.ignored} other settings`} in your own
-            file, {OWN_FILE}. Only {own.length} can be yours.
+            file, {OWN_FILE}.
           </Text>
         </div>
       )}

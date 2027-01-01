@@ -1,9 +1,8 @@
 'use client'
 
-import { Button, Input, Select, SelectTrigger, SelectValue, Switch, Text } from '@vinaya/ui'
+import { Button, Input, Select, SelectTrigger, SelectValue, Switch, Text } from '../components'
 import { Minus, Plus } from 'lucide-react'
-import type { SettingValue } from '@/lib/configuration/answer'
-import { isNumberText, numberUnit, type SettingControl } from '@/lib/configuration/settings'
+import { isNumberText, numberUnit, type SettingControl, type SettingValue } from '@vinaya/configuration'
 import { NOT_KNOWN, valueWords } from './words'
 
 /**
