@@ -10,7 +10,7 @@
     "loopSurface": [
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-dispatch.ts",
-        "sha256": "0a726efcbc16aac2fd8dc3b44dca7004130f9ebe03eaedd2f7df5e767f4dcce5"
+        "sha256": "d3751480c9ea1da4c9655763cb01c2ba34f627b79085c5632a8b064ba0fca4f8"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-publication.ts",
