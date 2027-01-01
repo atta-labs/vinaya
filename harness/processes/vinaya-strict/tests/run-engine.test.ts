@@ -2962,7 +2962,7 @@ describe('agent-step failures and the live task context', () => {
         }
       ]
     })
-    validate({
+    await validate({
       results: { 'code-review': review('code-reviewer'), 'security-review': review('security-reviewer') }
     } as never)
     for (const role of ['reviewer', 'security'] as const) held.push(heldVerdictPath(runtimeDir, 9, 1, role))

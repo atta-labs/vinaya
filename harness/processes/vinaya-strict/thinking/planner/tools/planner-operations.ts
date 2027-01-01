@@ -1,4 +1,4 @@
-import { postTaskComment, repositoryTracker } from '@harness/workflow/tools/task-contract/forge/task-tracker'
+import { postTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 /**
  * The Planner's Issue, surface, objectives and brief operations as a library.
  * Each operation returns an outcome — the written Issue's link, the rendered
@@ -916,6 +916,7 @@ export function fetchIssueBodyAndComments(issueRef: string): {
   title: string
   labels: string[]
   comments: IssueComment[]
+  url?: string
 } {
   try {
     const parsed = readIssueFields<{
@@ -923,9 +924,11 @@ export function fetchIssueBodyAndComments(issueRef: string): {
       body?: string
       title?: string
       labels?: Array<{ name: string }>
-    }>(issueRef, 'number,body,title,labels')
+      url?: string
+    }>(issueRef, 'number,body,title,labels,url')
     return {
       number: parsed.number ?? Number.NaN,
+      url: parsed.url,
       body: parsed.body ?? '',
       title: parsed.title ?? '',
       labels: (parsed.labels ?? []).map((l) => l.name),
@@ -947,7 +950,7 @@ export function fetchIssueBodyAndComments(issueRef: string): {
     refuse([
       makeCheckError(
         'forge-fetch',
-        `Could not parse \`gh issue view ${issueRef} --json number,body,title,labels,comments\` output.`,
+        `Could not parse \`gh issue view ${issueRef} --json number,body,title,labels,url,comments\` output.`,
         `Re-run \`${RETRY}\`.`
       )
     ])
@@ -1050,14 +1053,13 @@ export const realObjectivesDeps: ObjectivesDeps = {
   fetchIssue: (ref) => fetchIssueBodyAndComments(ref),
   supersede: prepareTaskOrIssue,
   postComment: async (ref, marker, body, number) => {
-    const repository = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+(?:[/?#]|$)/i.exec(ref)?.[1]
     try {
-      return await postTaskComment(String(number), marker, body, () => repositoryTracker(repository))
+      return await postTaskComment(String(number), marker, body, ref)
     } catch (error) {
       refuse([
         makeCheckError(
           'forge-comment',
-          `Could not post comment on issue ${ref} (\`gh issue comment\`): ${errorText(error)}`,
+          `Could not post comment on issue ${ref} (\`gh api\`): ${errorText(error)}`,
           'Check `gh auth status` and network, then retry.'
         )
       ])
@@ -1099,7 +1101,7 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
   const { issueRef, op, reason, part } = parseArgs(args)
   deps.requirePrincipal(RETRY)
 
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   // Resolved before the edit below is written, so a Principal list that does
   // not resolve refuses with nothing changed on the forge.
   const allowlist = deps.resolvePrincipals('principal-only', RETRY)
@@ -1159,6 +1161,7 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1191,6 +1194,8 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
 /** One frozen section's change, as the shared write path takes it. */
 type FrozenSectionWrite = {
   issueRef: string
+  /** The address the Issue was read at, which names the repository the record is posted to; absent, the ref stands. */
+  issueUrl?: string
   number: number
   title: string
   labels: string[]
@@ -1269,7 +1274,7 @@ async function writeFrozenSection(
     }
   }
 
-  const url = await deps.postComment(w.issueRef, w.recordMarker, w.recordBody, w.number)
+  const url = await deps.postComment(w.issueUrl ?? w.issueRef, w.recordMarker, w.recordBody, w.number)
   return { ok: true, url, supersedeUrl }
 }
 
@@ -1352,7 +1357,7 @@ async function editDocumentationOrRefuse(
   deps.requirePrincipal(RETRY_DOCUMENTATION)
 
   const issueRef = String(input.issue)
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   const allowlist = deps.resolvePrincipals('principal-only', RETRY_DOCUMENTATION)
   const frozen = resolveNewestFrozenBrief(comments, allowlist)
   if (frozen === null) {
@@ -1405,6 +1410,7 @@ async function editDocumentationOrRefuse(
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,
@@ -1550,7 +1556,7 @@ async function updateVibeIssueOrRefuse(
   deps.requirePrincipal(RETRY_VIBE_UPDATE)
 
   const issueRef = String(input.issue)
-  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const { number, body, title, labels, comments, url: issueUrl } = deps.fetchIssue(issueRef)
   if (!isVibeSingleIssue(labels)) {
     refuseVibeUpdate(
       'vibe-update-not-vibe',
@@ -1680,6 +1686,7 @@ async function updateVibeIssueOrRefuse(
   const written = await writeFrozenSection(
     {
       issueRef,
+      issueUrl,
       number,
       title,
       labels,

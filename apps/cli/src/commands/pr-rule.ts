@@ -87,10 +87,12 @@ function refuseIfAuthoredMarker(body: string, filePath: string, target: RulingTa
   }
 }
 
-function fetchCommentBodies(target: RulingTarget, ref: string): string[] {
+/** The comments' texts, and for an Issue the address `gh` read them at: the ruling is posted to that repository. */
+function fetchCommentBodies(target: RulingTarget, ref: string): { bodies: string[]; url?: string } {
+  const fields = target === 'issue' ? 'comments,url' : 'comments'
   let out: string
   try {
-    out = execFileSync('gh', [target, 'view', ref, '--json', 'comments'], {
+    out = execFileSync('gh', [target, 'view', ref, '--json', fields], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -104,7 +106,8 @@ function fetchCommentBodies(target: RulingTarget, ref: string): string[] {
     ])
   }
   try {
-    return (JSON.parse(out) as { comments: Array<{ body: string }> }).comments.map((c) => c.body)
+    const read = JSON.parse(out) as { comments: Array<{ body: string }>; url?: string }
+    return { bodies: read.comments.map((c) => c.body), url: read.url }
   } catch {
     refuse([
       makeCheckError(
@@ -296,15 +299,16 @@ async function postRuling(target: RulingTarget, args: string[]): Promise<void> {
 
   // Rulings posted before the rename carry the retired spelling; counting both
   // keeps `k` strictly increasing across the rename.
-  const marker = nextRulingMarker(ref, fetchCommentBodies(target, ref), kind)
+  const read = fetchCommentBodies(target, ref)
+  const marker = nextRulingMarker(ref, read.bodies, kind)
   const url =
     target === 'pr'
       ? postMarkedPullRequestComment(ref, marker, body)
-      : await postTaskComment(ref.replace(/^0+(?=\d)/, ''), marker, body).catch((error) =>
+      : await postTaskComment(ref.replace(/^0+(?=\d)/, ''), marker, body, read.url).catch((error) =>
           refuse([
             makeCheckError(
               'forge-comment',
-              `Could not post comment on issue ${ref} (\`gh issue comment\`): ${error instanceof Error ? error.message : String(error)}`,
+              `Could not post comment on issue ${ref} (\`gh api\`): ${error instanceof Error ? error.message : String(error)}`,
               'Check `gh auth status` and network, then retry.'
             )
           ])

@@ -45,6 +45,7 @@ import {
   acquireOwnership,
   type ControlStoreDeps,
   readEffect,
+  StaleEpochWriteError,
   writeEffect
 } from '../connectors/checkpoint/control-store/index'
 import { type ActionRecord, writeAction } from '../log/outside-log.js'
@@ -227,16 +228,7 @@ export class EffectExecutor {
         }
         reconcileRetry?.onAttempts?.(attempt)
         const recordedAt = this.deps.now().toISOString()
-        if (result.outcome === 'confirmed') {
-          writeEffect(this.deps, this.task, this.epoch, key, {
-            ...identity,
-            status: 'verified',
-            url: result.url,
-            recordedAt
-          })
-          this.logFinal('success', identity)
-          return result.url
-        }
+        if (result.outcome === 'confirmed') return this.recordLanded(key, identity, result.url)
         if (result.outcome === 'ambiguous') {
           writeEffect(this.deps, this.task, this.epoch, key, { ...identity, status: 'uncertain', recordedAt })
           this.logFinal('uncertain', identity)
@@ -255,17 +247,29 @@ export class EffectExecutor {
         this.logFinal('failure', identity)
         throw error
       }
+      return this.recordLanded(key, identity, url)
+    } finally {
+      this.pending.delete(key)
+    }
+  }
+
+  /**
+   * Records an effect known to be on the remote after a wait. Another writer may have taken the task's store during
+   * that wait: the record then stays `started`, so a later call reconciles it, and the effect is still reported done.
+   */
+  private recordLanded(key: string, identity: EffectIdentity, url: string): string {
+    try {
       writeEffect(this.deps, this.task, this.epoch, key, {
         ...identity,
         status: 'verified',
         url,
         recordedAt: this.deps.now().toISOString()
       })
-      this.logFinal('success', identity)
-      return url
-    } finally {
-      this.pending.delete(key)
+    } catch (error) {
+      if (!(error instanceof StaleEpochWriteError)) throw error
     }
+    this.logFinal('success', identity)
+    return url
   }
 
   private reconcileExisting(

@@ -115,7 +115,7 @@ describe('asynchronous task comment effects', () => {
     expect(await tracker.listComments(ref)).toEqual(comments)
   })
 
-  it('lets another writer acquire the task store while a post waits and fences the stale completion', async () => {
+  it('lets another writer acquire the task store while a post waits, and reports the landed post without writing over them', async () => {
     const identity = {
       operation: 'issue-comment',
       target: 'issue:1',
@@ -139,7 +139,7 @@ describe('asynchronous task comment effects', () => {
       reconcile: neverReconcile
     })
     finish('pause URL')
-    await expect(pending).rejects.toBeInstanceOf(StaleEpochWriteError)
+    expect(await pending).toBe('pause URL')
     expect(readEffect(deps, 1, 'pause')).toMatchObject({ status: 'ok', value: { status: 'started' } })
   })
 })

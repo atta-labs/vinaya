@@ -283,6 +283,20 @@ describe.each([
     expect(posted).toContain(`<!-- vinaya:principal:ruling:7-1 kind=${kind} -->\nRuling text.`)
   })
 
+  it('posts to the repository the comments were read from', () => {
+    const repo = tempDir('pr-rule-repo-')
+    const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n')
+    const read = { comments: [], url: 'https://github.com/acme/widget/issues/7' }
+    const { path, commentsLogPath } = stubGh(args[0] === 'task' ? read : { comments: [] }, url)
+    // The stand-in takes an Issue post for `acme/widget` only; the environment names another repository.
+    const env = args[0] === 'task' ? { ...path, VINAYA_REPO: 'acme/other' } : path
+
+    const r = runCli([...args, '7', '--kind', 'continue', '--file', filePath], repo, env)
+
+    expect(r.status).toBe(0)
+    expect(readFileSync(commentsLogPath, 'utf-8')).toContain(`${gh}:7`)
+  })
+
   it('refuses a missing kind, an unknown kind, a repeated kind and the = form — nothing posted', () => {
     const repo = tempDir('pr-rule-repo-')
     const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n')

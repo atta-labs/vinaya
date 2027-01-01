@@ -49,14 +49,21 @@ export function repositoryTrackerWithToken(repository: string, token: string): T
   })
 }
 
-/** Appends the exact marked body through the repository's tracker. */
+const ISSUE_ADDRESS = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+(?:[/?#]|$)/i
+
+/**
+ * Appends the exact marked body through the repository's tracker. `source` given
+ * as a string is the Issue's address as a caller holds or read it: the comment
+ * goes to the repository that address names, else to this repository.
+ */
 export async function postTaskComment(
   ref: TaskRef,
   marker: string,
   body: string,
-  source: () => Promise<Tracker> = repositoryTracker
+  source: string | (() => Promise<Tracker>) = repositoryTracker
 ): Promise<string> {
-  const tracker = await source()
+  const tracker =
+    typeof source === 'function' ? await source() : await repositoryTracker(ISSUE_ADDRESS.exec(source)?.[1])
   return (await tracker.postComment(ref, markedCommentBody(marker, body))).url
 }
 
