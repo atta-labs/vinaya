@@ -143,6 +143,13 @@ function isNotFound(err: unknown): boolean {
   return !(err instanceof SyntaxError) && /\(HTTP 404\)/.test(execErrorText(err))
 }
 
+/** GitHub answers 410 for a deleted Issue. It answers 410 for a repository without Issues too, which is no absence. */
+function isDeletedIssue(err: unknown): boolean {
+  if (err instanceof SyntaxError) return false
+  const text = execErrorText(err)
+  return /\(HTTP 410\)/.test(text) && /issue was deleted/i.test(text)
+}
+
 function stdoutOf(err: unknown): string {
   const stdout = (err as { stdout?: Buffer | string } | null)?.stdout
   return stdout?.toString() ?? ''
@@ -408,7 +415,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
 
   const noTask = (operation: TrackerOperation, ref: TaskRef) => new TrackerError(operation, `no task ${ref}`)
 
-  /** The Issue's row, or `null` for a confirmed 404 or a pull request. */
+  /** The Issue's row, or `null` for a confirmed 404, a deleted Issue or a pull request. */
   const readRow = async (number: number, includeBody: boolean, headers = false): Promise<RestIssue | null> => {
     try {
       const extra = includeBody ? [] : ['--jq', 'del(.body)']
@@ -416,7 +423,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       const row = await getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`, extra)
       return row.pull_request ? null : row
     } catch (err) {
-      if (isNotFound(err)) return null
+      if (isNotFound(err) || isDeletedIssue(err)) return null
       throw err
     }
   }

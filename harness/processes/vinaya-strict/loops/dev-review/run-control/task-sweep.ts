@@ -38,6 +38,7 @@ import {
   fetchPrBody as realFetchPrBody,
   taskFromPrBody as realTaskFromPrBody
 } from '../driver/developer-dispatch.js'
+import { sh as driverSh } from '../driver/gate-reading.js'
 import { isDriverPidAlive as realIsDriverPidAlive } from '../driver/pause-resume.js'
 import { GLOBAL_VINAYA_HOME } from '@harness/workflow/integration/config/compose.js'
 import {
@@ -218,11 +219,11 @@ const ISSUE_TITLE_SHAPE = /^\[([^\]]+)\]\s+(\d+)\s+[—-]/
 
 /**
  * The developer's branch, read without waiting, for the synchronous sweep: the shapes
- * `developerBranchFor` (`developer-dispatch.ts`) derives.
+ * `developerBranchFor` (`developer-dispatch.ts`) derives. Each read has the driver's attempts and time limit.
  */
 export function developerBranchForSync(issueNumber: number): string {
   const read = (field: string) =>
-    JSON.parse(sh('gh', ['issue', 'view', String(issueNumber), '--json', field])) as {
+    JSON.parse(driverSh('gh', ['issue', 'view', String(issueNumber), '--json', field])) as {
       labels: { name: string }[]
       title: string
     }
