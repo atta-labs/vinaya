@@ -34,11 +34,12 @@
  *    plan and Evidence name it as pending on the pushed commit. Its last line
  *    says whether the required checks on that commit are green, red or still
  *    running; where the code host requires none, it says so of every reported
- *    check. Until a commit of this ship reached the code host (a push that
- *    returned success, or the task branch there), running it again ships the
- *    branch's last commit: one the Issue does not describe yet first passes
- *    the fast checks, the protected-path stop and the Issue update program.
- *    Once a commit arrived, every later run finishes with that commit.
+ *    check. Until the pull request is open, running it again ships the
+ *    branch's last commit, as long as it descends from the commit of this
+ *    ship already on the task branch; otherwise it finishes with that commit
+ *    and says why. A commit the Issue does not describe yet first passes the
+ *    fast checks, the protected-path stop and the Issue update program. A
+ *    commit whose push returned success is not pushed again.
  * 3. `--agent <claude|codex>` again, once the branch's Issue is published and
  *    its pull request is open, updates that pull request instead of drafting:
  *    the fast checks, a stop with a fingerprint when the branch newly changes a
@@ -86,7 +87,7 @@ import { newestVerdictBodies } from '@harness/workflow/tools/review-gate.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
-import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
+import { gitPath, writeJsonUnderGit } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
 import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
 import {
   type RequiredCiPolicy,
@@ -95,6 +96,7 @@ import {
   type DeferredTestsRecord,
   deferralMarkerText,
   READY_DEFERRAL_MARKER,
+  READY_TESTS_DEFERRED_RECORD,
   readDeferredTestsRecord,
   readyCiPlanCommand
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
@@ -179,7 +181,11 @@ type ShipRecord = {
   issue?: number
   /** The commit last sent to the push: it is what the pull request ships only once it arrived. */
   shippedHead?: string
-  /** Set once a push of `shippedHead` returned success, or the code host showed it on the task branch. */
+  /** The newest commit of this ship a push or the code host showed on the task branch. */
+  arrivedHead?: string
+  /** What a push that returned success recorded about its tests; `deferred` is null when it left none to CI. */
+  finishedPush?: { head: string; deferred: DeferredTestsRecord | null }
+  /** Only read, from a record written without `arrivedHead`: `shippedHead` arrived. */
   pushed?: boolean
   /** The commit the published Issue was last brought level with, when not `head`; empty while an update is unfinished. */
   levelHead?: string
@@ -1315,7 +1321,8 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const resume = `run \`vinaya vibe ship --approve ${fingerprint}\` again to resume from this step.`
   const after = (step: string) => `Issue #${record.issue} is published; ${step} When it is fixed, ${resume}`
   const settle = () => settleShippedHead(deps, { record, path, fit, after })
-  const shippedHead = settle()
+  const { head: shippedHead, onHost, kept } = settle()
+  if (kept !== undefined) deps.out(kept)
   const shipFit: Fit = { ...fit, head: shippedHead }
   refuseUnlessPrincipal(deps, 'a vibe Issue')
   const changed = changedBy(deps.cwd, fit.remoteSha, shippedHead)
@@ -1356,7 +1363,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   }
   const n = record.issue as number
   const later =
-    record.pullRequest === undefined && record.pushed !== true && shippedHead !== (record.levelHead ?? record.head)
+    record.pullRequest === undefined && shippedHead !== (record.levelHead ?? record.head)
       ? await prepareLaterCommit(deps, { record, path, n, fit: shipFit, changed, fingerprint })
       : null
   if (later?.kind === 'stopped') return later
@@ -1395,10 +1402,14 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       record.shippedHead = shippedHead
       writeRecord(path, record)
     }
-    const pushed = () => {
-      record.pushed = true
+    const pushed = (deferred: DeferredTestsRecord | null) => {
+      record.arrivedHead = shippedHead
+      record.finishedPush = { head: shippedHead, deferred }
       writeRecord(path, record)
     }
+    // Skipped only while the host holds the very commit whose finished push left its answer here: a second push of
+    // it would hand the hook an empty list of commits, and an arrival with no saved answer is pushed again.
+    const finished = onHost === shippedHead && record.finishedPush?.head === shippedHead ? record.finishedPush : null
     const brief = record.brief as string
     const { agent } = record
     const opened = openPullRequest(deps, {
@@ -1410,6 +1421,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       draftHead: record.head,
       task,
       after,
+      finished,
       pushed
     })
     record.pullRequest = /https?:\/\/\S+/.exec(opened)?.[0] ?? opened.trim()
@@ -1465,6 +1477,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     kind: 'opened',
     message: [
       `Published Issue #${n} and opened ${link}`,
+      ...(kept === undefined ? [] : [kept]),
       marking,
       recorded,
       reviewing,
@@ -1475,20 +1488,22 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
 }
 
 /**
- * The commit this run of the first ship sends: the recorded one once it arrived on the code host, else the branch's
- * last commit, which it also is while no Issue is published. Refused, with the record kept, when the task branch
- * cannot be read or holds a commit not recorded.
+ * The commit this run of the first ship sends, and the commit the task branch holds. That is the branch's last
+ * commit, unless a commit of this ship already arrived and the last one does not descend from it: then the arrived
+ * one, with the line that says so (`kept`), because the ship never pushes with force. The code host's answer is the
+ * truth about what arrived. Refused, with the record kept, when the task branch cannot be read or holds a commit
+ * this ship never sent.
  */
 function settleShippedHead(
   deps: VibeShipDeps,
   input: { record: ShipRecord; path: string; fit: Fit; after: (step: string) => string }
-): string {
+): { head: string; onHost: string | null; kept?: string } {
   const { record, path, fit, after } = input
   if (record.issue === undefined) {
     refuseUnlessAhead(deps.cwd, fit)
-    return fit.head
+    return { head: fit.head, onHost: null }
   }
-  if (record.pullRequest !== undefined) return record.shippedHead ?? fit.head
+  if (record.pullRequest !== undefined) return { head: record.shippedHead ?? fit.head, onHost: null }
   const branch = `task/issue-${record.issue}`
   let onHost: string | null
   try {
@@ -1497,21 +1512,30 @@ function settleShippedHead(
     const why = error instanceof Error ? error.message : String(error)
     return refuse(after(`\`${branch}\` could not be read from the code host (${why}), so nothing was pushed.`))
   }
-  if (onHost !== null && onHost !== record.shippedHead) {
+  const recorded = record.arrivedHead ?? (record.pushed === true ? record.shippedHead : undefined)
+  if (onHost !== null && onHost !== record.shippedHead && onHost !== recorded) {
     refuse(after(`\`${branch}\` on the code host holds ${onHost}, which this ship did not record; nothing was pushed.`))
   }
-  if (onHost !== null && record.pushed !== true) {
-    record.pushed = true
+  const arrived = onHost ?? recorded
+  // Kept on its own before a later commit replaces the sent one, which the single flag could not survive.
+  if (arrived !== undefined && (record.arrivedHead !== arrived || record.pushed !== undefined)) {
+    record.arrivedHead = arrived
+    delete record.pushed
     writeRecord(path, record)
   }
-  if (record.pushed === true && record.shippedHead !== undefined) return record.shippedHead
-  if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', record.head, fit.head]) === null) {
+  if (arrived !== undefined) {
+    if (fit.head === arrived) return { head: arrived, onHost }
+    if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', arrived, fit.head]) === null) {
+      const kept = `Shipping ${arrived}, which this ship already sent to \`${branch}\`, not the last commit ${fit.head}: the last commit does not descend from it, and the ship never pushes with force.`
+      return { head: arrived, onHost, kept }
+    }
+  } else if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', record.head, fit.head]) === null) {
     refuse(
       `The branch no longer descends from the head its Issue was drafted at (${record.head}; now ${fit.head}): ship that head again from its branch.`
     )
   }
   refuseUnlessAhead(deps.cwd, fit)
-  return fit.head
+  return { head: fit.head, onHost }
 }
 
 /**
@@ -1537,7 +1561,14 @@ async function prepareLaterCommit(
 /** Runs the fast checks on the last commit, `head`, and refuses with every finding when one fails. */
 async function requireFastChecks(deps: VibeShipDeps, head: string): Promise<CheckTimes> {
   const startMs = Date.now()
-  const fastChecks = await deps.vibeCheck(deps.cwd)
+  // A ship that keeps an arrived commit judges that commit, not whatever the branch holds now.
+  const elsewhere = git(deps.cwd, ['rev-parse', 'HEAD']) === head ? null : addShipWorktree(deps.cwd, ['--detach', head])
+  let fastChecks: VibeCheckReport
+  try {
+    fastChecks = await deps.vibeCheck(elsewhere?.path ?? deps.cwd)
+  } finally {
+    elsewhere?.remove()
+  }
   const times = { startMs, endMs: Date.now() }
   if (!fastChecks.ok) {
     refuse(
@@ -1701,6 +1732,7 @@ function openPullRequest(
     draftHead,
     task,
     after,
+    finished,
     pushed
   }: {
     n: number
@@ -1711,8 +1743,10 @@ function openPullRequest(
     draftHead: string
     task: DraftTask
     after: (step: string) => string
-    /** Records that the push returned success, before any later step can fail. */
-    pushed: () => void
+    /** The finished push of `fit.head` the task branch still holds, or null when this run has to push. */
+    finished: NonNullable<ShipRecord['finishedPush']> | null
+    /** Records that the push returned success and what it said about its tests, before any later step can fail. */
+    pushed: (deferred: DeferredTestsRecord | null) => void
   }
 ): string {
   const branch = `task/issue-${n}`
@@ -1727,20 +1761,28 @@ function openPullRequest(
       if (install.status !== 0)
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       currentDefault(deps, fit)
-      // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
-      // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
       const runId = shipRunId(n)
-      beginShipDeferral(checkout, deps.processIdentity(), { branch, head: fit.head, runId })
-      try {
-        git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
-      } catch (error) {
-        refuse(after(`pushing \`${branch}\` failed: ${error instanceof Error ? error.message : String(error)}.`))
-      } finally {
-        endShipDeferral(checkout)
+      let deferred: DeferredTestsRecord | null
+      if (finished !== null) {
+        // The report program reads the answer from its own checkout's git directory: put the saved one back there.
+        const saved = finished.deferred
+        deferred = saved?.head === fit.head && saved.branch === branch && saved.runId === runId ? saved : null
+        if (deferred !== null) writeJsonUnderGit(checkout, READY_TESTS_DEFERRED_RECORD, deferred)
+      } else {
+        // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
+        // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
+        beginShipDeferral(checkout, deps.processIdentity(), { branch, head: fit.head, runId })
+        try {
+          git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
+        } catch (error) {
+          refuse(after(`pushing \`${branch}\` failed: ${error instanceof Error ? error.message : String(error)}.`))
+        } finally {
+          endShipDeferral(checkout)
+        }
+        const left = readDeferredTestsRecord(checkout, { head: fit.head, runId })
+        deferred = left?.kind === 'ship' && left.branch === branch ? left : null
+        pushed(deferred)
       }
-      pushed()
-      const recorded = readDeferredTestsRecord(checkout, { head: fit.head, runId })
-      const deferred = recorded?.kind === 'ship' && recorded.branch === branch ? recorded : null
       const bodyFile = join(dirname(checkout), 'pull-request-body.md')
       const models =
         agent === 'claude'

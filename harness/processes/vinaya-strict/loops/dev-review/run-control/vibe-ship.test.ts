@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -46,8 +46,10 @@ import {
   parseDeferralMarker,
   READY_TESTS_CHECK,
   READY_TESTS_WORKFLOW,
+  readDeferredTestsRecord,
   readyCiPlanCommand
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
+import { programFile } from '@harness/workflow/tools/programs.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
@@ -1276,21 +1278,21 @@ describe('vibe ship --approve on a branch that moved forward', () => {
     )
   })
 
-  it('a second resume after a failed later step ships the recorded head, not a newer one', async () => {
+  it('a second resume after a failed later step ships the newer descendant of the pushed head', async () => {
     const w = world()
     await runVibeShip({ agent: 'claude' }, w.deps)
     const brief = failing(w, 'task-brief')
     expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
     brief.on = false
     const report = failing(w, 'pr-report')
-    const moved = commitOn(w, 'src/more.ts')
+    commitOn(w, 'src/more.ts')
     expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
-    commitOn(w, 'src/even-more.ts')
+    const newest = commitOn(w, 'src/even-more.ts')
     git(w.remote, 'update-ref', '-d', `refs/heads/task/issue-${ISSUE}`)
     report.on = false
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind, result.message).toBe('opened')
-    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(moved)
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(newest)
   })
 
   it('a head that does not descend from the drafted one is refused', async () => {
@@ -2209,6 +2211,300 @@ describe('a refused first ship, run again', () => {
       expect(onHost(w)).toBe(host)
     })
   }
+})
+
+describe('a first ship that stopped after its push, run again', () => {
+  const recordFile = (w: World) => join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`)
+  const readRecord = (w: World) => JSON.parse(readFileSync(recordFile(w), 'utf8')) as Record<string, unknown>
+  const onHost = (w: World): string =>
+    git(w.remote, 'for-each-ref', '--format=%(objectname)', `refs/heads/${TASK_BRANCH}`)
+  const headOf = (w: World): string => git(w.work, 'rev-parse', 'HEAD')
+  const requiredCiLine = readyCiPlanCommand({ workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK })
+
+  /**
+   * A pre-push hook that refuses an empty list of commits, as a push of a commit the host already holds hands it. It
+   * logs each list it is given; while `refuse` exists it refuses, and while `lose` exists the commit arrives and the
+   * push still fails. With `defer` it leaves the record the real hook leaves for a push that left its tests to CI.
+   */
+  function hook(w: World, opts: { defer?: boolean } = {}) {
+    const root = dirname(w.remote)
+    const [log, refuse, lose] = ['push-log', 'refuse-push', 'lose-answer'].map((name) => join(root, name)) as [
+      string,
+      string,
+      string
+    ]
+    const hooks = join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    writeFileSync(
+      join(hooks, 'pre-push'),
+      [
+        '#!/bin/sh',
+        `if ! read lref lsha rref rsha; then echo empty >> "${log}"; exit 1; fi`,
+        `echo "$lsha" >> "${log}"`,
+        `if [ -f "${refuse}" ]; then exit 1; fi`,
+        `if [ -f "${lose}" ]; then git push --no-verify origin "$lsha:$rref"; exit 1; fi`,
+        ...(opts.defer
+          ? [
+              'record="$(git rev-parse --git-path vinaya/ready-tests-deferred.json)"',
+              'mkdir -p "$(dirname "$record")"',
+              `printf '{"version":1,"kind":"ship","head":"%s","branch":"${TASK_BRANCH}","runId":"${shipRunId(ISSUE)}","workflow":"${READY_TESTS_WORKFLOW}","check":"${READY_TESTS_CHECK}","recordedAt":"now"}\\n' "$lsha" > "$record"`
+            ]
+          : []),
+        'exit 0',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    return {
+      pushes: (): string[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []),
+      refuse: (on: boolean) => (on ? writeFileSync(refuse, '') : rmSync(refuse, { force: true })),
+      lose: (on: boolean) => (on ? writeFileSync(lose, '') : rmSync(lose, { force: true }))
+    }
+  }
+
+  /**
+   * The report program's stand-in: it fails until `repair` is called, and, like the real one, refuses a line that
+   * leaves tests to CI when its checkout holds no deferred-tests record for the commit there.
+   */
+  function report(w: World) {
+    let failing = true
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) => {
+      const result = runProgram(name, args, cwd)
+      if (name !== 'pr-report' || args[0] !== '--write') return result
+      const body = readFileSync(args[1] as string, 'utf8')
+      const head = git(cwd, 'rev-parse', 'HEAD')
+      if (body.includes('required-ci') && readDeferredTestsRecord(cwd, { head }) === null)
+        return { status: 1, stdout: '', stderr: 'no deferred-tests record names this head' }
+      return failing ? { status: 1, stdout: '', stderr: 'a check failed' } : result
+    }
+    return {
+      repair: () => {
+        failing = false
+      }
+    }
+  }
+
+  /** A first ship whose push arrived and whose report then failed. */
+  async function stoppedAfterPush(w: World, agent: 'claude' | 'codex' = 'claude') {
+    const program = report(w)
+    await runVibeShip({ agent }, w.deps)
+    const head = headOf(w)
+    const stopped = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(stopped.message).toContain('filling the evidence failed')
+    expect(onHost(w)).toBe(head)
+    return { head, repair: program.repair }
+  }
+
+  async function opens(w: World, head: string, agent = 'claude') {
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(onHost(w)).toBe(head)
+    expect(w.calls.filter((c) => c === 'program pr create')).toHaveLength(1)
+    expect(w.reviews).toEqual([`7 ${agent}`])
+    expect(w.reviewed.has(`7 ${head}`)).toBe(true)
+    return result
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, ships a correcting commit with the Issue and the brief brought level`, async () => {
+      const w = world()
+      const { repair } = await stoppedAfterPush(w, agent)
+      const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+      repair()
+      const calls = w.calls.length
+      await opens(w, head, agent)
+      expect(w.calls.slice(calls)).toContain('program task-brief --issue --body-file')
+      expect(w.issues.get(ISSUE)?.body).toContain('`docs/fix.md`')
+      expect(w.checkRuns.at(-1)?.commit).toBe(head)
+    })
+
+    it(`on ${agent}, a correction that newly changes a protected path stops with a fingerprint first`, async () => {
+      const w = world()
+      const { head: first, repair } = await stoppedAfterPush(w, agent)
+      const head = commitOnBranch(w, '.github/workflows/glow.yml', 'name: glow\n')
+      repair()
+      const issue = w.issues.get(ISSUE)?.body
+      const stopped = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(stopped.kind, stopped.message).toBe('stopped')
+      expect(stopped.message).toContain('- .github/workflows/glow.yml')
+      expect(onHost(w)).toBe(first)
+      expect(w.issues.get(ISSUE)?.body).toBe(issue)
+      const fingerprint = /Fingerprint: (\S+)/.exec(stopped.message)?.[1] as string
+      const result = await runVibeShip({ approve: fingerprint }, w.deps)
+      expect(result.kind, result.message).toBe('opened')
+      expect(onHost(w)).toBe(head)
+    })
+
+    it(`on ${agent}, a correction that fails its checks writes nothing`, async () => {
+      const w = world()
+      const { head: first, repair } = await stoppedAfterPush(w, agent)
+      commitOnBranch(w, 'src/broken.ts', 'CHECK_ERROR\n')
+      repair()
+      const record = readFileSync(recordFile(w), 'utf8')
+      const issue = w.issues.get(ISSUE)?.body
+      const calls = w.calls.length
+      const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(result.message).toContain('ui-rules: src/broken.ts breaks a UI rule')
+      expect(w.calls.slice(calls)).toEqual([])
+      expect(w.issues.get(ISSUE)?.body).toBe(issue)
+      expect(readFileSync(recordFile(w), 'utf8')).toBe(record)
+      expect(onHost(w)).toBe(first)
+    })
+  }
+
+  it('names the commit it keeps and why when the branch no longer descends from it', async () => {
+    const w = world()
+    const { head, repair } = await stoppedAfterPush(w)
+    git(w.work, 'commit', '--amend', '-m', 'rewritten')
+    const rewritten = headOf(w)
+    repair()
+    const result = await opens(w, head)
+    expect(result.message).toContain(`Shipping ${head}, which this ship already sent to \`${TASK_BRANCH}\``)
+    expect(result.message).toContain(`not the last commit ${rewritten}: the last commit does not descend from it`)
+  })
+
+  it('judges the kept commit, not the branch, when the Issue has to return to it', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { head, repair } = await stoppedAfterPush(w)
+    commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.refuse(true)
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    git(w.work, 'reset', '--hard', 'main')
+    pushes.refuse(false)
+    repair()
+    await opens(w, head)
+    expect(w.checkRuns.at(-1)?.commit).toBe(head)
+    expect(w.issues.get(ISSUE)?.body).not.toContain('docs')
+  })
+
+  for (const defer of [true, false]) {
+    it(`does not push a finished commit again, with its tests ${defer ? 'left to CI' : 'run here'}`, async () => {
+      const w = world()
+      const pushes = hook(w, { defer })
+      const { head, repair } = await stoppedAfterPush(w)
+      // A second stop keeps the saved answer for the run after it.
+      expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('a check failed')
+      repair()
+      await opens(w, head)
+      expect(pushes.pushes()).toEqual([head])
+      const body = w.programCwds.body as string
+      expect(body.includes(requiredCiLine)).toBe(defer)
+      expect(body.includes('Test Plan: unit-tests-only')).toBe(!defer)
+    })
+  }
+
+  /** Rewrites the record to the form that held one commit as sent and one flag for its arrival. */
+  function asSentAndFlag(w: World): void {
+    const { arrivedHead: _arrived, finishedPush: _finished, ...record } = readRecord(w)
+    writeFileSync(recordFile(w), JSON.stringify({ ...record, pushed: true }))
+  }
+
+  it('pushes again when no answer of a finished push is saved', async () => {
+    const w = world()
+    const { head, repair } = await stoppedAfterPush(w)
+    asSentAndFlag(w)
+    const calls: string[] = []
+    const install = w.deps.install
+    w.deps.install = (checkout) => {
+      calls.push(checkout)
+      return install(checkout)
+    }
+    const pushes = hook(w)
+    repair()
+    // Git hands the hook an empty list for a commit the host holds, which this hook refuses: proof of a second push.
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(pushes.pushes()).toEqual(['empty'])
+    expect(calls).toHaveLength(1)
+    expect(onHost(w)).toBe(head)
+  })
+
+  it('reads a record that holds one commit and one flag, and goes on with a later commit', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { head: first, repair } = await stoppedAfterPush(w)
+    asSentAndFlag(w)
+    const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.refuse(true)
+    repair()
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(readRecord(w)).toMatchObject({ arrivedHead: first, shippedHead: head })
+    pushes.refuse(false)
+    await opens(w, head)
+  })
+
+  it('goes on after the push of a later commit was refused', async () => {
+    const w = world()
+    const pushes = hook(w, { defer: true })
+    const { head: first, repair } = await stoppedAfterPush(w)
+    const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.refuse(true)
+    repair()
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(onHost(w)).toBe(first)
+    pushes.refuse(false)
+    await opens(w, head)
+    expect(pushes.pushes()).toEqual([first, head, head])
+    expect(w.programCwds.body).toContain(requiredCiLine)
+  })
+
+  it('goes on after the answer of a later push was lost', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { repair } = await stoppedAfterPush(w)
+    const head = commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    pushes.lose(true)
+    repair()
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(onHost(w)).toBe(head)
+    pushes.lose(false)
+    // No finished push of this commit left an answer, so it is pushed again, and this hook refuses the empty list.
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('pushing')
+    expect(readRecord(w)).toMatchObject({ arrivedHead: head })
+    rmSync(join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks', 'pre-push'))
+    await opens(w, head)
+  })
+
+  it('refuses a commit on the task branch that this ship never sent, and pushes nothing', async () => {
+    const w = world()
+    const pushes = hook(w)
+    const { repair } = await stoppedAfterPush(w)
+    commitOnBranch(w, 'docs/fix.md', 'fixed\n')
+    const foreign = git(w.remote, 'rev-parse', 'refs/heads/main')
+    git(w.remote, 'update-ref', `refs/heads/${TASK_BRANCH}`, foreign)
+    repair()
+    const calls = w.calls.length
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.message).toContain('this ship did not record')
+    expect(w.calls.slice(calls)).toEqual([])
+    expect(pushes.pushes()).toHaveLength(1)
+    expect(onHost(w)).toBe(foreign)
+  })
+
+  it('names the failed check the real report program found', async () => {
+    const w = world()
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name !== 'pr-report') return runProgram(name, args, cwd)
+      const file = args[1] as string
+      writeFileSync(file, `${readFileSync(file, 'utf8')}\nCloses the gap that 4711 left.\n`)
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VINAYA_')))
+      const ran = spawnSync('bun', [programFile(name), ...args], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...env, HOME: dirname(w.remote) }
+      })
+      return { status: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr }
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('refused')
+    expect(result.message).toContain('filling the evidence failed')
+    // The added line makes the Scope section two paragraphs, which this body check refuses.
+    expect(result.message).toContain('check failed: pr-report-density')
+    expect(result.message).toContain('"## Scope" holds 2 paragraphs')
+  }, 60_000)
 })
 
 describe('closing lines name the declared check', () => {

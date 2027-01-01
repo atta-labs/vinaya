@@ -370,6 +370,85 @@ describe('prReportCommand — --write forwards PR_BODY/BRANCH to Group B, never 
   })
 })
 
+describe('prReportCommand — a failed report says on standard error what failed', () => {
+  /** Runs `--write` on `body` in a scratch repository and returns what it printed and the code it exited with. */
+  async function writeReport(body: string, gates: GateRunResult) {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-pr-report-failures-'))
+    const saved = {
+      cwd: process.cwd(),
+      exit: process.exit,
+      stdout: process.stdout.write,
+      error: console.error,
+      env: { PR_BODY: process.env.PR_BODY, BRANCH: process.env.BRANCH, PR_NUMBER: process.env.PR_NUMBER }
+    }
+    const printed = { stdout: '', stderr: '', code: undefined as number | undefined, bodyPath: join(dir, 'body.md') }
+    const exited = new Error('exited')
+    try {
+      for (const args of [
+        ['init', '-q', '-b', 'main'],
+        ['-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']
+      ])
+        execFileSync('git', args, { cwd: dir })
+      writeFileSync(printed.bodyPath, body)
+      delete process.env.PR_NUMBER
+      process.chdir(dir)
+      process.exit = ((code?: number) => {
+        printed.code = code
+        throw exited
+      }) as never
+      process.stdout.write = ((text: string) => {
+        printed.stdout += text
+        return true
+      }) as never
+      console.error = (...parts: unknown[]) => {
+        printed.stderr += `${parts.join(' ')}\n`
+      }
+      await prReportCommand(['--write', printed.bodyPath], { gateRunner: () => gates })
+    } catch (err) {
+      if (err !== exited) throw err
+    } finally {
+      process.chdir(saved.cwd)
+      process.exit = saved.exit
+      process.stdout.write = saved.stdout
+      console.error = saved.error
+      for (const [key, value] of Object.entries(saved.env)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+    return printed
+  }
+
+  const testPlan = (command: string) => `## Test plan\n\n\`\`\`\n${command}\n\`\`\`\n`
+
+  it('names a failed check with its messages, leaving standard output and the exit code as they were', async () => {
+    const printed = await writeReport('a body\n', FAILING_GATES)
+    expect(printed.stderr).toBe('check failed: doc-coverage\n  C5: apps/cli/src/foo.ts touches a bound doc\n')
+    expect(printed.stdout).toBe(`Wrote VINAYA:EVIDENCE block to ${printed.bodyPath}\n`)
+    expect(printed.code).toBe(1)
+  })
+
+  it('names a failed Test Plan command', async () => {
+    const printed = await writeReport(testPlan('exit 3'), PASSING_GATES)
+    expect(printed.stderr).toBe('Test plan command failed: exit 3\n')
+    expect(printed.code).toBe(1)
+  })
+
+  it('cuts a long message and a long account', async () => {
+    const errors = Array.from({ length: 40 }, () => ({ severity: 'error', message: 'x'.repeat(1000) }))
+    const printed = await writeReport('a body\n', { outcomes: [{ name: 'big', status: 'fail', errors }], failed: true })
+    expect(printed.stderr.split('\n')[1]).toHaveLength(300)
+    expect(printed.stderr.length).toBeLessThanOrEqual(4001)
+  })
+
+  it('prints nothing there for a clean report', async () => {
+    const printed = await writeReport('a body\n', PASSING_GATES)
+    expect(printed.stderr).toBe('')
+    expect(printed.code).toBe(0)
+  })
+})
+
 describe('extractAgentCommandLines / agentCommandText — task 12, #387', () => {
   it('extracts each non-blank line of the first fenced block in the Test Plan section', () => {
     const body = ['## Test Plan', '', '```', 'bun run test → 0 fail', 'bun run typecheck → clean', '```'].join('\n')

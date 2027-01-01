@@ -2,6 +2,7 @@ import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import {
+  anyGateFailed,
   buildReport,
   DeferredEvidenceError,
   type GateRunner,
@@ -9,6 +10,7 @@ import {
   gh,
   GitCommandError,
   ghEditBody,
+  groupCFailed,
   obtainFreshReportBase,
   prReportExitCode,
   replaceEvidenceBlock,
@@ -102,6 +104,27 @@ function git(args: string[]): string {
   } catch {
     return ''
   }
+}
+
+/** The longest failure line and the longest whole account printed: the block itself holds every message in full. */
+const FAILURE_LINE_LIMIT = 300
+const FAILURE_TEXT_LIMIT = 4000
+
+const cut = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text)
+
+/** Names each failed check, with its messages, and each failed Test Plan command; empty when nothing failed. */
+function failureAccount(result: ReportResult): string {
+  const checks = result.gateOutcomes
+    .filter((outcome) => anyGateFailed([outcome]))
+    .flatMap((outcome) => [
+      `check failed: ${outcome.name}`,
+      ...outcome.errors.map((error) => `  ${error.message.replace(/\s+/g, ' ').trim()}`)
+    ])
+  const commands = result.groupC.commands
+    .filter((command) => groupCFailed({ commands: [command] }))
+    .map((command) => `Test plan command failed: ${command.command}`)
+  const lines = [...checks, ...commands].map((line) => cut(line, FAILURE_LINE_LIMIT))
+  return cut(lines.join('\n'), FAILURE_TEXT_LIMIT)
 }
 
 const USAGE = 'Usage: vinaya-pr-report [--write <body-file> | --push <pr> [--body-file <path>]]'
@@ -302,6 +325,8 @@ export async function prReportCommand(args: string[], testOverrides?: { gateRunn
     process.stdout.write(`${result.block}\n`)
   }
 
+  // Standard error, and only on a failure: a caller that stops on the exit code can say what stopped it.
+  if (result.gatesFailed) console.error(failureAccount(result))
   process.exit(prReportExitCode({ gatesFailed: result.gatesFailed }))
 }
 
