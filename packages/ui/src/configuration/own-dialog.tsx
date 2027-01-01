@@ -34,14 +34,16 @@ export function OwnDialog({
           </DialogHeader>
           <DialogBody>
             <div className='flex flex-col gap-5'>
-              <Text size='md' tone='foreground' className='m-0'>
-                <Laptop aria-hidden className={cn('mr-2 inline size-4 align-[-0.15em]', changed && 'text-ring')} />
-                This sign means: you may use your own value here, not the team’s. Only this computer uses it.
-              </Text>
+              {(changed || own.some((setting) => setting.own === 'any')) && (
+                <Text size='md' tone='foreground' className='m-0'>
+                  <Laptop aria-hidden className={cn('mr-2 inline size-4 align-[-0.15em]', changed && 'text-ring')} />
+                  This sign means: you may use your own value here, not the team’s. Only this computer uses it.
+                </Text>
+              )}
               {own.some((setting) => setting.own === 'careful') && (
                 <Text size='md' tone='foreground' className='m-0'>
                   <ShieldCheck aria-hidden className='mr-2 inline size-4 align-[-0.15em]' />
-                  This sign means: your own value can only be stricter than the team’s.
+                  This sign means: your own value can only be stricter than the team’s. Only this computer uses it.
                 </Text>
               )}
               {own.map((setting) => (

@@ -196,8 +196,10 @@ export function ConfigurationView({
             })}
             <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
               {visitor ? 'These are the settings Vinaya’s own team uses' : 'These are the team’s settings'}
-              {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here: to
-              change one, edit vinaya.config.json in the project.
+              {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here
+              {visitor
+                ? '. Your own project has its own, in vinaya.config.json.'
+                : ': to change one, edit vinaya.config.json in the project.'}
             </Text>
           </div>
         </div>
