@@ -57,6 +57,7 @@ import {
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { readForgeLogin } from './planner-seat.js'
+import { recordVibeWork, trackerIssueStart } from './vibe-record.js'
 import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 
 const FINGERPRINT = 'fp-reviewed'
@@ -483,6 +484,7 @@ describe('vibe ship over the in-memory tracker with a `gh` that refuses every Is
     const tracker = createMemoryTracker({ user: 'principal-login', reference: () => String(ISSUE) })
     await tracker.createTask({ title: 'Feat(src): The feature', body: SHORT_BODY, labels: [] })
     let asked = 0
+    const recordedWork: string[] = []
     const w = world()
     const source = async () => {
       asked++
@@ -498,12 +500,25 @@ describe('vibe ship over the in-memory tracker with a `gh` that refuses every Is
         ...w.deps,
         readActor: () => readForgeLogin(source),
         readIssue: (issue) => readShippedIssue(issue, source),
+        // The recording step is the real one, its Issue read over the tracker; only its records and Log are stand-ins.
+        recordWork: async (input) => {
+          const said = await recordVibeWork(input, {
+            runtimeDir: () => w.runtime,
+            now: Date.now,
+            readWork: () => [],
+            readIssue: trackerIssueStart(source),
+            recorder: () => ({ handle: () => undefined, drain: async () => {}, failed: () => false })
+          })
+          recordedWork.push(said)
+          return said
+        },
         reviewCovers: (pr, issue, head) =>
           readReviewCovers(pr, issue, head, { source, pullRequestComments: async () => [], principals })
       }
       await runVibeShip({ agent: 'codex' }, deps)
       const shipped = await runVibeShip({ approve: FINGERPRINT }, deps)
       expect(shipped.kind, shipped.message).toBe('opened')
+      expect(recordedWork).toEqual(['The Log records nothing here, so the work is not recorded.'])
       const afterShipping = asked
       await runVibeShip({ agent: 'codex' }, deps)
       expect(asked).toBeGreaterThan(afterShipping)

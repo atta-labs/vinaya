@@ -144,12 +144,15 @@ export const statusTrackerSource: TrackerSource = createStatusTrackerSource()
 
 /**
  * One read of the tracker, the repository lookup and every page included, under one time limit. A read that is not
- * complete in time rejects, and the request it is waiting on is stopped.
+ * complete in time rejects, and the request it is waiting on is stopped. `stop` ends the read the same way before
+ * its time is up, for a read whose answer can no longer be used.
  */
 export async function readWithinStatusLimit<T>(
   source: TrackerSource,
-  read: (tracker: Tracker) => Promise<T>
+  read: (tracker: Tracker) => Promise<T>,
+  stop?: AbortSignal
 ): Promise<T> {
+  stop?.throwIfAborted()
   const abort = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -158,10 +161,19 @@ export async function readWithinStatusLimit<T>(
       abort.abort()
     }, STATUS_READ_TIMEOUT_MS)
   })
+  let onStop: (() => void) | undefined
+  const stopped = new Promise<never>((_resolve, reject) => {
+    onStop = () => {
+      reject(stop?.reason)
+      abort.abort()
+    }
+    stop?.addEventListener('abort', onStop, { once: true })
+  })
   try {
-    return await Promise.race([statusRead.run(abort.signal, async () => read(await source())), deadline])
+    return await Promise.race([statusRead.run(abort.signal, async () => read(await source())), deadline, stopped])
   } finally {
     clearTimeout(timer)
+    if (onStop) stop?.removeEventListener('abort', onStop)
   }
 }
 

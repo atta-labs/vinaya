@@ -31,9 +31,12 @@ import { recordedRunAgent, runTask } from '@harness/workflow/loops/dev-review/ru
 import { writePauseState } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import { lastJson, personalCheckout } from '../lib/personal-checkout.js'
 import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../tracker-only-world.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
+const TASK_RUN_MODULE = JSON.stringify(join(CLI_ROOT, 'src', 'commands', 'task-run'))
+const LOOP_DIR = join(CLI_ROOT, '..', '..', 'harness', 'processes', 'vinaya-strict', 'loops', 'dev-review')
 
 type CliResult = { status: number; stdout: string; stderr: string }
 
@@ -439,6 +442,47 @@ describe('vinaya task run --effort — argv parsing', () => {
   })
 })
 
+describe('`vinaya task run` over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  it('starts a task it reads from the tracker, and no call is refused', () => {
+    const world = trackerOnlyWorld()
+    try {
+      // Stand-ins only where the tracker is not the reader: the brief's rendering asks the code host over HTTP, the
+      // readiness gate is a check, and no Engine is started.
+      const run = world.script(`
+import { taskRunCommand } from ${TASK_RUN_MODULE}
+import { defaultRunTaskDeps } from ${JSON.stringify(join(LOOP_DIR, 'run-control', 'task-run.ts'))}
+const started: string[][] = []
+await taskRunCommand(['demo', '1', '--agent', 'claude'], {
+  engineRefusal: () => null,
+  recordStart: () => {},
+  runDeps: {
+    ...defaultRunTaskDeps,
+    prepareTask: async () => ({ issue: 9401 }),
+    checkReadiness: undefined,
+    recordStart: () => {},
+    engine: {
+      scriptPath: () => 'engine',
+      exists: () => true,
+      findBun: () => 'bun',
+      bunVersion: () => null,
+      spawn: async (argv: string[]) => {
+        started.push(argv)
+        process.stdout.write('\\nSTARTED ' + argv.join(' ') + '\\n')
+        return 0
+      }
+    }
+  }
+})
+`)
+      expect(run.stdout).toContain('STARTED bun engine --task 9401 --agent claude')
+      expect(run.status).toBe(0)
+      expect(world.refused()).toEqual([])
+    } finally {
+      removeTrackerOnlyWorlds()
+    }
+  }, 90_000)
+})
+
 describe('vinaya task run: the record of a start', () => {
   const ARGS = ['--issue', '41', '--agent', 'claude']
 
@@ -564,8 +608,6 @@ describe('vinaya task run: the record of a start', () => {
     expect(await run(ARGS, unwritable.deps)).toEqual(recorded)
   })
 })
-
-const TASK_RUN_MODULE = JSON.stringify(join(CLI_ROOT, 'src', 'commands', 'task-run'))
 
 /** The input a `task run --background` start hands on, from a checkout with its own personal file. */
 function startedWith(checkout: ReturnType<typeof personalCheckout>, flags: string[]) {

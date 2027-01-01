@@ -13,7 +13,7 @@ import {
   taskStatusHandler
 } from '@harness/workflow/loops/dev-review/run-control/handlers.js'
 import { trackerGhCases } from '../../tracker-gh.js'
-import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../../tracker-only-world.js'
+import { asksAboutAnIssueAlone, removeTrackerOnlyWorlds, trackerOnlyWorld } from '../../tracker-only-world.js'
 import { PR_FACTS_READS_PER_STATUS_READ } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import {
   buildReviewRecord,
@@ -64,6 +64,15 @@ const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboo
 const NEVER_DISPATCHED_ISSUE = 900_000_001
 
 describe('the task tools over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  it('counts a query about one Issue as refused, and the combined requests as allowed', () => {
+    const query = (fields: string) => `api graphql -f query=query { repository { ${fields} } }`
+    expect(asksAboutAnIssueAlone(query('issue(number: 7) { state }'))).toBe(true)
+    expect(asksAboutAnIssueAlone(query('issueOrPullRequest(number: $number) { __typename }'))).toBe(true)
+    expect(asksAboutAnIssueAlone(query('i7: issue(number: 7) { title } j: issue(number: 8) { body }'))).toBe(true)
+    expect(asksAboutAnIssueAlone(query('i7: issue(number: 7) { title }'))).toBe(false)
+    expect(asksAboutAnIssueAlone(query('i7: issue(number: 7) { comments(last: 100) { totalCount } }'))).toBe(false)
+  })
+
   it('list, read an escalation, start, resume and cancel, and no call is refused', () => {
     const { cli, refused } = trackerOnlyWorld()
     try {
@@ -1217,10 +1226,11 @@ const settle = async () => {
   for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-// Which page of the label history never answers.
+// Which page of the label history never answers; 0 for none of them, and the comments of every task instead.
 const hangingPage = Number(process.env.VINAYA_TEST_HANGING_PAGE)
 let hang = true
 let hung = false
+let commentReads = 0
 const issue = {
   number: 9101,
   title: '[demo] 1 — a held task',
@@ -1234,7 +1244,14 @@ const labeled = { event: 'labeled', label: { name: 'vinaya/blocked' }, actor: { 
 const source = createStatusTrackerSource(async (args, _maxBuffer, signal) => {
   const [command, path = ''] = args
   if (command === 'repo') return 'attalabs/vinaya\\n'
-  if (path.includes('/comments?')) return '[]'
+  if (path.includes('/comments?')) {
+    commentReads++
+    if (hang && hangingPage === 0) {
+      hung = true
+      return new Promise<string>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+    }
+    return '[]'
+  }
   if (path.includes('/timeline?')) {
     const page = Number(/[?&]page=(\\d+)/.exec(path)?.[1])
     if (hang && page === hangingPage) {
@@ -1244,7 +1261,11 @@ const source = createStatusTrackerSource(async (args, _maxBuffer, signal) => {
     return JSON.stringify(hang ? Array.from({ length: 100 }, () => labeled) : [labeled])
   }
   if (/issues\\/9101$/.test(path)) return JSON.stringify(issue)
-  if (path.startsWith('repos/attalabs/vinaya/issues?')) return JSON.stringify([issue])
+  if (path.startsWith('repos/attalabs/vinaya/issues?')) {
+    if (hangingPage !== 0) return JSON.stringify([issue])
+    const many = Array.from({ length: 12 }, (_, at) => ({ ...issue, number: 9101 + at, title: '[demo] ' + (at + 1) + ' — a task', labels: [{ name: 'vinaya/tranche:demo' }] }))
+    return JSON.stringify(many)
+  }
   throw new Error('unhandled tracker request: ' + args.join(' '))
 })
 
@@ -1266,71 +1287,98 @@ void server.serve(input, output)
 const call = (id: number) =>
   input.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'task_status', arguments: {} } }) + '\\n')
 call(1)
-call(2)
+if (hangingPage !== 0) call(2)
 while (!hung) await settle()
 advance(19_999)
 await settle()
 const answeredEarly = answers.length
-hang = false
+if (hangingPage !== 0) hang = false
 advance(1)
+while (answers.length < 1) await settle()
+// With the comments hanging, the second call waits for the first answer, so the reads counted are the first's alone.
+await settle()
+const readsOfFirst = commentReads
+if (hangingPage === 0) {
+  hang = false
+  call(2)
+}
 while (answers.length < 2) await settle()
-process.stdout.write('O2_RESULT:' + JSON.stringify({ answeredEarly, answers }) + '\\n')
+process.stdout.write('O2_RESULT:' + JSON.stringify({ answeredEarly, answers, readsOfFirst }) + '\\n')
 process.exit(0)
 `
+
+  /** Runs the fixture with the label history hanging at `hangingPage`, or every comment read hanging for 0. */
+  const runFixture = (hangingPage: number) => {
+    const repoRoot = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
+    const home = mkdtempSync(join(tmpdir(), 'vinaya-o2-limit-'))
+    const binDir = join(home, 'bin')
+    mkdirSync(binDir, { recursive: true })
+    const gh = join(binDir, 'gh')
+    writeFileSync(gh, ghForTheRest, { mode: 0o755 })
+    chmodSync(gh, 0o755)
+    const scriptPath = join(import.meta.dir, `.o2-limit-fixture-${process.pid}-${Date.now()}.ts`)
+    writeFileSync(scriptPath, fixtureScript)
+
+    try {
+      const stdout = execFileSync('bun', [scriptPath], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        timeout: 18_000,
+        killSignal: 'SIGKILL',
+        env: {
+          ...stripVinayaEnv(process.env),
+          HOME: home,
+          PATH: `${binDir}:${process.env.PATH ?? ''}`,
+          VINAYA_REPO: 'attalabs/vinaya',
+          GITHUB_REPOSITORY: 'attalabs/vinaya',
+          VINAYA_TEST_HANGING_PAGE: String(hangingPage)
+        }
+      })
+      const line = stdout.split('\n').find((l) => l.startsWith('O2_RESULT:'))
+      expect(line).toBeDefined()
+      return JSON.parse((line as string).slice('O2_RESULT:'.length)) as {
+        answeredEarly: number
+        readsOfFirst: number
+        answers: Array<{ id: number; at: number; text: string }>
+      }
+    } finally {
+      rmSync(scriptPath, { force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
 
   for (const [name, hangingPage] of [
     ['a read that never answers', 1],
     ['a read whose first page comes and whose second never does', 2]
   ] as const) {
     it(`${name}: the row is marked at twenty seconds and the next call is answered`, () => {
-      const repoRoot = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
-      const home = mkdtempSync(join(tmpdir(), 'vinaya-o2-limit-'))
-      const binDir = join(home, 'bin')
-      mkdirSync(binDir, { recursive: true })
-      const gh = join(binDir, 'gh')
-      writeFileSync(gh, ghForTheRest, { mode: 0o755 })
-      chmodSync(gh, 0o755)
-      const scriptPath = join(import.meta.dir, `.o2-limit-fixture-${process.pid}-${Date.now()}.ts`)
-      writeFileSync(scriptPath, fixtureScript)
-
-      try {
-        const stdout = execFileSync('bun', [scriptPath], {
-          cwd: repoRoot,
-          encoding: 'utf8',
-          timeout: 18_000,
-          killSignal: 'SIGKILL',
-          env: {
-            ...stripVinayaEnv(process.env),
-            HOME: home,
-            PATH: `${binDir}:${process.env.PATH ?? ''}`,
-            VINAYA_REPO: 'attalabs/vinaya',
-            GITHUB_REPOSITORY: 'attalabs/vinaya',
-            VINAYA_TEST_HANGING_PAGE: String(hangingPage)
-          }
-        })
-        const line = stdout.split('\n').find((l) => l.startsWith('O2_RESULT:'))
-        expect(line).toBeDefined()
-        const parsed = JSON.parse((line as string).slice('O2_RESULT:'.length)) as {
-          answeredEarly: number
-          answers: Array<{ id: number; at: number; text: string }>
-        }
-        expect(parsed.answeredEarly).toBe(0)
-        expect(parsed.answers.map((a) => [a.id, a.at])).toEqual([
-          [1, 20_000],
-          [2, 20_000]
-        ])
-        // The held task's row is listed, with the label history marked as not read.
-        expect(parsed.answers[0]?.text).toContain('9101')
-        expect(parsed.answers[0]?.text).toContain('could not be read')
-        // The next call reads it all.
-        expect(parsed.answers[1]?.text).toContain('daniboomerang')
-        expect(parsed.answers[1]?.text).not.toContain('could not be read')
-      } finally {
-        rmSync(scriptPath, { force: true })
-        rmSync(home, { recursive: true, force: true })
-      }
+      const parsed = runFixture(hangingPage)
+      expect(parsed.answeredEarly).toBe(0)
+      expect(parsed.answers.map((a) => [a.id, a.at])).toEqual([
+        [1, 20_000],
+        [2, 20_000]
+      ])
+      // The held task's row is listed, with the label history marked as not read.
+      expect(parsed.answers[0]?.text).toContain('9101')
+      expect(parsed.answers[0]?.text).toContain('could not be read')
+      // The next call reads it all.
+      expect(parsed.answers[1]?.text).toContain('daniboomerang')
+      expect(parsed.answers[1]?.text).not.toContain('could not be read')
     }, 40_000)
   }
+
+  it('a failed combined request and comment reads that never answer end the status once, not once for each few', () => {
+    const parsed = runFixture(0)
+    expect(parsed.answeredEarly).toBe(0)
+    expect(parsed.answers.map((a) => [a.id, a.at])).toEqual([
+      [1, 20_000],
+      [2, 20_000]
+    ])
+    expect(parsed.answers[0]?.text).toContain('did not answer within 20 seconds')
+    // Twelve tasks, and no read was started after the ones already running failed.
+    expect(parsed.readsOfFirst).toBe(4)
+    expect(parsed.answers[1]?.text).toContain('9112')
+  }, 40_000)
 })
 
 /**

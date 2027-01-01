@@ -2231,9 +2231,10 @@ The open task Issues come from the tracker: every page of them, however many are
 
 `task_status` and `vinaya task status` answer more than "is it running": each row carries WHERE the run is, and every field is read from a record that either exists or explicitly does not — an absent fact reads `null` (a dash, in the table), never an estimate.
 
-For what each row reads off the forge, a listing asks the code host once for the comments and pull requests of all its tasks: one GraphQL request for every 50 of them. An Issue holding more comments than the request returned, or a pull request list that may be cut short, is read by itself; a failed request leaves every task to its own two reads, and the comments are then read through the tracker, a few tasks at a time. A read of one named task asks only for that task.
+For what each row reads off the forge, a listing asks the code host once for the comments and pull requests of all its tasks: one GraphQL request for every 50 of them. An Issue holding more comments than the request returned, or a pull request list that may be cut short, is read by itself; a failed request leaves every task to its own two reads, and the comments are then read through the tracker, a few tasks at a time. A failed comment read that the listing cannot go on without, that of any task other than a search hit not yet confirmed, stops the reads still running, starts no other and fails the status, so a tracker that hangs holds it for one read's time limit however many tasks are left. A read of one named task asks only for that task.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:const COMMENT_READS_AT_ONCE = 4 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:if (endsStatus.has(issue)) stop.abort(error) -->
 
 - **Round and phase** come from the loop's own `loop_state` record — the same record this file's "The loop's own recovery record" section describes, whose `phase` string mirrors `Decision['type']`. The shown phase maps one-to-one from the recorded one (`TASK_PHASE_LABELS`, `harness/processes/vinaya-strict/tools/task-phase-history.ts`):
 

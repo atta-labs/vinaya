@@ -1,8 +1,9 @@
 /**
  * A world for the tools and commands that read tasks: each runs as its own process over the in-memory tracker, with a
  * `gh` first on the PATH that records every call and refuses each one that names an Issue in any form — command,
- * address or search — unless it is a combined GraphQL request, which is recorded and fails, so a caller that has a
- * fallback takes it.
+ * address or search — unless it is one of the combined GraphQL requests, which is recorded and fails (unless an
+ * answer is given for it), so a caller that has a fallback takes it. A ruling's look-up is the one combined request
+ * none of these cases makes, so no shape is allowed for it.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -16,6 +17,24 @@ const CLI = join(REPO_ROOT, 'apps', 'cli', 'src', 'index.ts')
 const TRACKER_DIR = join(REPO_ROOT, 'harness', 'kernel', 'adapters', 'tracker')
 const PRINCIPAL = 'daniboomerang'
 const ASKS_ABOUT_AN_ISSUE = /(^| )issue( |$)|\/issues|issue\(|issueOrPullRequest|(^| )search( |\/)/
+/** The Issue fields of each combined request, as its query writes them. */
+const COMBINED_ISSUE_FIELDS: readonly RegExp[] = [
+  // The batch's snapshot, and its single look at one Issue outside the batch.
+  /\bi\d+: issue\(number: \d+\) \{ state stateReason updatedAt title labels\(/g,
+  // The status table's facts.
+  /\bi\d+: issue\(number: \d+\) \{ comments\(last: 100\)/g,
+  // The titles asked for with the kind of each number.
+  /\bi\d+: issue\(number: \d+\) \{ title \}/g,
+  // A task's state with its branch.
+  /\bissue\(number: \$n\) \{ closedByPullRequestsReferences\(/g
+]
+
+/** Whether one recorded `gh` call asks about an Issue other than as part of a combined request. */
+export function asksAboutAnIssueAlone(call: string): boolean {
+  if (!call.startsWith('api graphql') && !call.startsWith('api -i graphql')) return ASKS_ABOUT_AN_ISSUE.test(call)
+  const rest = COMBINED_ISSUE_FIELDS.reduce((left, fields) => left.replace(fields, ''), call)
+  return /issue\(|issueOrPullRequest|search\(/.test(rest)
+}
 
 const homes: string[] = []
 
@@ -85,7 +104,7 @@ exit 1
     throw new Error('a `gh` call from this process does not reach the refusing `gh`')
   }
   writeFileSync(log, '')
-  return { refused: () => recorded().filter((call) => ASKS_ABOUT_AN_ISSUE.test(call)), restore }
+  return { refused: () => recorded().filter(asksAboutAnIssueAlone), restore }
 }
 
 /** The code host's answer to the batch's one combined request over the two tasks: both open, no pull request. */
@@ -210,8 +229,8 @@ exit 1
     return folder
   }
 
-  const cli = (args: string[], input?: string, cwd: string = REPO_ROOT) =>
-    spawnSync('bun', [...(programCommandLine(args) ?? [CLI, ...args])], {
+  const cli = (args: string[], input?: string, cwd: string = REPO_ROOT, program?: string) =>
+    spawnSync('bun', program ? [program] : [...(programCommandLine(args) ?? [CLI, ...args])], {
       cwd,
       // Carried in the environment so a program this one starts reads the same tracker.
       env: { ...env, BUN_OPTIONS: `--preload ${preloadPath}` },
@@ -221,6 +240,12 @@ exit 1
     })
   const calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
   /** Every recorded call that asks about an Issue outside a combined request. */
-  const refused = () => calls().filter((call) => !call.startsWith('api graphql') && ASKS_ABOUT_AN_ISSUE.test(call))
-  return { home, checkout, cli, calls, refused }
+  const refused = () => calls().filter(asksAboutAnIssueAlone)
+  /** Runs `source` as a program of its own in this world, for a command with a collaborator to stand in for. */
+  const script = (source: string) => {
+    const path = join(home, 'script.ts')
+    writeFileSync(path, source)
+    return cli([], undefined, REPO_ROOT, path)
+  }
+  return { home, checkout, cli, script, calls, refused }
 }

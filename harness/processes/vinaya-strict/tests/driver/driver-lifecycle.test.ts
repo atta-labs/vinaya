@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { issueStartOrNone } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
+import { readIssueStartWithLabels } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
 import * as lifecycle from '@harness/workflow/loops/dev-review/driver/driver-lifecycle'
 import {
   createDriverExitRecorder,
@@ -802,8 +802,8 @@ describe('the run start names its task as it was when the run started', () => {
     }
   })
 
-  it('reads the facts from one Issue: tranche, milestone and Documentation paths; none of them when absent; none on a failed read', () => {
-    const full = issueStartOrNone(7, () => ({
+  it('reads the facts from one Issue: tranche, milestone and Documentation paths; none of them when absent; none on a failed read', async () => {
+    const { start: full } = await readIssueStartWithLabels(7, () => ({
       title: 'A task',
       url: 'https://github.com/acme/repo/issues/7',
       labels: [{ name: 'bug' }, { name: 'vinaya/tranche:brain-v1' }],
@@ -820,18 +820,22 @@ describe('the run start names its task as it was when the run started', () => {
       projects: ['log-sdk', 'vinaya']
     })
     expect(
-      issueStartOrNone(8, () => ({
-        title: 'Bare',
-        url: 'https://github.com/acme/repo/issues/8',
-        labels: [],
-        milestone: null,
-        body: '## Documentation\n\nNone\n'
-      }))
+      (
+        await readIssueStartWithLabels(8, () => ({
+          title: 'Bare',
+          url: 'https://github.com/acme/repo/issues/8',
+          labels: [],
+          milestone: null,
+          body: '## Documentation\n\nNone\n'
+        }))
+      ).start
     ).toEqual({ title: 'Bare', tracker: 'github', url: 'https://github.com/acme/repo/issues/8' })
     expect(
-      issueStartOrNone(9, () => {
-        throw new Error('could not reach the forge')
-      })
+      (
+        await readIssueStartWithLabels(9, () => {
+          throw new Error('could not reach the forge')
+        })
+      ).start
     ).toEqual({})
   })
 })

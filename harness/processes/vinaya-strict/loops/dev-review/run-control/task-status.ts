@@ -251,9 +251,10 @@ type RawComment = { body: string; author?: { login?: string } | null }
 
 async function fetchIssueComments(
   issue: number,
-  source: TrackerSource
+  source: TrackerSource,
+  stop?: AbortSignal
 ): Promise<{ body: string; author: string | null }[]> {
-  const comments = await readWithinStatusLimit(source, (tracker) => tracker.listComments(String(issue)))
+  const comments = await readWithinStatusLimit(source, (tracker) => tracker.listComments(String(issue)), stop)
   return comments.map(({ body, author }) => ({ body, author }))
 }
 
@@ -286,23 +287,32 @@ function readsPerTask(source: TrackerSource): ForgeReads {
 /** How many comment reads of one task run beside each other when a listing falls back to them. */
 const COMMENT_READS_AT_ONCE = 4
 
-/** Starts the reads of these Issues' comments, a few at a time; each keeps its own answer or failure for its row. */
+/**
+ * Reads these Issues' comments, a few at a time; each keeps its own answer or failure for its row. A failed read of
+ * an Issue in `endsStatus` is one no listing survives, so it stops the reads still running, starts no other and
+ * rejects here: a tracker that hangs holds the listing for one read's time, however many tasks are left to read.
+ */
 async function readCommentsAFewAtATime(
   issues: readonly number[],
+  endsStatus: ReadonlySet<number>,
   source: TrackerSource
 ): Promise<Map<number, Promise<{ body: string; author: string | null }[]>>> {
   const answers = new Map<number, Promise<{ body: string; author: string | null }[]>>()
+  const stop = new AbortController()
   let next = 0
   const worker = async () => {
-    while (next < issues.length) {
+    while (next < issues.length && !stop.signal.aborted) {
       const issue = issues[next++] as number
-      const answer = fetchIssueComments(issue, source)
+      const answer = fetchIssueComments(issue, source, stop.signal)
       answers.set(issue, answer)
-      // The row that awaits this answer reports its failure; here it only makes way for the next read.
-      await answer.catch(() => {})
+      // The row that awaits this answer reports its failure, unless that failure ends the listing here.
+      await answer.catch((error: unknown) => {
+        if (endsStatus.has(issue)) stop.abort(error)
+      })
     }
   }
   await Promise.all(Array.from({ length: Math.min(COMMENT_READS_AT_ONCE, issues.length) }, worker))
+  stop.signal.throwIfAborted()
   return answers
 }
 
@@ -345,9 +355,14 @@ ${fields.join('\n')}
 /**
  * The listing's forge facts, asked for once. What the answer does not hold whole — an Issue with more comments than
  * came back (an older one can hold the brief), a pull request list that may be cut short — is read per task, and a
- * failed request leaves every task to those reads. The comment reads among them run a few at a time.
+ * failed request leaves every task to those reads. The comment reads among them run a few at a time, and one of a
+ * task in `endsStatus` that fails ends them all.
  */
-async function batchedReadsFor(refs: readonly TaskRef[], source: TrackerSource): Promise<ForgeReads> {
+async function batchedReadsFor(
+  refs: readonly TaskRef[],
+  endsStatus: ReadonlySet<number>,
+  source: TrackerSource
+): Promise<ForgeReads> {
   const answered: BatchedRepository = {}
   let failed = false
   try {
@@ -363,6 +378,7 @@ async function batchedReadsFor(refs: readonly TaskRef[], source: TrackerSource):
   }
   const perTask = await readCommentsAFewAtATime(
     refs.map((ref) => ref.issue).filter((issue) => held(issue) === null),
+    endsStatus,
     source
   )
   return {
@@ -2245,6 +2261,8 @@ export async function gatherTaskStatusList(
     selector === null
       ? await batchedReadsFor(
           candidates.map((c) => c.ref),
+          // Only a search hit's own failure leaves the listing standing.
+          new Set(candidates.filter((c) => !c.unstartedBacklog).map((c) => c.ref.issue)),
           source
         )
       : readsPerTask(source)
