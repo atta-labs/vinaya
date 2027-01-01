@@ -329,7 +329,7 @@ describe('the configuration route', () => {
     put('vinaya.config.local.json', '{ not json')
     const { answer } = await ask({ fetch: answering({ factoryMode: true, reviewPolicy: { maxRounds: 5 } }) })
     const { readings, changedHere, ownFile } = read(answer)
-    expect(ownFile).toEqual({ refused: true, ignored: 0 })
+    expect(ownFile).toEqual({ refused: true, strict: true, ignored: 0 })
     expect(readings.factoryMode).toEqual({ value: false, team: 'On' })
     expect(readings['reviewPolicy.maxRounds']).toEqual({ value: '5' })
     expect(changedHere).toBe(1)
@@ -381,7 +381,55 @@ describe('the configuration route', () => {
     const looser = read((await ask({ fetch: answering({}) })).answer)
     expect(looser.changedHere).toBe(0)
     expect(looser.readings.scopeBoundary).toEqual({ value: false })
-    expect(looser.ownFile).toEqual({ refused: false, ignored: 2 })
+    expect(looser.ownFile).toEqual({ refused: false, strict: false, ignored: 2 })
+  })
+
+  const ownFileOf = async (own: unknown, team: unknown = {}) => {
+    put('vinaya.config.local.json', own)
+    return read((await ask({ fetch: answering(team) })).answer).ownFile
+  }
+
+  it('counts a switch the own file asks to turn on', async () => {
+    const ignored = { refused: false, strict: false, ignored: 2 }
+    expect(await ownFileOf({ factoryMode: true, planning: { autoApprove: true } })).toEqual(ignored)
+  })
+
+  it('counts every kind of value the team locks', async () => {
+    const own = {
+      factoryMode: false,
+      batch: { maxCapacity: 5 },
+      scopeBoundary: 'refuse',
+      reviewPolicy: { maxRounds: 5 },
+      planning: { reviewModel: { claude: 'claude-opus-5-6', codex: 'gpt-6.2-sol' } }
+    }
+    const hardSettings = [
+      'factoryMode',
+      'batch',
+      'scopeBoundary',
+      'reviewPolicy.maxRounds',
+      'planning.reviewModel.codex'
+    ]
+    expect(await ownFileOf(own, { hardSettings })).toEqual({ refused: false, strict: false, ignored: 5 })
+  })
+
+  it('says that a limit or a choice that is not valid stops work, and still counts the rest', async () => {
+    const stops = { batch: { maxCapacity: 0 }, principals: ['octocat'] }
+    expect(await ownFileOf(stops)).toEqual({ refused: true, strict: false, ignored: 1 })
+    const limit = { reviewPolicy: { maxRounds: 0 }, principals: ['octocat'] }
+    expect(await ownFileOf(limit)).toEqual({ refused: true, strict: false, ignored: 1 })
+  })
+
+  it('says that the strictest value is used where a switch is not clear', async () => {
+    expect(await ownFileOf({ factoryMode: 'no' })).toEqual({ refused: false, strict: true, ignored: 0 })
+    expect(await ownFileOf({ planning: 'no' })).toEqual({ refused: false, strict: true, ignored: 0 })
+    expect(await ownFileOf({ planning: false })).toBeUndefined()
+    expect(await ownFileOf({ scopeBoundary: 'maybe' })).toEqual({ refused: false, strict: true, ignored: 0 })
+  })
+
+  it('counts a package server the team does not have, beside the ones that count', async () => {
+    const servers = { agentPackageServers: ['pypi.org', 'example.org'] }
+    const team = { agentPackageServers: ['pypi.org'] }
+    expect(await ownFileOf(servers, team)).toEqual({ refused: false, strict: false, ignored: 1 })
   })
 
   it('gives the team’s value for every kind of setting the team locks', async () => {
@@ -398,7 +446,7 @@ describe('the configuration route', () => {
   it('counts what the local file sets that is the team’s alone', async () => {
     put('vinaya.config.local.json', { principals: ['octocat'], reviewPolicy: { maxRounds: 5 } })
     const { answer } = await ask({ fetch: answering({}) })
-    expect(read(answer).ownFile).toEqual({ refused: false, ignored: 1 })
+    expect(read(answer).ownFile).toEqual({ refused: false, strict: false, ignored: 1 })
     expect(read(answer).changedHere).toBe(1)
   })
 

@@ -24,7 +24,7 @@ export function ConfigurationNote({
   const own = part.sections.flatMap((section) => section.settings.filter((setting) => setting.own))
   const mine = own.filter((setting) => readings[setting.id]?.team !== undefined)
   const left = own.filter((setting) => readings[setting.id]?.team === undefined)
-  const trouble = own.length > 0 && ownFile !== undefined && (ownFile.refused || ownFile.ignored > 0)
+  const trouble = own.length > 0 && ownFile !== undefined && (ownFile.refused || ownFile.strict || ownFile.ignored > 0)
   if (source === 'github' && mine.length === 0 && !trouble) return null
   return (
     <Card variant='inset' data-slot='configuration-note' className='mt-8 flex flex-col gap-3 px-4 py-3'>
@@ -36,12 +36,14 @@ export function ConfigurationNote({
           </Text>
         </div>
       )}
-      {own.length > 0 && ownFile?.refused && (
+      {own.length > 0 && (ownFile?.refused || ownFile?.strict) && (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
-            Your own file, {OWN_FILE}, has a mistake. Until you correct it, Vinaya may not start work here, and a
-            setting that can be stricter takes its strictest value.
+            Your own file, {OWN_FILE}, has a mistake.
+            {ownFile.refused && ' Until you correct it, Vinaya may not start work here.'}
+            {ownFile.strict &&
+              ' Where a setting can only be stricter and yours is not clear, the strictest value is used.'}
           </Text>
         </div>
       )}

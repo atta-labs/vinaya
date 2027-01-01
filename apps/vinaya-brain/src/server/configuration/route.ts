@@ -63,7 +63,10 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
     const answer: ConfigurationAnswer = {
       state: 'read',
       source: team.source,
-      ...(own && (own.refused || own.ignored > 0) && { ownFile: { refused: own.refused, ignored: own.ignored } }),
+      ...(own &&
+        (own.refused || own.strict || own.ignored > 0) && {
+          ownFile: { refused: own.refused, strict: own.strict, ignored: own.ignored }
+        }),
       ...readingsOf(team.config, {
         mode: deps.mode,
         own: own?.config ?? null,
