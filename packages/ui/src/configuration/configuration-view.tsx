@@ -49,7 +49,7 @@ function ScreenName() {
   )
 }
 
-/** Says for the whole screen that it only shows: it stays in view beside the tabs, and on a phone under the title. */
+/** Says for the whole screen that it only shows: beside the tabs, where it stays in view, and on a phone beside the title. */
 function ReadOnlySign() {
   return (
     <Badge variant='label' size='sm' data-slot='read-only' className='gap-1.5'>
@@ -199,7 +199,7 @@ export function ConfigurationView({
               {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here
               {visitor
                 ? '. Your own project has its own, in vinaya.config.json.'
-                : ': to change one, edit vinaya.config.json in the project.'}
+                : ': most are in vinaya.config.json in the project, and the info icon beside each one says where.'}
             </Text>
           </div>
         </div>

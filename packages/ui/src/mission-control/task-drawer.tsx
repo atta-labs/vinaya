@@ -31,14 +31,16 @@ import { clockText, countText, durationText, percentText, tokenText, updateTimeT
 import { cn } from '../lib/utils'
 import { NextLink } from '../lib/next-link'
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
-import { type RefObject, useMemo, type ReactNode } from 'react'
+import { Fragment, type RefObject, useId, useMemo, type ReactNode } from 'react'
 import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vinaya/mission-control'
 import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
 import { taskSentence } from './live-list'
 import { useMotion } from './motion'
 import { WaitingNotice } from './waiting-notice'
 import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
+import { type Detail, Details } from './task-panel'
 import { TaskTerminal } from './task-terminal'
+import { ADVICE_AGENTS, adviceDecision, adviceVerdict } from './task-words'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -144,6 +146,7 @@ function ReviewerResult({ reviewer }: { reviewer: ReviewerView | undefined }) {
 }
 
 function Rounds({ task, now }: { task: TaskView; now: number }) {
+  const tableId = useId()
   if (task.rounds.length === 0) return <StatePanel size='line' state='empty' title='No rounds recorded.' />
 
   const roles = new Set(task.reviewerRoles)
@@ -169,28 +172,55 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {task.rounds.map((round) => (
-          <TableRow key={round.n}>
-            <TableHead scope='row'>R{round.n}</TableHead>
-            <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
-              {durationText(roundLasted(task, round, now))}
-            </TableCell>
-            <TableCell>
-              {round.confidence == null ? (
-                <Text as='span' size='xs' tone='muted'>
-                  —
-                </Text>
-              ) : (
-                percentText(round.confidence / 100)
-              )}
-            </TableCell>
-            {columns.map((role) => (
-              <TableCell key={role}>
-                <ReviewerResult reviewer={round.reviewers.find((reviewer) => reviewer.role === role)} />
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
+        {task.rounds.map((round) => {
+          const advised = Boolean(round.advice?.length)
+          const roundId = `${tableId}-r${round.n}`
+          return (
+            <Fragment key={round.n}>
+              <TableRow className={cn(advised && 'border-b-0')}>
+                <TableHead scope='row' id={roundId}>
+                  R{round.n}
+                </TableHead>
+                <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
+                  {durationText(roundLasted(task, round, now))}
+                </TableCell>
+                <TableCell>
+                  {round.confidence == null ? (
+                    <Text as='span' size='xs' tone='muted'>
+                      —
+                    </Text>
+                  ) : (
+                    percentText(round.confidence / 100)
+                  )}
+                </TableCell>
+                {columns.map((role) => (
+                  <TableCell key={role}>
+                    <ReviewerResult reviewer={round.reviewers.find((reviewer) => reviewer.role === role)} />
+                  </TableCell>
+                ))}
+              </TableRow>
+              {advised ? (
+                <TableRow data-round-advice={round.n}>
+                  {/* the round's own row header names this cell too */}
+                  <TableCell colSpan={3 + columns.length} headers={roundId}>
+                    <div className='flex flex-col gap-3'>
+                      {round.advice?.map((entry, index) => (
+                        <Details
+                          key={index}
+                          className='gap-1'
+                          rows={[
+                            ...ADVICE_AGENTS.map(({ role, title }): Detail => [title, adviceVerdict(entry[role])]),
+                            ["Person's decision", adviceDecision(entry)]
+                          ]}
+                        />
+                      ))}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </Fragment>
+          )
+        })}
       </TableBody>
     </Table>
   )

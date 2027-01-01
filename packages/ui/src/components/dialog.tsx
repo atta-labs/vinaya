@@ -6,6 +6,7 @@ import type * as React from 'react'
 import { BACKDROP_BLUR, LAYER } from '../lib/layers'
 import { ScrollBox, type ScrollBoxProps } from '../lib/scroll-box'
 import { resolveRender } from '../lib/slot'
+import { WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import { Button } from './button'
 
@@ -85,6 +86,7 @@ type ContentProps = Omit<Ariakit.DialogProps, 'store'> & {
 /**
  * No taller than the screen. Content that may be long goes in a `DialogBody`: it scrolls there, under a title and a close
  * cross that stay. Without one the whole dialog scrolls, and both leave with the content.
+ * It wears the picked material, as every container does, unless it fills the screen.
  * It keeps a margin on every side of a phone. A dialog told to fill the screen (`h-dvh`) lays itself out and has no limit.
  */
 const LIMIT = 'max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain'
@@ -98,7 +100,9 @@ function DialogContent({ className, children, showCloseButton = true, ...props }
       backdrop={<div data-slot='dialog-overlay' className={overlayClasses} />}
       className={cn(
         LAYER.popup,
-        'fixed top-1/2 left-1/2 flex w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 flex-col gap-4 rounded-lg border border-foreground/20 bg-popover p-6 text-popover-foreground outline-none not-dark:shadow-2xl',
+        'fixed top-1/2 left-1/2 flex w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 flex-col gap-4 rounded-lg border border-foreground/20 p-6 text-popover-foreground outline-none not-dark:shadow-2xl',
+        // one that fills the screen is a page, not a window
+        fillsScreen ? 'bg-popover' : WINDOW_SURFACE,
         'translate-y-[calc(-50%+0.5rem)] scale-[0.96] opacity-0 transition-[opacity,scale,translate] duration-150 ease-in',
         'data-enter:-translate-y-1/2 data-enter:scale-100 data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out',
         'motion-reduce:translate-y-[-50%] motion-reduce:scale-100 motion-reduce:transition-opacity',

@@ -6,7 +6,13 @@ import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { BoardStatus } from '@vinaya/ui'
-import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control/protocol'
+import type {
+  AdviceSessionView,
+  AdviceView,
+  RoundView,
+  TaskView,
+  TerminalLineView
+} from '@/lib/mission-control/protocol'
 import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 import type { TerminalFetch } from './task-terminal'
 
@@ -333,6 +339,124 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   expect(details?.textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
   expect(details?.textContent).toContain('FactsRepositoryacme/own-repoMachinebrain-devModelcodexRound limit3')
   expect(details?.textContent).toContain('Mergednot yet, per the Log')
+})
+
+const blankAdviceSession: AdviceSessionView = {
+  state: 'not_started',
+  agent: null,
+  model: null,
+  startedAt: null,
+  endedAt: null,
+  durationMs: null,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadInputTokens: null,
+  outcome: null,
+  reason: null
+}
+
+const recordedAdvice: AdviceView = {
+  asked: true,
+  open: false,
+  reason: null,
+  decision: null,
+  advisor: {
+    state: 'done',
+    agent: 'claude-code',
+    model: 'sonnet',
+    startedAt: START,
+    endedAt: START + MIN,
+    durationMs: MIN,
+    inputTokens: 3000,
+    outputTokens: 600,
+    cacheReadInputTokens: 720,
+    outcome: 'ruling',
+    reason: null
+  },
+  checker: {
+    state: 'done',
+    agent: 'codex',
+    model: 'gpt',
+    startedAt: START + MIN,
+    endedAt: START + 2 * MIN,
+    durationMs: MIN,
+    inputTokens: 1600,
+    outputTokens: 200,
+    cacheReadInputTokens: 0,
+    outcome: 'holds',
+    reason: null
+  }
+}
+
+test('shows the Advisor and the advice check, their recorded facts and every decision in words', async () => {
+  const decisions = [
+    ['posted', 'Posted as the ruling'],
+    ['posted_changed', 'Changed and posted as the ruling'],
+    ['other_ruling', 'Posted a different ruling'],
+    ['accepted', 'Accepted the advice'],
+    ['dismissed', 'Dismissed the advice']
+  ] as const
+  const unread = {
+    ...recordedAdvice,
+    advisor: { ...blankAdviceSession, state: 'done' as const, outcome: 'toString' },
+    checker: blankAdviceSession,
+    question: 'PRIVATE QUESTION TEXT',
+    answer: 'PRIVATE ANSWER TEXT'
+  }
+  const root = await render({
+    ...waitingTask,
+    rounds: [
+      {
+        ...firstRound,
+        advice: [
+          ...decisions.map(([decision]) => ({ ...recordedAdvice, decision: { decision, at: START + 3 * MIN } })),
+          unread
+        ]
+      },
+      secondRound
+    ]
+  })
+  const cards = root.querySelectorAll('[data-round-advice]')
+  expect(cards.length).toBe(6)
+  const advisor = cards[0]?.querySelector('[data-advice-agent="advisor"]')
+  const checker = cards[0]?.querySelector('[data-advice-agent="checker"]')
+  expect(advisor?.textContent).toContain(
+    'AdvisorProposed a rulingAgent claude-code · model sonnet10:00:00 → 10:01:00 · 1m 00s'
+  )
+  expect(checker?.textContent).toContain('Advice checkAnswer holdsAgent codex · model gpt10:01:00 → 10:02:00 · 1m 00s')
+  for (const [index, [, words]] of decisions.entries()) {
+    expect(cards[index]?.textContent).toContain(`Person's decision${words}Decided at10:03:00`)
+  }
+  expect(cards[5]?.textContent).toContain('AdvisorunknownAgent unknown · model unknownunknown → unknown · unknown')
+  expect(cards[5]?.textContent).toContain('Advice checkunknownAgent unknown · model unknownunknown → unknown · unknown')
+  expect(cards[5]?.textContent).toContain("Person's decisionunknownDecided atunknown")
+  expect(root.textContent).not.toContain('PRIVATE QUESTION TEXT')
+  expect(root.textContent).not.toContain('PRIVATE ANSWER TEXT')
+})
+
+test('lists advice usage separately and preserves the existing total, including its incomplete count', async () => {
+  const root = await render({ ...waitingTask, rounds: [{ ...firstRound, advice: [recordedAdvice] }, secondRound] })
+  const tokens = (await openDetails(root)).querySelector('[aria-label="Tokens"]')
+  expect(tokens?.textContent).toContain('Advisor3,000 input · 600 output · 720 cache read')
+  expect(tokens?.textContent).toContain('Advice check1,600 input · 200 output · 0 cache read')
+  expect(tokens?.textContent).toContain('Total1,450, some turns not counted')
+})
+
+test('keeps the existing round and notice markup for a task from before advice was sent', async () => {
+  const root = await render()
+  const rounds = root.querySelector('[aria-label="Rounds"]')
+  expect(
+    Array.from(rounds?.querySelectorAll('[data-seat-row]') ?? [], (node) => node.getAttribute('data-seat-row'))
+  ).toEqual(['developer', 'security', 'developer', 'code-reviewer'])
+  expect(rounds?.querySelector('[data-round-advice]')).toBeNull()
+  const notice = root.querySelector('[aria-label="What to do"]')
+  expect(
+    Array.from(notice?.firstElementChild?.nextElementSibling?.children ?? [], (node) => node.getAttribute('data-slot'))
+  ).toEqual(['alert-title', null, 'alert-action', 'alert-description'])
+  const tokens = (await openDetails(root)).querySelector('[aria-label="Tokens"]')
+  expect(tokens?.textContent).toContain(
+    'Round 1Developer1,200Code reviewnot countedRound 2Developer150Security reviewnot countedTotal1,450'
+  )
 })
 
 test('a vibe task shows none of the values it never records, and a loop task shows them all', async () => {

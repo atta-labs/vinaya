@@ -74,6 +74,8 @@ On the board, a usage limit with a recorded reset time waits on the loop. The ta
 
 While the loop waits for a usage-limit reset, the pause's own `infrastructure` question does not put the task in Needs you. A question with another reason still needs a person and stays open even if the pause's question arrives later. When a pause with a recorded cause is open too, the task's reason and its now line name the cause. The question keeps its own line in the story. A pause with no recorded cause is read by its reason code.
 
+The reason of a task with an open question to a person is, in this order: the open pause's recorded cause; the sentence of the open pause's reason code; the sentence for the kind of the question (`authority`, `product`, `strategy` or `handoff`). A code the reading does not keep has no sentence of its own, and a pause that has ended says nothing. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:function ownSentence( -->
+
 ## Time
 
 The driver records a heartbeat at most every five minutes, and an open run's writer records a sign of life itself after two minutes with nothing written. Every record of a run, the sign of life included, moves its task's last sign; only a tick moves silence, so a record's arrival alone never turns a task amber or dead. At a tick, a running task silent for five minutes or more shows its amber warning. Silent for ten minutes or more, twice the heartbeat interval, with no exit recorded, it is presumed dead. A picture may carry a repository's own two limits (`silence`); the states, the now line and the warnings then use those instead of five and ten minutes. Before the first tick there is no silence.

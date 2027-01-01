@@ -179,11 +179,16 @@ function knownCause(value: unknown): string | undefined {
 function causeReason(code: string | null, cause: string): string {
   const words = pauseWords(null, null, cause)
   const unknown = words === pauseWords(null, null, 'unknown')
-  // `paused` is the reading's own stand-in for a code it does not keep, so it says nothing of its own.
-  if (unknown && code !== null && code !== 'paused' && Object.hasOwn(REASON_SENTENCES, code)) {
-    return REASON_SENTENCES[code] as string
-  }
-  return `paused: ${words}`
+  return (unknown ? ownSentence(code) : null) ?? `paused: ${words}`
+}
+
+/**
+ * The sentence a pause's code has of its own; `null` for none. `paused` is the reading's own stand-in for a code it does
+ * not keep, so it says nothing of its own.
+ */
+function ownSentence(code: string | null): string | null {
+  if (code === null || code === 'paused' || !Object.hasOwn(REASON_SENTENCES, code)) return null
+  return REASON_SENTENCES[code] as string
 }
 
 function usageResetOf(task: TaskPicture): number | null {
@@ -215,7 +220,9 @@ export function standingOf(task: TaskPicture, now: number | null, limits: Silenc
   const waitingForReset = reset !== null && (now ?? task.lastSign) <= usageWaitUntil(task, reset)
   const question = handoff ?? (waitingForReset ? undefined : infrastructureHandoff)
   if (question) {
-    return { state: 'needs_you', amber: false, reason: caused ?? reasonSentence(question.class), decision: null }
+    // An open pause says more of why the task waits than the kind of the question asked about it.
+    const reason = caused ?? ownSentence(pause?.code ?? null) ?? reasonSentence(question.class)
+    return { state: 'needs_you', amber: false, reason, decision: null }
   }
   if (waitingForReset) return { state: 'running', amber: false, reason: null, decision: null }
   if (pause) {
@@ -301,8 +308,8 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
 }
 
 /**
- * The fixed sentence for each code the loop records as a task's reason: a pause code, a stop condition, a handoff
- * class or a driver exit reason. A code with no sentence here reads as recorded.
+ * The fixed sentence for each code the loop records as a task's reason: a pause code, a stop condition, the kind of a
+ * question to a person or a driver exit reason. A code with no sentence here reads as recorded.
  */
 const REASON_SENTENCES: Record<string, string> = {
   escalation: 'paused: a role escalated a question',
@@ -337,6 +344,8 @@ const REASON_SENTENCES: Record<string, string> = {
   error: 'the driver exited with an error',
   signal: 'the driver was stopped by a signal',
   unknown: 'the driver exited without saying why',
+  authority: 'a person was asked to decide as the authority',
+  product: 'a person was asked for a product decision',
   strategy: 'a person was asked for a strategy decision',
   handoff: 'a person was asked to take over',
   review_change_requested: 'stopped: a reviewer asked for a change',
