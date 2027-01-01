@@ -135,6 +135,17 @@ export function timedGhRunner(timeoutMs: number, runner: AsyncForgeRunner = ghRu
   }
 }
 
+/** Whether the code host grants this login write access to the repository. */
+export async function hasRepositoryWriteAccess(repository: string, login: string): Promise<boolean> {
+  const gh = timedGhRunner(20_000)
+  const path = `repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`
+  const output = await gh(['api', path], 1024 * 1024)
+  const { permission } = JSON.parse(output) as { permission?: string }
+  if (permission === 'admin' || permission === 'maintain' || permission === 'write') return true
+  if (permission === 'triage' || permission === 'read' || permission === 'none') return false
+  throw new Error(`GitHub returned no recognized repository permission for ${login}`)
+}
+
 /** A forge response larger than the ceiling — names the subject, the ceiling and the observed size. */
 export class ForgeReadOversizeError extends Error {
   readonly subject: string

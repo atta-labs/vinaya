@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { checkDirectMainPush, reportDirectPushIncident } from '@harness/kernel/gates/ring2-audits/direct-main-push'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { hasRepositoryWriteAccess } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { label } from '../../tools/task-contract/forge/labels'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 
@@ -73,6 +74,7 @@ async function main(): Promise<void> {
       resolveTracker(`${repo.owner}/${repo.repo}`),
       sha,
       LABEL,
+      (login) => hasRepositoryWriteAccess(`${repo.owner}/${repo.repo}`, login),
       (error) => console.error(`[check-direct-main-push] incident reporting warning: ${String(error)}`),
       ' Vinaya routes every repo-file change through a worktree branch + PR + green merge; investigate how this commit reached `main` directly (a bypassed hook, a manual admin push, or an unusual merge shape the association API cannot explain).'
     )

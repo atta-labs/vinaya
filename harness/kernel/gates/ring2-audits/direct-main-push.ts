@@ -45,6 +45,7 @@ export async function reportDirectPushIncident(
   tracker: Tracker,
   sha: string,
   label: string,
+  canWriteRepository: (login: string) => Promise<boolean>,
   warn: (error: unknown) => void,
   followUp = ''
 ): Promise<boolean> {
@@ -64,12 +65,12 @@ export async function reportDirectPushIncident(
     )
   )
     return false
-  // A public issue can copy the report body. For an unlabeled report, trust the
-  // workflow bot or the identity making this retry, both supplied by the tracker.
-  if (incidents.some((task) => task.author !== undefined)) {
+  // A public issue can copy the report body. For an unlabeled report, use
+  // repository write access to recognize other maintainers across retries.
+  const authors = new Set(incidents.flatMap((task) => (task.author === undefined ? [] : [task.author.toLowerCase()])))
+  for (const author of authors) {
     try {
-      const actor = (await tracker.authenticatedUser()).toLowerCase()
-      if (incidents.some((task) => task.author?.toLowerCase() === actor)) return false
+      if (await canWriteRepository(author)) return false
     } catch (error) {
       warn(error)
     }

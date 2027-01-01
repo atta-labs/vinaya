@@ -61,7 +61,7 @@ function repoArgs(repository: string | undefined): string[] {
   return repository === undefined ? [] : ['-R', repository]
 }
 
-/** Update the existing marked report or post a fresh one. A failed read is reported before attempting the post. */
+/** Update the viewer's marked report or post a fresh one. A failed read is reported before attempting the post. */
 export function upsertPullRequestComment(
   repository: string,
   ref: string,
@@ -76,8 +76,10 @@ export function upsertPullRequestComment(
   } catch (error) {
     onReadFailure(error)
   }
-  const existing = comments.find((comment) => comment.body.includes(marker))
-  const id = existing?.url?.match(/issuecomment-(\d+)/)?.[1]
+  const id = comments
+    .filter((comment) => comment.viewerDidAuthor === true && comment.body.startsWith(`${marker}\n`))
+    .map((comment) => comment.url?.match(/#issuecomment-(\d+)$/)?.[1])
+    .find((id) => id !== undefined)
   if (id === undefined) {
     postPullRequestComment(ref, marker, body, timeoutMs, repository)
     return

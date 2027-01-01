@@ -360,7 +360,7 @@ if (args[0] === 'api' && path.startsWith('repos/acme/widget/labels?')) {
     html_url: 'https://github.com/acme/widget/issues/' + (rows().length + 1),
     created_at: '2026-02-01T00:00:00Z',
     updated_at: '2026-02-01T00:00:00Z',
-    user: { login: 'github-actions[bot]' },
+    user: { login: process.env.STUB_ACTOR ?? 'github-actions[bot]' },
     state: 'open',
     title: field('title'),
     body: field('body'),
@@ -368,7 +368,13 @@ if (args[0] === 'api' && path.startsWith('repos/acme/widget/labels?')) {
   }
   appendFileSync(issues, JSON.stringify(issue) + '\\n')
   console.log(JSON.stringify(issue))
-} else if (args[0] === 'api' && path === 'user') console.log('{"login":"maintainer"}')
+} else if (args[0] === 'api' && path === 'user') {
+  console.log(JSON.stringify({ login: process.env.STUB_ACTOR ?? 'github-actions[bot]' }))
+} else if (args[0] === 'api' && path.includes('/collaborators/')) {
+  if (process.env.STUB_PERMISSION === 'fail') fail('permission lookup refused')
+  const login = path.split('/').at(-2)
+  console.log(JSON.stringify({ permission: login === 'maintainer-a' ? 'write' : 'read' }))
+}
 else if (args[0] === 'api' && path.endsWith('/pulls')) console.log('[]')
 else if (args[0] === 'api' && path === 'repos/acme/widget/issues/comments/42' && args.includes('PATCH')) {
   if (process.env.STUB_COMMENT === 'fail') fail('comment write refused')
@@ -378,7 +384,17 @@ else if (args[0] === 'api' && path === 'repos/acme/widget/issues/comments/42' &&
 else if (args[0] === 'pr' && args[1] === 'list')
   console.log(JSON.stringify([{ number: 1, state: 'MERGED', mergedAt: '2026-01-01T00:00:00Z', closedAt: null }]))
 else if (args[0] === 'pr' && args[1] === 'view') {
-  const comments = existsSync(comment) ? [{ body: readFileSync(comment, 'utf8'), url: 'https://github.com/acme/widget/pull/1#issuecomment-42' }] : []
+  const comments = []
+  if (process.env.STUB_COMMENT === 'foreign') comments.push({
+    body: '<!-- ' + ${JSON.stringify(DEAD)} + ' -->\\nCopied report',
+    url: 'https://github.com/acme/widget/pull/1#issuecomment-41',
+    viewerDidAuthor: false
+  })
+  if (existsSync(comment)) comments.push({
+    body: readFileSync(comment, 'utf8'),
+    url: 'https://github.com/acme/widget/pull/1#issuecomment-42',
+    viewerDidAuthor: true
+  })
   console.log(JSON.stringify({ comments }))
 } else if (args[0] === 'pr' && args[1] === 'comment') {
   if (process.env.STUB_COMMENT === 'fail') fail('comment write refused')
@@ -407,7 +423,7 @@ process.exit(await runAudit(['--sha=abc123'], {
   function run(
     program: string,
     labels: 'present' | 'missing' | 'unreadable',
-    options: { comment?: 'fail'; search?: 'incomplete' } = {}
+    options: { actor?: string; comment?: 'fail' | 'foreign'; permission?: 'fail'; search?: 'incomplete' } = {}
   ) {
     const result = spawnSyncBudgeted(process.execPath, [program], {
       cwd: dir,
@@ -416,7 +432,9 @@ process.exit(await runAudit(['--sha=abc123'], {
         ...stripVinayaEnv(),
         PATH: `${dir}:${process.env.PATH}`,
         STUB_LABELS: labels,
+        STUB_ACTOR: options.actor,
         STUB_COMMENT: options.comment,
+        STUB_PERMISSION: options.permission,
         STUB_SEARCH: options.search,
         VINAYA_REPO: 'acme/widget',
         GITHUB_SHA: 'abc123'
@@ -489,6 +507,18 @@ process.exit(await runAudit(['--sha=abc123'], {
     expect(lines('issues')).toEqual([])
   })
 
+  it('reconciles an unlabeled incident across different maintainers and the workflow', () => {
+    const command = join(dir, 'audit-command.ts')
+    const standalone = join(STANDALONE, 'check-direct-main-push.ts')
+    expect(run(command, 'unreadable', { actor: 'maintainer-a' }).status).toBe(1)
+    for (const actor of ['maintainer-b', 'github-actions[bot]']) {
+      expect(run(standalone, 'unreadable', { actor }).output).toContain('incident already reported')
+    }
+    expect(lines('issues').map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ labels: [], user: { login: 'maintainer-a' } })
+    ])
+  })
+
   it('still reports when a public unlabeled Issue copies the incident body', () => {
     const command = join(dir, 'audit-command.ts')
     expect(run(command, 'unreadable').status).toBe(1)
@@ -502,11 +532,20 @@ process.exit(await runAudit(['--sha=abc123'], {
     expect(lines('issues')).toHaveLength(2)
   })
 
-  it('posts one marked comment and updates it on the next run through either entry point', () => {
+  it('reports the incident when it cannot verify the author of a matching public Issue', () => {
+    const command = join(dir, 'audit-command.ts')
+    expect(run(command, 'unreadable', { actor: 'stranger' }).status).toBe(1)
+    const { status, output } = run(command, 'unreadable', { permission: 'fail' })
+    expect(status).toBe(1)
+    expect(output).toContain('permission lookup refused')
+    expect(lines('issues')).toHaveLength(2)
+  })
+
+  it('posts and updates its own marked comment when another participant used the marker', () => {
     const standalone = join(STANDALONE, 'dead-branch-audit.ts')
-    expect(run(standalone, 'present').status).toBe(0)
+    expect(run(standalone, 'present', { comment: 'foreign' }).status).toBe(0)
     expect(lines('comment')[0]).toBe(`<!-- ${DEAD} -->`)
-    expect(run(join(dir, 'audit-command.ts'), 'present').status).toBe(1)
+    expect(run(join(dir, 'audit-command.ts'), 'present', { comment: 'foreign' }).status).toBe(1)
     expect(lines('comment-writes')).toEqual(['post', 'update'])
     expect(lines('comment')[1]).toContain('vinaya audit')
   })

@@ -18,6 +18,7 @@ import { vinayaProcessIntegration } from '../../integration/process/process-inte
 import { execFileSync } from 'node:child_process'
 import { upsertPullRequestComment } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { hasRepositoryWriteAccess } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { checkDirectMainPush, reportDirectPushIncident } from '@harness/kernel/gates/ring2-audits/direct-main-push'
 import { ensureLabelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import {
@@ -274,7 +275,13 @@ async function pollAssociatedMergedPrs(
 
 async function openDirectPushIncident(sha: string, repoFlag: string): Promise<void> {
   const tracker = resolveTracker(repoFlag)
-  const opened = await reportDirectPushIncident(tracker, sha, DIRECT_PUSH_LABEL, reportAuditFailure)
+  const opened = await reportDirectPushIncident(
+    tracker,
+    sha,
+    DIRECT_PUSH_LABEL,
+    (login) => hasRepositoryWriteAccess(repoFlag, login),
+    reportAuditFailure
+  )
   if (!opened) console.error(`[vinaya audit] incident already reported for ${sha} — not duplicating.`)
 }
 
