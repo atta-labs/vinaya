@@ -219,10 +219,21 @@ test('a visitor sees every setting and no sign about a computer of their own', a
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('vinaya.config.local.json')
 })
 
-test('a limit the team locks carries no sign, and its window says the team locked it', async () => {
+test('a setting that can only be stricter says so, until the team’s value is the strictest', async () => {
+  const sign = (id: string) => row(id).querySelector('[data-slot="own-badge"]')
+  await show(
+    answer({ readings: { ...readings, factoryMode: { value: true }, 'planning.autoApprove': { value: false } } })
+  )
+  expect(sign('factoryMode')!.textContent).toBe('Can be stricter')
+  expect(sign('planning.autoApprove')).toBeNull()
+  await act(async () => row('factoryMode').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('only to be stricter')
+})
+
+test('a limit the team locks carries the lock, and its window says the team locked it', async () => {
   const id = 'reviewPolicy.maxRounds'
   await show(answer({ readings: { ...readings, [id]: { value: '8', locked: true } } }))
-  expect(row(id).querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Locked by the team')
   expect(row('reviewPolicy.maxTaskMinutes').querySelector('[data-slot="own-badge"]')).not.toBeNull()
   await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The team locked it')
@@ -236,7 +247,7 @@ test('there is no note when nothing is changed here, and it says when the own fi
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(answer({ ownFile: { refused: true, ignored: 0 } }))
-  expect(text()).toContain('has a mistake, so Vinaya refuses it')
+  expect(text()).toContain('has a mistake. Until you correct it')
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(answer({ ownFile: { refused: false, ignored: 2 } }))

@@ -360,7 +360,7 @@ describe('the configuration route', () => {
       planning: { autoApprove: true },
       scopeBoundary: 'record',
       agentPackageServers: ['pypi.org', 'rubygems.org'],
-      council: { automatic: { model: 'claude-sonnet-5-6', merges: 10, perDay: 1, minutes: 30 } }
+      council: { automatic: { agent: 'claude', model: 'claude-sonnet-5-6', merges: 10, perDay: 1, minutes: 30 } }
     }
     put('vinaya.config.local.json', {
       factoryMode: false,

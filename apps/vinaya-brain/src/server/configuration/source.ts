@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   isHardSetting,
+  isLocalChoiceKey,
+  isLocalNarrowingKey,
   LOCAL_CHOICE_KEYS,
   LOCAL_CONFIG_FILENAME,
   LOCAL_NARROWING_KEYS,
@@ -42,6 +44,9 @@ export function createTeamConfigReader(deps: SourceDeps = {}) {
   }
 }
 
+const hasReader = (key: string): boolean =>
+  (LOCAL_STOP_KEYS as readonly string[]).includes(key) || isLocalChoiceKey(key) || isLocalNarrowingKey(key)
+
 /** The team's configuration as this computer's own file changes it, and what of that file does not count. */
 export type OwnFile = { config: VinayaConfig | null; refused: boolean; ignored: number }
 
@@ -69,7 +74,8 @@ export function readOwnFile(root: string, team: VinayaConfig | null): OwnFile {
 
   reading(() => {
     const limits = resolveLocalPacingOverride(root, { hardSettings, quiet: true })
-    ignored += limits?.ignoredKeys.length ?? 0
+    // the limits' reader lists every other key of the file; only those no reader below takes count for nothing
+    ignored += (limits?.ignoredKeys ?? []).filter((key) => !hasReader(key)).length
     for (const key of LOCAL_OVERRIDABLE_KEYS) {
       const value = limits?.[key.split('.')[1] as 'maxRounds' | 'maxTaskMinutes' | 'readyPushTimeoutMinutes']
       if (value !== undefined) set(key, value)
