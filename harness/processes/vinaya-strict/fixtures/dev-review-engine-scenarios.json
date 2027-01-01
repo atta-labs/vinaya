@@ -38,11 +38,11 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts",
-        "sha256": "3c46dcb1cc8b62bfca6fd1a3d643cc005d0a092d89b319386715106a11b563f3"
+        "sha256": "f5133ceac49b131baeec7580bc448c9b68b871017966ea264b73b211ac3947b9"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts",
-        "sha256": "e305d651391fd69fd606a918a515335878d7f7ea8c7c62028512732301381d58"
+        "sha256": "1491241aefb328615e08b78a128d27db406ff69fa615c18dd65a1a053763d01d"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-dispatch.ts",
