@@ -857,10 +857,13 @@ function Choice({
   value,
   onValueChange,
   plain = false,
+  end = false,
   children
 }: {
   name: string
   now?: string
+  /** Its name and hexagons stand against the right edge, for the second of two rows that share a line. */
+  end?: boolean
   /** The name in the ink of a heading with what is picked beside it, for a window; else small, as a popup's label. */
   plain?: boolean
   value: string | null
@@ -868,7 +871,7 @@ function Choice({
   children: React.ReactNode
 }) {
   return (
-    <div className='flex flex-col gap-1.5'>
+    <div className={cn('flex flex-col gap-1.5', end && 'ml-auto items-end')}>
       <div aria-hidden className={cn('flex items-baseline', plain ? 'gap-2' : 'justify-between gap-4')}>
         {plain ? (
           <Text as='span' size='sm' weight='semibold' tone='foreground'>
@@ -1042,6 +1045,7 @@ export function AppearanceRows({
         <Choice
           plain={plain}
           name='Scheme'
+          end={sideBySide}
           now={SCHEMES.find(({ id }) => id === scheme)?.name}
           value={scheme}
           onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
