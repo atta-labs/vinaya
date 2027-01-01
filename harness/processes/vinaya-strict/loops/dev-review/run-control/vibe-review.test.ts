@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -650,6 +650,57 @@ describe('vibe review', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('manifest')
     expect(fixture.posts).toHaveLength(1)
+  })
+})
+
+describe('a vibe review waits for the merge gate input', () => {
+  it('refuses with the words of a task the gate could not read, and posts nothing', async () => {
+    const message = "review-gate severity:infra — could not fetch Issue #7's body via `gh issue view`"
+    const fixture = world({
+      over: {
+        readGate: async () => ({ ok: false, failure: { message, agentRecoveryPrompt: 'Retry.' } })
+      }
+    })
+    const result = await fixture.run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(message)
+    expect(fixture.dispatches).toEqual([])
+    expect(fixture.posts).toEqual([])
+  })
+
+  it("posts a comment and reads it back with the code host's own requests", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibe-comment-requests-'))
+    try {
+      const log = join(dir, 'calls.log')
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh
+echo "$*" >> '${log}'
+case "$2" in
+  */comments/9) echo '{"body":"b","user":{"login":"principal"}}' ;;
+  *) echo '{"id":9}' ;;
+esac
+`,
+        { mode: 0o755 }
+      )
+      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-comments.ts')
+      writeFileSync(
+        join(dir, 'post.ts'),
+        `import { postPullRequestCommentById, readPullRequestCommentById } from ${JSON.stringify(helpers)}
+process.stdout.write(JSON.stringify(readPullRequestCommentById(postPullRequestCommentById(5, 'b'))))\n`
+      )
+      const out = execFileSync('bun', [join(dir, 'post.ts')], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }
+      })
+      expect(JSON.parse(out)).toEqual({ body: 'b', author: 'principal' })
+      expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+        'api repos/{owner}/{repo}/issues/5/comments -f body=b',
+        'api repos/{owner}/{repo}/issues/comments/9'
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

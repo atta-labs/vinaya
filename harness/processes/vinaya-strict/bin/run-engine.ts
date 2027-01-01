@@ -457,6 +457,7 @@ import {
   uncaughtErrorDetail
 } from '../loops/dev-review/driver/stop-decision'
 import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
+import type { ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import {
   readSecretScan,
   type SecretScanResult,
@@ -4702,7 +4703,7 @@ export interface EngineForge {
   fetchCiConclusion: typeof fetchCiConclusion
   fetchSettledCiConclusion: typeof fetchSettledCiConclusion
   fetchRulings: typeof fetchRulings
-  fetchLoopHistory: typeof fetchLoopHistory
+  fetchLoopHistory: (prNumber: number | null) => ReconstructedJournal | Promise<ReconstructedJournal>
   resolveHead: typeof resolveHead
   /** The default branch's name, the parent of every task branch. */
   resolveParentBranch: typeof resolveParentBranch
@@ -4915,7 +4916,8 @@ export function retryingForge(
         }),
     fetchRulings: (...args) => retryForgeRead(() => forge.fetchRulings(...args), sleep, 'fetchRulings'),
     prBody: (...args) => retryForgeRead(() => forge.prBody(...args), sleep, 'prBody'),
-    fetchLoopHistory: (...args) => retryForgeRead(() => forge.fetchLoopHistory(...args), sleep, 'fetchLoopHistory'),
+    fetchLoopHistory: (...args) =>
+      retryTrackerRead(async () => forge.fetchLoopHistory(...args), sleep, 'fetchLoopHistory'),
     // The round's remaining reads. This wrapper is their one budget owner: a caller that polls one of them reads it
     // through here once per poll and never retries a connection failure itself, so bounds never multiply.
     findOpenPrForBranch: (...args) =>

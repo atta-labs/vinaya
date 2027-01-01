@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { programCommandLine } from '@harness/workflow/tools/programs.js'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -712,5 +712,99 @@ describe('`--` ends the options for BOTH the refusal and the parser', () => {
   it('still parses everything before it', () => {
     const m = parseFlags(['--role', 'security', '--'])
     expect(m.get('--role')).toBe('security')
+  })
+})
+
+describe('review post reads the task through the tracker', () => {
+  /** A `gh` for one pull request closing Issue 500; `task` is the shell that answers the tracker's row read. */
+  function exportManifest(task: string): { status: number; stderr: string; requests: string[] } {
+    const dir = mkdtempSync(join(tmpdir(), 'review-post-tracker-'))
+    try {
+      const log = join(dir, 'calls.log')
+      const principals = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh
+echo "$*" >> '${log}'
+case "$*" in
+  *contents/vinaya.config.json*) echo '${principals}' ;;
+  *"--json headRefName"*) echo 'stub-branch' ;;
+  *"--json headRefOid"*) echo '${HEAD}' ;;
+  *"--json baseRefName"*) echo 'main' ;;
+  *"--json body"*) echo 'Closes #500' ;;
+  *"--json comments"*) echo '{"comments":[]}' ;;
+  *git/ref/heads/*) echo '${HEAD}' ;;
+  "api repos/acme/widget/issues/500 "*) ${task}
+    ;;
+  "api repos/acme/widget/issues/500/comments?"*) echo '[]' ;;
+  *) echo "unhandled: $*" >&2; exit 1 ;;
+esac
+`,
+        { mode: 0o755 }
+      )
+      const result = (() => {
+        try {
+          execFileSync(
+            'bun',
+            [...(programCommandLine(['review', 'post']) as string[]), '--export-manifest', '--pr', '1'],
+            {
+              cwd: dir,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'pipe'],
+              env: {
+                ...process.env,
+                PATH: `${dir}:${process.env.PATH}`,
+                GITHUB_REPOSITORY: 'acme/widget',
+                GH_REPO: 'acme/widget',
+                GITHUB_ACTIONS: ''
+              }
+            }
+          )
+          return { status: 0, stderr: '' }
+        } catch (error) {
+          const failed = error as { status?: number; stderr?: string }
+          return { status: failed.status ?? 1, stderr: String(failed.stderr ?? '') }
+        }
+      })()
+      const requests = readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((line) => line.startsWith('api repos/acme/widget/issues/') || line.startsWith('issue '))
+      return { ...result, requests }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const row = JSON.stringify({
+    number: 500,
+    title: 't',
+    body: '## Objectives\n\nO1. Does the thing.\n',
+    state: 'open',
+    labels: [],
+    html_url: 'https://github.com/acme/widget/issues/500',
+    created_at: '2026-10-18T09:00:00Z',
+    updated_at: '2026-10-18T09:00:00Z'
+  })
+
+  it("takes the objectives from the task's row and the brief from its comments", () => {
+    const result = exportManifest(`cat <<'ROW'\n${row}\nROW`)
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+    expect(result.requests).toEqual([
+      'api repos/acme/widget/issues/500 --include',
+      'api repos/acme/widget/issues/500/comments?per_page=100&page=1 --include'
+    ])
+  })
+
+  it('refuses a task that does not resolve', () => {
+    const result = exportManifest("echo 'gh: Not Found (HTTP 404)' >&2; exit 1")
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('Issue #500 does not resolve')
+  })
+
+  it('refuses a task the tracker could not read', () => {
+    const result = exportManifest("echo 'gh: Server Error (HTTP 500)' >&2; exit 1")
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain("Could not fetch Issue #500's body")
   })
 })

@@ -28,6 +28,9 @@
  * `agentRecoveryPrompt` therefore carry the check's own wording, and the check
  * is the caller that emits them.
  *
+ * The task is read through the tracker contract (`gate-task-read.ts`), so the
+ * assembly is asynchronous.
+ *
  * In CI the pull request, the task Issue's body and comments, and every
  * comment read of either come from the run's forge snapshot
  * (`forge-snapshot.ts`), written by a default-branch step of the same trusted
@@ -82,10 +85,11 @@ import {
 import {
   incompleteForgeSnapshot,
   snapshotComments,
-  snapshotIssue,
   snapshotPullRequest
 } from '@harness/kernel/adapters/code-host/github/forge-snapshot.js'
 import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
+import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-comments.js'
+import { readGateTaskBody, readGateTaskComments } from './gate-task-read'
 
 export type PrView = {
   number: number
@@ -132,25 +136,12 @@ function fetchPr(prNumber: number): PrView | null {
   }
 }
 
-/** `gh issue view <n> --json body --jq .body` — mirrors `verify-brief.ts`'s `fetchIssueBodyForObjectives`; the run's forge snapshot in CI. */
-function fetchIssueBodyForObjectives(issueNumber: number): string {
-  const fromSnapshot = snapshotIssue(issueNumber)
-  if (fromSnapshot !== null) return fromSnapshot.body
-  return execFileSync('gh', ['issue', 'view', String(issueNumber), '--json', 'body', '--jq', '.body'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-}
-
-function fetchIssueCommentsForBrief(issueNumber: number): { body: string; author: string | null }[] {
-  const fromSnapshot = snapshotComments(issueNumber)
-  if (fromSnapshot !== null) return fromSnapshot.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
-  const out = execFileSync('gh', ['issue', 'view', String(issueNumber), '--json', 'comments'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  const parsed = JSON.parse(out) as { comments: Array<{ body: string; author?: { login?: string } | null }> }
-  return parsed.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
+/**
+ * The task's comments, an app's author without its `[bot]` suffix: the spelling the Principal list is compared with.
+ */
+async function fetchIssueCommentsForBrief(issueNumber: number): Promise<{ body: string; author: string | null }[]> {
+  const comments = await readGateTaskComments(issueNumber)
+  return comments.map((c) => ({ body: c.body, author: c.author?.replace(/\[bot\]$/, '') ?? null }))
 }
 
 type Resolved<T> = { ok: true; value: T } | { ok: false; failure: ReviewGateInputFailure }
@@ -173,12 +164,14 @@ type Resolved<T> = { ok: true; value: T } | { ok: false; failure: ReviewGateInpu
  * when the newest round comment carries no binding line or when the named
  * ruling cannot be proven.
  */
-export function resolveFrozenPauseBoundRuling(
+export async function resolveFrozenPauseBoundRuling(
   prNumber: number,
   comments: readonly { body: string; author: string | null }[],
   principalAllowlist: readonly string[],
-  readIssueComments: (issueNumber: number) => { body: string; author: string | null }[]
-): Resolved<PauseBoundRuling | null> {
+  readIssueComments: (
+    issueNumber: number
+  ) => { body: string; author: string | null }[] | Promise<{ body: string; author: string | null }[]>
+): Promise<Resolved<PauseBoundRuling | null>> {
   let newestRound = 0
   let recorded: PauseBoundRuling | null | undefined
   for (const comment of comments) {
@@ -208,7 +201,7 @@ export function resolveFrozenPauseBoundRuling(
   let rulingComments: readonly { body: string; author: string | null }[] = comments
   if (identity.target === 'issue') {
     try {
-      rulingComments = readIssueComments(identity.ref)
+      rulingComments = await readIssueComments(identity.ref)
     } catch (err) {
       return failure(
         `review-gate severity:infra — could not fetch Issue #${identity.ref}'s comments to prove ruling \`${recorded.rulingId}\`: ${(err as Error).message}`,
@@ -245,12 +238,12 @@ export function resolveFrozenPauseBoundRuling(
  * invoked when `waived` is `true`, so the waiver's own escape hatch stays
  * reachable even though this fails closed.
  */
-function resolveBriefHash(pr: PrView, principalAllowlist: readonly string[]): Resolved<string | null> {
+async function resolveBriefHash(pr: PrView, principalAllowlist: readonly string[]): Promise<Resolved<string | null>> {
   const { issue } = extractIssue(pr.body, REGION_PREFIXES)
   if (issue === null) return { ok: true, value: null }
   let comments: { body: string; author: string | null }[]
   try {
-    comments = fetchIssueCommentsForBrief(issue)
+    comments = await fetchIssueCommentsForBrief(issue)
   } catch (err) {
     if (isIssueNotFoundError(err)) {
       return failure(
@@ -304,7 +297,10 @@ function resolveBriefHash(pr: PrView, principalAllowlist: readonly string[]): Re
  * escape hatch unreachable for exactly the case the waiver exists to rescue:
  * a linked Issue that got deleted or renumbered.
  */
-function resolveObjectivesVersion(pr: PrView, objectivesSinceIssue: number | null): Resolved<string | null> {
+async function resolveObjectivesVersion(
+  pr: PrView,
+  objectivesSinceIssue: number | null
+): Promise<Resolved<string | null>> {
   const { issue } = extractIssue(pr.body, REGION_PREFIXES)
   const source = resolveObjectivesSource(pr.body, issue, objectivesSinceIssue)
 
@@ -313,7 +309,7 @@ function resolveObjectivesVersion(pr: PrView, objectivesSinceIssue: number | nul
   if (source.kind === 'issue') {
     let issueBody: string
     try {
-      issueBody = fetchIssueBodyForObjectives(source.issue)
+      issueBody = await readGateTaskBody(source.issue)
     } catch (err) {
       if (isIssueNotFoundError(err)) {
         return failure(
@@ -413,15 +409,9 @@ function trustedPrincipals(): string[] {
   return resolveTrustedPrincipals()
 }
 
-type TimelineLabeledEvent = { event: string; actor?: { login: string } | null; label?: { name: string } | null }
-
 function fetchWaiverLabelActor(prNumber: number, label: string): string | null {
   try {
-    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/issues/${prNumber}/timeline`, '--paginate'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    const events = JSON.parse(out) as TimelineLabeledEvent[]
+    const events = readPullRequestTimeline(prNumber)
     const matches = events.filter((e) => e.event === 'labeled' && e.label?.name === label)
     const last = matches[matches.length - 1]
     return last?.actor?.login ?? null
@@ -443,7 +433,7 @@ function fetchWaiverLabelActor(prNumber: number, label: string): string | null {
  * block an actor-verified waiver's own escape hatch. Do not move either
  * resolver ahead of it.
  */
-export function assembleReviewGateInput(prNumber: number): ReviewGateInputAssembly {
+export async function assembleReviewGateInput(prNumber: number): Promise<ReviewGateInputAssembly> {
   // Given an incomplete forge snapshot the gate fails closed before any read
   // could fall back to the forge.
   const incomplete = incompleteForgeSnapshot()
@@ -542,7 +532,7 @@ export function assembleReviewGateInput(prNumber: number): ReviewGateInputAssemb
   const comments = pr.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
   const resolvedPauseBoundRuling = waived
     ? ({ ok: true, value: null } as const)
-    : resolveFrozenPauseBoundRuling(prNumber, comments, principalAllowlist, fetchIssueCommentsForBrief)
+    : await resolveFrozenPauseBoundRuling(prNumber, comments, principalAllowlist, fetchIssueCommentsForBrief)
   if (!resolvedPauseBoundRuling.ok) return resolvedPauseBoundRuling
 
   // The Objectives cutover comes from the SAME default-branch trust anchor as
@@ -553,10 +543,12 @@ export function assembleReviewGateInput(prNumber: number): ReviewGateInputAssemb
   const { objectivesSinceIssue } = resolveGateCutovers(trustAnchorConfig)
   const resolvedObjectivesVersion = waived
     ? ({ ok: true, value: null } as const)
-    : resolveObjectivesVersion(pr, objectivesSinceIssue)
+    : await resolveObjectivesVersion(pr, objectivesSinceIssue)
   if (!resolvedObjectivesVersion.ok) return resolvedObjectivesVersion
 
-  const resolvedBriefHash = waived ? ({ ok: true, value: null } as const) : resolveBriefHash(pr, principalAllowlist)
+  const resolvedBriefHash = waived
+    ? ({ ok: true, value: null } as const)
+    : await resolveBriefHash(pr, principalAllowlist)
   if (!resolvedBriefHash.ok) return resolvedBriefHash
 
   return {
@@ -678,9 +670,9 @@ export function readUnconsumedSendBack(prNumber: number): UnconsumedSendBack | n
  * the merge gate is unaffected either way (it fails closed on these same
  * facts). Never throws: this is a recovery aid, not a gate.
  */
-export function reviewGateFactForCurrentState(prNumber: number): ReviewGateFact {
+export async function reviewGateFactForCurrentState(prNumber: number): Promise<ReviewGateFact> {
   try {
-    const assembly = assembleReviewGateInput(prNumber)
+    const assembly = await assembleReviewGateInput(prNumber)
     if (!assembly.ok) {
       process.stderr.write(
         `Note: PR #${prNumber}'s review gate could not be evaluated (${assembly.failure.message}) — reading the gate as unknown, which never reopens a published review.\n`

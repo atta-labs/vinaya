@@ -3837,3 +3837,27 @@ describe('vibe ship with vibeAutoMerge', () => {
     expect(result.message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
   })
 })
+
+describe("the ship command's list of a pull request's comments", () => {
+  it('asks the code host for each page at the same address', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibe-ship-comments-'))
+    try {
+      const log = join(dir, 'calls.log')
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$*" >> '${log}'\necho '[]'\n`, { mode: 0o755 })
+      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-comments.ts')
+      writeFileSync(
+        join(dir, 'list.ts'),
+        `import { listPullRequestRestComments } from ${JSON.stringify(helpers)}
+await listPullRequestRestComments('o/r', 5)\n`
+      )
+      execFileSync('bun', [join(dir, 'list.ts')], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }
+      })
+      expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+        'api repos/o/r/issues/5/comments?per_page=100&page=1'
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

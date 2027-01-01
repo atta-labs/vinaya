@@ -36,6 +36,7 @@
 
 import { execSync } from 'node:child_process'
 import { join } from 'node:path'
+import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { newestScopeRulingOrdinal } from '../../tools/task-contract/ruling-ordinal'
 import { WAIVER_LABEL_REVIEW } from '../../tools/task-contract/waiver-label'
 import { checkReviewGate } from '../../tools/review-gate'
@@ -56,8 +57,6 @@ function fetchPr(prNumber: number): PrView {
   return JSON.parse(out) as PrView
 }
 
-type TimelineLabeledEvent = { event: string; actor?: { login: string } | null; label?: { name: string } | null }
-
 /**
  * Actor of the most recent `labeled` timeline event naming `label`, or `null`
  * when none exists. Uses the REST timeline endpoint via the `{owner}/{repo}`
@@ -67,8 +66,7 @@ type TimelineLabeledEvent = { event: string; actor?: { login: string } | null; l
  * repo checkout.
  */
 function fetchWaiverLabelActor(prNumber: number, label: string): string | null {
-  const out = execSync(`gh api repos/{owner}/{repo}/issues/${prNumber}/timeline --paginate`, { encoding: 'utf8' })
-  const events = JSON.parse(out) as TimelineLabeledEvent[]
+  const events = readPullRequestTimeline(prNumber)
   const matches = events.filter((e) => e.event === 'labeled' && e.label?.name === label)
   const last = matches[matches.length - 1]
   return last?.actor?.login ?? null

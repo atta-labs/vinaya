@@ -24,6 +24,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isWaiverLabelActorVerified, WAIVER_LABEL } from '../../tools/task-contract/waiver-label'
 import { DOC_OWNERS_PATH, evaluateC5, owedNeutralNotes, prBodyGiven } from '../../tools/doc-owners'
 import { fileDiffAgainst } from '@harness/kernel/connectors/git/diff-evidence'
+import { readPullRequestTimeline } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 import { resolveTrustedPrincipals } from '../../integration/config/compose'
 import {
@@ -105,15 +106,9 @@ function fetchPrLabels(prNumber: number): string[] | null {
   }
 }
 
-type TimelineLabeledEvent = { event: string; actor?: { login: string } | null; label?: { name: string } | null }
-
 function fetchWaiverLabelActor(prNumber: number, label: string): string | null {
   try {
-    const out = execFileSync('gh', ['api', `repos/{owner}/{repo}/issues/${prNumber}/timeline`, '--paginate'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    const events = JSON.parse(out) as TimelineLabeledEvent[]
+    const events = readPullRequestTimeline(prNumber)
     const matches = events.filter((e) => e.event === 'labeled' && e.label?.name === label)
     return matches[matches.length - 1]?.actor?.login ?? null
   } catch {
