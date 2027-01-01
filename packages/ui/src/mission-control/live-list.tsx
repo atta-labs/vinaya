@@ -855,12 +855,7 @@ export function LiveList({
         {unstarted ? <FirstTask /> : null}
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
         {unstarted || calm || view === 'console' ? null : (
-          <StateCounts
-            counts={counted ? counts : null}
-            picked={shown}
-            onPickedChange={setShown}
-            compact={compact || narrow}
-          />
+          <StateCounts counts={counted ? counts : null} picked={shown} onPickedChange={setShown} />
         )}
         <ConnectionNotice
           status={status}
