@@ -5,6 +5,7 @@
   },
   "runner": "vinaya-engine",
   "factoryMode": true,
+  "vibeAutoMerge": true,
   "scopeBoundary": "record",
   "batch": {
     "maxCapacity": 3

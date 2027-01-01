@@ -853,6 +853,7 @@
           "maxCapacity": 3
         },
         "factoryMode": true,
+        "vibeAutoMerge": true,
         "scopeBoundary": "record",
         "reviewPolicy": {
           "codeReviewThreshold": "MAJOR",
@@ -1862,6 +1863,7 @@
                 "maxCapacity": 3
               },
               "factoryMode": true,
+              "vibeAutoMerge": true,
               "scopeBoundary": "record",
               "reviewPolicy": {
                 "codeReviewThreshold": "MAJOR",
