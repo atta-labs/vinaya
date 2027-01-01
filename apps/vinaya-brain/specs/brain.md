@@ -83,7 +83,7 @@ For merge decisions, Vinaya reads `riskyChanges` from the default branch. When t
 <!-- VINAYA:CLAIM: packages/configuration/src/settings.ts contains:perDay: { singular: 'a day', plural: 'a day' } -->
 <!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:return String(rounded === 1 ? value : rounded) -->
 <!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:const NO_LIMIT = 'No limit' -->
-<!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:n === 0 ? NO_LIMIT : digits(n / 60) -->
+<!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:maxTaskMinutes === 0 ? NO_LIMIT : digits(maxTaskMinutes / 60) -->
 In the control, its window and the team's value beside a local override, a number of exactly one uses the singular unit. The words "a day" stay the same at every number. A time limit that is off reads "No limit".
 
 <!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:expect(keysWithoutSettings(CONFIG_KEY_ORDER)).toEqual([]) -->
