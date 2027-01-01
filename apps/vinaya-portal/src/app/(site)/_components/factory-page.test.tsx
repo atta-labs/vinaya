@@ -173,7 +173,7 @@ describe('what the factory page says is true today', () => {
     expect([...(always?.querySelectorAll('li') ?? [])].map((li) => li.textContent)).toEqual([
       'Approving the plan',
       'A ruling when a run stops',
-      'Merging a release or a vibe issue'
+      'Merging a release'
     ])
   })
 
