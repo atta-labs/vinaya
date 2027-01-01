@@ -105,6 +105,17 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             own: 'careful'
           },
           {
+            id: 'vibeAutoMerge',
+            name: 'Add work you shipped without asking me',
+            line: 'Work you built with an agent and shipped goes into your product once it passes every check and both reviews.',
+            control: { kind: 'switch' },
+            gives: 'You ship your work and do not come back to press the merge button.',
+            standard: 'Off',
+            key: 'vibeAutoMerge',
+            doc: 'features/configuration/the-file-and-its-keys#vibeautomerge',
+            own: 'careful'
+          },
+          {
             id: 'riskyChanges',
             name: 'Parts that wait for a person',
             line: 'Changes to these parts wait for a person to merge, even when Vinaya can merge other work.',

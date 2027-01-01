@@ -50,6 +50,10 @@
  *    from what the code host shows, so running the same command again
  *    finishes an update that stopped halfway.
  *
+ * With `vibeAutoMerge` on in the default branch's configuration, a ship whose reviews are posted then waits for the
+ * pushed commit's checks and merges the pull request through the batch's merge step (`vibe-merge.ts`); without the
+ * key a person merges.
+ *
  * No checkout of the person's is switched, fast-forwarded, stashed or required
  * to be clean for the brief: every step that needs another revision runs in a
  * throwaway worktree this module adds and removes.
@@ -63,7 +67,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
-import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
+import {
+  loadTrustAnchorConfigStrict,
+  readVibeAutoMergeSetting,
+  resolveTrustedPrincipals
+} from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
   COMMIT_TYPE_STYLE,
@@ -103,6 +111,7 @@ import {
 import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import {
+  defaultMergeStepDeps,
   fetchMergeChecks,
   fetchWorkflowRuns,
   type MergeChecks,
@@ -137,6 +146,7 @@ import {
   type VibeReviewResult,
   vinayaCommand
 } from './vibe-review.js'
+import { autoMergeShipped, type VibeMergeDeps, type VibeMergeResult, vibeAutoMergeDeclared } from './vibe-merge.js'
 import { branchSinceMs, recordVibeWork, repositoryFolders } from './vibe-record.js'
 import { type DispatchSpan, readSessionWork } from './vibe-session.js'
 
@@ -252,7 +262,7 @@ export type VibeShipDeps = {
   /** Whether both review verdicts posted on pull request `pr` after Issue `issue`'s newest frozen brief judged `head`. */
   reviewCovers: (pr: number, issue: number, head: string) => Promise<boolean>
   out: (line: string) => void
-}
+} & Pick<VibeMergeDeps, 'autoMergeSetting' | 'mergeStepDeps'>
 
 /**
  * Where the checks of the pushed commit stand: never an error while they still run. `noneRequired` marks a commit on
@@ -550,6 +560,12 @@ const LIVE: VibeShipDeps = {
   },
   pullRequestOf: async (branch) => livePullRequestOf(branch),
   reviewCovers: async (pr, issue, head) => liveReviewCovers(pr, issue, head),
+  autoMergeSetting: () => readVibeAutoMergeSetting(loadTrustAnchorConfigStrict(), LIVE.cwd),
+  mergeStepDeps: () => {
+    const [owner, repo] = LIVE.readRepository()?.split('/') ?? []
+    if (!owner || !repo) throw new Error('the repository could not be read')
+    return defaultMergeStepDeps({ owner, repo }, undefined, LIVE.cwd, readVibeAutoMergeSetting)
+  },
   out: (line) => process.stdout.write(`${line}\n`)
 }
 
@@ -1461,18 +1477,19 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     sources: record.sources ?? []
   })
   const reviewing = await reviewPullRequest(deps, { record, link, branch: `task/issue-${n}`, head: shippedHead, path })
-  // After the reviews, one read of the required checks on the pushed commit: the code host may let a person merge
-  // with red tests, so these closing lines are what tell them. A check still running is printed, never waited for.
-  const pr = Number(/\/pull\/(\d+)/.exec(link)?.[1])
-  let checks: RequiredChecksState
-  if (!(Number.isInteger(pr) && pr > 0)) checks = { state: 'unreadable', reason: `no pull request number in ${link}` }
-  else {
-    try {
-      checks = await deps.requiredChecks(pr, shippedHead)
-    } catch (error) {
-      checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
-    }
-  }
+  const merge =
+    prNumber > 0
+      ? await mergeIfAutomatic(deps, {
+          pr: prNumber,
+          url: link,
+          issue: n,
+          head: shippedHead,
+          branch: `task/issue-${n}`,
+          reviewed: reviewing.posted,
+          agent: record.agent
+        })
+      : null
+  const closing = await closingLines(deps, { pr: prNumber, link, head: shippedHead, merge })
   return {
     kind: 'opened',
     message: [
@@ -1480,9 +1497,8 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       ...(kept === undefined ? [] : [kept]),
       marking,
       recorded,
-      reviewing,
-      requiredChecksMessage(shippedHead, checks),
-      ...conflictLines(deps, pr, shippedHead)
+      reviewing.text,
+      ...closing
     ].join('\n')
   }
 }
@@ -1647,16 +1663,18 @@ function protectedPathStop(paths: readonly string[], fingerprint: string, goal: 
 async function reviewPullRequest(
   deps: VibeShipDeps,
   input: { record: ShipRecord; link: string; branch: string; head: string; path: string }
-): Promise<string> {
+): Promise<{ posted: boolean; text: string }> {
   const { record, link, branch, head, path } = input
   const pr = Number(/\/pull\/(\d+)/.exec(link)?.[1])
   const number = Number.isInteger(pr) && pr > 0 ? String(pr) : '<pr>'
   const command = (agent: string) => `vinaya vibe review ${number} --agent ${agent}`
   if (record.agent === undefined || number === '<pr>') {
     rmSync(path, { force: true })
-    return record.agent === undefined
-      ? `No agent is recorded for this draft, so no review ran. To review, run: ${command('<claude|codex>')}`
-      : `The pull request number could not be read from ${link}, so no review ran. To review, run: ${command(record.agent)}`
+    const text =
+      record.agent === undefined
+        ? `No agent is recorded for this draft, so no review ran. To review, run: ${command('<claude|codex>')}`
+        : `The pull request number could not be read from ${link}, so no review ran. To review, run: ${command(record.agent)}`
+    return { posted: false, text }
   }
   const reviewed = await scanThenReview(deps, {
     pr,
@@ -1666,7 +1684,57 @@ async function reviewPullRequest(
     resume: `To resume the review, run: ${command(record.agent)}`
   })
   if (reviewed.posted) rmSync(path, { force: true })
-  return reviewed.text
+  return reviewed
+}
+
+/** The `vibeAutoMerge` step of a ship; `null` while the key is off, and the ship then ends as without it. */
+function mergeIfAutomatic(
+  deps: VibeShipDeps,
+  input: {
+    pr: number
+    url: string
+    issue: number
+    head: string
+    branch: string
+    reviewed: boolean
+    agent: 'claude' | 'codex' | undefined
+  }
+): Promise<VibeMergeResult | null> {
+  const { agent, ...shipped } = input
+  return autoMergeShipped(
+    {
+      autoMergeSetting: deps.autoMergeSetting,
+      mergeStepDeps: deps.mergeStepDeps,
+      pullRequestOf: deps.pullRequestOf,
+      conflictsWith: (pr, head) => conflictedBranch(() => deps.mergeReading(pr), head),
+      sleep: deps.sleep,
+      out: deps.out
+    },
+    { ...shipped, resume: `vinaya vibe ship --agent ${agent ?? '<claude|codex>'}` }
+  )
+}
+
+/**
+ * The closing lines of a ship: after the reviews, one read of the required checks on the pushed commit, since the code
+ * host may let a person merge with red tests; a check still running is printed, never waited for here. A merged pull
+ * request says only that it is merged.
+ */
+async function closingLines(
+  deps: VibeShipDeps,
+  input: { pr: number; link: string; head: string; merge: VibeMergeResult | null }
+): Promise<string[]> {
+  const { pr, link, head, merge } = input
+  if (merge?.merged) return [merge.line]
+  let checks: RequiredChecksState
+  if (!(Number.isInteger(pr) && pr > 0)) checks = { state: 'unreadable', reason: `no pull request number in ${link}` }
+  else {
+    try {
+      checks = await deps.requiredChecks(pr, head)
+    } catch (error) {
+      checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  return [requiredChecksMessage(head, checks), ...conflictLines(deps, pr, head), ...(merge ? [merge.line] : [])]
 }
 
 /** Waits, within the review's own bound, for the secret scan of `head` to have a workflow run, then runs the review. */
@@ -2052,6 +2120,13 @@ async function updateShippedBranch(
       `Issue #${n} has no pull request of \`${taskBranch}\` on the code host, so there is nothing to update: finish the first ship with the \`vinaya vibe ship --approve <fingerprint>\` it printed.`
     )
   }
+  // A pull request `vibeAutoMerge` merged, shipped again with nothing new: done, not a refusal.
+  if (pull.state === 'merged' && pull.head === fit.head && input.adds.length === 0 && vibeAutoMergeDeclared(deps)) {
+    return {
+      kind: 'updated',
+      message: `Merged already: ${pull.url} of Issue #${n} carries ${fit.head}. Nothing to do.`
+    }
+  }
   if (pull.state !== 'open') {
     refuse(
       `The pull request ${pull.url} of Issue #${n} is ${pull.state}: an update changes only an open pull request. Ship further work from a new branch cut from the default branch.`
@@ -2177,6 +2252,16 @@ async function updateShippedBranch(
   )
 
   let covered = false
+  const merged = (reviewed: boolean) =>
+    mergeIfAutomatic(deps, {
+      pr: pull.number,
+      url: pull.url,
+      issue: n,
+      head: fit.head,
+      branch: taskBranch,
+      reviewed,
+      agent: input.agent
+    })
   try {
     covered = await deps.reviewCovers(pull.number, n, fit.head)
   } catch {
@@ -2193,26 +2278,23 @@ async function updateShippedBranch(
     })
     lines.push(reviewed.text)
     if (!reviewed.posted) {
-      const message = [`Updating ${pull.url}:`, ...lines, ...conflictLines(deps, pull.number, fit.head)].join('\n')
+      const merge = await merged(false)
+      const message = [
+        `Updating ${pull.url}:`,
+        ...lines,
+        ...conflictLines(deps, pull.number, fit.head),
+        ...(merge ? [merge.line] : [])
+      ].join('\n')
       return { kind: 'updated', message }
     }
   }
   rmSync(updatePath, { force: true })
   rmSync(shipPath, { force: true })
-  let checks: RequiredChecksState
-  try {
-    checks = await deps.requiredChecks(pull.number, fit.head)
-  } catch (error) {
-    checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
-  }
+  const merge = await merged(true)
+  const closing = await closingLines(deps, { pr: pull.number, link: pull.url, head: fit.head, merge })
   return {
     kind: 'updated',
-    message: [
-      `Updated ${pull.url} to ${fit.head}:`,
-      ...lines,
-      requiredChecksMessage(fit.head, checks),
-      ...conflictLines(deps, pull.number, fit.head)
-    ].join('\n')
+    message: [`Updated ${pull.url} to ${fit.head}:`, ...lines, ...closing].join('\n')
   }
 }
 
