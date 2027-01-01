@@ -3,6 +3,7 @@
  * durable pause state for a task's resume, and the one-driver-per-task pid lock.
  */
 
+import { BROKEN_SETTINGS_PHRASE } from '../../../integration/config/compose'
 import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
 import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
 import { DEFAULT_DISPATCH_EFFORT, type DispatchEffort, isDispatchEffort } from '../dispatch/dispatch.js'
@@ -232,6 +233,20 @@ export function sanitizePublicPauseDetail(raw: string): string {
 const SANDBOX_REFUSED_COMMENT_REMEDY =
   "the agent's sandbox could not run a command on this host, which only a change to the host fixes (the escalation packet names the remedy)."
 
+/** A `sandbox_refused` pause is also how a run stops on a broken settings file; its detail tells the two apart. */
+const isBrokenSettingsPauseDetail = (detail: string | null | undefined): boolean =>
+  detail?.includes(BROKEN_SETTINGS_PHRASE) === true
+
+/** What a host-repair pause comment names as broken, and the words for when it is put right. */
+function hostRepairWords(detail: string | undefined): { remedy: string; onceRepaired: string } {
+  return isBrokenSettingsPauseDetail(detail)
+    ? {
+        remedy: 'a settings file on this host is not valid, which only a change to that file fixes.',
+        onceRepaired: 'Once the file is repaired'
+      }
+    : { remedy: SANDBOX_REFUSED_COMMENT_REMEDY, onceRepaired: 'Once the host is repaired' }
+}
+
 /** What an infrastructure pause comment says about ruling: true at every pause of a series, so it takes no count. */
 const INFRASTRUCTURE_RETRIES_SENTENCE =
   'The run tries again by itself, up to five times, and a Principal ruling is needed only once these tries are used up.'
@@ -328,7 +343,7 @@ export function renderPauseComment(
   const signedOut = signInAgentFromDetail(detail)
   const headline = `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`
   const noRuling = isHostRepairPause(reason)
-    ? `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, start the task again, or resume with:`
+    ? `No Principal ruling is needed, and the loop does not retry this by itself: ${hostRepairWords(detail).remedy} ${hostRepairWords(detail).onceRepaired}, start the task again, or resume with:`
     : isForgeOutagePauseDetail(detail)
       ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
       : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
@@ -485,7 +500,7 @@ export function renderNoPushStopComment(
       `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
-      `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, continue with:`,
+      `No Principal ruling is needed, and the loop does not retry this by itself: ${hostRepairWords(detail).remedy} ${hostRepairWords(detail).onceRepaired}, continue with:`,
       '',
       '```',
       noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
@@ -1308,6 +1323,24 @@ export const PAUSE_REASON_PROFILE: Record<
   }
 }
 
+/** `reason`'s profile, or the settings file's own when that is what the host-repair pause is about. */
+export function pauseProfileFor(
+  reason: PauseReason,
+  detail: string | null | undefined
+): (typeof PAUSE_REASON_PROFILE)[PauseReason] {
+  const profile = PAUSE_REASON_PROFILE[reason]
+  if (reason !== 'sandbox_refused' || !isBrokenSettingsPauseDetail(detail)) return profile
+  return {
+    ...profile,
+    attemptedRecovery:
+      'none — a settings file that is not valid does not repair itself, so the driver did not retry and will not resume on its own. `detail` names the file.',
+    nextActions: [
+      'Have the file named in `detail` repaired on the host — a change to settings, which agents never make.',
+      'Then start the task again with `vinaya task run` on that host: no ruling is needed, and the run continues where it stopped.'
+    ]
+  }
+}
+
 /** `<task>-<round>-<head>` — the same round+head granularity `postPauseComment`'s own idempotency key already uses to tell two real pauses apart, reused here as the escalation/resolution storage key so a resume/cancel and the pause it targets are always addressing the identical instance. */
 export function escalationIdFor(task: number, round: number, head: string): string {
   return `${task}-${round}-${head}`
@@ -1322,9 +1355,9 @@ export function personQuestionKey(escalationId: string): string {
 }
 
 /** What a person is told to do to answer: the ruling command when the run has a pull request, else the pause reason's first next action. */
-function howToAnswerFor(reason: string, pr: number | null): string {
+function howToAnswerFor(reason: string, pr: number | null, detail: string | undefined): string {
   if (pr !== null) return rulingCommand('pr', pr)
-  const profile = (PAUSE_REASON_PROFILE as Record<string, { nextActions: string[] }>)[reason]
+  const profile = pauseProfileFor(reason as PauseReason, detail)
   return profile?.nextActions[0] ?? 'resume or cancel'
 }
 
@@ -1432,7 +1465,7 @@ export function writeEscalationRecord(
       `writeEscalationRecord: could not acquire a control-store epoch for task ${facts.task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
     )
   }
-  const profile = PAUSE_REASON_PROFILE[facts.reason]
+  const profile = pauseProfileFor(facts.reason, facts.detail)
   const now = new Date().toISOString()
   const record = writeEscalation(deps, facts.task, acquired.epoch, {
     escalationId,
@@ -1488,7 +1521,7 @@ function askPerson(record: EscalationRecord, reason: PauseReason, at: Date): voi
       key: personQuestionKey(record.escalationId),
       why: reason,
       decision: PERSON_DECISION,
-      howToAnswer: howToAnswerFor(reason, record.pr),
+      howToAnswer: howToAnswerFor(reason, record.pr, record.detail),
       startTime: at
     },
     { task: record.task, runId: record.runId }

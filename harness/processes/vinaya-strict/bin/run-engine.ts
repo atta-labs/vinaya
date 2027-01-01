@@ -381,6 +381,7 @@ import {
   assertSettingsValid,
   type BrokenSettings,
   brokenSettingsMessage,
+  publicBrokenSettingsMessage,
   findBrokenSettings,
   loadConfig,
   withPersonalSettings,
@@ -1012,7 +1013,7 @@ export function withSettingsGate(
     const broken = findBrokenSettings(repoRoot)[0]
     if (broken === undefined) return spawnFn(command, args, options)
     onBroken(broken)
-    throw new Error(brokenSettingsMessage(broken))
+    throw new Error(publicBrokenSettingsMessage(broken))
   }
 }
 
@@ -2953,8 +2954,10 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
    */
   const settingsPause = async (broken: BrokenSettings): Promise<LegOutcome> => {
     settingsRefused = true
-    const detail = `${brokenSettingsMessage(broken)} Repair it, then run the task again: it continues where it stopped.`
-    narrate(detail)
+    const next = 'Repair it, then run the task again: it continues where it stopped.'
+    // The whole reason stays on this machine; the pause, which is posted to the task, carries the public form.
+    narrate(`${brokenSettingsMessage(broken)} ${next}`)
+    const detail = `${publicBrokenSettingsMessage(broken)} ${next}`
     allowBrokenSettings()
     try {
       await handoff.pause({ reason: 'sandbox_refused', detail })

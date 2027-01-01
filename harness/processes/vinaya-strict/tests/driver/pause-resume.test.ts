@@ -48,6 +48,7 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import { createLineReader, latestOpenStart, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
+  pauseProfileFor,
   askPersonAgain,
   readEscalationRecord,
   effortForRun,
@@ -418,6 +419,16 @@ describe('a pause comment names the command that posts a ruling', () => {
       expect(body).toContain('only once these tries are used up')
       expect(body).not.toContain('A Principal ruling is needed before this can continue')
     }
+  })
+
+  it('a pause for a broken settings file points at the file, never at the sandbox', () => {
+    const detail = '/h/.vinaya/config.json is not a valid Vinaya configuration (setting `x`) — fix the file.'
+    for (const body of [onIssue('sandbox_refused', detail), onPr('sandbox_refused', detail)]) {
+      expect(body).toContain('Once the file is repaired')
+      expect(body).not.toContain('sandbox could not run')
+    }
+    expect(pauseProfileFor('sandbox_refused', detail).nextActions.join(' ')).not.toContain('sandbox')
+    expect(pauseProfileFor('sandbox_refused', 'the probe failed')).toBe(PAUSE_REASON_PROFILE.sandbox_refused)
   })
 
   it('a moved review input the run does not continue by itself asks for a ruling now', () => {

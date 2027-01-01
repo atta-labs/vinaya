@@ -114,7 +114,17 @@ describe('every built dist/checks/bin script loads under node and bun', () => {
                 ? ['--input-type=module', '-e', `await import(${JSON.stringify(path)})`]
                 : ['-e', `await import(${JSON.stringify(path)})`]
               : [path],
-            { cwd: REPO_ROOT, encoding: 'utf8', input: '', env: stripVinayaEnv() },
+            {
+              cwd: REPO_ROOT,
+              encoding: 'utf8',
+              input: '',
+              // On a task branch the Surface check rebuilds the package to replay a generated commit, which takes
+              // longer than a load check may. Judged as `main` it loads the same code and ends.
+              env: {
+                ...stripVinayaEnv(),
+                ...(file === 'check-surface-scope.js' ? { BRANCH: 'main' } : {})
+              }
+            },
             30000
           )
           // Each runtime ends the report of an uncaught error, of any type, with a line naming its version.

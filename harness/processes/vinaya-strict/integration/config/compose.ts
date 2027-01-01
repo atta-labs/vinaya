@@ -1,4 +1,5 @@
 import { CustomEventDeclarationsSchema } from '@harness/kernel/log/custom'
+import { basename } from 'node:path'
 import { z } from 'zod'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract.js'
 import { AGENT_VENDORS, type AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
@@ -292,9 +293,24 @@ export {
 /** A settings file that cannot be used: which file, and the setting and reason. */
 export type BrokenSettings = { path: string; detail: string }
 
+/** The words every broken-settings refusal carries; a pause is told apart by them. */
+export const BROKEN_SETTINGS_PHRASE = 'is not a valid Vinaya configuration'
+
 /** The one line every command, hook, check and health finding refuses a broken settings file with. */
 export function brokenSettingsMessage({ path, detail }: BrokenSettings): string {
-  return `${path} is not a valid Vinaya configuration (${detail.replace(/\s*[\r\n]+\s*/g, ' ')}) — fix the file; nothing runs on defaults in its place.`
+  return `${path} ${BROKEN_SETTINGS_PHRASE} (${detail.replace(/\s*[\r\n]+\s*/g, ' ')}) — fix the file; nothing runs on defaults in its place.`
+}
+
+/**
+ * The same refusal for a place other people read, such as a pull request comment. A machine-wide or own file can hold
+ * private values and a parser quotes what it could not read, so for those it names the file and the setting and never
+ * the reason. The team's file is the repository's own, and its refusal is given whole.
+ */
+export function publicBrokenSettingsMessage({ path, detail }: BrokenSettings): string {
+  if (basename(path) === 'vinaya.config.json') return brokenSettingsMessage({ path, detail })
+  const setting = /^(?!unreadable:)([\w-]+(?:\.[\w-]+)*)(?: is not valid)?:/.exec(detail)?.[1]
+  const where = setting === undefined ? '' : `setting \`${setting}\`; `
+  return `${path} ${BROKEN_SETTINGS_PHRASE} (${where}the run's own output on this machine says why) — fix the file; nothing runs on defaults in its place.`
 }
 
 // Set only by a program that repairs or reports on the installation, which must run with a broken file.

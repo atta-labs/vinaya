@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { brokenSettingsMessage, publicBrokenSettingsMessage } from '../integration/config/compose'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 const ROOT = join(import.meta.dir, '..', '..', '..', '..')
@@ -220,6 +221,20 @@ process.exit(0)
     const [stopped, resumed] = result.stdout.trim().split('\n')
     expect(stopped).toContain(`${w.own} is not a valid`)
     expect(resumed).toBe('{}')
+  })
+})
+
+describe('a refusal that other people read', () => {
+  it('names a personal file and its setting and never quotes what the file holds', () => {
+    const path = '/h/.vinaya/config.json'
+    expect(publicBrokenSettingsMessage({ path, detail: 'a.b: expected number, got "s3cret"' })).toContain('`a.b`')
+    for (const detail of ['a.b is not valid: "s3cret" is not true or false', 'invalid JSON: Unexpected "s3cret"']) {
+      const message = publicBrokenSettingsMessage({ path, detail })
+      expect(message).toContain(`${path} is not a valid Vinaya configuration`)
+      expect(message).not.toContain('s3cret')
+    }
+    const team = { path: '/r/vinaya.config.json', detail: 'a.b: expected number' }
+    expect(publicBrokenSettingsMessage(team)).toBe(brokenSettingsMessage(team))
   })
 })
 
