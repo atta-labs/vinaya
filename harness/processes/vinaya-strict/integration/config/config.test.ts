@@ -390,7 +390,7 @@ describe('config', () => {
   })
 
   it('configPath does not resolve a config planted above the enclosing git repository', () => {
-    // Security review, PR #94: the upward walk must stop at the enclosing
+    // Security: the upward walk must stop at the enclosing
     // repo's root. A vinaya.config.json planted in an ancestor OUTSIDE the
     // repo (e.g. world-writable /tmp) registers checks.*.run commands the
     // check engine executes in every generated hook — it must never resolve.
@@ -612,10 +612,10 @@ function REAL_GH_404(): Error & { stderr: string; status: number } {
   return err
 }
 
-// Security regression, PR #862 rounds 1-3. Resolving `principals` from
-// anything the evaluated PR can reach — its own working tree (round 1), a
-// BASE_SHA env var (round 2), or the LOCAL `origin/main` remote-tracking ref
-// that the PR's own workflow YAML can `git update-ref` (round 3) — let a PR
+// Security regression. Resolving `principals` from
+// anything the evaluated PR can reach — its own working tree, a
+// BASE_SHA env var, or the LOCAL `origin/main` remote-tracking ref
+// that the PR's own workflow YAML can `git update-ref` — let a PR
 // redefine its own trust anchor and self-approve. It now reads GitHub's API
 // (default-branch, server-side state) and nothing else.
 describe('loadTrustAnchorConfig — trust-anchor resolution (security)', () => {
@@ -721,7 +721,7 @@ describe('loadTrustAnchorConfig — trust-anchor resolution (security)', () => {
   })
 
   it('stays SILENT when the file simply is not on the default branch yet — using the REAL execFileSync error shape, where the 404 is never on line 1', () => {
-    // Regression, PR #862: the previous version of this test threw a
+    // Regression: the previous version of this test threw a
     // hand-built single-line `Error('gh: HTTP 404 Not Found')`. Real
     // `execFileSync` throws `message = "Command failed: <cmd>\n<stderr>"`, so
     // the 404 lives on a later line and the first-line-only check never
@@ -1139,7 +1139,7 @@ describe('resolveAgentVendors — undefined vs. explicit-empty', () => {
   })
 })
 
-// Issue #177: the .git/ path discriminator escaped via a case variant
+// The .git/ path discriminator once escaped via a case variant
 // (.GIT/config) and via a bare `.git` with no trailing slash. Both must be
 // refused at the parse layer, before lib/ops.ts's resolvers ever see them.
 describe('ManagedBlockRecordSchema.path — canonical hook-block spellings only (#177)', () => {
@@ -1175,7 +1175,7 @@ describe('ManagedBlockRecordSchema.path — canonical hook-block spellings only 
   })
 })
 
-// Task 15 (#44): a config-native `projects` array alongside `.vinaya/projects.md`.
+// A config-native `projects` array alongside `.vinaya/projects.md`.
 describe('VinayaConfigSchema.projects — additive-only', () => {
   it('an existing config with no "projects" key still validates (this repo\'s own vinaya.config.json)', () => {
     const raw = JSON.parse(
@@ -1209,7 +1209,7 @@ describe('VinayaConfigSchema.projects — additive-only', () => {
   })
 })
 
-// Task 8 (#275): tokens.collect — a declared command an adopter on a
+// tokens.collect — a declared command an adopter on a
 // non-Claude-Code host uses to satisfy `vinaya tokens` layer 2.
 describe('VinayaConfigSchema.tokens — additive-only', () => {
   it('an existing config with no "tokens" key still validates (this repo\'s own vinaya.config.json)', () => {
@@ -1304,7 +1304,7 @@ describe('runtimeDir — scope and shape (security review)', () => {
   })
 })
 
-// [task-files-v1] 5 — the `logs` setting: a folder (absolute path only) or a
+// The `logs` setting: a folder (absolute path only) or a
 // server (`url`/`headers`), never both.
 describe('logs — shape and mutual exclusion', () => {
   it('accepts an absolute folder path', () => {
@@ -1365,7 +1365,7 @@ describe('logPublish — removed (task-files-v1 6, O1): refused, naming its repl
   })
 })
 
-// task-15 (issue-545), O1/O5 — the two additive config keys this task adds.
+// O1/O5 — two additive config keys.
 describe('VinayaConfigSchema.prePush / .report — additive-only', () => {
   it("this repo's own vinaya.config.json declares prePush.alwaysRun and still validates", () => {
     const raw = JSON.parse(
@@ -1518,7 +1518,7 @@ describe('parseTokensCollectDeclaration', () => {
   })
 })
 
-// Task 8 (#275), security review PR #303 rounds 2-3: a declared
+// Security: a declared
 // tokens.collect must be explicitly trusted, per exact (interpreter, script)
 // declaration AT the script's exact content, per machine, before it ever
 // runs — keyed by this repo's git common directory so approval survives
@@ -1683,7 +1683,7 @@ describe('resolveSecurityScanCommand — the configured agent-config scanner', (
   })
 })
 
-// --- issue #945: a failed trust-anchor read is distinct from a missing config ---
+// --- a failed trust-anchor read is distinct from a missing config ---
 
 /**
  * The origin incident (2026-10-01): during a GitHub API limit the trust-anchor

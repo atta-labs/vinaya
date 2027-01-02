@@ -23,7 +23,7 @@ const ROLES = ['architect', 'developer', 'operator']
 
 /**
  * Regenerate the pointer as if the CLI physically sat at `fakeRoot` on this
- * machine — the exact variable atta-labs/attalabs#928's defect interpolated
+ * machine — the exact variable a past defect interpolated
  * into committed content.
  */
 function pointerWithCliAt(fakeRoot: string, selfHost: VendoredVinaya | null): string {
@@ -50,7 +50,7 @@ describe('doctrine pointer machine-independence (atta-labs/attalabs#928)', () =>
       expect(content).not.toContain('/home/')
       expect(content).not.toContain('_npx')
       // No token anywhere starts an absolute path — bare, backticked, quoted,
-      // or sitting in an indented code block. `/vinaya <role>` (task 5, #152's
+      // or sitting in an indented code block. `/vinaya <role>` (the
       // generic slash-command discoverability line) is the one sanctioned
       // exception: a command-syntax token, never a filesystem path, and it
       // names no vendor-specific file — stripped before the scan so it can
@@ -113,8 +113,7 @@ describe('doctrine pointer content (atta-labs/vinaya#41 — honest adopter entry
     expect(content).toContain('vinaya-check --plan')
     expect(content).toContain('vinaya doctor')
     expect(content).toContain('vinaya new check')
-    // `vinaya new role` and `vinaya new noop-check` shipped in task 8 (#42) —
-    // named here now that they're real, dispatchable commands.
+    // `vinaya new role` and `vinaya new noop-check` are real, dispatchable commands.
     expect(content).toContain('vinaya new role')
     expect(content).toContain('vinaya new noop-check')
   })

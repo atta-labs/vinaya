@@ -7,7 +7,7 @@ import { ABS_BIN, defineConformanceSuite, REPO_ROOT } from './harness.js'
 import { defineLiveGrantCases } from './role-grants-live.js'
 
 /**
- * The Codex runtime half of Part 2 (O2) — nine scenarios, shared verbatim
+ * The Codex runtime half of the conformance suite (O2) — nine scenarios, shared verbatim
  * with `claude.test.ts` via `harness.ts`'s `defineConformanceSuite`. The
  * command driven below is parsed back OUT of the real `[mcp_servers]` TOML
  * text `codexMcpServersToml` emits (`adapters.ts`) — not the shared

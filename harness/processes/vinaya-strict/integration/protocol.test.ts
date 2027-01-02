@@ -36,7 +36,7 @@ const CALLER = 'operator-1'
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
 
 /**
- * Issue #660, O3 round 4 (security HIGH) — `baseEnv` spread `...process.env`
+ * O3, a security finding: `baseEnv` spread `...process.env`
  * with no `VINAYA_*` stripping, so a leaked `VINAYA_RUNTIME_DIR` from a
  * dispatched session's own environment survives past this fixture's `HOME`
  * override into the real MCP server subprocess's durable `task_start`
@@ -50,7 +50,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak that once broke the in-process loop harness.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -174,7 +174,7 @@ class RpcClient {
     this.proc = spawn(server.command, server.args, {
       cwd: REPO_ROOT,
       env,
-      // `pipe`, not `ignore` (Issue #660, O3 round 4, security HIGH) — a
+      // `pipe`, not `ignore` (O3, a security finding) — a
       // hung/crashed server's own stderr is the diagnostic a bare request
       // timeout otherwise discards entirely.
       stdio: ['pipe', 'pipe', 'pipe']

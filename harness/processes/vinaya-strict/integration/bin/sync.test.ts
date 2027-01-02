@@ -1,5 +1,5 @@
 /**
- * `vinaya sync` (`log-readers-v1` 8, O1–O6) — end to end, against a real
+ * `vinaya sync` (O1–O6) — end to end, against a real
  * folder destination under a scratch `$HOME`, never an in-process import:
  * the command reads `GLOBAL_VINAYA_HOME`-relative paths frozen at module
  * load, the same discipline `log-send.test.ts` documents.

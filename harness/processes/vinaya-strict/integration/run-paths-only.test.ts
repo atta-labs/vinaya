@@ -151,7 +151,7 @@ const PROCESS_LOOPS_FOLDER = 'processes/vinaya-strict/loops/'
 /**
  * Where the machine's Vinaya home may still be reached, and why. Everything
  * here is either the path function itself, the home's own non-run-file
- * contents, or the telemetry exception this task deliberately left in place.
+ * contents, or the telemetry exception deliberately left in place.
  */
 const VINAYA_HOME_ALLOWED: ReadonlyArray<{ file: string; why: string }> = [
   { file: PATH_FUNCTION, why: 'the path function itself — it resolves the default runtime directory under the home' },
@@ -263,7 +263,7 @@ describe('run-file paths are assembled in exactly one place (O3)', () => {
   it('names the telemetry outbox as the exception, rather than skipping it silently', () => {
     const telemetry = VINAYA_HOME_ALLOWED.filter((e) => e.why.includes('telemetry'))
     expect(telemetry.length).toBeGreaterThan(0)
-    // The one this task deliberately did not move. When the log tasks move
+    // The one deliberately not moved. When the log tasks move
     // it, this entry goes away and this assertion goes with it.
     expect(VINAYA_HOME_ALLOWED.some((e) => e.file === 'harness/kernel/log/log-sink.ts')).toBe(true)
   })

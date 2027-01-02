@@ -42,6 +42,8 @@ export const OPTIONS: Record<string, Record<string, OptionShape>> = {
   eject: { '--dry-run': 'flag', '--yes': 'flag' },
   'config list': { '--changed': 'flag', '--json': 'flag' },
   'config get': { '--json': 'flag' },
+  'config set': { '--own': 'flag', '--yes': 'flag', '--json': 'flag' },
+  'config unset': { '--own': 'flag', '--yes': 'flag', '--json': 'flag' },
   doctor: { '--json': 'flag' },
   doctrine: { '--role': 'next', '--template': 'next', '--print': 'flag', '--json': 'flag' }
 }

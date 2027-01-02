@@ -242,9 +242,10 @@ The design intent, stated plainly: **nothing in Vinaya's contracts assumes any p
 
 ## Known residuals (accepted)
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/review-gate.ts contains:code-reviewer verdict is not a clean APPROVE -->
 1. **Indirection** — a script file wrapping a raw command, or an exotic API client, escapes command interception. Ring 1 catches the result. The PATH-level wrapper binary above is the hardening if it is ever needed.
 2. **Session-start window** — local gates load when an agent session starts. **Operational rule: restart running agent sessions after merging any change to the gates or their wiring.**
-3. **The judgment layer** — every gate here is deterministic about presence and shape. Whether content is *true* (a file-surface list that matches reality, a test plan that tests the right thing) is irreducibly review work — not yet mechanically wired (the AI review runs but does not block). This is the known next hardening frontier.
+3. **The judgment layer** — every gate here is deterministic about presence and shape. Whether content is *true* (a file-surface list that matches reality, a test plan that tests the right thing) is irreducibly review work. Review does block: the required `review-gate` check holds the merge until the code review and the security review both clear the pull request, or a Principal waives review. What no gate can decide is whether a reviewer's judgment is right. This is the known next hardening frontier.
 
 ---
 

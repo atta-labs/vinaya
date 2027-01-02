@@ -26,4 +26,4 @@ The migration starts sooner and the evaluation effort goes to the backend that s
 
 ## Where it is applied
 
-`apps/cli/specs/dev-review-evaluation-program.md` describes the evaluation program. The decision is upheld by review: no check refuses a migration for lacking a baseline run.
+`harness/kernel/evals/dev-review-evaluation-program.md` describes the evaluation program. The decision is upheld by review: no check refuses a migration for lacking a baseline run.
