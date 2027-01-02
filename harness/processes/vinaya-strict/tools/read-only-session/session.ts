@@ -33,8 +33,10 @@ import {
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   detectUsageLimit,
+  parseClaudeModel,
   parseClaudeReportedCacheRead,
   parseClaudeUsageUnits,
+  parseCodexModel,
   parseCodexUsageUnits,
   type UsageLimit
 } from '../../loops/dev-review/dispatch/dispatch'
@@ -93,6 +95,8 @@ export interface ReadOnlySessionFacts {
   /** The structured value read from the stream, before any validation. */
   raw: unknown
   sessionId: string | null
+  /** The model the agent says ran; absent when it names none, never the model that was asked for. */
+  model?: string
   /** Set when the session ended without an answer because its agent's usage limit was reached. */
   usageLimit?: UsageLimit
   /** How long the session ran. */
@@ -273,10 +277,13 @@ export async function startReadOnlySession(
       ? null
       : detectUsageLimit(request.agent === 'claude-code' ? 'claude' : 'codex', stdout, exitCode, Date.now())
   const usage = sessionUsage(request.agent, stdout)
+  // Codex names its model only in the session record under the home this launch used.
+  const model = request.agent === 'claude-code' ? parseClaudeModel(stdout) : parseCodexModel(stdout, generatedDir)
   return {
     ...(usageLimit === null ? {} : { usageLimit }),
     durationMs,
     ...(usage === undefined ? {} : { usage }),
+    ...(model === null ? {} : { model }),
     cancelled: outcome.reason === 'paused' && !timedOut,
     timedOut,
     resumed: false,
