@@ -24,7 +24,11 @@ export type OwnFilePolicy<T> =
   | { may: 'tighten'; careful: T; looser: T }
   | { may: 'remove'; normalize?: (item: string) => string }
 
-export type Setting<T = unknown> = {
+/**
+ * `C` is the copy the setting is read from, kept in its type so that a protected
+ * (`default-branch`) setting cannot be asked of an untrusted opening.
+ */
+export type Setting<T = unknown, C extends Copy = Copy> = {
   /** The dotted path of the setting inside a settings file. */
   name: string
   help: string
@@ -33,7 +37,7 @@ export type Setting<T = unknown> = {
   schema: z.ZodType<T, z.ZodTypeDef, unknown>
   /** The value when no file sets one; `undefined` when there is none. */
   default: T
-  readFrom: Copy
+  readFrom: C
   /** Whether the machine-wide file may set it, or is ignored for it. */
   machineFile: 'may-set' | 'ignored'
   ownFile: OwnFilePolicy<T>
@@ -42,6 +46,9 @@ export type Setting<T = unknown> = {
   public: boolean
 }
 
+// One overload for each copy, so that naming `T` still keeps `readFrom` in the type.
+export function defineSetting<T>(setting: Setting<T, 'checkout'>): Setting<T, 'checkout'>
+export function defineSetting<T>(setting: Setting<T, 'default-branch'>): Setting<T, 'default-branch'>
 export function defineSetting<T>(setting: Setting<T>): Setting<T> {
   return setting
 }

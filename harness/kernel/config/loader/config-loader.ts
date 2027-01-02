@@ -739,6 +739,7 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
     readRepoConfig,
     writeConfig,
     fetchTrustAnchorConfig,
+    fetchTrustAnchorConfigAsync,
     parseTrustAnchorContent,
     loadTrustAnchorConfig,
     loadTrustAnchorConfigOrThrow,
@@ -761,6 +762,8 @@ export type ConfigLoader<Config> = {
   readRepoConfig(repoRoot: string): Config | null
   writeConfig(scope: 'local' | 'global', config: Config, repoRoot?: string): void
   fetchTrustAnchorConfig: TrustAnchorFetcher
+  /** `fetchTrustAnchorConfig` for a caller that can wait; rejects where that one throws. */
+  fetchTrustAnchorConfigAsync: () => Promise<string>
   parseTrustAnchorContent(content: string, warn?: (why: string) => void): Config | null
   loadTrustAnchorConfig(fetcher?: TrustAnchorFetcher, options?: { quiet?: boolean }): Config | null
   loadTrustAnchorConfigOrThrow(fetcher?: TrustAnchorFetcher): Config | null

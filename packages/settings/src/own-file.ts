@@ -8,9 +8,6 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 const GIT_TIMEOUT_MS = 5_000
 
-/** Environment variables whose presence means no person is choosing: an agent's session or a CI job. */
-export const OWN_FILE_SUPPRESSED_BY = ['VINAYA_ROLE', 'GITHUB_ACTIONS'] as const
-
 export type OwnFile = {
   path: string
   /** Why the file cannot be trusted at all, or `null`. */
