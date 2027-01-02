@@ -422,16 +422,15 @@ test('shows the Advisor and the advice check, their recorded facts and every dec
   expect(cards.length).toBe(6)
   const advisor = cards[0]?.querySelector('[data-advice-agent="advisor"]')
   const checker = cards[0]?.querySelector('[data-advice-agent="checker"]')
-  expect(advisor?.textContent).toContain(
-    'AdvisorProposed a rulingAgent claude-code · model sonnet10:00:00 → 10:01:00 · 1m 00s'
-  )
-  expect(checker?.textContent).toContain('Advice checkAnswer holdsAgent codex · model gpt10:01:00 → 10:02:00 · 1m 00s')
+  expect(advisor?.textContent).toContain('AdvisorProposed a ruling10:00:00 → 10:01:00 · 1m 00sclaude-code · sonnet')
+  expect(checker?.textContent).toContain('Advice checkAnswer holds10:01:00 → 10:02:00 · 1m 00scodex · gpt')
   for (const [index, [, words]] of decisions.entries()) {
-    expect(cards[index]?.textContent).toContain(`Person's decision${words}Decided at10:03:00`)
+    expect(cards[index]?.textContent).toContain(`10:03:00${words}`)
   }
-  expect(cards[5]?.textContent).toContain('AdvisorunknownAgent unknown · model unknownunknown → unknown · unknown')
-  expect(cards[5]?.textContent).toContain('Advice checkunknownAgent unknown · model unknownunknown → unknown · unknown')
-  expect(cards[5]?.textContent).toContain("Person's decisionunknownDecided atunknown")
+  expect(cards[5]?.textContent).toContain('Advisorunknownunknown → unknown · unknownunknown · unknown')
+  // a check that never ran and a decision not made are left out, not written as unknown
+  expect(cards[5]?.textContent).not.toContain('Advice check')
+  expect(cards[5]?.textContent).not.toContain('Decision')
   expect(root.textContent).not.toContain('PRIVATE QUESTION TEXT')
   expect(root.textContent).not.toContain('PRIVATE ANSWER TEXT')
 })

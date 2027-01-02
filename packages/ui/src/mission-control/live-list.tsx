@@ -776,6 +776,11 @@ function FirstTask() {
   )
 }
 
+/** The container a view is drawn in, or none for a view that brings its own. */
+function ViewFrame({ bare, children }: { bare: boolean; children: ReactNode }) {
+  return bare ? <div className='flex flex-col'>{children}</div> : <Frame className='flex flex-col'>{children}</Frame>
+}
+
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -990,7 +995,8 @@ export function LiveList({
             }
           />
         ) : (
-          <Frame className='flex flex-col'>
+          // the console view draws its own two containers, so nothing wraps them both
+          <ViewFrame bare={view === 'console' && rows.length > 0}>
             <Heading level={2} className='sr-only'>
               Tasks
             </Heading>
@@ -1059,7 +1065,7 @@ export function LiveList({
                 )}
               </ClockContext.Provider>
             )}
-          </Frame>
+          </ViewFrame>
         )}
         {/* the tasks on the board may all be over or stuck: the room under them says the Log is being listened to */}
         {!calm && quiet && !compact && allRows.length > 0 ? <Listening /> : null}

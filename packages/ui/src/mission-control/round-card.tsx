@@ -1,12 +1,13 @@
 'use client'
 
 /** One round's card: its start, length and outcome, and a row for each seat. The task page and the Console show it. */
+import { adviceWithWords } from './advice-trail'
+import { UserRound } from 'lucide-react'
 import { type ReviewerView, type RoundView, seatTitle, type TaskView } from '@vinaya/mission-control'
 import {
   ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
   Button,
-  Flex,
   FrameSurface,
   Heading,
   StatusMark,
@@ -23,8 +24,14 @@ import {
 } from '../lib/format'
 import { cn } from '../lib/utils'
 import { useMotion } from './motion'
-import { Details } from './task-panel'
-import { ADVICE_AGENTS, adviceDecision, adviceGlyphState, adviceVerdict, seatMark } from './task-words'
+import {
+  adviceAgents,
+  adviceDecision,
+  adviceDecisionShort,
+  adviceGlyphState,
+  adviceVerdict,
+  seatMark
+} from './task-words'
 import type { TerminalTurn } from './task-terminal'
 
 export function confidenceText(round: RoundView): string {
@@ -68,6 +75,12 @@ function verdictCounts(reviewer: ReviewerView): string | null {
 /** One seat's row in a round, pressed or not. */
 const SEAT_ROW = 'grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 px-2 py-1.5'
 
+const ADVICE_TONES: Partial<Record<ReturnType<typeof adviceGlyphState>, 'success' | 'warning' | 'destructive'>> = {
+  done: 'success',
+  needs_you: 'warning',
+  changes_requested: 'destructive'
+}
+
 export function RoundCard({
   round,
   lasted,
@@ -78,8 +91,11 @@ export function RoundCard({
   picture = false,
   wide = false,
   statesConfidence = true,
+  plain = false,
   className
 }: {
+  /** No material on the card, where its container wears it. */
+  plain?: boolean
   round: RoundView
   /** The round's length so far (`roundLasted`); `null` when there is none to give. */
   lasted: number | null
@@ -97,7 +113,7 @@ export function RoundCard({
 }) {
   const { paused } = useMotion()
   return (
-    <FrameSurface className={cn('flex flex-col overflow-hidden', className)}>
+    <FrameSurface plain={plain} className={cn('flex flex-col overflow-hidden', className)}>
       <div className='flex flex-col gap-0.5 border-b border-border px-3.5 py-3'>
         <div className='flex items-center justify-between gap-2.5'>
           <Heading level={3} plain={picture} size='lg' weight='semibold' tone='foreground' className='m-0'>
@@ -105,14 +121,20 @@ export function RoundCard({
           </Heading>
           {round.outcome ? <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0' /> : null}
         </div>
-        <Text as='span' size='xs' tone='muted'>
-          started {updateTimeText(round.startedAt, timeZone)}
-          {lasted === null ? null : ` · ${durationText(lasted)}`}
-        </Text>
+        {round.startedAt === null && lasted === null ? null : (
+          <Text as='span' size='xs' tone='muted'>
+            {[
+              round.startedAt === null ? null : `started ${updateTimeText(round.startedAt, timeZone)}`,
+              lasted === null ? null : durationText(lasted)
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+        )}
       </div>
       <div
         className={cn(
-          wide && '@min-[900px]/picked:grid @min-[900px]/picked:auto-cols-fr @min-[900px]/picked:grid-flow-col'
+          wide && '@min-[1060px]/picked:grid @min-[1060px]/picked:auto-cols-fr @min-[1060px]/picked:grid-flow-col'
         )}
       >
         {round.seats.map((turn) => {
@@ -166,7 +188,7 @@ export function RoundCard({
                 'min-w-0 border-border px-1.5 py-1',
                 'border-b last:border-b-0',
                 wide &&
-                  '@min-[900px]/picked:border-r @min-[900px]/picked:border-b-0 @min-[900px]/picked:last:border-r-0'
+                  '@min-[1060px]/picked:border-r @min-[1060px]/picked:border-b-0 @min-[1060px]/picked:last:border-r-0'
               )}
               data-seat-row={seat}
             >
@@ -195,44 +217,61 @@ export function RoundCard({
           )
         })}
       </div>
-      {round.advice?.map((entry, index) => (
-        <Flex
-          key={index}
-          direction='column'
-          gap={2}
-          className='border-t border-border px-3.5 py-3'
-          data-round-advice=''
-        >
-          {ADVICE_AGENTS.map(({ role, title, mark }) => {
+      {adviceWithWords(round).map((entry, index) => (
+        // the same rows as the seats above: name left, result right, then the times and the detail
+        <div key={index} className='border-t border-border' data-round-advice=''>
+          {adviceAgents(entry).map(({ role, title, mark }) => {
             const session = entry[role]
+            const state = adviceGlyphState(session)
             return (
-              <Flex key={role} direction='column' gap={1} data-advice-agent={role}>
-                <Flex align='center' gap={2}>
-                  <ActivityGlyph mark={mark} state={adviceGlyphState(session)} seat={title} animated={!paused} />
-                  <Text as='span' size='sm' weight='medium'>
+              <div key={role} className='border-b border-border px-1.5 py-1 last:border-b-0' data-advice-agent={role}>
+                <div className={SEAT_ROW}>
+                  <span className='row-span-3 self-start'>
+                    <ActivityGlyph mark={mark} state={state} seat={title} animated={!paused} />
+                  </span>
+                  <Text as='span' size='sm' className='truncate'>
                     {title}
                   </Text>
-                  <Text as='span' size='sm' tone='muted'>
+                  <Text
+                    as='span'
+                    size='sm'
+                    family='mono'
+                    tone={ADVICE_TONES[state] ?? 'muted'}
+                    className='self-center whitespace-nowrap'
+                  >
                     {adviceVerdict(session)}
                   </Text>
-                </Flex>
-                <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
-                  Agent {session.agent ?? UNKNOWN} · model {session.model ?? UNKNOWN}
-                </Text>
-                <Text as='span' size='xs' family='mono' tone='muted'>
-                  {clockText(session.startedAt, timeZone)} → {clockText(session.endedAt, timeZone)} ·{' '}
-                  {durationText(session.durationMs)}
-                </Text>
-              </Flex>
+                  <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
+                    {clockText(session.startedAt, timeZone)} → {clockText(session.endedAt, timeZone)} ·{' '}
+                    {durationText(session.durationMs)}
+                  </Text>
+                  <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 min-h-lh truncate'>
+                    {session.agent ?? UNKNOWN} · {session.model ?? UNKNOWN}
+                  </Text>
+                </div>
+              </div>
             )
           })}
-          <Details
-            rows={[
-              ["Person's decision", adviceDecision(entry)],
-              ['Decided at', clockText(entry.decision?.at, timeZone)]
-            ]}
-          />
-        </Flex>
+          {entry.decision ? (
+            <div className='px-1.5 py-1' data-advice-decision=''>
+              <div className={SEAT_ROW}>
+                <UserRound className='row-span-3 size-6 self-start text-muted-foreground' aria-hidden='true' />
+                <Text as='span' size='sm' className='truncate'>
+                  Decision
+                </Text>
+                <Text as='span' size='sm' family='mono' tone='foreground' className='self-center whitespace-nowrap'>
+                  {adviceDecisionShort(entry)}
+                </Text>
+                <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
+                  {clockText(entry.decision.at, timeZone)}
+                </Text>
+                <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 min-h-lh truncate'>
+                  {adviceDecision(entry)}
+                </Text>
+              </div>
+            </div>
+          ) : null}
+        </div>
       ))}
     </FrameSurface>
   )

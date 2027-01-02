@@ -78,13 +78,18 @@ function seatInk(title: string): string {
 }
 
 /** The running test run's files done and failures, above the lines so it is read without scrolling. */
-function TestCount({ tests, sticky }: { tests: TerminalTestCountView; sticky: boolean }) {
+function TestCount({ tests, sticky, underBar }: { tests: TerminalTestCountView; sticky: boolean; underBar?: boolean }) {
   const done =
     tests.total === null
       ? `${countText(tests.done)} file${tests.done === 1 ? '' : 's'}`
       : `${countText(tests.done)} of ${countText(tests.total)} files`
   return (
-    <Text size='sm' family='mono' className={cn(sticky && 'sticky top-0 z-10 bg-background')} data-test-count>
+    <Text
+      size='sm'
+      family='mono'
+      className={cn(sticky && 'sticky z-10 bg-background', sticky && (underBar ? 'top-12' : 'top-0'))}
+      data-test-count
+    >
       Tests running: {done} done ·{' '}
       <span className={tests.failed > 0 ? 'text-destructive' : undefined}>{countText(tests.failed)} failing</span>
     </Text>
@@ -106,6 +111,8 @@ type TerminalPresentation = {
   embedded?: boolean
   /** The lines run down with the box around the terminal, marked `data-scroll-box`, and have no scroll of their own. */
   flow?: boolean
+  /** With `flow`, a bar is pinned over the top of the scroll, so what sticks there stands under it. */
+  underBar?: boolean
   /** On a wide page the lines take the height left in the column the terminal stands in; narrower, a share of the window. */
   fill?: boolean
   /** Draw the page's title as plain text, so a picture inside a page adds no heading to its outline. */
@@ -203,6 +210,7 @@ export function TerminalView({
   tests = null,
   embedded = false,
   flow = false,
+  underBar = false,
   fill = false,
   picture = false,
   scrollToTurn,
@@ -384,7 +392,7 @@ export function TerminalView({
           className='min-w-40 flex-1'
         />
       </div>
-      {tests === null ? null : <TestCount tests={tests} sticky={flow} />}
+      {tests === null ? null : <TestCount tests={tests} sticky={flow} underBar={underBar} />}
       {leftOut > 0 ? (
         <Text tone='muted' size='xs' family='mono' data-left-out>
           {countText(leftOut)} older line{leftOut === 1 ? ' is' : 's are'} not shown.
@@ -506,6 +514,7 @@ function LiveTerminal({
   placement = 'page',
   embedded,
   flow,
+  underBar,
   fill,
   picture,
   scrollToTurn,
@@ -566,6 +575,7 @@ function LiveTerminal({
       tests={tests}
       embedded={embedded}
       flow={flow}
+      underBar={underBar}
       fill={fill}
       picture={picture}
       scrollToTurn={scrollToTurn}

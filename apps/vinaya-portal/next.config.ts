@@ -17,6 +17,7 @@ const config: NextConfig = {
     '@attalabs/process-vinaya',
     '@attalabs/harness',
     '@attalabs/vinaya-log-sdk',
+    '@attalabs/vinaya-settings',
     '@vinaya/cms',
     '@vinaya/configuration',
     '@vinaya/mission-control',
@@ -30,7 +31,9 @@ const config: NextConfig = {
   turbopack: {
     rules: {
       '*.ts': {
-        condition: { path: /(?:packages\/log-sdk\/src|harness\/kernel|harness\/processes\/vinaya-strict)\// },
+        condition: {
+          path: /(?:packages\/(?:log-sdk|settings)\/src|harness\/kernel|harness\/processes\/vinaya-strict)\//
+        },
         loaders: ['./scripts/typescript-sources-loader.cjs'],
         as: '*.ts'
       }

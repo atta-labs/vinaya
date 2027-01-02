@@ -69,7 +69,7 @@ The Configuration screen at `/configuration` shows each setting of the chosen re
 - **This computer's own file.** Only on a laptop launch, `vinaya.config.local.json` at the repository root may change some of the team's settings, for this computer alone. The server asks the factory's own readers what of it counts, so the screen shows what a run uses. Each such setting carries one sign: "Can be yours" takes any value, "Can be stricter" only a more careful one, "Yours" is changed here and stands beside the team's value, and "Locked by the team" is one `hardSettings` keeps, which shows the team's value. A setting with no sign is the team's alone, and so is one that can only be stricter when the team's value is already the strictest. When one is changed, a note at the top of its part lists it; a section says in its title how many are or can be yours, with a window that explains the signs; and a setting's window says who can change it. When the file has a mistake the note says so and what follows: work may not start here when a limit or a choice is not valid, and a setting that can only be stricter shows its strictest value when its own is not clear, as a run takes it. The note also counts what in the file is not used: a setting that is the team's alone, one the team locked, or a looser value. When the values come from the project folder, so do the locks. The file's limits and choices are not used where the factory would not read them, such as in a linked worktree. Team mode never reads the file.
 - **What is never answered.** No header, credential, environment value, folder of the computer or error's text. A log address shows its server alone, with "…" for a path, a folder given as an absolute path reads "Your own folder", and a command shows its program's name alone, with "…" for its arguments, or "Your own command" when that name is a path. Of the log server's keys the page says only whether one is set. The public site says only that they are kept on each computer.
 
-<!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:['riskyChanges', config.riskyChanges?.map(({ name }) => name).join(', ') || 'None'] -->
+<!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:['riskyChanges', (list('riskyChanges') as { name: string }[]).map(({ name }) => name).join(', ') || 'None'], -->
 - **Who decides.** The Harness lists the names from `riskyChanges`, the parts of the project whose changes wait for a person to merge even with factory mode on. It shows "None" when the configuration lists no parts. The paths and the people to ask stay in the configuration file. It also lists what `hardSettings` locks, the settings no personal file may change, by their names on the screen; the name of a group stays as the file writes it.
 
 A setting that is not in the file shows a sentence that holds for every repository, such as where it is chosen.
@@ -85,12 +85,12 @@ For merge decisions, Vinaya reads `riskyChanges` from the default branch. When t
 <!-- VINAYA:CLAIM: packages/configuration/src/settings.ts contains:perDay: { singular: 'a day', plural: 'a day' } -->
 <!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:return String(rounded === 1 ? value : rounded) -->
 <!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:const NO_LIMIT = 'No limit' -->
-<!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:maxTaskMinutes === 0 ? NO_LIMIT : digits(maxTaskMinutes / 60) -->
+<!-- VINAYA:CLAIM: packages/configuration/src/readings.ts contains:maxTaskMinutes === 0 ? NO_LIMIT : digits(maxTaskMinutes! / 60) -->
 In a setting's row, its window and the team's value beside a local override, a number of exactly one uses the singular unit. The words "a day" stay the same at every number. A time limit that is off reads "No limit".
 
 <!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:expect(keysWithoutSettings(CONFIG_KEY_ORDER)).toEqual([]) -->
 <!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:Object.hasOwn(OMITTED_KEYS, key) -->
-The Configuration screen covers the top-level configuration keys except Vinaya's own bookkeeping (`managed`, `generatedOutputs` and `gateCutovers`), the retired `logPublish`, and `runner`. The screen leaves out `runner` because the Engine is the only runner.
+The written rows cover the top-level configuration keys except Vinaya's own bookkeeping (`managed`, `generatedOutputs` and `gateCutovers`), the retired `logPublish`, and `runner`, which has one value. Those, and every other setting no written row shows, stand under "More settings" ([configuration.md](configuration.md)).
 
 ## Stack
 

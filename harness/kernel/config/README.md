@@ -7,7 +7,7 @@ Reading and validating harness configuration. Belongs to the "Any Process, One H
 - `loader/config-loader.ts` — the loader a process's composition creates for its composed schema: the repository-local, machine-wide, local-override and trust-anchor reads, and a writer that replaces a file in one step. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:function replaceFile(path: string, text: string): void { -->
 - `loader/default-branch-copy.ts` — the read of one file of the default branch that returns this computer's copy only when the forge answers that it is unchanged ([settings.md](settings.md), "How Vinaya fetches that copy"); `default-branch-copy-world.ts` is its test world.
 - `loader/config-provider.ts` — the provider kernel code reads configuration through, installed by a composition root.
-- `catalogue.ts` — one entry for each setting of the kernel's keys. Vinaya's checks, git hooks, audits and `vinaya config` ask for settings by these names; the readers here do not.
+- `catalogue.ts` — one entry for each setting of the kernel's keys. Vinaya's checks, git hooks, audits and `vinaya config` ask for settings by these names; the readers here do not. The Brain server and the website read by name too ([settings.md](settings.md), "The Brain and the website").
 - `settings.md` — the catalogue, reading order, trust rules and changing of the settings library in `packages/settings`, and who reads through it.
 
 ## A broken file

@@ -14,6 +14,17 @@ export type SettingReading = {
   locked?: true
 }
 
+/** One setting of the setting list, as the server read it: what the terminal's `vinaya config` says of it. */
+export type SettingEntry = {
+  name: string
+  help: string
+  /** The value in effect, in words, with everything the screen hides left out. */
+  value: SettingValue
+  source: 'team' | 'machine' | 'own' | 'default'
+  /** What applies when nothing is set, in words. */
+  standard: string
+}
+
 /**
  * What the page shows. `source` says where the team's configuration was read: the default branch on GitHub, or the
  * project folder of the computer the Brain runs on when it was not read from GitHub. Never a credential, a header value,
@@ -38,5 +49,9 @@ export type ConfigurationAnswer =
       file?: Readonly<Record<string, unknown>>
       /** By setting id. A setting that is absent could not be read. */
       readings: Readonly<Record<string, SettingReading>>
+      /** Every setting of the setting list, in its order; on the public site, the public ones alone. */
+      entries?: readonly SettingEntry[]
+      /** Settings by id that the screen leaves out, because the public site may not show them. */
+      hidden?: readonly string[]
     }
   | { state: 'not-read'; reason: string }

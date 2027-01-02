@@ -53,3 +53,6 @@ function shown(value: unknown, path: readonly string[]): unknown {
 }
 
 export const shownFile = (config: object): ShownFile => shown(config, []) as ShownFile
+
+/** One value as the file's line at `path` would show it, with the same things hidden. */
+export const shownValue = (value: unknown, path: readonly string[]): unknown => shown(value, path)

@@ -19,7 +19,7 @@ export function BarLine() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ delay: UNSEEN_SECONDS, duration: 0.2 }}
-      className='pointer-events-none absolute inset-x-0 bottom-0 z-10 h-0.5 overflow-hidden'
+      className='pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px overflow-hidden'
     >
       {still ? (
         <span className='block size-full bg-warning' />
@@ -28,7 +28,7 @@ export function BarLine() {
           className='block h-full w-1/3 bg-warning'
           initial={{ x: '-100%' }}
           animate={{ x: '300%' }}
-          transition={{ duration: 1.4, ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY }}
+          transition={{ duration: 3.2, ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY }}
         />
       )}
     </motion.span>
