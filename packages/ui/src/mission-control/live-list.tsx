@@ -1000,7 +1000,6 @@ export function LiveList({
                       repository: repositoryName(repository),
                       task
                     }))}
-                    zeroStates={COUNTED_STATES.filter((name) => counts[name] === 0)}
                     now={now}
                     links={links}
                     animated={!motionPaused}

@@ -4,7 +4,7 @@
  * The board's Console view, two columns that fill the window and scroll each on its own: the tasks under their
  * states, and the picked one in full with its stations, rounds, facts and terminal.
  */
-import { type MissionControlLinks, TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@vinaya/mission-control'
+import { type MissionControlLinks, TASK_STATE_NAMES, type TaskView } from '@vinaya/mission-control'
 import { ArrowUpRight, ListChecks } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import {
@@ -18,7 +18,6 @@ import {
   STATUS_TABLE,
   StationTile,
   StatusMark,
-  TaskStateIcon,
   Text,
   Wire
 } from '../components'
@@ -55,13 +54,11 @@ function latestSeats(task: TaskView): Seat[] {
 
 function TaskList({
   rows,
-  zeroStates,
   picked,
   now,
   onPick
 }: {
   rows: BoardRow[]
-  zeroStates: readonly TaskStateName[]
   picked: string
   now: number
   onPick: (key: string) => void
@@ -122,21 +119,6 @@ function TaskList({
           </div>
         )
       })}
-      {zeroStates.length > 0 ? (
-        <ul aria-label='States with no task' className='m-0 mt-1 list-none border-t border-border p-0 pt-2'>
-          {zeroStates.map((state) => (
-            <li key={state} className='flex items-center gap-2 px-3 py-1 text-muted-foreground'>
-              <TaskStateIcon state={state} animated={false} size='md' className='text-current' />
-              <Text as='span' size='sm' tone='muted' className='flex-1'>
-                {STATUS_TABLE.task[state].word}
-              </Text>
-              <Text as='span' size='sm' tone='muted'>
-                0
-              </Text>
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </Frame>
   )
 }
@@ -382,14 +364,12 @@ function Picked({
 
 export function ConsoleView({
   rows,
-  zeroStates,
   now,
   links,
   animated,
   onOpen
 }: {
   rows: BoardRow[]
-  zeroStates: readonly TaskStateName[]
   now: number
   links?: MissionControlLinks
   animated: boolean
@@ -408,7 +388,7 @@ export function ConsoleView({
       data-board-part='console'
     >
       <ScrollBox as='section' aria-label='Task list' className='min-h-0 overflow-y-auto rounded-xl -outline-offset-2'>
-        <TaskList rows={rows} zeroStates={zeroStates} picked={keyOf(row)} now={now} onPick={setPick} />
+        <TaskList rows={rows} picked={keyOf(row)} now={now} onPick={setPick} />
       </ScrollBox>
       {/* a box of its own for each task, so a pick shows it from the top */}
       <ScrollBox
