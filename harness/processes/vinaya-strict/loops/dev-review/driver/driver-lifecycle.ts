@@ -31,10 +31,6 @@ function runIdPath(runtimeDir: string, task: number): string {
   return runPath(runtimeDir, task, { area: 'task', file: 'log-run-id' })
 }
 
-/** Run ids this process named, and those it read back: an id read back names a run an earlier process began. */
-const namedRunIds = new Set<string>()
-const carriedRunIds = new Set<string>()
-
 /**
  * The id the task's run is written under, the same in every process that continues the run (a resumed leg, a
  * `--resume` start, a re-exec, a cancel). The first process to ask names it; the id is kept until the run ends, so
@@ -46,16 +42,12 @@ export function taskRunId(runtimeDir: string, task: number, fallback: () => stri
   try {
     if (existsSync(path)) {
       const kept = readFileSync(path, 'utf8').trim()
-      if (kept !== '') {
-        if (!namedRunIds.has(kept)) carriedRunIds.add(kept)
-        return kept
-      }
+      if (kept !== '') return kept
     }
   } catch {
     // An unreadable record names no run: this process names one.
   }
   const named = process.env.VINAYA_RUN_ID || fallback()
-  namedRunIds.add(named)
   try {
     ensureRunDir(dirname(path), runtimeDir)
     writeFileSync(path, `${named}\n`, { mode: 0o600 })
@@ -224,9 +216,7 @@ export function writeRunLifecycleEvent(
         ...(policy.max_rounds === undefined ? {} : { roundLimit: policy.max_rounds }),
         seats
       })
-      // A carried-on run does not know its round yet, and the one passed would open a second round 1.
-      if (options.round !== undefined && !carriedRunIds.has(where.runId))
-        startRoundOnHandle(where, options.round, options)
+      if (options.round !== undefined) startRoundOnHandle(where, options.round, options)
       break
     }
     case 'paused':
