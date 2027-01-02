@@ -1183,7 +1183,7 @@ describe('a published pull request that falls into conflict with the default bra
     /** What the read at a re-entry's start answers, when it differs from the poll's own state; THROW fails it. */
     atReentry?: 'OPEN' | 'MERGED' | 'CLOSED' | 'THROW'
   }
-  /** A stub run whose first run opens PR #70; each later run attaches to it, and its first mergeability read is the conflict the re-entry answers. */
+  /** A stub run whose first run opens a pull request; each later run attaches to it, and its first mergeability read is the conflict the re-entry answers. */
   function publishedRun(reads: Read[], runtimeDir?: string) {
     const run = stubRun({ runtimeDir })
     let reconciles = runtimeDir === undefined ? 0 : 1

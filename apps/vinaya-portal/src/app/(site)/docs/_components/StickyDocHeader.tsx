@@ -1,6 +1,6 @@
 'use client'
 
-import { FadeSwap } from '@vinaya/ui'
+import { ReadingBar } from '@vinaya/ui'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -15,19 +15,6 @@ type StickyDocHeaderProps = {
    * lands just under the bar with the bar already naming it.
    */
   activeOffset?: number
-}
-
-/** One level of the bar: its text cross-fades when it changes. */
-function Crumb({ text, strong }: { text: string; strong: boolean }) {
-  return (
-    <FadeSwap swapKey={text} className='min-w-0 shrink grid-cols-[minmax(0,1fr)]'>
-      <span
-        className={`block truncate transition-colors ${strong ? 'font-medium text-foreground' : 'text-muted-foreground'}`}
-      >
-        {text}
-      </span>
-    </FadeSwap>
-  )
 }
 
 /**
@@ -75,39 +62,14 @@ export function StickyDocHeader({
   }, [headingSelector, activeOffset])
 
   const bar = (
-    // `h-0 overflow-visible`: the bar overlays the page and never takes flow height.
-    <div
-      aria-hidden={!shown}
-      className={`sticky top-0 z-20 h-0 overflow-visible ${shown ? '' : 'pointer-events-none'}`}
-    >
-      {/* The fade sits on the frosted element itself, never on an ancestor: an ancestor below full opacity cuts the
-          blur off from the page behind it, so the frost would vanish while it fades. `transform-gpu` keeps the frost
-          on its own layer while the pane scrolls beneath it. */}
-      <div
-        className={`h-12 transform-gpu bg-background/70 font-sans text-sm backdrop-blur-md transition-opacity duration-300 supports-[backdrop-filter]:bg-background/60 ${
-          shown ? 'opacity-100' : 'opacity-0'
-        }`}
-      >
-        {/* The article's own box (`(guide)/layout.tsx`), so the crumbs start where the text starts. */}
-        <div className='mx-auto flex h-full max-w-[51rem] items-center gap-2 px-6 lg:px-12'>
-          <span className='max-w-[40%] shrink-0 truncate text-muted-foreground'>{title}</span>
-          <span className='text-muted-foreground/40' aria-hidden>
-            /
-          </span>
-          <Crumb text={active.section ?? 'Overview'} strong={!active.sub} />
-          <FadeSwap swapKey={active.sub ? 'sub' : 'none'} className='min-w-0 grid-cols-[minmax(0,1fr)]'>
-            {active.sub && (
-              <span className='flex min-w-0 items-center gap-2'>
-                <span className='text-muted-foreground/40' aria-hidden>
-                  /
-                </span>
-                <Crumb text={active.sub} strong />
-              </span>
-            )}
-          </FadeSwap>
-        </div>
-      </div>
-    </div>
+    <ReadingBar
+      shown={shown}
+      title={title}
+      section={active.section ?? 'Overview'}
+      sub={active.sub}
+      // the article's own box (`(guide)/layout.tsx`)
+      boxClassName='max-w-[51rem] lg:px-12'
+    />
   )
   return slot ? createPortal(bar, slot) : bar
 }

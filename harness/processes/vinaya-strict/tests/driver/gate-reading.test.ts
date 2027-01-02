@@ -1,5 +1,5 @@
 /**
- * Unit tests for `gate-reading.ts`'s own two seams (task `#595`):
+ * Unit tests for `gate-reading.ts`'s own seams:
  *
  *   - O3: `fetchMechanicalCheckRuns`'s dedupe reads the newest `started_at`
  *     per check-run name, not the highest `id`.
@@ -7,7 +7,7 @@
  *     backoff, before it counts as a real failure; a persistent one still
  *     throws after the bound.
  *
- *   - O1/O3 (`driver-lifecycle-v1` task 2, `#607`): `fetchFailingCheckRuns`
+ *   - O1/O3: `fetchFailingCheckRuns`
  *     carries each failing run's own id and `started_at` alongside its
  *     name — the identity a pause built from it can be audited against —
  *     and, because it reads the same already-deduped list, a failure a
@@ -200,7 +200,7 @@ exit 1
     expect(r.stderr).toBe('')
     const [conclusion, runs] = r.stdout.trim().split('\n')
     expect(conclusion).toBe('red')
-    // O3 (`#607`): the surviving run is named by id and started_at, not just
+    // The surviving run is named by id and started_at, not just
     // by check name — the audit trail a pause detail is later built from.
     expect(JSON.parse(runs as string)).toEqual([{ name: 'evidence-fresh', id: 1, startedAt: '2026-09-14T10:05:00Z' }])
   })

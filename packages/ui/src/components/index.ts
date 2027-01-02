@@ -144,6 +144,7 @@ export {
   VINAYA_ENGRAVING
 } from './engraved-mark'
 export { FadeSwap, type FadeSwapProps } from './fade-swap'
+export { ReadingBar } from './reading-bar'
 export { Input, type InputProps } from './input'
 export { Popover, PopoverContent, PopoverTrigger } from './popover'
 export {

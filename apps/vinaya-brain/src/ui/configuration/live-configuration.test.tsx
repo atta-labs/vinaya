@@ -82,6 +82,9 @@ afterEach(async () => {
 })
 
 async function show(reply: ConfigurationAnswer, address = '', props: { visitor?: boolean } = {}) {
+  // each call draws the page afresh, as opening an address does
+  await act(async () => root.unmount())
+  root = createRoot(container)
   answers = [Response.json(reply)]
   await act(async () =>
     root.render(
@@ -92,6 +95,18 @@ async function show(reply: ConfigurationAnswer, address = '', props: { visitor?:
   )
 }
 
+/** The address of a section's page. */
+const page = (section: string) => {
+  const part = CONFIGURATION_PARTS.find((each) => each.sections.some((one) => one.id === section))!
+  return `part=${part.id}&section=${section}`
+}
+/** The address of the page that holds a setting. */
+const at = (id: string) =>
+  page(
+    CONFIGURATION_PARTS.flatMap((part) => part.sections).find((section) =>
+      section.settings.some((setting) => setting.id === id)
+    )!.id
+  )
 const text = () => container.textContent ?? ''
 const row = (id: string) => container.querySelector(`[data-setting="${id}"]`) as HTMLElement
 /** Every value a row shows, in words. */
@@ -105,14 +120,17 @@ test.each([
   ['batch.maxCapacity', '2', 'tasks'],
   ['reviewPolicy.maxTaskMinutes', '0.5', 'hours']
 ])('shows singular or plural units for %s at %s in its row and window', async (id, value, unit) => {
-  await show(answer({ readings: { ...readings, [id]: { value } } }))
+  await show(answer({ readings: { ...readings, [id]: { value } } }), at(id))
   expect(shown(row(id))).toEqual([`${value} ${unit}`])
   await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe(`${value} ${unit}`)
 })
 
 test('keeps the unit of a number written in scientific notation', async () => {
-  await show(answer({ readings: { ...readings, findings: { value: '1e+22', more: ['2', '30', '5'] } } }), 'part=brain')
+  await show(
+    answer({ readings: { ...readings, findings: { value: '1e+22', more: ['2', '30', '5'] } } }),
+    at('findings')
+  )
   expect(shown(row('findings'))[0]).toBe('1e+22 times')
   await act(async () => row('findings').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe('1e+22 times')
@@ -122,7 +140,7 @@ test.each(['1', '2'])('keeps "a day" at %s regardless of singular or plural', as
   const id = 'council.automatic'
   await show(
     answer({ readings: { ...readings, [id]: { value: true, more: ['Claude Sonnet 5.6', '1', value, '10'] } } }),
-    'part=brain'
+    at(id)
   )
   expect(shown(row(id))).toContain(`${value} a day`)
 })
@@ -138,26 +156,20 @@ test.each(['1 minute and 10 minutes', '1.004 and 10 minutes'])(
   'shows the Mission Control reading %s in its row and window',
   async (value) => {
     const id = 'missionControl'
-    await show(answer({ readings: { ...readings, [id]: { value } } }), 'part=brain')
+    await show(answer({ readings: { ...readings, [id]: { value } } }), at(id))
     expect(row(id).textContent).toContain(value)
     await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
     expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe(value)
   }
 )
 
-for (const part of CONFIGURATION_PARTS) {
-  test(`${part.name} shows every setting once, under its section, and nothing that looks like it can be changed`, async () => {
-    await show(answer(), `part=${part.id}`)
-    expect(container.querySelectorAll('[data-setting]').length).toBe(
-      part.sections.reduce((sum, section) => sum + section.settings.length, 0)
-    )
-    for (const section of part.sections) {
-      const box = container.querySelector(`section[id="${section.id}"]`)!
-      expect([...box.querySelectorAll('[data-setting]')].map((each) => each.getAttribute('data-setting'))).toEqual(
-        section.settings.map((setting) => setting.id)
-      )
-    }
+for (const section of CONFIGURATION_PARTS.flatMap((part) => part.sections)) {
+  test(`${section.title} is a page of its own, with each of its settings once and nothing that looks like it can be changed`, async () => {
+    await show(answer(), page(section.id))
+    expect(container.querySelector('h1')!.textContent).toBe(section.title)
+    expect([...container.querySelectorAll('section')].map((each) => each.id)).toEqual([section.id])
     const rows = [...container.querySelectorAll('[data-setting]')]
+    expect(rows.map((each) => each.getAttribute('data-setting'))).toEqual(section.settings.map((setting) => setting.id))
     for (const each of rows) {
       expect(each.querySelector('[role="switch"], [role="combobox"], input, select, textarea')).toBeNull()
       const buttons = [...each.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))
@@ -170,6 +182,43 @@ for (const part of CONFIGURATION_PARTS) {
   })
 }
 
+test('the list at the left names every part and section, and marks the page that is open', async () => {
+  await show(answer(), page('reviews'))
+  const list = container.querySelector('nav[aria-label="Parts of Vinaya"]')!
+  const names = [...list.querySelectorAll('button')].map((each) => each.textContent)
+  expect(names).toEqual([
+    'vinaya.config.json',
+    ...CONFIGURATION_PARTS.flatMap((part) => [part.name, ...part.sections.map((each) => each.title)])
+  ])
+  expect(list.querySelector('[aria-current="page"]')!.textContent).toBe('Harness')
+  expect(list.querySelector('[aria-current="location"]')!.textContent).toBe('Reviews')
+})
+
+test('the whole file is a page of its own, marked alone in the list', async () => {
+  await show(answer({ file: { factoryMode: true } }), 'json=file')
+  const current = [...container.querySelectorAll('[aria-current]')].map((each) => each.getAttribute('aria-label'))
+  expect(current).toEqual(['The whole vinaya.config.json'])
+  expect(container.querySelector('[data-slot="file-view"]')!.textContent).toContain('"factoryMode": true')
+})
+
+test('a page offers its list and its JSON side by side, the list first', async () => {
+  const on = () => container.querySelector('[role="radio"][aria-checked="true"]')!.getAttribute('aria-label')
+  await show(answer(), page('limits'))
+  expect([...container.querySelectorAll('[role="radio"]')].map((each) => each.getAttribute('aria-label'))).toEqual([
+    'List',
+    'JSON'
+  ])
+  expect(on()).toBe('List')
+  await show(answer(), `${page('limits')}&json=page`)
+  expect(on()).toBe('JSON')
+  expect(container.querySelector('[data-setting]')).toBeNull()
+})
+
+test('an address that names no section opens the part at its first', async () => {
+  await show(answer(), 'part=log')
+  expect(container.querySelector('h1')!.textContent).toBe(CONFIGURATION_PARTS[1]!.sections[0]!.title)
+})
+
 test('a switch, a choice, a list and an empty text read as words', async () => {
   const some = {
     factoryMode: { value: true },
@@ -177,47 +226,51 @@ test('a switch, a choice, a list and an empty text read as words', async () => {
     scopeBoundary: { value: true },
     agentPackageServers: { value: '' }
   }
-  await show(answer({ readings: { ...readings, ...some } }))
-  expect(Object.keys(some).map((id) => shown(row(id))[0])).toEqual(['On', 'Off', 'Allow', 'Empty'])
+  const words: string[] = []
+  for (const id of Object.keys(some)) {
+    await show(answer({ readings: { ...readings, ...some } }), at(id))
+    words.push(shown(row(id))[0]!)
+  }
+  expect(words).toEqual(['On', 'Off', 'Allow', 'Empty'])
 })
 
 test('a limit this computer changes shows both values, a bar and the note', async () => {
   const id = 'reviewPolicy.readyPushTimeoutMinutes'
-  await show(answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }))
+  const changed = answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } })
+  const badge = (setting: string) => row(setting).querySelector('[data-slot="own-badge"]')
+  const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
+  await show(changed, at(id))
   expect(shown(row(id))).toEqual(['180 minutes'])
   expect(row(id).textContent).toContain('Yours, not the team’s 20 minutes')
   expect(row(id).className).toContain('before:bg-ring')
-  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Yours')
-  expect(row('reviewPolicy.maxRounds').querySelector('[data-slot="own-badge"]')!.textContent).toBe('Can be yours')
-  expect(row('reviewPolicy.codeReviewThreshold').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(badge(id)!.textContent).toBe('Yours')
   expect(text()).toContain('On this computer, 1 is yours')
   expect(text()).toContain('180 minutes, not the team’s 20 minutes')
-  const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
   expect(title('limits').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 is yours')
   expect(title('limits').querySelector('button')!.getAttribute('aria-label')).toBe('About your own values in Limits')
-  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('2 can be yours')
-  expect(title('who-decides').querySelector('[data-slot="own-badge"]')!.textContent).toBe('4 can be stricter')
-  expect(title('texts-and-tests').querySelector('[data-slot="own-badge"]')).toBeNull()
   expect(text()).toContain('You can change 15 more. Look forCan be yoursCan be stricter')
-  await act(async () => root.unmount())
-  root = createRoot(container)
-  await show(
-    answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }),
-    'part=log'
-  )
+  await show(changed, page('reviews'))
+  expect(badge('reviewPolicy.maxRounds')!.textContent).toBe('Can be yours')
+  expect(badge('reviewPolicy.codeReviewThreshold')).toBeNull()
+  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('2 can be yours')
+  await show(changed, page('who-decides'))
+  expect(title('who-decides').querySelector('[data-slot="own-badge"]')!.textContent).toBe('4 can be stricter')
+  await show(changed, page('texts-and-tests'))
+  expect(title('texts-and-tests').querySelector('[data-slot="own-badge"]')).toBeNull()
+  await show(changed, 'part=log')
   expect(text()).toContain('These are the team’s settings, read from the main branch on GitHub.')
   expect(text()).not.toContain('On this computer')
   expect(text()).not.toContain('Longest wait at the end')
 })
 
 test('a visitor sees every setting and no sign about a computer of their own', async () => {
-  await show(answer(), '', { visitor: true })
+  await show(answer(), page('reviews'), { visitor: true })
   expect(text()).toContain('These are the settings Vinaya’s own team uses, read from the main branch on GitHub.')
   expect(text()).toContain('Your own project has its own, in vinaya.config.json.')
   expect(text()).not.toContain('the info icon beside each one')
   expect(text()).not.toMatch(/can be yours|is yours|On this computer,/)
   expect(container.querySelector('[data-slot="own-badge"]')).toBeNull()
-  expect(container.querySelectorAll('[data-setting]').length).toBeGreaterThan(20)
+  expect(container.querySelectorAll('[data-setting]').length).toBeGreaterThan(5)
   await act(async () =>
     row('reviewPolicy.maxRounds').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click()
   )
@@ -238,9 +291,11 @@ test('a setting that can only be stricter says so, until the team’s value is t
 
 test('a limit the team locks carries the lock, and its window says the team locked it', async () => {
   const id = 'reviewPolicy.maxRounds'
-  await show(answer({ readings: { ...readings, [id]: { value: '8', locked: true } } }))
-  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Locked by the team')
+  const locked = answer({ readings: { ...readings, [id]: { value: '8', locked: true } } })
+  await show(locked, page('limits'))
   expect(row('reviewPolicy.maxTaskMinutes').querySelector('[data-slot="own-badge"]')).not.toBeNull()
+  await show(locked, at(id))
+  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Locked by the team')
   await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The team locked it')
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('vinaya.config.local.json')

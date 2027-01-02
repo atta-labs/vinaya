@@ -10,6 +10,12 @@ import { useLayoutEffect, useRef, useState } from 'react'
 export function useRoomBelow(from = 0) {
   const box = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState<number>()
+  const again = useRef<() => void>(() => {})
+  // A line above that leaves moves the element up and changes no watched size, since the page keeps the window's height:
+  // measured again at each draw of the caller, which the same line's leaving causes. An unchanged height draws nothing.
+  useLayoutEffect(() => {
+    again.current()
+  })
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
@@ -26,6 +32,7 @@ export function useRoomBelow(from = 0) {
       }
       setHeight(window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - under)
     }
+    again.current = measure
     measure()
     window.addEventListener('resize', measure)
     // what stands above can come, go or change height after the first draw

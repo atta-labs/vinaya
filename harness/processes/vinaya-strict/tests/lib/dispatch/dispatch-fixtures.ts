@@ -42,7 +42,7 @@ export function pathWithoutRealVendors(): string {
 }
 
 /**
- * O1 (Issue #670) — every fixture below that starts a role spawns its fake
+ * Every fixture below that starts a role spawns its fake
  * vendor as a GRANDCHILD of a throwaway subprocess script
  * (`runDispatch`/`runScriptWithBudget`/`spawnBudgeted`), never a direct
  * child of this test process: the outer subprocess's own budget kill
@@ -112,7 +112,7 @@ export function collectLaunchedChildren(dir: string): LaunchedChild[] {
  * long enough, on a busy host, for the OS to recycle that exact number for
  * an unrelated process. `getProcessSnapshot`/`matchesCapturedIdentity` are
  * the SAME identity guard `dispatch.ts`'s own `terminateLaunchedChildOnShutdown`
- * already applies (that function's own round 4 security HIGH) — reused
+ * already applies (that function's own security guard) — reused
  * here rather than reimplemented, so a recycled pid is refused identically
  * on both paths. A pid already gone (`getProcessSnapshot` returns `null`)
  * needs no signal at all.
@@ -155,7 +155,7 @@ export function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak the in-process loop harness guards against.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -231,8 +231,7 @@ export function runScriptWithBudget(script: string, cwd: string, env: NodeJS.Pro
 }
 
 /**
- * Issue #660, O3 round 5 (reviewer BLOCKER F1 / security HIGH F1) — every
- * remaining direct `spawnSync` call below bypasses `runDispatch`/
+ * Every remaining direct `spawnSync` call below bypasses `runDispatch`/
  * `runScriptWithBudget` for a return-shape reason each call site's own
  * comment explains (raw `stderr`, a raw `SpawnSyncReturns` a test reads
  * `.status`/`.signal` off directly, or a `bun <script>` invocation that
@@ -284,7 +283,7 @@ export function writeFakeBinary(dir: string, name: string, script: string): stri
  * single, stable process image throughout, so identity capture and every
  * later re-check always agree.
  *
- * O3 (Issue #670) — bounded to 30s rather than an unbounded wait: every
+ * Bounded to 30s rather than an unbounded wait: every
  * caller of this fixture kills it (or lets it be killed) well inside that
  * window, but a teardown that never runs for whatever reason still cannot
  * leave this process burning a core for hours, the way an unbounded
@@ -302,7 +301,7 @@ export function writeIdentityStableFakeBinary(dir: string, name: string): string
 }
 
 export function outboxLines(home: string, issue: number | 'none'): unknown[] {
-  // [task-files-v1] 5, O1: the default `logs` destination is now a folder
+  // The default `logs` destination is now a folder
   // under this repository's own `runtimeDir` — never the machine-global
   // `~/.vinaya/outbox/` these fixtures resolve to `unresolved` (no git
   // origin in the scratch `cwd`).
@@ -526,7 +525,7 @@ export function readArgv(path: string): string[] {
  * A Developer dispatch's argv with its turn-result flag pair removed —
  * Claude's `--json-schema <schema>`, Codex's `--output-schema <file>` —
  * asserting the pair was there: every Developer dispatch asks for its turn
- * result as the CLI's native structured output (#1125).
+ * result as the CLI's native structured output.
  */
 export function withoutTurnResultFlag(argv: string[], flag: '--json-schema' | '--output-schema'): string[] {
   const i = argv.indexOf(flag)
@@ -549,7 +548,7 @@ export const RESUME_VENDOR_FIXTURES: ResumeVendorFixture[] = [
     firstStdout: (id) => `{"session_id":"${id}","usage":{"input_tokens":1,"output_tokens":1}}`,
     // `--verbose` is required by the CLI when `-p` is paired with
     // `stream-json`; the resume path streams for the same reason the first
-    // turn does (Issue #447, O5).
+    // turn does.
     resumeArgv: (id) => ['-p', '-r', id, '--verbose', '--output-format', 'stream-json', '--setting-sources', '']
   },
   {
@@ -570,7 +569,7 @@ export const RESUME_VENDOR_FIXTURES: ResumeVendorFixture[] = [
 ]
 
 /**
- * Observability (Issue #450). The four behaviours this task added were shipped
+ * Observability. Four behaviours were shipped
  * with no test of their own; these cover each one at the level it can honestly
  * be reached. `timeoutWarningLeadMs` and `openOutputTee` are imported directly
  * — they are pure-enough units that need no spawned process, unlike the

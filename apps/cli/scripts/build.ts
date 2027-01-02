@@ -160,6 +160,19 @@ function normalizeExecutable(outFile: string): void {
   chmodSync(outFile, 0o755)
 }
 
+/**
+ * `jsonc-parser`, the settings library's parser, names a UMD file as its `main`: that file asks for its own parts at
+ * run time, which a bundle no longer has. Its ES module files are bundled instead.
+ */
+const jsoncParserAsModules: Bun.BunPlugin = {
+  name: 'jsonc-parser-as-modules',
+  setup(builder) {
+    const fromSettings = createRequire(join(pkgRoot, '..', '..', 'packages', 'settings', 'package.json'))
+    const entry = fromSettings.resolve('jsonc-parser').replace(/([\\/])umd([\\/])/, '$1esm$2')
+    builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({ path: entry }))
+  }
+}
+
 async function build(entrypoints: string[], outdir: string, naming = '[name].[ext]'): Promise<void> {
   // `naming: '[name].[ext]'` — flat by basename only. Bun's default naming
   // template includes `[dir]`, computed relative to the entrypoints' common
@@ -177,6 +190,7 @@ async function build(entrypoints: string[], outdir: string, naming = '[name].[ex
     // `dist/` under `import`: the CLI inlines the source, so it never needs that
     // package built first.
     conditions: ['source'],
+    plugins: [jsoncParserAsModules],
     naming
   })
   if (!result.success) {

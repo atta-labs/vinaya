@@ -855,7 +855,7 @@ describe('deriveLoopState', () => {
     })
   })
 
-  // `#548` v3, O2: a dead lock with no decided pause/publish is what an
+  // A dead lock with no decided pause/publish is what an
   // uncaught error mid-loop leaves behind — the driver's own
   // `recordDriverExited` appends exactly this line shape to the role log.
   it('reports exited, naming the reason and last decision, when the lock is dead and the role log carries a driver_exited trace', () => {

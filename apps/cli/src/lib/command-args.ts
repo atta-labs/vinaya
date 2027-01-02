@@ -19,7 +19,7 @@ const OWN_HELP = new Set([
   'task continue'
 ])
 
-const GROUPS = new Set(['batch', 'council', 'task', 'vibe', 'new', 'pr'])
+const GROUPS = new Set(['batch', 'config', 'council', 'task', 'vibe', 'new', 'pr'])
 
 /** Removed commands, each with the line that names what replaced it. */
 export const REMOVED_COMMANDS: Record<string, string> = {
@@ -40,6 +40,8 @@ export const OPTIONS: Record<string, Record<string, OptionShape>> = {
   'init product': { '--dry-run': 'flag', '--yes': 'flag', '--path': 'next' },
   upgrade: { '--dry-run': 'flag', '--yes': 'flag', '--diff': 'flag', '--regenerate-managed': 'next' },
   eject: { '--dry-run': 'flag', '--yes': 'flag' },
+  'config list': { '--changed': 'flag', '--json': 'flag' },
+  'config get': { '--json': 'flag' },
   doctor: { '--json': 'flag' },
   doctrine: { '--role': 'next', '--template': 'next', '--print': 'flag', '--json': 'flag' }
 }

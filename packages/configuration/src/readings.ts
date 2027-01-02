@@ -22,6 +22,7 @@ import {
 } from '@harness/workflow/tools/task-contract/review-policy'
 import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture'
 import type { SettingReading, SettingValue } from './answer'
+import { type ShownFile, shownFile } from './file'
 import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, OWN_SETTINGS } from './settings'
 import { valueWords } from './words'
 
@@ -57,7 +58,12 @@ export type ReadingContext = {
   logKeys: boolean
 }
 
-export type Readings = { readings: Record<string, SettingReading>; changedHere: number }
+export type Readings = {
+  readings: Record<string, SettingReading>
+  changedHere: number
+  /** The team's file, with what the screen hides left out. */
+  file: ShownFile
+}
 
 /** A locked setting by its name on the screen; the name of a group of settings stays as the file writes it. */
 const settingName = (key: string): string =>
@@ -66,7 +72,7 @@ const settingName = (key: string): string =>
   )?.name ?? key
 
 const AT_EACH_START = 'At each start'
-const OWN_FOLDER = 'Your own folder'
+export const OWN_FOLDER = 'Your own folder'
 const OWN_COMMAND = 'Your own command'
 const NO_LIMIT = 'No limit'
 const RUNS_ON = { laptop: 'On this computer', team: 'On a team server', public: 'On the Vinaya website' }
@@ -92,7 +98,7 @@ function silenceWords(quiet: number, dead: number): string {
 const counted = (count: number, one: string, many: string, none = 'None'): string =>
   count === 0 ? none : `${count} ${count === 1 ? one : many}`
 
-const isAbsolutePath = (text: string): boolean => /^(?:[/~\\]|[a-zA-Z]:[\\/])/.test(text)
+export const isAbsolutePath = (text: string): boolean => /^(?:[/~\\]|[a-zA-Z]:[\\/])/.test(text)
 
 const folderText = (folder: string | undefined): string =>
   folder === undefined ? '' : isAbsolutePath(folder) ? OWN_FOLDER : folder
@@ -101,14 +107,14 @@ const folderText = (folder: string | undefined): string =>
  * A command is known by its program's plain name alone. Any argument may name a folder of a computer or carry a
  * credential, in more shapes than can be listed, so none is ever shown: "…" says there are some.
  */
-function commandText(parts: readonly string[]): string {
+export function commandText(parts: readonly string[]): string {
   const [program = '', ...args] = parts
   if (!/^[a-z][a-z0-9._-]{0,23}$/i.test(program)) return OWN_COMMAND
   return args.length > 0 ? `${program} …` : program
 }
 
 /** A web address by its server alone: a user, a path, a query or a fragment may each carry a key. "…" stands for a path. */
-function addressText(url: string | undefined): string {
+export function addressText(url: string | undefined): string {
   if (url === undefined || !URL.canParse(url)) return ''
   const parsed = new URL(url)
   return /^https?:$/.test(parsed.protocol) ? `${parsed.origin}${parsed.pathname === '/' ? '' : '/…'}` : ''
@@ -313,5 +319,5 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     readings[id] = { ...own, team: valueWords(control, team.value, standard) }
   }
   if (changedHere > 0) readings['vinaya.config.local.json'] = { value: `${changedHere} changed` }
-  return { readings, changedHere }
+  return { readings, changedHere, file: shownFile(config) }
 }
