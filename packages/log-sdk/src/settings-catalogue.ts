@@ -15,11 +15,13 @@ export type LogSetting<T> = {
   schema: z.ZodType<T, z.ZodTypeDef, unknown>
   /** The value when no file sets one; `undefined` when there is none. */
   default: T
-  /**
-   * The team's file in the checkout. A caller that runs unattended also reads the default branch's copy and honours a
-   * destination, or a header, only as both copies give it.
-   */
+  /** The team's file in the checkout. */
   readFrom: 'checkout'
+  /**
+   * What a caller running with nobody at it must do beyond that: honour the value only as the checkout and the
+   * default branch both give it, take the default branch's, or take the default. Absent, no such rule.
+   */
+  unattended?: 'both-copies' | 'default-branch' | 'default'
   machineFile: 'may-set'
   ownFile: { may: 'nothing' }
   writtenBy: 'team'
@@ -59,7 +61,8 @@ function entry<T>(
   help: string,
   schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   fallback: T,
-  shown: boolean
+  shown: boolean,
+  unattended?: LogSetting<T>['unattended']
 ): LogSetting<T> {
   return {
     name,
@@ -68,6 +71,7 @@ function entry<T>(
     schema,
     default: fallback,
     readFrom: 'checkout',
+    ...(unattended === undefined ? {} : { unattended }),
     machineFile: 'may-set',
     ownFile: { may: 'nothing' },
     writtenBy: 'team',
@@ -80,24 +84,34 @@ const folder = entry(
   'The folder records are written to.',
   absolutePathSchema('logs.folder').optional(),
   undefined,
-  false
+  false,
+  'both-copies'
 )
-const url = entry('logs.url', 'The server records are sent to.', urlSchema.optional(), undefined, false)
+const url = entry('logs.url', 'The server records are sent to.', urlSchema.optional(), undefined, false, 'both-copies')
 const otlpAddress = entry(
   'logs.otlp.url',
   'The OpenTelemetry base address.',
   otlpUrlSchema.optional(),
   undefined,
-  false
+  false,
+  'default-branch'
 )
 const otlpHeaders = entry(
   'logs.otlp.headers',
   'The headers sent to the OpenTelemetry address.',
   headersSchema.optional(),
   undefined,
-  false
+  false,
+  'default-branch'
 )
-const headers = entry('logs.headers', 'The headers sent to the server.', headersSchema.optional(), undefined, false)
+const headers = entry(
+  'logs.headers',
+  'The headers sent to the server.',
+  headersSchema.optional(),
+  undefined,
+  false,
+  'both-copies'
+)
 const readHeaders = entry(
   'logs.readHeaders',
   'The headers a read of the server carries.',
@@ -108,7 +122,7 @@ const readHeaders = entry(
 // Its own constant keeps the published `DEFAULT_KEEP_DAYS` typed as the number itself.
 const KEEP_DAYS = 90 as const
 const keepDays = {
-  ...entry<number>('logs.keepDays', "Days a run's local copy is kept.", wholeDaysSchema, KEEP_DAYS, true),
+  ...entry<number>('logs.keepDays', "Days a run's local copy is kept.", wholeDaysSchema, KEEP_DAYS, true, 'default'),
   default: KEEP_DAYS
 }
 const keepUnsentDays = entry<number>(
@@ -116,14 +130,16 @@ const keepUnsentDays = entry<number>(
   'Days a file with an undelivered record is kept.',
   wholeDaysSchema,
   30,
-  true
+  true,
+  'default'
 )
 const sendSeconds = entry<number>(
   'logs.sendSeconds',
   "Seconds a process's exit waits on sending.",
   sendSecondsSchema,
   3,
-  true
+  true,
+  'default'
 )
 const events = entry<CustomEventDeclarations | undefined>(
   'logs.events',
@@ -163,7 +179,8 @@ const logs = entry<z.infer<typeof logsValueSchema> | undefined>(
   'Where the Log keeps and sends its records; false turns it off.',
   logsValueSchema.optional(),
   undefined,
-  false
+  false,
+  'both-copies'
 )
 
 /** Every Log setting. `logs` comes last, so a bad value is reported under the key that holds it. */

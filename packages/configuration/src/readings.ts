@@ -1,3 +1,5 @@
+import { LOG_SETTINGS } from '@attalabs/vinaya-log-sdk/settings-catalogue'
+import { COUNCIL_SETTINGS } from '@harness/kernel/config/catalogue'
 import { thresholdsOf } from '@harness/kernel/telemetry/findings-live'
 import {
   isHardSetting,
@@ -32,18 +34,18 @@ import { valueWords } from './words'
 /*
  * The defaults below are exported by modules that run the factory. Importing those into a web app pulls the whole
  * engine into its bundle and fails its build, so they are written again here; a test reads each source file and
- * fails when a value there changes.
+ * fails when a value there changes. A setting with a catalogue entry takes its default from the entry instead.
  */
 export const FACTORY_DEFAULTS = {
   dispatchTimeoutMs: 14_400_000,
   reviewerTimeoutMs: 1_200_000,
   commandTimeoutMs: 900_000,
-  maxRuns: 20,
+  maxRuns: COUNCIL_SETTINGS.maxRuns.default,
   batchCapacity: 1,
   maxRounds: DEFAULT_MAX_ROUNDS,
-  keepDays: 90,
-  keepUnsentDays: 30,
-  sendBoundMs: 3_000
+  keepDays: LOG_SETTINGS.keepDays.default,
+  keepUnsentDays: LOG_SETTINGS.keepUnsentDays.default,
+  sendBoundMs: LOG_SETTINGS.sendSeconds.default * 1000
 } as const
 
 export type ReadingContext = {

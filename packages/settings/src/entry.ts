@@ -38,6 +38,12 @@ export type Setting<T = unknown, C extends Copy = Copy> = {
   /** The value when no file sets one; `undefined` when there is none. */
   default: T
   readFrom: C
+  /**
+   * What a caller running with nobody at it must do beyond `readFrom`, which an opening does not do for it:
+   * honour the value only as both copies give it, take the default branch's, or take the default. Absent, the
+   * entry records no such rule.
+   */
+  unattended?: 'both-copies' | 'default-branch' | 'default'
   /** Whether the machine-wide file may set it, or is ignored for it. */
   machineFile: 'may-set' | 'ignored'
   ownFile: OwnFilePolicy<T>

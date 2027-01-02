@@ -215,6 +215,7 @@
       "dependencies": {
         "@attalabs/harness": "workspace:*",
         "@attalabs/process-vinaya": "workspace:*",
+        "@attalabs/vinaya-log-sdk": "workspace:*",
       },
       "devDependencies": {
         "typescript": "^5.7.0",

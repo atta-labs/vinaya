@@ -18,7 +18,7 @@ import {
 
 type Facts<T> = Pick<Setting<T>, 'name' | 'help' | 'group' | 'default'> & {
   schema: z.ZodType<unknown, z.ZodTypeDef, unknown>
-} & Partial<Pick<Setting<T>, 'machineFile' | 'ownFile' | 'writtenBy' | 'public'>>
+} & Partial<Pick<Setting<T>, 'machineFile' | 'ownFile' | 'writtenBy' | 'public' | 'unattended'>>
 
 function entry<T, C extends 'checkout' | 'default-branch'>(readFrom: C, facts: Facts<T>): Setting<T, C> {
   return {
@@ -79,6 +79,7 @@ export const RUNTIME_DIR_SETTING = checkout<string | undefined>({
   group: 'Runs',
   schema: fixed.runtimeDir,
   default: undefined,
+  unattended: 'both-copies',
   // A machine-wide folder carries no repository segment.
   machineFile: 'ignored',
   public: false

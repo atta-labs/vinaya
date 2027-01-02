@@ -213,6 +213,13 @@ describe('the library answers each kernel and Log setting as today’s reader do
   })
 })
 
+test('each entry records what a caller with nobody at it must do', () => {
+  const ruled = (rule: string) => settings.filter((setting) => setting.unattended === rule).map(({ name }) => name)
+  expect(ruled('both-copies')).toEqual(['runtimeDir', 'logs.folder', 'logs.url', 'logs.headers', 'logs'])
+  expect(ruled('default-branch')).toEqual(['logs.otlp.url', 'logs.otlp.headers'])
+  expect(ruled('default')).toEqual(['logs.keepDays', 'logs.keepUnsentDays', 'logs.sendSeconds'])
+})
+
 // Objects a person's own file turns off whole: one entry each, their keys pinned below.
 const WHOLE = ['council.automatic', 'council.advisor']
 // A group that is a setting itself: `false` turns it off.
