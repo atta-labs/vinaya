@@ -118,6 +118,9 @@ The caller passes the trusted opening its fetch of the default branch's file, wh
 
 A change takes two steps.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:export async function planVinayaSettingChange( -->
+`vinaya config set` and `unset` reach them through `planVinayaSettingChange`, in the Vinaya process's `integration/config-command.ts`, for the `team` and `own` files. It refuses inside an agent's run before planning, gives `checkFile` the configuration schema's rules for the team's file, redacts credentials in the difference, and leaves a parser's words out of a refusal.
+
 <!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:export function planChange( -->
 1. `planChange` takes the setting's name, the file (`team`, `own` or `machine`) and either a value or `remove: true`. It returns a plan holding the exact lines removed and added, or a refusal with its reason. It writes nothing.
 <!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:export function applyChange( -->

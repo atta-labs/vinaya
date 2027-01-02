@@ -419,6 +419,35 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'config set',
+    needs: ['forge'],
+    description: 'Change one setting, after showing the difference and asking',
+    flags: [
+      { flag: '--own', description: 'Write your own file, vinaya.config.local.json, instead of the team’s' },
+      { flag: '--yes', description: 'Write without asking; needed where there is no terminal' },
+      { flag: '--json', description: 'Enveloped JSON output (schema: 1)' }
+    ],
+    details: [
+      'Run `vinaya config set <name> <value>`. The value is read as JSON where the setting accepts it, else as plain words. It shows the lines the change removes and adds, asks, then writes `vinaya.config.json`, or with `--own` your own file. It writes the working copy only and commits nothing.',
+      'It is refused inside an agent’s run, and for a value or a file the settings library refuses. A refusal prints its reason and exits 2. A change nobody could confirm exits 1.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'config unset',
+    needs: ['forge'],
+    description: 'Remove one setting from a file, after showing the difference and asking',
+    flags: [
+      { flag: '--own', description: 'Remove it from your own file instead of the team’s' },
+      { flag: '--yes', description: 'Write without asking; needed where there is no terminal' },
+      { flag: '--json', description: 'Enveloped JSON output (schema: 1)' }
+    ],
+    details: [
+      'Run `vinaya config unset <name>`. The setting then takes what the other files and the default give. It shows, asks, writes and refuses as `config set` does.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'doctor',
     needs: ['forge'],
     description: 'Diagnose hook, workflow, and config health — report only, never mutates',
