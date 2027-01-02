@@ -28,6 +28,7 @@ import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
 import { BAR_SLIDE, useBarAway } from './bar-away'
+import { BarLine } from './bar-line'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
 /** Each screen's name on a phone, where the five share the bar with the logo, the look and About. */
@@ -257,7 +258,13 @@ export function BrainHeader({
               <span className='hidden lg:flex'>
                 <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} wide />
               </span>
-              <Text as='span' size='sm' tone='muted' aria-hidden className='hidden lg:inline'>
+              <Text
+                as='span'
+                size='sm'
+                tone={pulse.tone === 'updating' ? 'warning' : pulse.tone === 'down' ? 'destructive' : 'muted'}
+                aria-hidden
+                className='hidden lg:inline'
+              >
                 {pulseWord(pulse)}
               </Text>
               <span className='sr-only' data-board-field='pulse-text'>
@@ -294,6 +301,7 @@ export function BrainHeader({
             </NavigationMenu>
           </div>
         </ChromeFrame>
+        {pulse.tone === 'updating' || pulse.tone === 'idle' ? <BarLine /> : null}
       </header>
       <BarPanelsBackdrop />
       <NavigationMenuViewport />

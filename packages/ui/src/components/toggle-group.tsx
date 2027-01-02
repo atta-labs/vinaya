@@ -1,6 +1,8 @@
 'use client'
 
+import * as Ariakit from '@ariakit/react'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { motion, useReducedMotion } from 'motion/react'
 import * as React from 'react'
 import { cn } from '../lib/utils'
 import { RadioGroup, type RadioGroupProps, RadioItem, type RadioItemProps } from './radio-group'
@@ -20,8 +22,8 @@ const toggleGroupVariants = cva('inline-flex w-fit max-w-full items-center gap-1
 
 const toggleGroupItemVariants = cva(
   [
-    'inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md font-normal text-muted-foreground transition-colors',
-    'hover:text-foreground data-checked:bg-primary data-checked:text-primary-foreground',
+    'relative isolate inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md font-normal text-muted-foreground transition-colors',
+    'hover:text-foreground data-checked:text-primary-foreground',
     'disabled:pointer-events-none disabled:opacity-50',
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
   ],
@@ -30,7 +32,9 @@ const toggleGroupItemVariants = cva(
       size: {
         sm: 'h-8 px-3 text-sm',
         default: 'h-9 px-4 text-base max-lg:h-11',
-        lg: 'h-11 px-5 text-base'
+        lg: 'h-11 px-5 text-base',
+        // a sign alone, square
+        icon: 'size-8 max-lg:size-11'
       }
     },
     defaultVariants: { size: 'default' }
@@ -39,7 +43,7 @@ const toggleGroupItemVariants = cva(
 
 type ToggleGroupSize = NonNullable<VariantProps<typeof toggleGroupItemVariants>['size']>
 
-const ToggleGroupSizeContext = React.createContext<ToggleGroupSize>('default')
+const ToggleGroupContext = React.createContext<{ size: ToggleGroupSize; fill: string }>({ size: 'default', fill: '' })
 
 type ToggleGroupProps = Omit<RadioGroupProps, 'value'> &
   VariantProps<typeof toggleGroupVariants> & {
@@ -51,8 +55,11 @@ type ToggleGroupProps = Omit<RadioGroupProps, 'value'> &
 
 /** Two or three views or settings side by side, one of them on. Name it with `aria-label`. */
 function ToggleGroup({ type, variant, size = 'default', className, ...props }: ToggleGroupProps) {
+  // one name a group, so the fill slides between its own items and never to another group's
+  const fill = React.useId()
+  const context = React.useMemo(() => ({ size, fill }), [size, fill])
   return (
-    <ToggleGroupSizeContext.Provider value={size}>
+    <ToggleGroupContext.Provider value={context}>
       <RadioGroup
         className={cn(toggleGroupVariants({ variant }), className)}
         {...props}
@@ -60,14 +67,17 @@ function ToggleGroup({ type, variant, size = 'default', className, ...props }: T
         data-type={type}
         data-variant={variant ?? 'default'}
       />
-    </ToggleGroupSizeContext.Provider>
+    </ToggleGroupContext.Provider>
   )
 }
 
 type ToggleGroupItemProps = Omit<RadioItemProps, 'render'>
 
-function ToggleGroupItem({ className, ...props }: ToggleGroupItemProps) {
-  const size = React.useContext(ToggleGroupSizeContext)
+function ToggleGroupItem({ className, children, ...props }: ToggleGroupItemProps) {
+  const { size, fill } = React.useContext(ToggleGroupContext)
+  const store = Ariakit.useRadioContext()
+  const on = Ariakit.useStoreState(store, (state) => state?.value === props.value)
+  const still = useReducedMotion() ?? false
   return (
     <RadioItem
       render={<button type='button' />}
@@ -76,7 +86,18 @@ function ToggleGroupItem({ className, ...props }: ToggleGroupItemProps) {
       className={cn(toggleGroupItemVariants({ size }), className)}
       {...props}
       data-slot='toggle-group-item'
-    />
+    >
+      {on ? (
+        <motion.span
+          aria-hidden
+          data-slot='toggle-group-fill'
+          layoutId={fill}
+          transition={still ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 38 }}
+          className='absolute inset-0 -z-10 rounded-md bg-primary'
+        />
+      ) : null}
+      {children}
+    </RadioItem>
   )
 }
 

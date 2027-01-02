@@ -21,6 +21,9 @@ import {
   ToggleGroupItem,
   toneClasses
 } from '../components'
+import { motion } from 'motion/react'
+import { WINDOW_SURFACE } from '../lib/texture'
+import { cn } from '../lib/utils'
 import { COUNTED_STATES, type CountedState, StateCounts } from '../components/state-counts'
 import { Listening } from '../brain/listening'
 import { ReadingLog } from '../brain/reading-log'
@@ -28,7 +31,7 @@ import { useStill } from '../brain/working-line'
 import { MERGED_SHOWN, type MergedEntry, QuietBoard, WAITING_SHOWN } from './quiet-board'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
-import { SquareTerminal, X } from 'lucide-react'
+import { Clock, PanelLeft, Rows3, SquareTerminal, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MissionControlLinks, MissionControlState, RepositoryState } from '@vinaya/mission-control'
 import {
@@ -289,37 +292,68 @@ function emptyFeedText(status: BoardStatus): string {
   }
 }
 
+/** A dropped connection that comes back sooner than this shows no box: seconds. */
+const LOST_SECONDS = 4
+
 /**
  * The connection's standing over a picture, when there is something to say; nothing while it is live. A reading that
- * begins at the newest records is how the board always works, so it is no notice either.
+ * begins at the newest records is how the board always works, so it is no notice either. It is a line in the page's
+ * own flow; `floating` is the app's screens, where it hangs over the foot of the window so nothing moves, reading the
+ * Log is left to the top bar (`BarLine`), and a drop the page is still repairing by itself shows only once it lasts.
  */
 export function ConnectionNotice({
   status,
   detail,
   reconnect,
+  floating = false,
   className
 }: {
   status: BoardStatus
   detail?: ReactNode
   /** The way to connect again (`useReconnect`), held by the page around the notice, which outlives it. */
   reconnect: Reconnect
+  floating?: boolean
   className?: string
 }) {
   if (LIVE_KINDS.has(status.kind)) return null
+  // a pressed Reconnect keeps its box while the page tries, so the button and the focus stay
+  if (floating && PANEL_STATES[status.kind] === 'loading' && !reconnect.retrying) return null
+  const panel = (
+    <StatePanel
+      size='line'
+      state={PANEL_STATES[status.kind]}
+      title={status.label}
+      detail={detail}
+      {...reconnect}
+      retryLabel='Reconnect'
+      data-board-badge={status.kind}
+    >
+      {status.detail}
+    </StatePanel>
+  )
+  if (!floating)
+    return (
+      <section aria-label='Connection' className={className} data-board-part='status'>
+        {panel}
+      </section>
+    )
+  const waits = reconnect.onRetry === undefined && status.kind === 'disconnected'
   return (
-    <section aria-label='Connection' className={className} data-board-part='status'>
-      <StatePanel
-        size='line'
-        state={PANEL_STATES[status.kind]}
-        title={status.label}
-        detail={detail}
-        {...reconnect}
-        retryLabel='Reconnect'
-        data-board-badge={status.kind}
-      >
-        {status.detail}
-      </StatePanel>
-    </section>
+    <motion.section
+      aria-label='Connection'
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: waits ? LOST_SECONDS : 0, duration: 0.2 }}
+      className={cn('fixed inset-x-4 bottom-4 z-40 mx-auto max-w-xl', className)}
+      data-board-part='status'
+      data-floating=''
+    >
+      <Frame size='md'>
+        <FrameSurface data-unlit='' className={cn('rounded-xl px-4 py-3.5', WINDOW_SURFACE)}>
+          {panel}
+        </FrameSurface>
+      </Frame>
+    </motion.section>
   )
 }
 
@@ -637,6 +671,7 @@ export type LiveListProps = {
 /** How the board draws its tasks. */
 const BOARD_VIEWS = { line: 'Line', clock: 'Clock', console: 'Console' } as const
 export type BoardView = keyof typeof BOARD_VIEWS
+const BOARD_VIEW_ICONS = { line: Rows3, clock: Clock, console: PanelLeft }
 
 /** Where the browser keeps the view last picked. */
 const VIEW_KEY = 'vinaya-board-view'
@@ -853,13 +888,56 @@ export function LiveList({
         data-unlit=''
       >
         {unstarted ? <FirstTask /> : null}
-        {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
-        {unstarted || calm || view === 'console' ? null : (
-          <StateCounts counts={counted ? counts : null} picked={shown} onPickedChange={setShown} />
+        {/* one bar: the counts and, at its right, the views and the live feed */}
+        {unstarted || calm ? null : (
+          <StateCounts
+            counts={counted ? counts : null}
+            picked={shown}
+            onPickedChange={setShown}
+            tools={
+              <>
+                {narrow || compact ? null : (
+                  <ToggleGroup
+                    type='single'
+                    variant='outline'
+                    size='sm'
+                    aria-label='Board view'
+                    value={view}
+                    onValueChange={(next) => setView(next as BoardView)}
+                  >
+                    {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => {
+                      const Icon = BOARD_VIEW_ICONS[name]
+                      return (
+                        <ToggleGroupItem
+                          key={name}
+                          value={name}
+                          aria-label={`${BOARD_VIEWS[name]} view`}
+                          title={`${BOARD_VIEWS[name]} view`}
+                        >
+                          <Icon aria-hidden />
+                        </ToggleGroupItem>
+                      )
+                    })}
+                  </ToggleGroup>
+                )}
+                <Toggle
+                  variant='outline'
+                  pressed={feedOpen}
+                  onPressedChange={setFeedOpen}
+                  aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+                  title={feedOpen ? 'Close the live feed' : 'Terminal'}
+                  data-board-control='feed'
+                  size='icon-touch'
+                >
+                  <SquareTerminal aria-hidden />
+                </Toggle>
+              </>
+            }
+          />
         )}
         <ConnectionNotice
+          floating
           status={status}
-          className='rounded-xl bg-card px-4 py-3.5 lg:px-6'
           reconnect={reconnect}
           detail={
             repos.length < 2 ? undefined : (
@@ -913,42 +991,10 @@ export function LiveList({
           />
         ) : (
           <Frame className='flex flex-col'>
-            <div className='flex flex-wrap items-center justify-between gap-2 px-2 pt-1'>
-              <Heading level={2} variant='subtitle'>
-                Tasks
-              </Heading>
-              <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
-                {narrow || compact ? null : (
-                  <ToggleGroup
-                    type='single'
-                    variant='outline'
-                    size='sm'
-                    aria-label='Board view'
-                    value={view}
-                    onValueChange={(next) => setView(next as BoardView)}
-                  >
-                    {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
-                      <ToggleGroupItem key={name} value={name}>
-                        {BOARD_VIEWS[name]}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                )}
-                <Toggle
-                  variant='outline'
-                  pressed={feedOpen}
-                  onPressedChange={setFeedOpen}
-                  aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-                  title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-                  data-board-control='feed'
-                  className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
-                >
-                  <SquareTerminal aria-hidden />
-                  Terminal
-                </Toggle>
-              </span>
-            </div>
-            {(view === 'console' ? allRows : rows).length === 0 ? (
+            <Heading level={2} className='sr-only'>
+              Tasks
+            </Heading>
+            {rows.length === 0 ? (
               <FrameSurface className='flex flex-col'>
                 <div className='flex flex-1 flex-col' data-board-part='list'>
                   {quiet ? (
@@ -983,12 +1029,11 @@ export function LiveList({
                   />
                 ) : view === 'console' ? (
                   <ConsoleView
-                    rows={allRows.map(({ repository, task }) => ({
+                    rows={rows.map(({ repository, task }) => ({
                       repositoryId: repository.id,
                       repository: repositoryName(repository),
                       task
                     }))}
-                    zeroStates={COUNTED_STATES.filter((name) => counts[name] === 0)}
                     now={now}
                     links={links}
                     animated={!motionPaused}
@@ -1021,6 +1066,8 @@ export function LiveList({
       </KeepPlace>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent
+          within='content'
+          data-unlit=''
           showCloseButton={false}
           className='flex flex-col gap-0 bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-190'
         >

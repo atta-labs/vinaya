@@ -4,6 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /** The top bar's height, in pixels (`h-14`). */
 export const BAR_HEIGHT = 56
+/** Whether the bar goes away as the page scrolls. Off for now: too much moved at once. */
+export const BAR_HIDES: boolean = false
 /** How far the page goes one way before the bar follows, in pixels: a small slip of the hand moves nothing. */
 const TURN_AFTER = 8
 
@@ -30,10 +32,10 @@ export function barRoom(): number {
  * Whether the page's top bar is out of the way: it goes as the page scrolls down, and comes back at the first scroll up,
  * at the page's top and when the keyboard reaches it (`show`).
  */
-export function useBarAway(on: boolean) {
+export function useBarAway(on: boolean, hides = BAR_HIDES) {
   const [away, setAway] = useState(false)
   useEffect(() => {
-    if (!on) return
+    if (!on || !hides) return
     let last = window.scrollY
     let turned = last
     let down = false
@@ -53,7 +55,7 @@ export function useBarAway(on: boolean) {
     }
     window.addEventListener('scroll', follow, { passive: true })
     return () => window.removeEventListener('scroll', follow)
-  }, [on])
+  }, [on, hides])
   useEffect(() => {
     if (!on) return
     const page = document.documentElement.style

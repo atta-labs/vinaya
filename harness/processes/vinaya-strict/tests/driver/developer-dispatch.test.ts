@@ -57,7 +57,7 @@ import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/driver/g
 import type { LaunchRecord, ParsedLaunch } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 import { type LeftBehind, leftBehindPrograms } from '../left-behind-programs-fixture'
 
-// task-run-v1 task 15, O1: `developerBranchFor` derives `task/issue-<n>` for
+// `developerBranchFor` derives `task/issue-<n>` for
 // a backlog Issue (no `[<tranche>] <n> — …` title, no `vinaya/tranche:*`
 // label) instead of throwing — the same function, extended to a second
 // branch shape, never a synthetic tranche.
@@ -103,7 +103,7 @@ describe('developerBranchFor', () => {
     ).rejects.toThrow(/does not match the `\[<tranche>\] <n> — …` shape, but it carries a vinaya\/tranche:\* label/)
   })
 
-  // `#548` v3, O3: the label decides, never the title. An unlabeled backlog
+  // The label decides, never the title. An unlabeled backlog
   // Issue whose title happens to look tranche-shaped (copy-paste, or a
   // coincidence) must still poll `task/issue-<n>` — the OLD code checked the
   // title first and would have derived `task/some-slug/1` here instead.
@@ -384,7 +384,7 @@ describe('reconcileLaunch — a bound session still resumes exactly (O3)', () =>
   })
 })
 
-// --- the developer doctrine prepended to a fresh dispatch (role-reach-v1/2) ---
+// --- the developer doctrine prepended to a fresh dispatch ---
 
 // A short version followed by the two checklist sections and an unrelated
 // third — the reference-document shape `resolveDeveloperDoctrineText` reads for
@@ -559,7 +559,7 @@ describe('createTaskWorktree (O1)', () => {
     expect(upstream).toBe(`origin/${branch}`)
   })
 
-  // Ruling 1, finding 4: a regression test that fails if `--no-verify` is
+  // A regression test that fails if `--no-verify` is
   // ever dropped from the branch-creation ref push. A managed pre-push hook
   // that unconditionally exits 1 stands in for the real dispatch-readiness
   // gate a fresh worktree (no `apps/cli/dist`) cannot pass — hooks live in

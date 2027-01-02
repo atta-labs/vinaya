@@ -197,9 +197,8 @@ describe('a loop-published verdict passes the merge gate (O2)', () => {
   })
 })
 /**
- * Which severities block is repository policy (`review-validity-v1` task 8,
- * `#506`, O2/O4): the loop's own derivation (`deriveCodeReviewVerdict`, the
- * same function `buildVerdictFromReview` calls) and the merge gate's own
+ * Which severities block is repository policy: the loop's own derivation
+ * (`deriveCodeReviewVerdict`, the same function `buildVerdictFromReview` calls) and the merge gate's own
  * evaluation (`checkReviewGate`) must agree on the SAME findings under the
  * SAME policy — this repository's own configured MAJOR/HIGH.
  */
@@ -343,7 +342,7 @@ describe('a loop-published verdict agrees with the merge gate under policy (revi
 })
 /**
  * The ruling-ordinal mirror of the objectives-version acceptance test above
- * (review-validity-v1 task 3, `#477`, O1/O2): a loop-published verdict —
+ * above: a loop-published verdict —
  * rendered by the same `renderCodeReviewComment`/`renderSecurityComment`
  * `buildVerdictFromReview` calls, now carrying a real `rulingOrdinal`
  * instead of the field not existing at all — is accepted by the merge
@@ -466,7 +465,7 @@ describe('a loop-published verdict is bound to the newest ruling ordinal (review
     expect(result.reason).toContain('ruling 2')
   })
 })
-// --- issue #945: a failed policy read never casts a verdict under the defaults ---
+// --- a failed policy read never casts a verdict under the defaults ---
 
 /**
  * The origin incident (2026-10-01): during a GitHub API limit the trust-anchor

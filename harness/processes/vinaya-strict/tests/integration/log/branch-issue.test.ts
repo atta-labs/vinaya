@@ -329,7 +329,7 @@ describe('log-sink — the branch read outlives nothing (O1)', () => {
 })
 
 describe('log-sink — the task of a tranche branch', () => {
-  /** A checkout on `task/demo-v1/<task>`, read with a stand-in `gh` whose script is `answer`, in a process of its own. */
+  /** A checkout on a task branch, read with a stand-in `gh` whose script is `answer`, in a process of its own. */
   function ask(task: string, answer: string): { issue: number | null; calls: string[] } {
     const scratch = mkdtempSync(join(tmpdir(), 'vinaya-branch-tranche-'))
     const repoDir = join(scratch, 'repo')

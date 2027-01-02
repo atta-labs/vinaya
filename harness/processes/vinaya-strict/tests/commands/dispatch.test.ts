@@ -1,7 +1,7 @@
 /**
- * `vinaya dispatch` command-level stories (task 3, `vinaya-log-v1`, Issue
- * #406): `--task` attribution vs. `issue: null`. The command's own trailing
- * flush call is gone entirely ([task-files-v1] 5, O3) — telemetry now
+ * `vinaya dispatch` command-level stories: `--task` attribution vs.
+ * `issue: null`. The command's own trailing flush call is gone entirely —
+ * telemetry now
  * reaches its destination live, as `dispatchRole` emits it, so this file no
  * longer asserts anything about a flush firing or being skipped, only that
  * no `gh` call happens at all. Spawn/timeout/refusal fidelity itself is
@@ -55,7 +55,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak the in-process loop harness guards against.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -98,8 +98,8 @@ function writeFakeVendor(dir: string): void {
 /**
  * A `gh` stub logging every invocation, so a test can assert whether the
  * flush fired at all. `trustAnchorConfig`, when given, answers the
- * `gh api repos/.../contents/vinaya.config.json --jq .content` read Issue
- * #636's trust-anchor webhook gate makes — base64-encoded, exactly the shape
+ * `gh api repos/.../contents/vinaya.config.json --jq .content` read the
+ * trust-anchor webhook gate makes — base64-encoded, exactly the shape
  * `loadTrustAnchorConfig` decodes; omitted, that read 404s, matching a repo
  * whose default branch carries no `vinaya.config.json` at all.
  */
@@ -138,7 +138,7 @@ exit 1
 }
 
 function outboxLines(home: string, issue: number | 'none'): Array<Record<string, unknown>> {
-  // [task-files-v1] 5, O1: the default `logs` destination is now a folder
+  // The default `logs` destination is now a folder
   // under this repository's own `runtimeDir` — never the machine-global
   // `~/.vinaya/outbox/` these fixtures resolve to `unresolved` (no git
   // origin in the scratch `cwd`).
@@ -363,13 +363,13 @@ describe('vinaya dispatch --resume', () => {
     expect((JSON.parse(r.stdout) as { data: { resumeId: string | null } }).data.resumeId).toBe('resume-id-123')
     const argv = readFileSync(argvOut, 'utf8').replace(/\n$/, '').split('\n')
     // `stream-json` with the `--verbose` the CLI requires alongside `-p`
-    // (Issue #447, O5): the resume path streams for the same reason the
-    // first turn does — the operator watches the work either way.
-    // O1 (#543): claude alone gets a trailing `--settings <path>` pair
+    // — the resume path streams for the same reason the
+    // first turn does: the operator watches the work either way.
+    // claude alone gets a trailing `--settings <path>` pair
     // (dedicated coverage in `apps/cli/tests/lib/dispatch.test.ts`) —
     // stripped here so this test keeps asserting only the resume shape.
     expect(argv.slice(-2, -1)).toEqual(['--settings'])
-    // #1125: a Developer dispatch also asks for its turn result as Claude's
+    // A Developer dispatch also asks for its turn result as Claude's
     // native structured output, the `--json-schema <schema>` pair before it.
     const head = argv.slice(0, -2)
     const schemaAt = head.indexOf('--json-schema')

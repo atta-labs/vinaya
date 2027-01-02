@@ -73,7 +73,7 @@ export const CLEAN_SECURITY: RoleOutcome = {
 export type PostedComment = { kind: 'issue' | 'pr'; ref: string; marker: string; body: string }
 
 /** One dispatch the fake `dispatchRole` recorded — role, round, and the exact prompt it was handed (dropped before; recorded now so a test can assert the reviewer prompt carries its role doctrine — Traps to avoid). `prompt` is optional so the file-local fakes that predate this recording still type-check. */
-/** `cwd` is optional so the many pre-existing fixtures that never inspect it still type-check — it carries `opts.cwd`, the worktree a Developer dispatch is confined to (round 3 Principal ruling: always set, round 1 included, once `createTaskWorktree` runs). */
+/** `cwd` is optional so the many pre-existing fixtures that never inspect it still type-check — it carries `opts.cwd`, the worktree a Developer dispatch is confined to (by a Principal ruling: always set, round 1 included, once `createTaskWorktree` runs). */
 export type DispatchRecord = { role: string; round: number; resumeId: string | null; prompt?: string; cwd?: string }
 
 export type LoopWorld = {
@@ -84,7 +84,7 @@ export type LoopWorld = {
   base: string
   mergeBase: string
   prNumber: number
-  /** issue-711 O4: the forge's own pull-request state a watch of the published pull request polls — defaults to `'OPEN'`; a fixture flips it to `'MERGED'`/`'CLOSED'` to drive the driver's own terminal `'ended'` exits. */
+  /** The forge's own pull-request state a watch of the published pull request polls — defaults to `'OPEN'`; a fixture flips it to `'MERGED'`/`'CLOSED'` to drive the driver's own terminal `'ended'` exits. */
   prState: 'OPEN' | 'MERGED' | 'CLOSED'
   /**
    * What the forge does once the watching driver publishes : `'merge'` (the default)
@@ -103,7 +103,7 @@ export type LoopWorld = {
   /** Flips true the first time the Developer role is dispatched — the head then resolves and the PR opens, exactly as the fake `gh` keyed on `.fake-dev-invoked`. */
   developerPushed: boolean
   /**
-   * O2 (issue #919): the branch already exists on the remote (`resolveHead`
+   * O2: the branch already exists on the remote (`resolveHead`
    * succeeds) with no push behind it yet — decoupled from `developerPushed`,
    * and from `findOpenPrForBranch` (which stays `null` while this is set), so a
    * fixture can reach the branch-exists-with-no-open-PR sub-case of the
@@ -112,7 +112,7 @@ export type LoopWorld = {
    */
   remoteBranchExists: boolean
   /**
-   * O3 (#1046): the remote task branch exists but still sits at the DEFAULT
+   * O3: the remote task branch exists but still sits at the DEFAULT
    * BRANCH'S TIP (`world.base`) — the commit-free ref the driver's own round-1
    * `createTaskWorktree` leaves it at BEFORE the first Developer turn, carrying
    * no task commits. While this holds AND nothing has pushed real work yet
@@ -164,14 +164,14 @@ export type LoopWorld = {
   securityScanResult?: { ok: true; output: string } | { ok: false; reason: string }
   /** O1/O2: the per-role doctrine the fake `resolveReviewerDoctrine` returns into each reviewer/security prompt; `undefined` (the default) injects no doctrine block. */
   roleDoctrine?: Partial<Record<'reviewer' | 'security', string | null>>
-  /** role-reach-v1/2, O1: the developer doctrine the fake `resolveDeveloperDoctrine` prepends to a fresh (non-resumed) developer dispatch; `undefined`/`null` (the default) prepends nothing, the pre-task shape. */
+  /** The developer doctrine the fake `resolveDeveloperDoctrine` prepends to a fresh (non-resumed) developer dispatch; `undefined`/`null` (the default) prepends nothing, the pre-task shape. */
   developerDoctrine?: string | null
   /**
    * Per-round role outcomes; a round with no entry uses the clean default.
    * A role's value may be a single `RoleOutcome` (every attempt in the round
    * gets it, the original shape) or an array — attempt `n` (1-indexed) gets
    * `array[n - 1]`, clamped to the array's last entry once attempts exceed
-   * its length. issue-711 O6: this is what lets a fixture return MISMATCHED
+   * its length. This is what lets a fixture return MISMATCHED
    * objective results on attempt 1 and covering ones on attempt 2, proving
    * the one-fresh-retry actually recovers rather than merely re-failing.
    */
@@ -199,7 +199,7 @@ export type LoopWorld = {
   reviewerDispatchStarted: boolean
   /** Set if `blockEvidenceUntilReviewerStarts` never observed a reviewer start within its budget. */
   evidenceReportTimedOut: boolean
-  // --- developer publication (agent-confinement-v1/1) ---
+  // --- developer publication ---
   /**
    * When true, `<repoRoot>/.worktrees/<branch>` is created so the driver's
    * publication step passes its worktree-existence check and proceeds. Default
@@ -297,7 +297,7 @@ export type LoopWorld = {
   // --- infra ---
   runtimeDir: string
   repoRoot: string
-  /** The isolated `$HOME` this run's log sink resolves under — the `home` of the world's own `isolatedConfigFixture` (Issue #833). */
+  /** The isolated `$HOME` this run's log sink resolves under — the `home` of the world's own `isolatedConfigFixture`. */
   home: string
   logPath: string
   cleanup: () => void
@@ -330,7 +330,7 @@ export const DEFAULT_TASK = 9001
  */
 export function makeWorld(overrides: Partial<LoopWorld> = {}): LoopWorld {
   const task = overrides.task ?? DEFAULT_TASK
-  // Issue #833: the loop harness runs against an ISOLATED CONFIGURATION — the
+  // The loop harness runs against an ISOLATED CONFIGURATION — the
   // very same `isolatedConfigFixture` every real-subprocess fixture already
   // uses (`process-fixture.ts`), not a second isolation path. Its working
   // directory holds a `vinaya.config.json` that DECLARES a `logs.folder`, and
@@ -618,7 +618,7 @@ export function fakeDeveloperTurnOutput(world: LoopWorld, round: number, prompt:
  *
  * `withWorldEnv` SETS the three in `WORLD_ENV_SET_KEYS` to this world's own
  * isolated values and CLEARS the rest for the duration of the call. `VINAYA_REPO`
- * is set (Issue #833) rather than cleared: pinned to `FIXTURE_REPO`, it gives
+ * is set rather than cleared: pinned to `FIXTURE_REPO`, it gives
  * the log sink a deterministic repo segment and keeps the trust-anchor read off
  * any real repository, alongside the isolated `$HOME` (see `withWorldEnv`).
  */
@@ -663,7 +663,7 @@ const WORLD_ENV_SET_KEYS = new Set<string>(['VINAYA_RUNTIME_DIR', 'VINAYA_TASK',
  * and working directory in place, then restores all of them. A test driving
  * an Engine entry point (`cancelPausedTask`, a run start or resume) in-process uses it.
  *
- * Isolation has two halves, both this world's own (Issue #833):
+ * Isolation has two halves, both this world's own:
  *
  *  - **Working directory** — `world.repoRoot` is the world's own
  *    `isolatedConfigFixture` cwd, a non-git dir holding a `vinaya.config.json`
@@ -685,8 +685,8 @@ const WORLD_ENV_SET_KEYS = new Set<string>(['VINAYA_RUNTIME_DIR', 'VINAYA_TASK',
  *    `outboxLines` reads. The remaining owned keys are cleared for the same
  *    reason a spawned fixture's env strips them.
  *
- * All of it is restored unconditionally in `finally` (Issue #709 Traps to
- * avoid: an in-process test that mutates `process.env`/cwd and does not restore
+ * All of it is restored unconditionally in `finally` (an
+ * in-process test that mutates `process.env`/cwd and does not restore
  * leaks into every later test).
  */
 export async function withWorldEnv<T>(world: LoopWorld, fn: () => Promise<T> | T): Promise<T> {

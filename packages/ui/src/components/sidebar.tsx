@@ -91,7 +91,10 @@ const sidebarMenuButtonVariants = cva(
       variant: {
         default: '[&>span:last-child]:truncate',
         // a list of long names that wrap, the current one washed in the accent
-        wrap: 'h-auto min-h-8 cursor-pointer justify-between rounded-md px-4 py-1.5 hover:bg-sidebar-accent/40 active:bg-sidebar-accent/40 data-active:bg-ring/10 data-active:hover:bg-ring/10 max-md:min-h-11'
+        wrap: 'h-auto min-h-8 cursor-pointer justify-between rounded-md px-4 py-1.5 hover:bg-sidebar-accent/40 active:bg-sidebar-accent/40 data-active:bg-ring/10 data-active:hover:bg-ring/10 max-md:min-h-11',
+        // the same list with its lines close together
+        compact:
+          'h-auto min-h-7 cursor-pointer justify-start rounded-md px-4 py-1 hover:bg-sidebar-accent/40 active:bg-sidebar-accent/40 data-active:bg-ring/10 data-active:hover:bg-ring/10 max-md:min-h-10'
       },
       size: {
         default: 'h-8 text-sm',
@@ -100,7 +103,10 @@ const sidebarMenuButtonVariants = cva(
       }
     },
     // after the size's classes, which give a row one fixed height
-    compoundVariants: [{ variant: 'wrap', class: 'h-auto' }],
+    compoundVariants: [
+      { variant: 'wrap', class: 'h-auto' },
+      { variant: 'compact', class: 'h-auto' }
+    ],
     defaultVariants: {
       variant: 'default',
       size: 'default'

@@ -18,6 +18,12 @@ const buttonVariants = cva(
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
         ghost: 'hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
         link: 'text-primary underline-offset-4 hover:underline',
+        // the same, underlined at rest: a name in a list that takes the reader to it
+        'link-underlined': 'text-primary underline underline-offset-4',
+        // a sign beside words that opens more about them, in quiet ink
+        quiet: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
+        // one of a list to pick from: a card of its own, and the picked one (`aria-pressed`) edged in the primary
+        item: 'border bg-card font-normal text-card-foreground hover:border-foreground/40 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:ring-1 aria-pressed:ring-primary',
         // a way to something that is running now: the soft success fill, in plain ink
         live: 'border border-success/40 bg-success/12 text-foreground hover:bg-success/20',
         // an outline button at regular weight, for quiet controls
@@ -36,12 +42,19 @@ const buttonVariants = cva(
         'icon-xs': "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
         'icon-sm': 'size-8 rounded-md',
         'icon-lg': 'size-10 rounded-md',
+        // a sign alone that a finger can take below the wide screen
+        'icon-touch': 'size-11 lg:size-9',
+        // words alone in a line of text, tall enough for a finger below the wide screen
+        text: 'h-auto px-0 py-1 max-lg:min-h-11',
         // a whole block of content as the button: as tall as it is, text wrapping and left-aligned, no padding
         block: 'h-auto items-stretch justify-start whitespace-normal p-0 text-left font-normal leading-normal'
       }
     },
     // no size gives an inline word a height, a padding or a type size of its own: this comes after the size's classes
-    compoundVariants: [{ variant: 'inline', class: 'h-auto p-0 has-[>svg]:px-0 text-[length:inherit]' }],
+    compoundVariants: [
+      { variant: 'inline', class: 'h-auto p-0 has-[>svg]:px-0 text-[length:inherit]' },
+      { variant: 'item', class: 'h-auto rounded-lg px-3 py-2.5' }
+    ],
     defaultVariants: {
       variant: 'default',
       size: 'default'

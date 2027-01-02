@@ -49,8 +49,9 @@ export function OwnDialog({
               {own.map((setting) => (
                 <div key={setting.id} className='flex flex-col gap-2'>
                   <Button
-                    variant='link'
-                    className='h-auto self-start px-0 py-1 underline underline-offset-4 max-lg:min-h-11'
+                    variant='link-underlined'
+                    size='text'
+                    className='self-start'
                     onClick={() => onPick(setting.id)}
                   >
                     {setting.name}

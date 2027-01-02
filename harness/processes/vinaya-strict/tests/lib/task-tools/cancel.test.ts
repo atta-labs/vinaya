@@ -30,7 +30,7 @@ import { type CommandRecord, type RecordScope, writeCommand } from '@harness/ker
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
 
 /**
- * `task_cancel` (task-operator-v1 4, O2) driven in-process against a real,
+ * `task_cancel` driven in-process against a real,
  * temp-directory-backed outbox/control-store, with `cancelPausedTask`
  * itself INJECTED (a fake standing in for the already-tested real one —
  * `dev-review-loop.test.ts` owns proving the real continuation's own
@@ -41,12 +41,12 @@ import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/loca
  */
 
 /**
- * Issue #660, O3 — this process's OWN environment, when it is itself a
+ * This process's OWN environment, when it is itself a
  * dispatched Developer/Reviewer session, carries `VINAYA_RUNTIME_DIR`
  * (checked before `$HOME` by `resolveRuntimeDirUncached`). Spreading
  * `...process.env` into these fixtures' real subprocesses hands them THIS
  * machine's real, shared runtime directory regardless of the fixture's own
- * isolated `$HOME` — confirmed live: task `558` (this file's own `ISSUE`)
+ * isolated `$HOME` — confirmed live: this file's own `ISSUE`
  * collided with a stale record from an earlier leaked run of this exact
  * file. Same fix `dev-review-loop.test.ts`'s `fixtureChildEnv` already
  * applies.
@@ -59,17 +59,17 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak the in-process loop harness guards against.
   delete out.GITHUB_ACTIONS
   return out
 }
 
 /**
- * Issue #660, O3 round 3 (reviewer F1) — this file's own doc comment above
+ * This file's own doc comment above
  * claimed "the same fix `dev-review-loop.test.ts`'s `fixtureChildEnv`
  * already applies", but only the env-stripping half was ported: both
  * `execFileSync` calls below ran with no timeout, so the exact lock-
- * contention scenario O3 describes (another fixture or task run still
+ * contention scenario this guards against (another fixture or task run still
  * holding this file's epoch/outbox path) hung synchronously forever with
  * zero diagnostic output rather than failing on a bounded budget with the
  * child's own stdout/stderr. Below the smallest `it(...)` timeout this file
@@ -649,7 +649,7 @@ try {
     try {
       // `stripVinayaEnv` (below) supersedes `hermeticSpawnEnv`'s narrower
       // `VINAYA_RUNTIME_DIR`-only delete — merged from origin/main's
-      // independent issue-657 O5 fix, same root cause. Both agree `VINAYA_REPO`
+      // independent fix, same root cause. Both agree `VINAYA_REPO`
       // must survive: `stripVinayaEnv` only ever strips `VINAYA_*`-prefixed
       // keys, so the fixture's own declared `VINAYA_REPO` — spread in last —
       // is the repo identity these subprocesses resolve.
@@ -662,7 +662,7 @@ try {
       rmSync(scriptPath, { force: true })
       rmSync(home, { recursive: true, force: true })
     }
-    // issue-657, O5 — two full `bun` subprocesses, each a real control-store
+    // Two full `bun` subprocesses, each a real control-store
     // round trip against a properly HOME-isolated (never VINAYA_RUNTIME_DIR-
     // redirected) directory: legitimately slower than bun's own default
     // per-test budget, borderline over it even before this fix (the prior
@@ -793,7 +793,7 @@ console.log('DONE')
       expect(output).toContain('RESUME_REFUSED:true')
       expect(output).toContain('DONE')
 
-      // [task-files-v1] 5, O1: `log()`'s own default destination is now a
+      // `log()`'s own default destination is now a
       // folder under this repository's own `runtimeDir`, not
       // `~/.vinaya/outbox/` — searching the whole `~/.vinaya` tree keeps
       // this fixture robust to exactly which folder that resolves to.

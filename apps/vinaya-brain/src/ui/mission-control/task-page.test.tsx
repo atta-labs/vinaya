@@ -192,11 +192,11 @@ test('shows the facts, waiting card and rounds in the zone the server served', a
   expect(root.textContent).not.toContain('UTC')
 })
 
-test('shows the breadcrumb, recorded links, task state, facts and waiting instructions', async () => {
+test('shows the way back, recorded links, task state, facts and waiting instructions', async () => {
   const root = await render()
-  const breadcrumb = root.querySelector('nav')
-  expect(breadcrumb?.textContent).toBe('Mission Control/acme/own-repo/17')
-  expect(breadcrumb?.querySelector('a')?.getAttribute('href')).toBe('/mission-control')
+  const back = root.querySelector('a[data-task-back]')
+  expect(back?.getAttribute('aria-label')).toBe('Back to Mission Control')
+  expect(back?.getAttribute('href')).toBe('/mission-control')
   expect(root.querySelector('h1')?.textContent).toBe('Show task details')
   expect(root.querySelector('h1 + *')?.textContent).toBe('Needs you')
   const facts = root.querySelector('[aria-label="Task facts"]')
@@ -300,9 +300,11 @@ test('keeps the focus on the page when the task arrives after a Reconnect', asyn
   expect(document.activeElement).toBe(container.querySelector('[aria-label="Task 17"]'))
 })
 
-test('preserves the header repository choice in the Mission Control breadcrumb', async () => {
+test('preserves the header repository choice on the way back to Mission Control', async () => {
   const root = await render(waitingTask, new URLSearchParams({ repository: 'acme/other-repo', ignored: 'value' }))
-  expect(root.querySelector('nav a')?.getAttribute('href')).toBe('/mission-control?repository=acme%2Fother-repo')
+  expect(root.querySelector('a[data-task-back]')?.getAttribute('href')).toBe(
+    '/mission-control?repository=acme%2Fother-repo'
+  )
 })
 
 test('shows the recorded tracker link in a browser without URL.parse', async () => {

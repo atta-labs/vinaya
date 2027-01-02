@@ -25,8 +25,8 @@ describe('`vinaya task status` over the in-memory tracker with a `gh` that refus
 
 /**
  * `vinaya task status` end-to-end, against a `gh` stub on `PATH` and a
- * scratch `$HOME` for the outbox — the Sizing story from `#515`'s
- * rationale: "a fake forge with three task Issues and an outbox with one
+ * scratch `$HOME` for the outbox — the sizing case: "a fake forge with three
+ * task Issues and an outbox with one
  * running pid, one pause record, one published effect marker prints three
  * lines in the three states; the single-task form prints the resume
  * command."
@@ -49,15 +49,14 @@ function tempDir(prefix: string): string {
 type CliResult = { status: number; stdout: string; stderr: string }
 
 /**
- * Issue #660, O3 — this process's OWN environment, when it is itself a
+ * This process's OWN environment, when it is itself a
  * dispatched Developer/Reviewer session, carries `VINAYA_RUNTIME_DIR`
  * (checked before `$HOME` by `resolveRuntimeDirUncached`). Spreading
  * `...process.env` into this fixture's real subprocess hands it THIS
  * machine's real, shared runtime directory regardless of the fixture's own
  * isolated `$HOME` (`setUp()`'s own `env.HOME`) — the same leak already
  * fixed in `dev-review-loop.test.ts`, `dispatch.test.ts` and others. Caught
- * live: adding this file to `prePush.alwaysRun` (Issue #660, O2 round 2
- * review) made it run, unconditionally, in a dispatched session's own real
+ * live: adding this file to `prePush.alwaysRun` made it run, unconditionally, in a dispatched session's own real
  * environment, where the driver-lock lookup below silently read the wrong
  * (real, shared) tree and reported "no driver" for a pid this fixture had
  * genuinely started.
@@ -70,7 +69,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak the in-process loop harness guards against.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -1003,7 +1002,7 @@ describe('vinaya task status <tranche> <n> (O2 — the single-task form)', () =>
   })
 })
 
-// task-run-v1 task 15, O6: `--follow` tails the task's per-run driver log
+// `--follow` tails the task's per-run driver log
 // live — argv refusals here, the tail-read wiring proven with a bounded
 // (timeout-killed, `tail -f` is never expected to exit on its own) run below.
 describe('vinaya task status --follow (task-run-v1 task 15, O6)', () => {

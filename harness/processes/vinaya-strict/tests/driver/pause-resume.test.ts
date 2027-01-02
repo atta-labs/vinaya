@@ -205,7 +205,7 @@ describe('fenceStartedEffectsAsUncertain', () => {
 })
 
 /**
- * `[task-log-v1] 9` (Issue #631, O1): before this task, `renderPauseComment`
+ * Earlier, `renderPauseComment`
  * carried a doc comment claiming `detail` rendered for only three of
  * `PauseReason`'s twelve members — a stale claim the function's own
  * unconditional ternary never actually enforced, but which reflected a real

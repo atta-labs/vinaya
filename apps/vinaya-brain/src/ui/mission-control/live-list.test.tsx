@@ -671,7 +671,7 @@ describe('the counts bar', () => {
   it('makes "needs you" the only bright block, and reads 0 in grey when none need you', () => {
     const some = html(stateOf([repo('widgets', [task(1, { state: 'needs_you' })])]))
     expect(some.match(/data-bright/g)).toHaveLength(1)
-    expect(some).toMatch(/data-count="needs_you" data-bright=""/)
+    expect(some).toMatch(/data-count="needs_you"[^>]*data-bright=""/)
     const none = html(stateOf([repo('widgets', [task(1)])]))
     expect(none).not.toContain('data-bright')
     expect(countsOf(none)).toContain('needs_you:0')
@@ -1229,6 +1229,30 @@ describe('the connected list', () => {
       delete (proto as unknown as Record<string, unknown>).scrollWidth
       g.ResizeObserver = still
     }
+  })
+
+  it('narrows the Console list to the state of a pressed count', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    try {
+      const state = stateOf([repo('widgets', [task(1), task(2, { state: 'needs_you' })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      const rows = () => container.querySelectorAll('[data-board-part="console"] [data-task-row]').length
+      expect(rows()).toBe(2)
+      await act(async () => (container.querySelector('[data-count="needs_you"]') as HTMLElement).click())
+      expect(rows()).toBe(1)
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  })
+
+  it('floats the notice for a dropped connection, and adds none while the Log is read', () => {
+    const down = html(stateOf([repo('widgets', [task(1)])], { phase: 'reconnecting' }))
+    expect(down).toMatch(/data-floating=""/)
+    const reading = html(stateOf([repo('widgets', [task(1)])], { phase: 'connecting' }))
+    expect(reading).not.toContain('data-board-part="status"')
   })
 
   it('draws Console as two columns that scroll each on their own, with no live feed beside them', async () => {

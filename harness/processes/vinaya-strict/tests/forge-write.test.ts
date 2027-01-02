@@ -211,7 +211,7 @@ const DORMANT_COMMAND_REFERENCE = { file: null, binary: 'vinaya', commands: [], 
 const DORMANT_CONFIG_REFERENCE = { files: [], keys: [], text: '' }
 
 // The Issue-only content checks `harness/processes/vinaya-strict/thinking/planner/tools/open-issue.ts` gates
-// task Issues on, plus `checkSurfaceExcludesBoundDoc` (task-run-v1 9) —
+// task Issues on, plus `checkSurfaceExcludesBoundDoc` —
 // wired into `apps/cli`'s real validation path. `validateIssueContent` is
 // pure over its inputs; `sharedPackages`/`projectPaths`/`docOwnersContent`
 // are supplied directly here rather than resolved from disk (that
@@ -786,7 +786,7 @@ describe('validateForgeWrite — branch grammar', () => {
   })
 })
 
-// rings.ring1_forgeWriteInterception means what it says (issue-545, O2):
+// rings.ring1_forgeWriteInterception means what it says:
 // `true`/absent RUNS forge-write interception, so this must resolve the
 // configured briefSchema sections. `false` is the opt-OUT that skips
 // brief-schema validation entirely.
@@ -834,11 +834,11 @@ describe('resolveSections — rings.ring1_forgeWriteInterception', () => {
 })
 
 // ---------------------------------------------------------------------------
-// task 17, O1/O2 — the registry-runner call every forge-write path shares.
+// The registry-runner call every forge-write path shares.
 // Only the pass path is exercised here (a body/Issue this process can grade
 // clean) — the refusal path calls `refuse()` (`process.exit(1)`), which
 // `tests/commands/pr.test.ts`'s subprocess-based suite already covers
-// end to end (`runs the registry PR_BODY checks (task 12, #387)`).
+// end to end.
 // ---------------------------------------------------------------------------
 
 describe('runBodyChecks — the ONE registry-runner call every forge-write path shares (O1)', () => {
@@ -963,7 +963,7 @@ process.exit(1)
 })
 
 describe('runIssueChecks — the ONE registry-runner call every Issue write path shares (O2)', () => {
-  // O1 (task 17, this task): returns the finding list instead of refusing
+  // Returns the finding list instead of refusing
   // internally, so `collectTaskIssueErrors` can fold it into the same union
   // every other gate group contributes to. An empty array is the pass case.
   it("resolves an empty finding list for a subject every registered `validates: 'issue'` check passes", async () => {

@@ -1,5 +1,5 @@
 /**
- * agent-confinement-v1 — unit tests for the pure gate logic the driver's
+ * Unit tests for the pure gate logic the driver's
  * publishing tools run: commit-header validation (O2) and the pre-publication
  * checks (O7). The orchestration itself (the tool context's commit → push →
  * open, the reask loop) is covered through the in-process loop harness in
