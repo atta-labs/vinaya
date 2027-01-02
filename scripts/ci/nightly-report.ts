@@ -33,17 +33,21 @@ const nightMarker = (check: string, night: 'red' | 'good', run: string) =>
   `<!-- nightly-report:${check}:${night} run=${run} -->`
 
 /**
+ * Every terminal code a log can carry: window titles, links and other strings up to their end, control sequences, the
+ * shorter escapes, and at last any control character left, the tab and the line end apart.
+ */
+const TERMINAL_CODES =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal codes are what is removed
+  /(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])[^\u0007\u001b\u009c\n]*(?:\u0007|\u009c|\u001b\\)|(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|\u001b[ -/]*[0-~]|[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
+
+/**
  * The lines of a job log that carry a check's report: the selection safety check's `MISS` and `UNMEASURED` lines with
  * their indented details, the test independence check's report and messages, and the runner's own error lines.
  */
 export function reportLinesOf(log: string): string[] {
-  const lines = log.split('\n').map((line) =>
-    line
-      .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '')
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colour codes are what is removed
-      .replace(/\u001b\[[\d;]*[A-Za-z]/g, '')
-      .replace(/\r$/, '')
-  )
+  const lines = log
+    .split('\n')
+    .map((line) => line.replace(TERMINAL_CODES, '').replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, ''))
   const kept: string[] = []
   let inside: 'safety' | 'independence' | null = null
   for (const line of lines) {
@@ -61,6 +65,20 @@ export function reportLinesOf(log: string): string[] {
   return kept
 }
 
+/**
+ * What the failed jobs of the selection safety check say, one change per job: a missed test, else a measurement that
+ * did not happen, else neither, which an unreadable log gives too.
+ */
+function changesSentence(reports: readonly (readonly string[] | null)[]): string {
+  let [missed, unmeasured, unknown] = [0, 0, 0]
+  for (const lines of reports) {
+    if (lines?.some((line) => line.startsWith('MISS '))) missed++
+    else if (lines?.some((line) => line.startsWith('UNMEASURED '))) unmeasured++
+    else unknown++
+  }
+  return `The logs of the failed jobs say: changes with a missed test: ${missed}; changes that could not be measured: ${unmeasured}; unknown: ${unknown}.`
+}
+
 function redReport(input: {
   check: string
   run: string
@@ -70,9 +88,11 @@ function redReport(input: {
   readLog: (job: Job) => string | null
 }): string {
   const budget = Math.min(JOB_EXCERPT_CHARS, Math.floor(ALL_EXCERPTS_CHARS / input.failed.length))
-  const sections = input.failed.map((job) => {
+  const reports = input.failed.map((job) => {
     const log = input.readLog(job)
-    const lines = log === null ? null : reportLinesOf(log)
+    return { job, lines: log === null ? null : reportLinesOf(log) }
+  })
+  const sections = reports.map(({ job, lines }) => {
     const found =
       lines === null
         ? 'Its log could not be read.'
@@ -83,7 +103,13 @@ function redReport(input: {
   })
   return [
     nightMarker(input.check, 'red', input.run),
-    `**Red night, ${input.date}.** ${input.failed.length} job(s) did not succeed:`,
+    ...(input.check === 'selection-safety'
+      ? [
+          `**Red night, ${input.date}.** ${changesSentence(reports.map(({ lines }) => lines))}`,
+          '',
+          `${input.failed.length} job(s) did not succeed:`
+        ]
+      : [`**Red night, ${input.date}.** ${input.failed.length} job(s) did not succeed:`]),
     '',
     ...input.failed.map((job) => `- ${job.name} (${job.conclusion ?? 'no conclusion'})`),
     '',
@@ -178,6 +204,20 @@ function gh(args: readonly string[]): string {
   return result.stdout
 }
 
+/**
+ * A job's log as it is. A newer `gh` refuses one that holds terminal codes unless told to allow them; an older one
+ * does not know that option, and only then is the log asked for without it.
+ */
+function readJobLog(repository: string, jobId: number): string {
+  const request = ['api', `repos/${repository}/actions/jobs/${jobId}/logs`]
+  try {
+    return gh([...request, '--allow-escape-sequences'])
+  } catch (error) {
+    if (!(error as Error).message.includes('unknown flag: --allow-escape-sequences')) throw error
+    return gh(request)
+  }
+}
+
 /** Every job of the run's latest attempt; a list shorter than its own total is refused. */
 function readJobs(repository: string, runId: string): Job[] {
   const jobs: Job[] = []
@@ -212,7 +252,7 @@ async function main(argv: readonly string[]): Promise<number> {
     jobs: readJobs(repository, runId).filter((job) => job.name !== reportJob),
     readLog: (job) => {
       try {
-        return gh(['api', `repos/${repository}/actions/jobs/${job.id}/logs`])
+        return readJobLog(repository, job.id)
       } catch (error) {
         process.stderr.write(`vinaya nightly report: ${(error as Error).message}\n`)
         return null

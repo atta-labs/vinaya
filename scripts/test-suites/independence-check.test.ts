@@ -210,8 +210,18 @@ const route = path.split('?')[0].replace(/^repos\\/[^/]+\\/[^/]+\\//, '')
 if (method !== 'GET') state.writes.push(method + ' ' + route)
 let found
 if (route === 'actions/runs/' + state.runId + '/jobs') done({ total_count: state.jobs.length, jobs: state.jobs })
-if ((found = /^actions\\/jobs\\/(\\d+)\\/logs$/.exec(route)))
-  state.logs[found[1]] === undefined ? fail('gh: Not Found (HTTP 404)') : done(state.logs[found[1]])
+if ((found = /^actions\\/jobs\\/(\\d+)\\/logs$/.exec(route))) {
+  const allowed = args.includes('--allow-escape-sequences')
+  state.logRequests.push(found[1] + (allowed ? ' with the option' : ' without it'))
+  writeFileSync(file, JSON.stringify(state))
+  // A command line from before the option prints such a log as it is and refuses the option.
+  if (allowed && state.cli === 'old') fail('unknown flag: --allow-escape-sequences\\n\\nUsage:  gh api <endpoint> [flags]\\n')
+  const log = state.logs[found[1]]
+  if (log === undefined) fail('gh: Not Found (HTTP 404)')
+  if (!allowed && state.cli !== 'old' && log.includes(String.fromCharCode(27)))
+    fail('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\\n')
+  done(log)
+}
 if (route.startsWith('labels/')) state.label ? done(state.label) : fail('gh: Not Found (HTTP 404)')
 if (route === 'labels') done((state.label = { name: field('name'), color: field('color') }))
 if (route === 'issues' && method === 'GET') done(state.issues.filter((i) => i.state === 'open'))
@@ -254,6 +264,8 @@ type ScriptedState = {
   issues: ScriptedIssue[]
   comments: { issue: number; body: string }[]
   writes: string[]
+  cli: 'new' | 'old'
+  logRequests: string[]
 }
 
 const scratch: string[] = []
@@ -269,14 +281,24 @@ function reporter() {
   writeFileSync(script, SCRIPTED_GH)
   writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`)
   chmodSync(join(dir, 'gh'), 0o755)
-  const empty = { runId: '', jobs: [], logs: {}, issues: [], comments: [], writes: [], author: REPORT_AUTHOR }
+  const empty = {
+    runId: '',
+    jobs: [],
+    logs: {},
+    issues: [],
+    comments: [],
+    writes: [],
+    cli: 'new',
+    logRequests: [],
+    author: REPORT_AUTHOR
+  }
   writeFileSync(stateFile, JSON.stringify(empty))
   const state = () => JSON.parse(readFileSync(stateFile, 'utf8')) as ScriptedState
   const set = (fields: Partial<ScriptedState>) => writeFileSync(stateFile, JSON.stringify({ ...state(), ...fields }))
   let run = 100
   const night = (
     conclusions: (string | null)[],
-    options: { check?: string; log?: string | null; again?: boolean } = {}
+    options: { check?: string; log?: string | null; logs?: (string | null)[]; again?: boolean } = {}
   ) => {
     const check = options.check ?? 'test-independence'
     if (!options.again) run += 1
@@ -291,8 +313,14 @@ function reporter() {
       runId: String(run),
       // The report job itself is listed too, still running.
       jobs: [...jobs, { id: 99, name: 'Report the night', conclusion: null, started_at: '2027-01-01T23:00:00Z' }],
-      logs: log === null ? {} : Object.fromEntries(jobs.map((job) => [String(job.id), log])),
-      writes: []
+      logs: Object.fromEntries(
+        jobs.flatMap((job, i) => {
+          const own = options.logs ? (options.logs[i] ?? null) : log
+          return own === null ? [] : [[String(job.id), own]]
+        })
+      ),
+      writes: [],
+      logRequests: []
     })
     const result = spawnSync(
       process.execPath,
@@ -384,6 +412,64 @@ describe('the nightly report of a red night', () => {
     expect(block.endsWith('\n````')).toBe(true)
     expect(block).not.toContain('<!--')
     expect(codeBlock('x'.repeat(50), 10)).toContain('[cut: 40 more characters]')
+  })
+
+  const ESC = '\u001b'
+  const BEL = '\u0007'
+  const COLOURED_LOG = `${STAMP}${ESC}[31mUNMEASURED abc — selected 1 of 2 tests; no record${ESC}[0m\n`
+
+  for (const cli of ['new', 'old'] as const)
+    test(`a log with colour codes reaches the Issue with the ${cli} command line`, () => {
+      const { night, state, set } = reporter()
+      set({ cli })
+      expect(night(['failure'], { log: COLOURED_LOG }).status).toBe(0)
+      expect(state().issues[0]?.body).toContain('UNMEASURED abc — selected 1 of 2 tests; no record')
+      expect(state().issues[0]?.body).not.toContain(ESC)
+      expect(state().logRequests).toEqual(cli === 'new' ? ['1 with the option'] : ['1 with the option', '1 without it'])
+    })
+
+  test('a log refused for another reason is not asked for again', () => {
+    const { night, state } = reporter()
+    expect(night(['failure'], { log: null }).status).toBe(0)
+    expect(state().logRequests).toEqual(['1 with the option'])
+    expect(state().issues[0]?.body).toContain('Its log could not be read.')
+  })
+
+  test('the first lines of a red safety night count the missed, the unmeasured and the unknown changes', () => {
+    const { night, state } = reporter()
+    const logs = [
+      `${STAMP}${ESC}[31mMISS abc — selected 1 of 2 tests${ESC}[0m\n${STAMP}  a.test.ts: UNMEASURED boom\n`,
+      // Longer than the excerpt, and a quoted `MISS` that does not begin its line.
+      `${STAMP}UNMEASURED def — x\n${STAMP}  ${'y'.repeat(7000)}\n${STAMP}  MISS quoted\n`,
+      null
+    ]
+    night(['failure', 'failure', 'failure'], { check: 'selection-safety', logs })
+    expect(state().issues[0]?.body.split('\n').slice(0, 4)).toEqual([
+      issueMarker('selection-safety'),
+      '<!-- nightly-report:selection-safety:red run=101.1 -->',
+      '**Red night, 2027-01-01.** The logs of the failed jobs say: changes with a missed test: 1; changes that could not be measured: 1; unknown: 1.',
+      ''
+    ])
+  })
+
+  test('terminal codes, a code fence and a quoted marker in a log are not live in the Issue', () => {
+    const { night, state } = reporter()
+    const marker = '<!-- nightly-report:test-independence:good run=1 -->'
+    const line = [
+      `${ESC}]0;window title${BEL}`,
+      `${ESC}[1;38:5:1m##[error]${ESC}[0m `,
+      `${ESC}]8;;https://example.invalid${ESC}\\link${ESC}]8;;${ESC}\\ `,
+      `${ESC}(B${ESC}[?25l\u009b31m\`\`\` @someone <${ESC}[0m!-- x --> ${marker}`
+    ].join('')
+    night(['failure'], { log: `${STAMP}${line}\n${STAMP}##[error]\`\`\`\n${STAMP}${marker}\n` })
+    const body = state().issues[0]?.body ?? ''
+    expect(body).toContain('##[error] link ``` @someone <! -- x --> <! -- nightly-report:')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: no control character may be left
+    expect(body).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/)
+    expect(body).not.toContain('window title')
+    expect(body).not.toContain('example.invalid')
+    expect(body).toContain('````text\n')
+    expect(body.split('<!--')).toHaveLength(3)
   })
 
   test('a run that lists no job of the check fails and writes nothing', () => {
