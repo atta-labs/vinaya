@@ -53,7 +53,7 @@ import {
   loadDefaultBranchSettingsAsync,
   loadSettings,
   runtimeDirOf,
-  type UntrustedSettings
+  type KernelSettings
 } from './config/loader/config-provider.js'
 import { resolveRuntimeDirSetting, resolveTrustAnchorRuntimeDir } from './config/schema/config-schema.js'
 
@@ -187,8 +187,8 @@ export function defaultRuntimeDir(repo: RunPathsRepo, home: string = configProvi
  */
 export function resolveRuntimeDir(input: {
   repo: RunPathsRepo
-  localSettings: UntrustedSettings
-  trustAnchorSettings?: UntrustedSettings | null
+  localSettings: KernelSettings
+  trustAnchorSettings?: KernelSettings | null
   unattended: boolean
   home?: string
   repoRoot?: string | null
@@ -435,7 +435,7 @@ function resolveRuntimeDirUncached(repo: RunPathsRepo): string {
 function runtimeDirInputs():
   | string
   | {
-      base: { localSettings: UntrustedSettings; unattended: boolean; repoRoot: string | null }
+      base: { localSettings: KernelSettings; unattended: boolean; repoRoot: string | null }
       needsAnchor: boolean
     } {
   const handedDown = process.env[RUNTIME_DIR_ENV_KEY]

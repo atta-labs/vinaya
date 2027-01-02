@@ -1,4 +1,4 @@
-import { logsOf, type UntrustedSettings } from '../config/loader/config-provider.js'
+import { logsOf, type KernelSettings } from '../config/loader/config-provider.js'
 import { resolveLogsHeaderValues } from '../config/schema/config-schema.js'
 import { DEFAULT_BRANCH_SETTINGS_UNAVAILABLE } from './local-copy-writer.js'
 import { logsCredentialMissing } from './log-sink.js'
@@ -8,8 +8,8 @@ type AddressDecision =
   | { kind: 'none'; reason: string }
 
 export function resolveOtlpAddress(input: {
-  localSettings: UntrustedSettings
-  trustAnchorSettings: UntrustedSettings | null
+  localSettings: KernelSettings
+  trustAnchorSettings: KernelSettings | null
   unattended: boolean
   env: NodeJS.ProcessEnv
 }): AddressDecision {

@@ -49,7 +49,7 @@ import {
   logsOf,
   readSettingsIfValid,
   settingsFrom,
-  type UntrustedSettings
+  type KernelSettings
 } from '../config/loader/config-provider.js'
 import {
   type LogsDestination,
@@ -175,7 +175,7 @@ export function describeFolderFallback(reason: FolderFallbackReason): string {
 export type LogSinkDeps = {
   /** Restricts this sink to a local folder, even when a server is configured. */
   folderOnly?: boolean
-  readSettings: () => UntrustedSettings
+  readSettings: () => KernelSettings
 
   /** Trust asserted by a caller that structurally knows the producer; absent uses the derived default. */
   provenance?: Provenance
@@ -363,7 +363,7 @@ export function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Prom
   })
 }
 
-async function safeLoadTrustAnchorConfig(): Promise<UntrustedSettings | null> {
+async function safeLoadTrustAnchorConfig(): Promise<KernelSettings | null> {
   return withDeadline(loadDefaultBranchSettingsAsync({ quiet: true }), LOG_DESTINATION_ANCHOR_DEADLINE_MS, null)
 }
 
@@ -431,8 +431,8 @@ export function logsCredentialMissing(headers: Record<string, string> | undefine
 }
 
 export function resolveLogDestinationFrom(input: {
-  localSettings: UntrustedSettings
-  trustAnchorSettings: UntrustedSettings | null
+  localSettings: KernelSettings
+  trustAnchorSettings: KernelSettings | null
   unattended: boolean
   env: NodeJS.ProcessEnv
   defaultFolder: string
@@ -569,7 +569,7 @@ export const LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS = 30_000
 /** Fresh reads a missed trust-anchor read gets per repository after the first, and re-resolutions a sink makes after its first; past this the fallback stands for the process. */
 export const LOG_DESTINATION_ANCHOR_MAX_RETRIES = 5
 
-type TrustAnchorSlot = { reading: Promise<UntrustedSettings | null>; retries: number; missedAt: number | null }
+type TrustAnchorSlot = { reading: Promise<KernelSettings | null>; retries: number; missedAt: number | null }
 
 /**
  * The per-repository trust-anchor cache behind `processTrustAnchor`, built
@@ -579,15 +579,15 @@ type TrustAnchorSlot = { reading: Promise<UntrustedSettings | null>; retries: nu
  * throws counts as a miss.
  */
 export function createTrustAnchorCache(
-  read: () => Promise<UntrustedSettings | null>,
+  read: () => Promise<KernelSettings | null>,
   now: () => number = Date.now,
   bounds: { retryIntervalMs: number; maxRetries: number } = {
     retryIntervalMs: LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS,
     maxRetries: LOG_DESTINATION_ANCHOR_MAX_RETRIES
   }
-): { get: (repoRoot: string | null) => Promise<UntrustedSettings | null>; clear: () => void } {
+): { get: (repoRoot: string | null) => Promise<KernelSettings | null>; clear: () => void } {
   const slots = new Map<string | null, TrustAnchorSlot>()
-  const start = (repoRoot: string | null, retries: number): Promise<UntrustedSettings | null> => {
+  const start = (repoRoot: string | null, retries: number): Promise<KernelSettings | null> => {
     const slot: TrustAnchorSlot = {
       reading: Promise.resolve()
         .then(read)
@@ -616,7 +616,7 @@ export function createTrustAnchorCache(
 }
 
 const processTrustAnchorByRepo = createTrustAnchorCache(safeLoadTrustAnchorConfig)
-function processTrustAnchor(repoRoot: string | null): Promise<UntrustedSettings | null> {
+function processTrustAnchor(repoRoot: string | null): Promise<KernelSettings | null> {
   return processTrustAnchorByRepo.get(repoRoot)
 }
 
@@ -625,10 +625,10 @@ function processTrustAnchor(repoRoot: string | null): Promise<UntrustedSettings 
  * local-copy place opens handles synchronously, so an unattended process's off switch cannot wait on the async read.
  * `null` when the settings cannot be read; the read prints nothing, whatever it meets.
  */
-const defaultBranchSettingsByRepo = new Map<string | null, UntrustedSettings | null>()
-function defaultBranchSettingsNow(repoRoot: string | null): UntrustedSettings | null {
+const defaultBranchSettingsByRepo = new Map<string | null, KernelSettings | null>()
+function defaultBranchSettingsNow(repoRoot: string | null): KernelSettings | null {
   if (defaultBranchSettingsByRepo.has(repoRoot)) return defaultBranchSettingsByRepo.get(repoRoot) ?? null
-  let settings: UntrustedSettings | null
+  let settings: KernelSettings | null
   try {
     settings = loadDefaultBranchSettings({ quiet: true })
   } catch {
@@ -2244,7 +2244,7 @@ function flushRegisteredWriters(since: number): Promise<void> {
  * the one rule behind every send of a local copy, whichever writer asks.
  */
 export async function resolveProcessOtlpAddress(source: {
-  readSettings: () => UntrustedSettings
+  readSettings: () => KernelSettings
   env: () => NodeJS.ProcessEnv
 }): Promise<OtlpAddressDecision> {
   const { resolveOtlpAddress } = await import('./otlp-address.js')

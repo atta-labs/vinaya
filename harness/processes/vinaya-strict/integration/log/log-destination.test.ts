@@ -14,7 +14,7 @@
 import {
   defaultBranchSettingsFrom,
   settingsFrom,
-  type UntrustedSettings
+  type KernelSettings
 } from '@harness/kernel/config/loader/config-provider.js'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
@@ -1104,7 +1104,7 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
   const BOUNDS = { retryIntervalMs: 1000, maxRetries: 3 }
 
   /** A cache over a scripted read and a hand-moved clock; `reads` counts the reads it started. */
-  function scripted(answers: Array<UntrustedSettings | null>): {
+  function scripted(answers: Array<KernelSettings | null>): {
     cache: ReturnType<typeof createTrustAnchorCache>
     reads: () => number
     advance: (ms: number) => void
@@ -1119,7 +1119,7 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
     return { cache, reads: () => reads, advance: (ms) => (clock += ms) }
   }
 
-  const decide = (trustAnchorSettings: UntrustedSettings | null, env: NodeJS.ProcessEnv = {}, unattended = true) =>
+  const decide = (trustAnchorSettings: KernelSettings | null, env: NodeJS.ProcessEnv = {}, unattended = true) =>
     resolveLogDestinationFrom({
       localSettings: LOCAL,
       trustAnchorSettings,
@@ -1164,7 +1164,7 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
   })
 
   it('a read in flight is shared, and each repository keeps its own retries', async () => {
-    let release: (value: UntrustedSettings | null) => void = () => {}
+    let release: (value: KernelSettings | null) => void = () => {}
     let reads = 0
     const cache = createTrustAnchorCache(
       () => {

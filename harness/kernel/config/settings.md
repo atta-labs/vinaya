@@ -53,9 +53,9 @@ The Vinaya process's checks, git hooks and audits ask for each setting by its na
 
 <!-- VINAYA:CLAIM: harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts contains:const config = json('vinaya.config.json') -->
 <!-- VINAYA:CLAIM: harness/kernel/gates/local-gate-control.ts contains:export function installedHookDir(repoRoot: string): HookDir { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutSettings(): UntrustedSettings { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutSettings(): KernelSettings { -->
 - **A setting of the checkout** comes from `checkoutSettings`. The configuration's composition first refuses a broken file in one line, with the rules that join settings, and a check writes that line as one check error. A caller that words its own refusal takes `checkedCheckoutSettings`. A locked setting's bad value in a person's own file stops nothing: only then is the default branch asked for the locks.
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function teamFileSettings(): UntrustedSettings { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function teamFileSettings(): KernelSettings { -->
 - `teamFileSettings` reads the team's file alone, as the documentation gate does: with none, every default.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:const settings = openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutCopyAt(folder: string): CheckoutCopy | null { -->
@@ -71,7 +71,7 @@ These openings accept for a `reviewPolicy` setting what the configuration's sche
 
 ## The Log, telemetry, run folders and check running
 
-<!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:export function settingsFrom(config: object | null): UntrustedSettings { -->
+<!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:export function settingsFrom(config: object | null): KernelSettings { -->
 The kernel knows only the harness and Log settings. `loader/config-provider.ts` opens the configuration the installed provider loaded, from its text, against those entries: `loadSettings`, `readSettingsIfValid` for Log recording, and `loadDefaultBranchSettings` with its asynchronous form. The log sink and its commands, the statistics place, the runtime folder and `resolveChecks` ask the result for each setting by name, and a function that took a loaded configuration takes such settings.
 
 <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:}).map((setting) => ({ ...setting, schema: z.unknown() })) -->

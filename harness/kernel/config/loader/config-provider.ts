@@ -1,10 +1,14 @@
-import { createCatalogue, openSettingsText, type UntrustedSettings } from '@attalabs/vinaya-settings/text'
+import { createCatalogue, openSettingsText } from '@attalabs/vinaya-settings/text'
 import { z } from 'zod'
 import { kernelSettings } from '../catalogue.js'
 import { KERNEL_CHECK_ENTRY_FIELDS, type KernelConfig } from '../schema/config-schema.js'
 import { InvalidConfigError } from './config-loader.js'
 
-export type { UntrustedSettings }
+/**
+ * What the kernel asks of opened settings: a value by its catalogue name. Any opening of the settings library gives
+ * it. The type is written here because these declarations are published and the library's package is not.
+ */
+export type KernelSettings = { get: (name: string) => unknown }
 
 /**
  * Where a process's composition registers the type of its composed
@@ -96,37 +100,37 @@ const HARNESS_CATALOGUE = createCatalogue(
  * The settings a loaded configuration holds, opened from its text; every default for `null`, which says there is no
  * file. A caller whose read of the default branch failed keeps its `null` (`defaultBranchSettingsFrom`).
  */
-export function settingsFrom(config: object | null): UntrustedSettings {
+export function settingsFrom(config: object | null): KernelSettings {
   return openSettingsText(HARNESS_CATALOGUE, { team: config === null ? null : JSON.stringify(config) })
 }
 
 /** `settingsFrom` for the default branch's configuration, where `null` is a read that gave nothing and stays one. */
-export function defaultBranchSettingsFrom(config: object | null): UntrustedSettings | null {
+export function defaultBranchSettingsFrom(config: object | null): KernelSettings | null {
   return config === null ? null : settingsFrom(config)
 }
 
 /** The settings of the configuration the provider loads; a broken file throws `InvalidConfigError`. */
-export function loadSettings(): UntrustedSettings {
+export function loadSettings(): KernelSettings {
   return settingsFrom(configProvider().loadConfig())
 }
 
 /** `loadSettings` that never throws into its host: a broken file answers with every default (`readConfigIfValid`). */
-export function readSettingsIfValid(): UntrustedSettings {
+export function readSettingsIfValid(): KernelSettings {
   return settingsFrom(readConfigIfValid())
 }
 
 /** The default branch's settings, or `null` where the provider's read gives none. */
-export function loadDefaultBranchSettings(options?: { quiet?: boolean }): UntrustedSettings | null {
+export function loadDefaultBranchSettings(options?: { quiet?: boolean }): KernelSettings | null {
   return defaultBranchSettingsFrom(configProvider().loadTrustAnchorConfig(options))
 }
 
 /** `loadDefaultBranchSettings` without blocking the event loop. */
-export async function loadDefaultBranchSettingsAsync(options?: { quiet?: boolean }): Promise<UntrustedSettings | null> {
+export async function loadDefaultBranchSettingsAsync(options?: { quiet?: boolean }): Promise<KernelSettings | null> {
   return defaultBranchSettingsFrom(await configProvider().loadTrustAnchorConfigAsync(undefined, options))
 }
 
 /** The `logs` settings, each asked for by its name, in the shape the schema's `logs` rules take. */
-export function logsOf(settings: UntrustedSettings): Pick<KernelConfig, 'logs'> {
+export function logsOf(settings: KernelSettings): Pick<KernelConfig, 'logs'> {
   const whole = settings.get('logs')
   if (whole === false || whole === undefined) return { logs: whole }
   const get = <T>(name: string) => settings.get(name) as T | undefined
@@ -145,7 +149,7 @@ export function logsOf(settings: UntrustedSettings): Pick<KernelConfig, 'logs'> 
 }
 
 /** The `runtimeDir` setting, asked for by its name, in the shape the schema's `runtimeDir` rules take. */
-export function runtimeDirOf(settings: UntrustedSettings): Pick<KernelConfig, 'runtimeDir'> {
+export function runtimeDirOf(settings: KernelSettings): Pick<KernelConfig, 'runtimeDir'> {
   return { runtimeDir: settings.get('runtimeDir') as string | undefined }
 }
 
