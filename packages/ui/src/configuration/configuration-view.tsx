@@ -95,7 +95,7 @@ function FileBody({ file }: { file: Readonly<Record<string, unknown>> }) {
     <div data-slot='file-view' className='mt-3'>
       {Object.keys(file).length === 0 ? (
         <Text as='p' size='md' tone='foreground' className='m-0'>
-          Nothing on this page is set in the file, so the defaults apply.
+          The file has no line under the names of this page’s settings.
         </Text>
       ) : (
         <CodeWindow name='vinaya.config.json' code={JSON.stringify(file, null, 2)} />
@@ -233,7 +233,7 @@ export function ConfigurationView({
                   </span>
                 </div>
                 <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
-                  The team’s file, as written. {LEFT_OUT}
+                  The team’s file, as it was read. {LEFT_OUT}
                 </Text>
                 <FileBody file={answer.file ?? {}} />
               </div>

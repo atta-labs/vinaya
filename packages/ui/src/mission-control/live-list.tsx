@@ -296,25 +296,47 @@ function emptyFeedText(status: BoardStatus): string {
 const LOST_SECONDS = 4
 
 /**
- * The box that floats over the foot of the window when the connection is lost or refused, so nothing on the page moves.
- * Reading the Log is no notice: the top bar says it, with its word and its line (`BarLine`). A reading that begins at
- * the newest records is how the board always works, so it is no notice either. A drop the page is still repairing by
- * itself shows only once it has lasted.
+ * The connection's standing over a picture, when there is something to say; nothing while it is live. A reading that
+ * begins at the newest records is how the board always works, so it is no notice either. It is a line in the page's
+ * own flow; `floating` is the app's screens, where it hangs over the foot of the window so nothing moves, reading the
+ * Log is left to the top bar (`BarLine`), and a drop the page is still repairing by itself shows only once it lasts.
  */
 export function ConnectionNotice({
   status,
   detail,
   reconnect,
+  floating = false,
   className
 }: {
   status: BoardStatus
   detail?: ReactNode
   /** The way to connect again (`useReconnect`), held by the page around the notice, which outlives it. */
   reconnect: Reconnect
+  floating?: boolean
   className?: string
 }) {
+  if (LIVE_KINDS.has(status.kind)) return null
   // a pressed Reconnect keeps its box while the page tries, so the button and the focus stay
-  if (LIVE_KINDS.has(status.kind) || (PANEL_STATES[status.kind] === 'loading' && !reconnect.retrying)) return null
+  if (floating && PANEL_STATES[status.kind] === 'loading' && !reconnect.retrying) return null
+  const panel = (
+    <StatePanel
+      size='line'
+      state={PANEL_STATES[status.kind]}
+      title={status.label}
+      detail={detail}
+      {...reconnect}
+      retryLabel='Reconnect'
+      data-board-badge={status.kind}
+    >
+      {status.detail}
+    </StatePanel>
+  )
+  if (!floating)
+    return (
+      <section aria-label='Connection' className={className} data-board-part='status'>
+        {panel}
+      </section>
+    )
   const waits = reconnect.onRetry === undefined && status.kind === 'disconnected'
   return (
     <motion.section
@@ -324,20 +346,11 @@ export function ConnectionNotice({
       transition={{ delay: waits ? LOST_SECONDS : 0, duration: 0.2 }}
       className={cn('fixed inset-x-4 bottom-4 z-40 mx-auto max-w-xl', className)}
       data-board-part='status'
+      data-floating=''
     >
       <Frame size='md'>
         <FrameSurface data-unlit='' className={cn('rounded-xl px-4 py-3.5', WINDOW_SURFACE)}>
-          <StatePanel
-            size='line'
-            state={PANEL_STATES[status.kind]}
-            title={status.label}
-            detail={detail}
-            {...reconnect}
-            retryLabel='Reconnect'
-            data-board-badge={status.kind}
-          >
-            {status.detail}
-          </StatePanel>
+          {panel}
         </FrameSurface>
       </Frame>
     </motion.section>
@@ -875,7 +888,7 @@ export function LiveList({
         data-unlit=''
       >
         {unstarted ? <FirstTask /> : null}
-        {/* one bar: the counts and, at its right, the views and the live feed; the Console's counts are not pressed */}
+        {/* one bar: the counts and, at its right, the views and the live feed */}
         {unstarted || calm ? null : (
           <StateCounts
             counts={counted ? counts : null}
@@ -923,6 +936,7 @@ export function LiveList({
           />
         )}
         <ConnectionNotice
+          floating
           status={status}
           reconnect={reconnect}
           detail={

@@ -59,7 +59,6 @@ export function StateCounts({
   counts,
   picked = null,
   onPickedChange,
-  readOnly = false,
   tools,
   className,
   ...props
@@ -68,8 +67,6 @@ export function StateCounts({
   counts: Readonly<Record<CountedState, number>> | null
   picked?: CountedState | null
   onPickedChange?: (state: CountedState | null) => void
-  /** The figures alone: no count can be pressed. */
-  readOnly?: boolean
   /** The board's own controls, at the bar's right end behind a line. */
   tools?: React.ReactNode
 }) {
@@ -124,7 +121,7 @@ export function StateCounts({
                 <Toggle
                   variant={bright ? 'tile-alert' : 'tile'}
                   pressed={on}
-                  disabled={readOnly || count === 0}
+                  disabled={count === 0}
                   onPressedChange={(next) => onPickedChange?.(next ? name : null)}
                   aria-label={
                     counts === null
@@ -139,7 +136,6 @@ export function StateCounts({
                   className={cn(
                     'h-auto min-h-11 w-full min-w-0 flex-col justify-center gap-0.5 whitespace-nowrap px-1 py-1',
                     '@min-[1080px]/counts:flex-row @min-[1080px]/counts:justify-start @min-[1080px]/counts:gap-2 @min-[1080px]/counts:px-2.5',
-                    readOnly && count > 0 && 'disabled:text-foreground',
                     count > 0 && HELD[name],
                     count > 0 && WASHED[name]
                   )}

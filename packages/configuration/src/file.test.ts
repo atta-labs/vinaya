@@ -27,3 +27,15 @@ test('shows the file without anything the screen hides elsewhere', () => {
     note: '…'
   })
 })
+
+test('hides what is handed to a command, every kind of address and a folder named from a home', () => {
+  const file = shownFile({
+    checks: { mine: { run: './check.sh --token abc123', args: ['--token', 'abc123'] } },
+    a: 'git+ssh://user:pw@host.example.com/repo',
+    b: '  s3://bucket/key?sig=abc',
+    c: 'see https://user:pw@host.example.com/p?key=abc first',
+    d: '$HOME/records'
+  })
+  const written = JSON.stringify(file)
+  for (const hidden of ['abc123', 'user:pw', 'sig=abc', 'key=abc', '$HOME']) expect(written).not.toContain(hidden)
+})

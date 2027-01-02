@@ -372,7 +372,7 @@ function TaskPageBody({
           </FrameSurface>
         </Frame>
         {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
-        {status && task ? <ConnectionNotice status={status} reconnect={reconnect} /> : null}
+        {status && task ? <ConnectionNotice floating status={status} reconnect={reconnect} /> : null}
         {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
         {task && PERSON_NEEDED_STATES.includes(task.state) && (
           <WaitingNotice level={picture ? undefined : 2} repository={repository} task={task} now={now} />
