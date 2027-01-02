@@ -17,8 +17,9 @@
  *    and passes alone on the unmutated head. A test that does not fail again alone was flaky; one that also fails on
  *    the unmutated head was already broken. Neither is a miss.
  *
- * The command reports UNMEASURED when there is nothing to break, no reachable read record, or a failed step.
- * For a failed command it includes the tail of both output streams. It exits 1 for any selection miss, 2 if
+ * The command reports UNMEASURED when there is nothing to break, no reachable read record, or a failed step such
+ * as a refused mutation or an interrupted runner. For a failed command it includes the tail of both output
+ * streams, with workflow command markers escaped in the log. It exits 1 for any selection miss, 2 if
  * measurement was blocked and there were no misses, or 0 if every change was measured without a miss or had
  * nothing to break. A MISS names the change, each missed test and the mutated line its failure message names
  * (`mutate-changes: <path>:<line> <function>`, read from the
@@ -43,6 +44,7 @@ import {
   GROUP_TIME_LIMIT_MS,
   readShardLists,
   runGroups,
+  type RunResult,
   startRunner,
   testConcurrency
 } from '../test-suites/schedule.ts'
@@ -95,11 +97,11 @@ export function unmeasuredChange(input: {
   recordNote: string
   mutation: Pick<MutationReport, 'mutated' | 'unparsed'>
 }): Unmeasured | null {
+  if (input.mutation.unparsed.length > 0) {
+    const errors = input.mutation.unparsed.map(({ file, error }) => `${file}: ${error}`).join('\n')
+    return { kind: 'failed-step', reason: `the mutation tool could not parse its changes:\n${errors}` }
+  }
   if (input.mutation.mutated.length === 0) {
-    if (input.mutation.unparsed.length > 0) {
-      const errors = input.mutation.unparsed.map(({ file, error }) => `${file}: ${error}`).join('\n')
-      return { kind: 'failed-step', reason: `the mutation tool could not parse its changes:\n${errors}` }
-    }
     return {
       kind: 'no-mutation',
       reason: 'the mutation tool changed no function (nothing in the change is TypeScript code a test can run)'
@@ -269,6 +271,25 @@ function groupsFor(root: string, view: InventoryView, tests?: readonly string[])
 
 type Failures = { failed: string[]; messages: Map<string, string> }
 
+/** A test verdict requires a runner that finished and left a trustworthy account of the run. */
+export function assertRunnerReports(result: Pick<RunResult, 'problems' | 'outcomes' | 'failedTests'>): void {
+  const outcomes = new Map(result.outcomes?.map((outcome) => [outcome.group, outcome]))
+  const problems = result.problems.filter(({ code, group, path }) => {
+    if (code !== 'missing' || group === undefined || result.failedTests[group] !== 'all') return true
+    const outcome = outcomes.get(group)
+    // The scheduler treats a Bun isolate's reported passes as trusted even when a file threw before its tests
+    // could be reported. Preserve that failure as a candidate for the ordinary isolated rerun.
+    return !(outcome?.trusted && outcome.unreported.includes(path))
+  })
+  const details = problems.map(({ path, detail }) => `${path}: ${detail}`)
+  const groupsWithProblems = new Set(problems.map(({ group }) => group))
+  for (const outcome of outcomes.values()) {
+    if (!outcome.trusted && !groupsWithProblems.has(outcome.group))
+      details.push(`${outcome.group}: the runner did not leave a trustworthy report`)
+  }
+  if (details.length > 0) throw new Error(`test runners did not complete measurement:\n${details.join('\n')}`)
+}
+
 /** Runs `groups` in `root`, keeping each failing test and the report text that names why. */
 async function runAndCollect(root: string, groups: NativeGroup[], concurrency: number): Promise<Failures> {
   const messages = new Map<string, string>()
@@ -301,6 +322,7 @@ async function runAndCollect(root: string, groups: NativeGroup[], concurrency: n
       return exit
     }
   })
+  assertRunnerReports(result)
   const byId = new Map(groups.map((g) => [g.id, g]))
   const failed = result.failedRunners.flatMap((id) => {
     const named = result.failedTests[id]
@@ -434,6 +456,11 @@ export function exitStatus(results: readonly ChangeResult[]): 0 | 1 | 2 {
   return 0
 }
 
+/** Keep diagnostics inert in the Actions log, including the legacy command syntax. */
+export function logLine(line: string): string {
+  return line.replaceAll('\r', '\\r').replaceAll('\n', '\\n').replaceAll('::', ':\\x3a').replaceAll('##[', '#\\x23[')
+}
+
 function parseArgs(argv: readonly string[]): { count: number; only: number | null; summary: string | null } | null {
   const value = (flag: string) => {
     const at = argv.indexOf(flag)
@@ -452,18 +479,26 @@ async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write('usage: safety-check.ts [--count <n>] [--only <index>] [--summary <file>]\n')
     return 2
   }
-  const repoRoot = run(process.cwd(), 'git', ['rev-parse', '--show-toplevel']).trim()
-  const commits = run(repoRoot, 'git', ['rev-list', '--first-parent', `--max-count=${options.count}`, 'HEAD'])
-    .split('\n')
-    .filter(Boolean)
-  const chosen = options.only === null ? commits : commits.slice(options.only, options.only + 1)
   const results: ChangeResult[] = []
-  for (const head of chosen) {
-    const result = await measureChange(repoRoot, head)
-    results.push(result)
-    const lines = reportLines(result)
-    for (const line of lines) process.stdout.write(`${line}\n`)
-    if (options.summary) appendFileSync(options.summary, `- ${lines.join('\n')}\n`)
+  try {
+    const repoRoot = run(process.cwd(), 'git', ['rev-parse', '--show-toplevel']).trim()
+    const commits = run(repoRoot, 'git', ['rev-list', '--first-parent', `--max-count=${options.count}`, 'HEAD'])
+      .split('\n')
+      .filter(Boolean)
+    const chosen = options.only === null ? commits : commits.slice(options.only, options.only + 1)
+    if (chosen.length === 0) throw new Error('no commit found for the requested change')
+    for (const head of chosen) {
+      const result = await measureChange(repoRoot, head)
+      results.push(result)
+      const lines = reportLines(result).map(logLine)
+      for (const line of lines) process.stdout.write(`${line}\n`)
+      if (options.summary) appendFileSync(options.summary, `- ${lines.join('\n')}\n`)
+    }
+  } catch (error) {
+    const [reason, ...details] = (error instanceof Error ? error.message : String(error)).split('\n')
+    const lines = [`UNMEASURED run — ${reason}`, ...details.map((line) => `  ${line}`)].map(logLine)
+    process.stdout.write(`${lines.join('\n')}\n`)
+    return exitStatus(results) === 1 ? 1 : 2
   }
   return exitStatus(results)
 }

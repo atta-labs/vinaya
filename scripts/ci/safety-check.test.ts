@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ReadRecord } from '@attalabs/test-selection'
+import type { RunResult } from '../test-suites/schedule.ts'
 import {
+  assertRunnerReports,
   type ChangeResult,
   exitStatus,
   judgeMisses,
   junitSuiteOf,
+  logLine,
   measureChange,
   missEvidence,
   mutationTexts,
@@ -105,8 +112,66 @@ describe('unmeasuredChange', () => {
     expect(unmeasured?.reason).toContain('src/a.ts: invalid syntax')
   })
 
+  it('blocks measurement when a different file was mutated but one mutation was refused', () => {
+    const unmeasured = unmeasuredChange({
+      record,
+      recordNote: '',
+      mutation: { ...broken, unparsed: [{ file: 'src/b.ts', error: 'invalid syntax' }] }
+    })
+    expect(unmeasured).toEqual({
+      kind: 'failed-step',
+      reason: 'the mutation tool could not parse its changes:\nsrc/b.ts: invalid syntax'
+    })
+  })
+
   it('measures a change that has a record and a mutation', () => {
     expect(unmeasuredChange({ record, recordNote: '', mutation: broken })).toBeNull()
+  })
+})
+
+describe('runner reports', () => {
+  const group = 'bun-suite'
+  const test = 'a.test.ts'
+  const failedTests = { [group]: 'all' } as const
+
+  it('blocks measurement when a runner is signaled, even if all its tests were selected', () => {
+    const run: Pick<RunResult, 'problems' | 'failedTests'> = {
+      failedTests,
+      problems: [{ code: 'interrupted', group, path: group, detail: 'the runner was signaled: SIGTERM' }]
+    }
+    expect(() => assertRunnerReports(run)).toThrow('bun-suite: the runner was signaled: SIGTERM')
+  })
+
+  it('lets a trusted isolated file error reach the normal miss rules', () => {
+    const run: Pick<RunResult, 'problems' | 'outcomes' | 'failedTests'> = {
+      failedTests,
+      problems: [{ code: 'missing', group, path: test, detail: 'scheduled but not reported executed' }],
+      outcomes: [
+        { group, trusted: true, executed: [], failed: [], unreported: [test], confirmed: [], obligations: [test] }
+      ]
+    }
+    expect(() => assertRunnerReports(run)).not.toThrow()
+    expect(() => assertRunnerReports({ ...run, failedTests: {} })).toThrow('scheduled but not reported executed')
+  })
+
+  it('blocks measurement when a runner reports files but its result is untrusted', () => {
+    expect(() =>
+      assertRunnerReports({
+        failedTests,
+        problems: [],
+        outcomes: [
+          {
+            group,
+            trusted: false,
+            executed: [test],
+            failed: [],
+            unreported: [],
+            confirmed: [],
+            obligations: [test]
+          }
+        ]
+      })
+    ).toThrow('the runner did not leave a trustworthy report')
   })
 })
 
@@ -242,6 +307,16 @@ describe('reportLines', () => {
     expect(exitStatus([result])).toBe(2)
   })
 
+  it('renders workflow markers and carriage returns in diagnostic lines as inert text', () => {
+    const unmeasured = {
+      kind: 'failed-step',
+      reason: 'build failed\n  ::warning::example\nstderr\r##[warning]example'
+    } as const
+    const lines = reportLines({ ...base, unmeasured }).map(logLine)
+    expect(lines[0]).toStartWith('UNMEASURED')
+    expect(lines.slice(1)).toEqual(['    :\\x3awarning:\\x3aexample', '  stderr\\r#\\x23[warning]example'])
+  })
+
   it('exits successfully for measured clean changes and changes with nothing to break', () => {
     const noMutation = { ...base, unmeasured: { kind: 'no-mutation', reason: 'nothing to break' } } as const
     expect(reportLines(noMutation)[0]).toStartWith('UNMEASURED')
@@ -263,4 +338,19 @@ describe('reportLines', () => {
     expect(exitStatus([missed, failed])).toBe(1)
     expect(exitStatus([failed, missed])).toBe(1)
   })
+})
+
+it('reports failed commit enumeration at the CLI and exits with the unmeasured status', () => {
+  const emptyRepo = mkdtempSync(join(tmpdir(), 'selection-no-commits-'))
+  try {
+    run(emptyRepo, 'git', ['init', '-q'])
+    const script = join(import.meta.dir, 'safety-check.ts')
+    const result = spawnSync(process.execPath, [script], { cwd: emptyRepo, encoding: 'utf8', timeout: 10_000 })
+    expect(result.status).toBe(2)
+    expect(result.stdout).toStartWith('UNMEASURED run')
+    expect(result.stdout).toContain('git rev-list')
+    expect(result.stdout).toContain('stderr tail:')
+  } finally {
+    rmSync(emptyRepo, { recursive: true, force: true })
+  }
 })
