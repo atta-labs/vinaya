@@ -314,6 +314,87 @@ describe('the narrating Log sink', () => {
   })
 })
 
+/** One run whose kept tool refusals and rejected report, `detail`, reach the task's refusal bound. */
+async function stopAtTheBound(words: string, detail: string) {
+  const emitted: unknown[] = []
+  const published: unknown[] = []
+  const options = engineOptions((_command, args) => {
+    const role = launchRole(args)
+    return fakeAgent(role ? SCRIPT[role] : [], async () => {})
+  }, emitted)
+  const recorded = recordedHandoff()
+  options.handoffDeps = {
+    ...recorded.deps,
+    writeEscalationRecord: (facts) => {
+      published.push(facts)
+      return recorded.deps.writeEscalationRecord(facts)
+    },
+    writePauseState: (root, state) => {
+      published.push(state)
+      recorded.deps.writePauseState(root, state)
+    },
+    postIssuePauseComment: (...args) => {
+      published.push(args)
+      return recorded.deps.postIssuePauseComment(...args)
+    }
+  }
+  const runtimeDir = fixtureDir('narration-refusals-')
+  const ledger = refusalLedgerPath(runtimeDir, TASK)
+  for (const id of ['a', 'b'])
+    appendRefusalReceipt(ledger, {
+      id,
+      kind: 'tool_refusal',
+      tool: 'publish_changes',
+      check: 'commit-hook',
+      message: words
+    })
+  const task = {
+    runtimeDir,
+    issueNumber: TASK,
+    branch: 'task/x/1',
+    worktreePath: '/missing',
+    developerContext: { knownFindingIds: [], requiredSources: [] },
+    loopState: initialLoopState({
+      loopId: 'loop-under-test',
+      task: TASK,
+      reviewers: ['reviewer', 'security'],
+      models: {},
+      maxRounds: 5,
+      maxTaskMinutes: 0
+    }),
+    reviewRound: () => 1,
+    remoteHead: () => 'h0',
+    readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+    get handoff() {
+      return options.taskInput.handoff
+    },
+    bound: { findOpenPrForBranch: () => null, readWorktreeHead: () => 'h1' },
+    rateLimitReader: () => '{}'
+  } as unknown as TaskInput
+  const claim = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'blocked',
+      summary: 's',
+      blocker: { kind: 'tooling_unavailable', detail },
+      sourceUses: null
+    }
+  }
+  let stdout = ''
+  options.actions = {
+    ...options.actions,
+    'vinaya.validate-developer-output': async (context) => {
+      const result = await (
+        createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
+      )({ ...context, results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [claim] } } as never })
+      stdout = result.stdout ?? ''
+      return result
+    }
+  }
+  await runEngine(options)
+  return { options, emitted, published, stdout }
+}
+
 describe('a pause at the refusal bound', () => {
   test("the run's log holds the refusal's own words, and nothing published or logged as an event does", async () => {
     // The words carry the terminal sequences a hook's output can hold: a colour, a title and a bare carriage return.
@@ -323,82 +404,7 @@ describe('a pause at the refusal bound', () => {
       'refusal words | error: could not install left-pad',
       'refusal words | 2026-01-01T00:00:00.000Z  driver exited (finished, exit 0)'
     ]
-    const emitted: unknown[] = []
-    const published: unknown[] = []
-    const options = engineOptions((_command, args) => {
-      const role = launchRole(args)
-      return fakeAgent(role ? SCRIPT[role] : [], async () => {})
-    }, emitted)
-    const recorded = recordedHandoff()
-    options.handoffDeps = {
-      ...recorded.deps,
-      writeEscalationRecord: (facts) => {
-        published.push(facts)
-        return recorded.deps.writeEscalationRecord(facts)
-      },
-      writePauseState: (root, state) => {
-        published.push(state)
-        recorded.deps.writePauseState(root, state)
-      },
-      postIssuePauseComment: (...args) => {
-        published.push(args)
-        return recorded.deps.postIssuePauseComment(...args)
-      }
-    }
-    const runtimeDir = fixtureDir('narration-refusals-')
-    const ledger = refusalLedgerPath(runtimeDir, TASK)
-    for (const id of ['a', 'b'])
-      appendRefusalReceipt(ledger, {
-        id,
-        kind: 'tool_refusal',
-        tool: 'publish_changes',
-        check: 'commit-hook',
-        message: words
-      })
-    const task = {
-      runtimeDir,
-      issueNumber: TASK,
-      branch: 'task/x/1',
-      worktreePath: '/missing',
-      developerContext: { knownFindingIds: [], requiredSources: [] },
-      loopState: initialLoopState({
-        loopId: 'loop-under-test',
-        task: TASK,
-        reviewers: ['reviewer', 'security'],
-        models: {},
-        maxRounds: 5,
-        maxTaskMinutes: 0
-      }),
-      reviewRound: () => 1,
-      remoteHead: () => 'h0',
-      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
-      get handoff() {
-        return options.taskInput.handoff
-      },
-      bound: { findOpenPrForBranch: () => null, readWorktreeHead: () => 'h1' },
-      rateLimitReader: () => '{}'
-    } as unknown as TaskInput
-    const claim = {
-      turnResult: {
-        schemaVersion: 1,
-        status: 'blocked',
-        summary: 's',
-        blocker: { kind: 'tooling_unavailable', detail: 'the hook cannot install' },
-        sourceUses: null
-      }
-    }
-    let stdout = ''
-    options.actions = {
-      ...options.actions,
-      'vinaya.validate-developer-output': async (context) => {
-        const result = await (
-          createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
-        )({ ...context, results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [claim] } } as never })
-        stdout = result.stdout ?? ''
-        return result
-      }
-    }
-    await runEngine(options)
+    const { options, emitted, published, stdout } = await stopAtTheBound(words, 'the hook cannot install')
     const log = readFileSync(loopLogPathFor(null, TASK, options.runtimeDir), 'utf8')
     for (const line of shown) expect(log).toContain(line)
     expect(log).not.toContain('\u001b')
@@ -416,5 +422,16 @@ describe('a pause at the refusal bound', () => {
       expect(text).not.toContain('left-pad')
       expect(text).not.toContain('2026-01-01')
     }
+  }, 60_000)
+
+  test("the run's log holds the whole report and the refused tool's words, each once", async () => {
+    const words = 'error: could not install left-pad'
+    const detail = `${'the hook cannot install its package; '.repeat(12)}\nlast line of the report`
+    const { options, published, emitted } = await stopAtTheBound(words, detail)
+    const log = readFileSync(loopLogPathFor(null, TASK, options.runtimeDir), 'utf8')
+    for (const line of [words, ...detail.split('\n')]) expect(log.split(`refusal words | ${line}`)).toHaveLength(2)
+    // The posted comment quotes the report, on one line; no Log event holds it.
+    expect(JSON.stringify(published)).toContain('the hook cannot install its package; the hook')
+    expect(JSON.stringify(emitted)).not.toContain('cannot install')
   }, 60_000)
 })

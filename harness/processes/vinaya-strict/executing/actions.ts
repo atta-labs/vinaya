@@ -121,6 +121,7 @@ import {
   handoffFindings
 } from '../loops/dev-review/driver/developer-defaults'
 import { defaultRunSecurityScanSubprocess } from '../loops/dev-review/driver/git-defaults'
+import { cleanAgentWords } from '../loops/dev-review/driver/pause-resume'
 import { deferredEntriesForRound } from '../loops/dev-review/driver/driver-helpers'
 import {
   defaultSleep,
@@ -362,6 +363,60 @@ export interface TaskInput {
   recoveredVerdicts?: PostedVerdictBodies | null
   /** What the controller itself observes of a claimed blocker (forge prerequisites, worktree); the default reads them. */
   blockerObservation?: (kind: string, detail: string) => BlockerObservation
+}
+
+// --- the report of a rejected turn result ----------------------------------------
+
+/** The blocker or the question a rejected turn result held, in the agent's own words. */
+export interface AgentReport {
+  status: 'blocked' | 'needs_ruling'
+  /** A blocker's kind; absent on a question. */
+  kind?: string
+  text: string
+}
+
+/** How many characters of the agent's report, cleaned, a public stop text quotes. */
+const PUBLIC_REPORT_MAX_LENGTH = 200
+const PUBLIC_BLOCKER_KIND_MAX_LENGTH = 40
+
+/**
+ * What a raw turn result reported: a blocker's detail or a ruling request's question, never the summary. Read loosely,
+ * since a rejected result may fail the schema; null for a result that holds neither.
+ */
+function agentReportOf(raw: unknown): AgentReport | null {
+  const turn = (raw as { turnResult?: Record<string, unknown> } | null | undefined)?.turnResult
+  if (turn?.status === 'blocked') {
+    const blocker = turn.blocker as { kind?: unknown; detail?: unknown } | null | undefined
+    if (typeof blocker?.detail !== 'string' || blocker.detail === '') return null
+    return {
+      status: 'blocked',
+      kind: typeof blocker.kind === 'string' ? blocker.kind : 'unnamed',
+      text: blocker.detail
+    }
+  }
+  if (turn?.status === 'needs_ruling') {
+    const question = (turn.rulingRequest as { question?: unknown } | null | undefined)?.question
+    return typeof question === 'string' && question !== '' ? { status: 'needs_ruling', text: question } : null
+  }
+  return null
+}
+
+/** Whether a raw turn result names one of the three statuses at all; one that does not reported nothing readable. */
+function hasTurnStatus(raw: unknown): boolean {
+  const status = (raw as { turnResult?: { status?: unknown } } | null | undefined)?.turnResult?.status
+  return status === 'completed' || status === 'blocked' || status === 'needs_ruling'
+}
+
+/** The report as a stop words it: cleaned and shortened for the public text, whole for this computer's log. */
+function wordReport(report: AgentReport): { shown: string | null; local: string } {
+  const blocked = report.status === 'blocked'
+  const words = cleanAgentWords(report.text, PUBLIC_REPORT_MAX_LENGTH)
+  const kind = cleanAgentWords(report.kind ?? '', PUBLIC_BLOCKER_KIND_MAX_LENGTH)
+  const what = blocked ? `a blocker (${kind})` : 'a question'
+  return {
+    shown: words === '' ? null : `the Developer's rejected answer reported ${what}: "${words}"`,
+    local: `the Developer's rejected answer reported ${blocked ? `a blocker (${report.kind})` : 'a question'}:\n${report.text}`
+  }
 }
 
 // --- the task's durable Developer refusal ledger ---------------------------------
@@ -611,6 +666,8 @@ export interface SendBack {
   head?: string | null
   /** What the rejected turn itself was answering: its corrected result is judged as that turn's. */
   corrects?: SendBack | null
+  /** What the rejected turn reported, with the round and the rulings held when it did. */
+  report?: AgentReport & { round: number; rulings: number }
 }
 
 /** The driver's own bounds within a round, carried with the loop state so a resumed run keeps them. */
@@ -2390,7 +2447,8 @@ async function validateDeveloperOutput(
     error?: unknown,
     acceptedResult?: AcceptedRulingRequest,
     facts: Omit<PauseCauseFacts, 'error'> = {},
-    localWords?: string
+    localWords?: string,
+    publicDetail?: string
   ) => {
     const cause = reason === 'infrastructure' ? pauseCauseOf({ ...facts, error }) : undefined
     events.push(
@@ -2402,7 +2460,8 @@ async function validateDeveloperOutput(
       ...(cause === undefined ? {} : { cause }),
       ...(error === undefined ? {} : { error }),
       ...(acceptedResult === undefined ? {} : { acceptedResult }),
-      ...(localWords === undefined ? {} : { localWords })
+      ...(localWords === undefined ? {} : { localWords }),
+      ...(publicDetail === undefined ? {} : { publicDetail })
     })
     // Its resume dispatches the turn this one answered again, never a second correction.
     return out(BACK, { counters: NO_COUNTERS, sendBack: original, decision: { type: 'pause', reason } })
@@ -2439,6 +2498,18 @@ async function validateDeveloperOutput(
     }
   const ledger = refusalLedgerPath(task.runtimeDir, task.issueNumber)
   /** The task's bounded stop: three refusals in a row or twenty in all, counted once each from the ordered ledger. */
+  const rulingsHeld = (receipts: readonly RefusalReceipt[]) => receipts.filter((r) => r.kind === 'ruling').length
+  /**
+   * The report this stop quotes: the one of the answer judged here when it was rejected, or, where that answer held no
+   * readable result, of the one rejected before this correction in the same round and under the same rulings.
+   */
+  const stoppingReport = () => {
+    if (judged.ok) return null
+    const raw = agentOutput(results, 'develop')
+    if (hasTurnStatus(raw)) return agentReportOf(raw)
+    const earlier = correcting ? answered.report : undefined
+    return earlier?.round === round && earlier.rulings === rulingsHeld(readRefusalReceipts(ledger)) ? earlier : null
+  }
   const refusalCap = () => {
     const receipts = readRefusalReceipts(ledger)
     const tally = tallyRefusals(receipts)
@@ -2448,18 +2519,25 @@ async function validateDeveloperOutput(
     const named = refused
       ? `last refused: ${refused.tool}${refused.check ? `, by the ${refused.check} check` : ''}; its words are in the refusal file ${relative(task.runtimeDir, ledger)} of the repository's runtime folder, on the computer that ran the task. `
       : ''
+    const report = stoppingReport()
+    const worded = report === null ? null : wordReport(report)
     const evidence = receipts
       .slice(-5)
       .map((r) => `${r.kind}${r.tool ? ` ${r.tool}` : ''}${r.check ? ` (${r.check})` : ''}`)
       .join(', ')
+    const opening = "the Developer's refusals reached the task's bound: "
+    const rest = `${named}${tally.cause}. Evidence: ${evidence}`
+    const words = [refused?.message, worded?.local].filter(Boolean).join('\n')
     return pause(
       'escalation',
       'developer_refusal_cap',
-      `the Developer's refusals reached the task's bound: ${named}${tally.cause}. Evidence: ${evidence}`,
+      `${opening}${rest}`,
       undefined,
       undefined,
       {},
-      refused?.message
+      words === '' ? undefined : words,
+      // The report goes first, so the cut of a long public text never reaches it.
+      worded?.shown ? `${opening}${worded.shown}. ${rest}` : undefined
     )
   }
   if (!judged.ok) {
@@ -2483,8 +2561,23 @@ async function validateDeveloperOutput(
         // Names the rejected turn and its one correction.
         `the Developer's turn result was rejected twice in round ${round} (attempt 1: ${(answered.failures ?? []).join('; ')}; attempt 2: ${judged.failures.join('; ')})`
       )
-      return pause(rejection.pauseReason, rejection.reasonCode, rejection.message, rejection)
+      const report = stoppingReport()
+      const worded = report === null ? null : wordReport(report)
+      const toolWords = worded === null ? undefined : lastKeptRefusal(readRefusalReceipts(ledger))?.message
+      const opening = `the Developer's turn result was rejected twice in round ${round}`
+      // The words join the shown and the local text alone: `detail` is searched for what stopped the run.
+      return pause(
+        rejection.pauseReason,
+        rejection.reasonCode,
+        rejection.message,
+        rejection,
+        undefined,
+        {},
+        worded === null ? undefined : [toolWords, worded.local].filter(Boolean).join('\n'),
+        worded?.shown ? `${opening}; ${worded.shown}${rejection.message.slice(opening.length)}` : undefined
+      )
     }
+    const report = agentReportOf(refusedAnswer)
     return out(BACK, {
       sendBack: {
         kind: 'correction',
@@ -2492,7 +2585,8 @@ async function validateDeveloperOutput(
         knownFindingIds,
         answersFindings,
         head,
-        corrects: answered
+        corrects: answered,
+        ...(report === null ? {} : { report: { ...report, round, rulings: rulingsHeld(readRefusalReceipts(ledger)) } })
       },
       decision: { type: 'correction' }
     })

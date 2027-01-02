@@ -10,6 +10,7 @@ import { unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import {
   acquireOwnership,
   appendTransition,
@@ -216,18 +217,51 @@ const CREDENTIAL_LIKE =
  * credential shapes redacted, this machine's hostname redacted, and capped
  * to a bounded length.
  */
-export function sanitizePublicPauseDetail(raw: string): string {
-  const firstLine = (raw.split('\n')[0] ?? raw).trim()
+export function sanitizePublicPauseDetail(raw: string, maxLength = PUBLIC_PAUSE_DETAIL_MAX_LENGTH): string {
+  const redacted = redactPublicText((raw.split('\n')[0] ?? raw).trim())
+  return redacted.length > maxLength ? `${redacted.slice(0, maxLength)}…` : redacted
+}
+
+/** Home paths, credentials and this machine's hostname taken out of text bound for a public comment. */
+function redactPublicText(text: string): string {
   const home = process.env.HOME
-  let redacted = home && home.length > 0 ? firstLine.split(home).join('~') : firstLine
+  let redacted = home && home.length > 0 ? text.split(home).join('~') : text
   redacted = redacted.replace(HOME_LIKE_PATH, '~')
   redacted = redacted.replace(URL_CREDENTIAL, '://<redacted>@')
   redacted = redacted.replace(CREDENTIAL_LIKE, '<redacted>')
   const host = hostname()
   if (host && host.length > 0) redacted = redacted.split(host).join('<host>')
-  return redacted.length > PUBLIC_PAUSE_DETAIL_MAX_LENGTH
-    ? `${redacted.slice(0, PUBLIC_PAUSE_DETAIL_MAX_LENGTH)}…`
-    : redacted
+  return redacted
+}
+
+/**
+ * The cleaning of an agent's own words, outside text, before they join a public stop text: one line with no terminal
+ * sequence, control or invisible format character; secrets and home paths taken out; no HTML comment or tag, no
+ * hidden link target and no mention of a person. Cut to `maxLength` characters after all of it.
+ */
+export function cleanAgentWords(raw: string, maxLength: number): string {
+  const oneLine = stripVTControlCharacters(raw)
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\p{Cc}\s]+/gu, ' ')
+  const cleaned = redactPublicText(oneLine.replace(/<!--.*?-->/g, ''))
+    .replaceAll('<', '‹')
+    .replaceAll('>', '›')
+    .replaceAll('@', '(at)')
+    .replace(/&(?=#|\w+;)/g, '& ')
+    .replaceAll('](', '] (')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+  const characters = [...cleaned]
+  return characters.length > maxLength ? `${characters.slice(0, maxLength).join('')}…` : cleaned
+}
+
+/** The longest public stop text that quotes the agent: room for the quoted words and the refusal file's name both. */
+const QUOTING_PAUSE_DETAIL_MAX_LENGTH = 800
+
+/** What a stop comment shows: `quoting`, the text that holds the agent's words, when there is one, else `detail`. */
+export function shownPauseDetail(detail: string | undefined, quoting: string | undefined): string | undefined {
+  if (quoting !== undefined) return sanitizePublicPauseDetail(quoting, QUOTING_PAUSE_DETAIL_MAX_LENGTH)
+  return detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
 }
 
 // --- pause (O2) --------------------------------------------------------------
@@ -340,11 +374,13 @@ export function renderPauseComment(
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
-  task?: number
+  task?: number,
+  /** The text shown in place of `detail`, which alone is searched for what stopped the run. */
+  shown: string | undefined = detail
 ): string {
   const resume = pauseContinueCommand(invocation, task)
   const signedOut = signInAgentFromDetail(detail)
-  const headline = `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`
+  const headline = `The dev-review-loop paused: ${reason}${shown ? ` — ${shown}` : ''}.`
   const noRuling = isHostRepairPause(reason)
     ? `No Principal ruling is needed, and the loop does not retry this by itself: ${hostRepairWords(detail).remedy} ${hostRepairWords(detail).onceRepaired}, start the task again, or resume with:`
     : isForgeOutagePauseDetail(detail)
@@ -488,8 +524,11 @@ export function renderNoPushStopComment(
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
-  rulingOrdinal?: number
+  rulingOrdinal?: number,
+  /** The text shown in place of `detail`, which alone is searched for what stopped the run. */
+  shown: string | undefined = detail
 ): string {
+  const headline = `The dev-review-loop paused: ${reason}${shown ? ` — ${shown}` : ''}.`
   // Built by `principalRulingMarker`, never interpolated here: the ordinal the
   // gates compare is the marker's SECOND number (`<ref>-<ordinal>`), and a
   // hand-written template that put it first rendered a marker parsing as
@@ -500,7 +539,7 @@ export function renderNoPushStopComment(
   // A sandbox the host cannot run needs the host repaired, not a ruling.
   if (isHostRepairPause(reason)) {
     return [
-      `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       `No Principal ruling is needed, and the loop does not retry this by itself: ${hostRepairWords(detail).remedy} ${hostRepairWords(detail).onceRepaired}, continue with:`,
@@ -513,7 +552,7 @@ export function renderNoPushStopComment(
   // A GitHub rate limit needs no ruling: the pause says so and names the resume.
   if (isForgeOutagePauseDetail(detail)) {
     return [
-      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; continue it with this command only when that process has stopped:',
@@ -525,7 +564,7 @@ export function renderNoPushStopComment(
   }
   if (isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)) {
     return [
-      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       'No Principal ruling is needed. Once the limit has reset, continue with:',
@@ -538,7 +577,7 @@ export function renderNoPushStopComment(
   const signedOut = signInAgentFromDetail(detail)
   if (signedOut !== null) {
     return [
-      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; continue it with this command only when that process has stopped:`,
@@ -550,7 +589,7 @@ export function renderNoPushStopComment(
   }
   const bySelf = selfResumingSentence(reason, invocation)
   return [
-    `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
+    headline,
     '',
     'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
     `${
@@ -629,11 +668,20 @@ export async function postIssuePauseComment(
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
-  rulingOrdinal?: number
+  rulingOrdinal?: number,
+  quoting?: string
 ): Promise<PauseCommentPostResult> {
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
-  const body = renderNoPushStopComment(task, branch, reason, publicDetail, invocation, rulingOrdinal)
+  const body = renderNoPushStopComment(
+    task,
+    branch,
+    reason,
+    publicDetail,
+    invocation,
+    rulingOrdinal,
+    shownPauseDetail(detail, quoting)
+  )
   const key = `pause-issue-${round}-${reason}`
   const identity: EffectIdentity = {
     operation: 'issue-comment',
@@ -742,7 +790,8 @@ export function postPauseComment(
   prNumber: number,
   reason: PauseReason,
   detail?: string,
-  invocation?: PauseInvocation
+  invocation?: PauseInvocation,
+  quoting?: string
 ): PauseCommentPostResult {
   // Sanitized HERE, unconditionally — the caller's `detail` may be the raw machine-local
   // string a `decision.detail` field carries (a subprocess's stderr, a
@@ -751,7 +800,7 @@ export function postPauseComment(
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
   // The default continue command names this task when the caller's invocation does not.
-  const body = renderPauseComment(prNumber, reason, publicDetail, invocation, task)
+  const body = renderPauseComment(prNumber, reason, publicDetail, invocation, task, shownPauseDetail(detail, quoting))
   const key = `pause-${round}-${head}`
   const identity: EffectIdentity = {
     operation: 'pr-comment',

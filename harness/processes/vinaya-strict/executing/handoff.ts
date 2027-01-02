@@ -124,6 +124,8 @@ export interface PauseRequest {
   evidence?: string
   /** A refusal's own words, for this computer's driver log alone: the handoff never stores, posts or logs them. */
   localWords?: string
+  /** `detail` with the agent's cleaned words in it, for the stop comment alone; nothing reads a cause from it. */
+  publicDetail?: string
   /** The Developer's accepted `needs_ruling` result this pause answers; the pause record binds it to its own identity. */
   acceptedResult?: AcceptedRulingRequest
   /** True when the run ends on this pause with nothing watching it, so no automatic retry follows. */
@@ -325,9 +327,19 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
               request.reason,
               commentDetail,
               invocation,
-              escalation?.rulingOrdinal ?? rulingOrdinal
+              escalation?.rulingOrdinal ?? rulingOrdinal,
+              request.publicDetail
             )
-          : deps.postPauseComment(run.task, round, head, pr, request.reason, commentDetail, invocation)
+          : deps.postPauseComment(
+              run.task,
+              round,
+              head,
+              pr,
+              request.reason,
+              commentDetail,
+              invocation,
+              request.publicDetail
+            )
       commentPosted = posted.posted
       const retried = commentRetryEvent(loopId, round, posted)
       if (retried !== null) deps.log(retried)
