@@ -20,6 +20,15 @@ import {
   withBeyondSurfaceBlock
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { carryLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
+import { isGitHubOutageText } from '../driver/round-assess.js'
+import {
+  completedForWrite,
+  completeTaskBody,
+  isEarlierLayout,
+  type LinkedTask,
+  readLinkedTask,
+  unreadableTaskReason
+} from '../v2/pull-request-summary.js'
 import {
   defaultControlStoreDeps,
   defaultIsPidAlive,
@@ -524,6 +533,45 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     } catch {
       return null
     }
+  }
+  // Converts an earlier-layout body before an Evidence refresh. A task that cannot be read or a code host that does
+  // not answer leaves the body as it is to be tried again; only a body the checks refuse asks for a new one.
+  const convertForRefresh = async (
+    prNumber: number,
+    live: string
+  ): Promise<{ ok: false; error: ReturnType<typeof devToolError> } | null> => {
+    const failed = (
+      errorClass: 'dependency_unavailable' | 'policy_refusal',
+      effectState: 'not_started' | 'uncertain',
+      check: string,
+      error: unknown,
+      fix: string
+    ) => {
+      const reason = error instanceof Error ? error.message : String(error)
+      return isGitHubOutageText(reason)
+        ? forgeOutageRefusal(check, reason, effectState)
+        : { ok: false as const, error: devToolError(errorClass, 'same_attempt', effectState, check, reason, fix) }
+    }
+    const again = 'Call refresh_evidence again; the pull request body is converted first.'
+    let linked: LinkedTask
+    try {
+      linked = await readLinkedTask(() => d.readLinkedTask(task))
+    } catch (error) {
+      return failed('dependency_unavailable', 'not_started', 'linked-task', unreadableTaskReason(error), again)
+    }
+    let converted: string
+    try {
+      converted = await governedBody({ ...scope, d: { ...d, readLinkedTask: async () => linked } }, live)
+    } catch (error) {
+      const fix = 'Replace the body with update_pull_request_body, then call refresh_evidence again.'
+      return failed('policy_refusal', 'not_started', 'pr-body', error, fix)
+    }
+    try {
+      await d.updatePrBody({ prNumber, body: converted, repo })
+    } catch (error) {
+      return failed('dependency_unavailable', 'uncertain', 'pr-body', error, again)
+    }
+    return null
   }
   // The Principal scope boundary check: `null` when the run was not continued by a non-scope ruling, or when every
   // changed path lies inside the frozen Surface; otherwise the refusal naming the first path outside it and the ruling.
@@ -1515,6 +1563,41 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
       }
     },
+    completeBody: async (body, known) => {
+      let linked: LinkedTask
+      try {
+        linked = known ?? (await readLinkedTask(() => d.readLinkedTask(task)))
+      } catch (error) {
+        const reason = unreadableTaskReason(error)
+        return isGitHubOutageText(reason)
+          ? forgeOutageRefusal('linked-task', reason, 'not_started')
+          : {
+              ok: false,
+              error: devToolError(
+                'dependency_unavailable',
+                'same_attempt',
+                'not_started',
+                'linked-task',
+                reason,
+                'Call this tool again once the task Issue can be read; nothing was saved or sent.'
+              )
+            }
+      }
+      const completed = completeTaskBody(body, linked)
+      return completed.ok
+        ? completed
+        : {
+            ok: false,
+            error: devToolError(
+              'policy_refusal',
+              'same_attempt',
+              'not_started',
+              'pr-body',
+              completed.reason,
+              'Fix the body and call this tool again; the pull request keeps its previous body.'
+            )
+          }
+    },
     validatePrBody: async (body, title) => {
       const bodyCredentials = findCredentialPatterns(body, 'the proposed PR body')
       if (bodyCredentials.length > 0) {
@@ -1656,6 +1739,17 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       }
       const refusal = await protectedChangeRefusal(null)
       if (refusal !== null) return refusal
+      // The Evidence writer changes only its own region: a body of the earlier layout is converted first, whole.
+      let live: string | null
+      try {
+        live = d.fetchPrBody(prNumber)
+      } catch {
+        live = null
+      }
+      if (live !== null && isEarlierLayout(live)) {
+        const converted = await convertForRefresh(prNumber, live)
+        if (converted !== null) return converted
+      }
       const result = await d.refreshPrEvidence({
         worktreePath: worktree,
         prNumber,
@@ -1761,7 +1855,14 @@ export async function openDraftPullRequest(
   input: { title: string; body: string; round: number; agent: AgentVendor }
 ): Promise<{ ok: true; pr: number } | { ok: false; reason: string }> {
   const { d, task, branch, repo, runtimeRoot } = scope
-  const recorded = withDeveloperModelsLine(input.body, readDeveloperModelRuns(runtimeRoot, task))
+  // A text saved before this layout is completed on its way out, as every new one is.
+  let staged: string
+  try {
+    staged = await governedBody(scope, input.body, input.title)
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+  }
+  const recorded = withDeveloperModelsLine(staged, readDeveloperModelRuns(runtimeRoot, task))
   const body = carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), null)
   const refused = credentialRefusal(input.title, body)
   if (refused !== null) return { ok: false, reason: refused }
@@ -1794,11 +1895,40 @@ export async function writeDraftPullRequestBody(
   } catch {
     currentBody = null
   }
-  const recorded = withDeveloperModelsLine(body, readDeveloperModelRuns(runtimeRoot, task))
+  const completed = await governedBody(scope, body, title)
+  const recorded = withDeveloperModelsLine(completed, readDeveloperModelRuns(runtimeRoot, task))
   const written = carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), currentBody)
   const refused = credentialRefusal(title ?? null, written)
   if (refused !== null) throw new Error(refused)
   await d.updatePrBody({ prNumber: pr, body: written, ...(title === undefined ? {} : { title }), repo })
+}
+
+/**
+ * `body` completed from the linked task for a write of the driver's own, and judged by the body checks when that
+ * changed it. Throws with the refusal, so the pull request keeps its previous body.
+ */
+async function governedBody(scope: LivePublicationScope, body: string, title?: string): Promise<string> {
+  const { d, task, branch, worktree } = scope
+  return completedForWrite(
+    body,
+    () => d.readLinkedTask(task),
+    async (completed, linked) => {
+      const refused = credentialRefusal(title ?? null, completed)
+      if (refused !== null) return refused
+      const head = d.readWorktreeHead(worktree)
+      if (head === null) return 'the task’s changed files could not be read, so the completed body was not checked'
+      const base = await d.gitMergeBase(head)
+      const changedFiles = withBranchProgramsOff(() => d.gitWorktreeChangedPaths(worktree, base))
+      const errors = await d.validatePrBodyForCreate({
+        body: completed,
+        title: title ?? linked.title,
+        changedFiles,
+        branch,
+        baseBranch: 'main'
+      })
+      return errors.length === 0 ? null : errors.map((e) => `${e.check}: ${e.message}`).join('; ')
+    }
+  )
 }
 
 /** `body` with its `VINAYA:BEYOND-SURFACE` block rewritten to list every path the task branch changed (from its merge base, the same three-dot diff the `surface-scope` check reads) that the task's Surface does not cover — the driver's own marked region, replaced on every body write the way the `**For:**` line is, so an agent edit to it never survives. The block is written empty when the Surface, the head or the merge base cannot be read, so a list the agent wrote never survives a read failure. */
@@ -1829,7 +1959,8 @@ export async function syncBeyondSurfaceRecord(scope: LivePublicationScope, pr: n
   if (pr === null) return
   try {
     const body = d.fetchPrBody(pr)
-    const next = await withBeyondSurfaceRecord(scope, body)
+    const current = isEarlierLayout(body) ? await governedBody(scope, body) : body
+    const next = await withBeyondSurfaceRecord(scope, current)
     if (next !== body) await d.updatePrBody({ prNumber: pr, body: next, repo })
   } catch (err) {
     appendRoleLine(
@@ -2119,8 +2250,8 @@ export function attributeDriverToolCalls(
   return {
     ...(context.protectedChangeRefusal ? { protectedChangeRefusal: context.protectedChangeRefusal } : {}),
     publishChanges: (header) => driverToolCall(() => context.publishChanges(header)),
-    openPullRequest: (title, body) => driverToolCall(() => context.openPullRequest(title, body)),
-    updatePullRequestBody: (body) => driverToolCall(() => context.updatePullRequestBody(body)),
+    openPullRequest: (title, body, task) => driverToolCall(() => context.openPullRequest(title, body, task)),
+    updatePullRequestBody: (body, task) => driverToolCall(() => context.updatePullRequestBody(body, task)),
     refreshEvidence: () => driverToolCall(() => context.refreshEvidence()),
     readPullRequest: () => context.readPullRequest(),
     runChecks: () => context.runChecks(),

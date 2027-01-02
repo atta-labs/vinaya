@@ -15,7 +15,7 @@ import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-
 import { hasLabel } from './task-contract/forge/labels'
 import { PROVENANCE_HEADING, PROVENANCE_HEADINGS, REGION_PREFIXES } from './legacy-markers'
 import { type AnchorField, anchoredRegion, stripCode } from '@harness/kernel/gates/checks/anchored-region'
-import { headerRegion } from './task-contract/brief-validation'
+import { prHeaderRegion } from './task-contract/brief-validation'
 import { readTierFromPrBody } from './task-contract/pr-tier'
 import { parseTaskBranchIdentity } from './task-contract/task-branch-identity'
 import { extractCodeReviewVerdict, extractSecurityReviewVerdict } from './task-contract/verdict-extraction'
@@ -113,7 +113,7 @@ export function hasProvenance(comments: string[]): boolean {
  */
 function extractField(body: string, labelPattern: string, anchor?: AnchorField): string | null {
   const anchored = anchor !== undefined ? anchoredRegion(body, anchor, REGION_PREFIXES) : null
-  const region = anchored ?? headerRegion(body)
+  const region = anchored ?? prHeaderRegion(body)
   const re = new RegExp(`^(?:\\*\\*)?\\s*${labelPattern}\\s*(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*([^\\n·]+)`, 'im')
   const m = region.match(re)
   if (!m) return null

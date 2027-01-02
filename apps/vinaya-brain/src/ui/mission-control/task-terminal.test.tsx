@@ -234,15 +234,54 @@ describe('the live terminal page', () => {
     expect(container.querySelector('[data-terminal-reading="not-found"]')).not.toBeNull()
   })
 
-  it('combines seat, round, failures and file or command filters and restores every line when cleared', async () => {
-    await renderLines([
+  function renderFilterLines() {
+    return renderLines([
       line(1),
       line(2, { seat: 'Code review', round: 2 }),
       line(3, { seat: 'Security review', round: 2, mark: 'failed', words: 'Failed running bun test' }),
       line(4, { seat: 'Loop', round: null, mark: 'failed', words: 'A check failed' }),
       line(5, { seat: 'Agent' })
     ])
-    const shown = () => linesOf(container).map((row) => Number(row.getAttribute('data-terminal-line')))
+  }
+
+  const shown = () => linesOf(container).map((row) => Number(row.getAttribute('data-terminal-line')))
+
+  it.each([
+    ['Developer', 1],
+    ['Code review', 2],
+    ['Security review', 3],
+    ['Loop', 4]
+  ] as const)('shows only %s lines when that seat alone is ticked', async (seat, n) => {
+    await renderFilterLines()
+    await pick('seats', seat)
+    expect(shown()).toEqual([n])
+    await pick('seats', seat)
+    expect(shown()).toEqual([5, 4, 3, 2, 1])
+  })
+
+  it('shows both ticked seats and labels the menu with the number of seats', async () => {
+    await renderFilterLines()
+    await pick('seats', 'Code review')
+    await pick('seats', 'Security review')
+    expect(container.querySelector('[data-terminal-filter="seats"]')?.textContent).toBe('2 seats')
+    expect(shown()).toEqual([3, 2])
+  })
+
+  it('narrows ticked seats by round and with the Failures toggle', async () => {
+    await renderFilterLines()
+    await pick('seats', 'Code review')
+    await pick('seats', 'Security review')
+    await pick('round', 'R1')
+    expect(shown()).toEqual([])
+    await pick('round', 'R2')
+    expect(container.querySelector('[data-terminal-filter="round"]')?.textContent).toBe('R2')
+    expect(shown()).toEqual([3, 2])
+    await choose('Failures (2)')
+    expect(shown()).toEqual([3])
+  })
+
+  it('finds part of a file name or command and shows every line when filters are cleared', async () => {
+    await renderFilterLines()
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')
     if (!input) throw new Error('No terminal search input')
     expect(input.getAttribute('data-slot')).toBe('input')
@@ -251,27 +290,10 @@ describe('the live terminal page', () => {
         input.value = value
         input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
       })
-    for (const [seat, n] of [
-      ['Developer', 1],
-      ['Code review', 2],
-      ['Security review', 3],
-      ['Loop', 4]
-    ] as const) {
-      await pick('seats', seat)
-      expect(shown()).toEqual([n])
-      await pick('seats', seat)
-    }
     await pick('seats', 'Code review')
     await pick('seats', 'Security review')
-    expect(container.querySelector('[data-terminal-filter="seats"]')?.textContent).toBe('2 seats')
-    expect(shown()).toEqual([3, 2])
-    await pick('round', 'R1')
-    expect(shown()).toEqual([])
     await pick('round', 'R2')
-    expect(container.querySelector('[data-terminal-filter="round"]')?.textContent).toBe('R2')
-    expect(shown()).toEqual([3, 2])
     await choose('Failures (2)')
-    expect(shown()).toEqual([3])
     await find('  BUN TEST  ')
     expect(shown()).toEqual([3])
     await find('file-2.ts')

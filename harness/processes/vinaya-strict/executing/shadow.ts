@@ -39,6 +39,8 @@ export const BOUND_FUNCTION_CLASSES = {
   changedPaths: 'read',
   fetchPrBody: 'read',
   updatePrBody: 'effect',
+  readLinkedTask: 'read',
+  validateLiveBody: 'read',
   runLiveCommand: 'run-local',
   liveVendorSignedIn: 'read',
   liveRunTimeoutMs: 'read',

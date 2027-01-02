@@ -116,7 +116,9 @@ describe('a bug fix shows its failing test', () => {
   })
 
   it("names the proof as the exception under Decisions in the reference's canonical form and table", () => {
-    const start = reference.indexOf('```markdown\n## Decisions')
+    const fence = reference.indexOf('```markdown\n')
+    expect(fence).toBeGreaterThanOrEqual(0)
+    const start = reference.indexOf('\n## Decisions', fence)
     expect(start).toBeGreaterThanOrEqual(0)
     const form = reference.slice(start, reference.indexOf('## Test plan', start))
     expect(form.replace(/\s+/g, ' ')).toContain('The one exception is the proof of a bug fix')

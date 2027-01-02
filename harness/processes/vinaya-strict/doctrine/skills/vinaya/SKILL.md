@@ -35,7 +35,7 @@ Vinaya runs on **the Repo + the Git forge (GitHub/GitLab) + plain git worktrees*
    - PR merged → merged · `vinaya/blocked` label → blocked
    The process uses `vinaya/tier:*`, `vinaya/blocked` and `vinaya/needs:*-input`. It derives status from the forge.
 2. **The Repo** = code, specs, and the doctrine tree (`vinaya-strict/`: role docs, contracts, the models, skills), plus the per-role entry points `vinaya init` installs (§11). The source of truth for **governance** — not for the plan, which is a Milestone plus labeled Issues on the forge (§5), and not for live status.
-3. **The task Issue's `vinaya:brief:v1` comment** = the **just-in-time brief** — a task's full execution context, rendered mechanically and posted once, frozen, never hand-written. The PR body carries only the Developer's report (optionally a reference copy of the brief in a collapsed `<details>` block).
+3. **The task Issue's `vinaya:brief:v1` comment** = the **just-in-time brief** — a task's full execution context, rendered mechanically and posted once, frozen, never hand-written. The PR body carries a plain summary, then the Developer's report, and never a copy of the brief.
 4. **Local filesystem** = orchestration-tool runtime, worktrees, dev servers. Ephemeral, never canonical.
 
 Conversation logs / thinking are **not** artifacts — never cite them as authority.

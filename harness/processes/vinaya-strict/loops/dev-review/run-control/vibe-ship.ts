@@ -87,6 +87,17 @@ import { quietRepositoryTracker, type TrackerSource } from '@harness/workflow/to
 import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
+import { summaryOf, SUMMARY_WORD_LIMIT } from '@harness/workflow/tools/task-contract/issue-sections.js'
+import { splitPrBody } from '@harness/workflow/tools/task-contract/brief-validation.js'
+import {
+  completeBody,
+  completeTaskBody,
+  composePrBody,
+  type LinkedTask,
+  readLinkedTask,
+  taskPreamble,
+  unreadableTaskReason
+} from '../v2/pull-request-summary.js'
 import {
   boundaryAccount,
   checkSurfaceScope,
@@ -989,15 +1000,20 @@ export function composeVibeBody(input: {
   changed: readonly string[]
   /** The account is the published, approved one: it is kept as it is, since an update may not change it. */
   accountApproved?: boolean
+  /** The published Issue's own `## Summary`, which an update keeps as it is; absent, the record's account is it. */
+  issueSummary?: string | null
 }): string {
   // The pinned files come from the diff alone: a name the Planner backticks in its account (an example, a
   // neighbour) is left as plain text, so the Boundary never pins a file the branch does not change.
   const folded = input.record.summary.replace(/\s+/g, ' ').trim()
   const account = input.accountApproved ? folded : plainFileNames(folded)
   const boundary = /[.!?]$/.test(account) ? account : `${account}.`
+  // The approved short record is the summary a person reads; a published Issue's own is never rewritten.
+  const summary = input.accountApproved ? (input.issueSummary ?? null) : folded.replace(/`/g, '')
   return [
     `**Project:** ${projectLine(input.registry, input.changed)}`,
     '',
+    ...(summary === null ? [] : ['## Summary', '', summary, '']),
     '## Objectives',
     '',
     ...input.record.objectives.map((objective, i) => `O${i + 1}. ${objective}`),
@@ -1078,6 +1094,7 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
     `Write the short record of the finished branch \`${fit.branch}\`, from its diff against the default branch \`${fit.defaultBranch}\` below.`,
     `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\` and head \`${fit.head}\` (the \`head\` field of the draft, the branch's head commit), and the \`${label('vibe')}\` label on its task.`,
     `- The task's title is \`Type(scope): Description\`, which names its type: one of ${COMMIT_TYPES.join(', ')}, with its capital first letter. The title keeps this form even when the project's commit messages have another one. Its body holds only a few lines on what changed and why, then one to three outcome sentences, each on its own line as \`O1. …\`, \`O2. …\`, \`O3. …\`, one per behavior the diff changes.`,
+    `- The lines on what changed and why become the Issue's summary and open the pull request: plain sentences, at most \`${SUMMARY_WORD_LIMIT}\` words together, with no list, heading, code block or HTML comment. A longer or differently shaped account is refused.`,
     '- Write no Project, Surface, Boundary, Test plan or other section: the command fills them in from the diff, stores the finished draft and runs the whole-draft check.',
     '- Stop once the draft is submitted. You hold no approval or publish tool: the Principal approves and publishes by running the command again.',
     '',
@@ -1506,7 +1523,11 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     const finished = onHost === shippedHead && record.finishedPush?.head === shippedHead ? record.finishedPush : null
     const brief = record.brief as string
     const { agent } = record
+    // The Issue as published for the shipped commit: the pull request's summary is read from it.
+    const linked = await deps.readIssue(n)
+    if (linked === null) return refuse(after('the published Issue could not be read.'))
     const opened = openPullRequest(deps, {
+      linked,
       n,
       fit: shipFit,
       brief,
@@ -1712,7 +1733,8 @@ async function levelledIssue(
     record: { title: published.title, summary: boundaryAccount(published.body), objectives: outcomes },
     registry: shipProjects(deps, input.fit, changed),
     changed,
-    accountApproved: true
+    accountApproved: true,
+    issueSummary: summaryOf(published.body)
   })
   const pinned = new Set(listedFiles(published.body))
   const newlyProtected = changed.filter((path) => isProtectedAdminPath(path) && !pinned.has(path))
@@ -1879,8 +1901,11 @@ function openPullRequest(
     task,
     after,
     finished,
-    pushed
+    pushed,
+    linked
   }: {
+    /** The published Issue, whose summary the pull request opens with. */
+    linked: LinkedTask
     n: number
     fit: Fit
     brief: string
@@ -1943,17 +1968,21 @@ function openPullRequest(
                 untilMs: Date.now()
               }).find((work) => work.agent === 'codex')?.models ?? [])
             : []
-      const text = vibePullRequestBody({
-        issue: n,
-        brief,
-        project,
-        shippedAfterDraft: fit.head !== draftHead,
-        issueBody: task.body,
-        deferred,
-        agent,
-        models
-      })
-      writeFileSync(bodyFile, text)
+      const completed = completeTaskBody(
+        vibePullRequestBody({
+          issue: n,
+          brief,
+          project,
+          shippedAfterDraft: fit.head !== draftHead,
+          issueBody: task.body,
+          deferred,
+          agent,
+          models
+        }),
+        linked
+      )
+      if (!completed.ok) return refuse(after(`opening the pull request failed: ${completed.reason}.`))
+      writeFileSync(bodyFile, completed.body)
       const report = deps.runProgram('pr-report', ['--write', bodyFile], checkout)
       if (report.status !== 0) refuse(after(`filling the evidence failed: ${programFailure('pr-report', report)}.`))
       const create = deps.runProgram(
@@ -2048,7 +2077,9 @@ export function replaceMarkedParts(live: string, fresh: string): string {
 /** Whether the live pull request text already describes `head`: its Evidence names it and its Closes and Project parts are the fresh ones. */
 function pullRequestTextCurrent(live: string, fresh: string, head: string): boolean {
   const evidence = markedPart(live, 'EVIDENCE') ?? ''
+  const summary = (body: string) => splitPrBody(body).preamble?.replace(/\r\n/g, '\n') ?? null
   return (
+    summary(live) === summary(fresh) &&
     new RegExp(`^Head: ${head}$`, 'm').test(evidence) &&
     markedPart(live, 'CLOSES') === markedPart(fresh, 'CLOSES') &&
     markedPart(live, 'PROJECT') === markedPart(fresh, 'PROJECT')
@@ -2268,14 +2299,25 @@ async function updateShippedBranch(
   const current = tryGit(deps.cwd, ['symbolic-ref', '--short', '-q', 'HEAD']) ?? ''
   const tier = /\*\*Tier:\*\*\s*(\S+)/.exec(pull.body)?.[1] ?? '1'
   const project = /^\*\*Project:\*\*\s*(.+)$/m.exec(body)?.[1] ?? 'vinaya'
+  // Read after the Issue update, so the summary is the one published for this commit.
+  let linked: LinkedTask
+  try {
+    linked = await readLinkedTask(() => deps.readIssue(n))
+  } catch (error) {
+    return refuse(after(unreadableTaskReason(error)))
+  }
+  const preamble = taskPreamble(linked)
   const freshBody = (deferred: DeferredTestsRecord | null) =>
-    vibePullRequestBody({
-      issue: n,
-      brief: `**Tier:** ${tier}\n`,
-      project,
-      issueBody: body,
-      deferred
-    })
+    composePrBody(
+      vibePullRequestBody({
+        issue: n,
+        brief: `**Tier:** ${tier}\n`,
+        project,
+        issueBody: body,
+        deferred
+      }),
+      preamble
+    )
   const pushNeeded = pull.head !== fit.head
   if (pushNeeded || !pullRequestTextCurrent(pull.body, freshBody(null), fit.head)) {
     const livePull = pull
@@ -2300,7 +2342,9 @@ async function updateShippedBranch(
       const recorded = readDeferredTestsRecord(checkout, { head: fit.head, runId })
       const deferred = recorded?.kind === 'ship' && recorded.branch === taskBranch ? recorded : null
       const bodyFile = join(dirname(checkout), 'pull-request-body.md')
-      writeFileSync(bodyFile, replaceMarkedParts(livePull.body, freshBody(deferred)))
+      const completed = completeBody(replaceMarkedParts(livePull.body, freshBody(deferred)), preamble)
+      if (!completed.ok) refuse(after(`bringing the pull request text up to date failed: ${completed.reason}.`))
+      else writeFileSync(bodyFile, completed.body)
       const report = deps.runProgram(
         'pr-report',
         ['--push', String(livePull.number), '--body-file', bodyFile],

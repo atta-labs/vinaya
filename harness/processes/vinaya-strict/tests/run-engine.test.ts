@@ -3408,6 +3408,7 @@ describe('the Engine builds its Developer context from the shared live context',
       store: stagedPullRequestStore(join(runtimeDir, 'v2')),
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       runLocalChecks: () => {
         started.push('local checks')
         return { passed: true, output: '' }
