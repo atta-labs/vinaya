@@ -33,19 +33,21 @@ export function TaskTokens({
               not counted
             </Text>
           )}
-          {advice?.map((entry, index) => (
-            <Details
-              key={index}
-              className='gap-1'
-              rows={adviceAgents(entry).map(({ role, title }): Detail => {
-                const { inputTokens, outputTokens, cacheReadInputTokens } = entry[role]
-                return [
-                  title,
-                  `${tokenText(inputTokens)} input · ${tokenText(outputTokens)} output · ${tokenText(cacheReadInputTokens)} cache read`
-                ]
-              })}
-            />
-          ))}
+          {advice
+            ?.filter((entry) => adviceAgents(entry).length > 0)
+            .map((entry, index) => (
+              <Details
+                key={index}
+                className='gap-1'
+                rows={adviceAgents(entry).map(({ role, title }): Detail => {
+                  const { inputTokens, outputTokens, cacheReadInputTokens } = entry[role]
+                  return [
+                    title,
+                    `${tokenText(inputTokens)} input · ${tokenText(outputTokens)} output · ${tokenText(cacheReadInputTokens)} cache read`
+                  ]
+                })}
+              />
+            ))}
         </Flex>
       ))}
       <Details rows={[['Total', tokenWords(total)]]} />

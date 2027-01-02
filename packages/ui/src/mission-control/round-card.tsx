@@ -259,7 +259,7 @@ export function RoundCard({
                 <Text as='span' size='sm' className='truncate'>
                   Decision
                 </Text>
-                <Text as='span' size='sm' family='mono' tone='success' className='self-center whitespace-nowrap'>
+                <Text as='span' size='sm' family='mono' tone='foreground' className='self-center whitespace-nowrap'>
                   {adviceDecisionShort(entry)}
                 </Text>
                 <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>

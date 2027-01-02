@@ -68,8 +68,8 @@ export function AdviceTrail({
         </>
       ) : null}
       {decision ? (
-        <Text as='span' size='xs' tone='success'>
-          {adviceDecisionShort(advice)} ✓
+        <Text as='span' size='xs' tone='foreground'>
+          {adviceDecisionShort(advice)}
         </Text>
       ) : null}
       {advisor.startedAt !== null ? (

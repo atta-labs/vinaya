@@ -198,7 +198,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         <Button
           variant='ghost'
           size='icon-xs'
-          className='mt-3.5 aria-disabled:invisible'
+          className='mt-3.5 aria-disabled:opacity-0'
           aria-label='Earlier rounds'
           disabled={!edges.earlier}
           accessibleWhenDisabled
@@ -237,7 +237,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         <Button
           variant='ghost'
           size='icon-xs'
-          className='mt-3.5 aria-disabled:invisible'
+          className='mt-3.5 aria-disabled:opacity-0'
           aria-label='Later rounds'
           disabled={!edges.later}
           accessibleWhenDisabled

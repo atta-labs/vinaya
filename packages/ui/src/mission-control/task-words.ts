@@ -76,7 +76,7 @@ export function adviceDecision(entry: AdviceView): string {
 export function adviceDecisionShort({ decision }: AdviceView): string {
   if (decision?.decision === 'accepted') return 'Accepted'
   if (decision?.decision === 'dismissed') return 'Dismissed'
-  return 'Ruled'
+  return decision && Object.hasOwn(ADVICE_DECISIONS, decision.decision) ? 'Ruled' : UNKNOWN_WORD
 }
 
 /** The recorded session state, with a completed session's verdict expressed in the existing glyph states. */

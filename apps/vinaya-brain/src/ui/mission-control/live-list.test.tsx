@@ -1227,6 +1227,10 @@ describe('the connected list', () => {
       // the arrow with nowhere to go says so and can still hold the focus
       expect(earlier.getAttribute('aria-disabled')).toBe('true')
       expect(earlier.hasAttribute('disabled')).toBe(false)
+      // it is hidden by opacity, and the strip fades only on the side with more to scroll
+      expect(earlier.className).toContain('aria-disabled:opacity-0')
+      expect(strip.className).toContain('to_left')
+      expect(strip.className).not.toContain('to_right')
     } finally {
       await act(async () => root.unmount())
       delete (proto as unknown as Record<string, unknown>).clientWidth
