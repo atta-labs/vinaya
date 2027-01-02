@@ -189,7 +189,7 @@ describe('vinaya upgrade', () => {
 
     // No generator writes this file any more — simulate an adopter installed
     // before it was retired: the workflow is on disk and the manifest still
-    // claims it, exactly the shape a real pre-task-6 install leaves behind.
+    // claims it, exactly the shape a real install from before the retirement leaves behind.
     mkdirSync(join(root, '.github/workflows'), { recursive: true })
     writeFileSync(join(root, TASK_LOG_COLLECTOR_WORKFLOW_PATH), '# stale collector workflow\n')
     const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
@@ -638,7 +638,7 @@ describe('vinaya upgrade', () => {
     // never partially, never with a placeholder.
     expect(readFileSync(join(root, DOC_OWNERS_PATH), 'utf-8')).toBe(pristine)
 
-    // the measured deadlock from `#182`: three consecutive `upgrade --yes`
+    // the measured deadlock: three consecutive `upgrade --yes`
     // runs left the file absent and `doctor` still erroring. One run now
     // closes it.
     const doctorRc = await runDoctor([], doctorDeps())
@@ -754,7 +754,7 @@ describe('vinaya upgrade', () => {
   })
 })
 
-// task 5 (#152) — `upgrade` takes no `--agents` flag; it must read the
+// `upgrade` takes no `--agents` flag; it must read the
 // selection back from `managed.agents` rather than re-deriving the default,
 // so a narrowed `init` selection is neither silently widened nor dropped.
 describe('vinaya upgrade — the persisted --agents selection, never re-flagged', () => {
@@ -795,7 +795,7 @@ describe('vinaya upgrade — the persisted --agents selection, never re-flagged'
 
   it('a manifest written before managed.agents existed (pre-task-5) is treated as every vendor — upgrade installs all three, the same default a fresh init gives, without anyone re-running init', async () => {
     await runInit(['--yes'], initDeps())
-    // Simulate a pre-task-5 install: files exist, but the manifest has never
+    // Simulate an install from before the vendor emitters: files exist, but the manifest has never
     // heard of the agents key or any of the three vendor files.
     const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
     delete cfg.managed.agents
@@ -906,7 +906,7 @@ describe('vinaya upgrade — the persisted --agents selection, never re-flagged'
   })
 })
 
-// Regression coverage for the ENOTDIR crash found live (task 9, #881): every
+// Regression coverage for the ENOTDIR crash found live: every
 // Vinaya Developer works in a linked git worktree (`roles/developer.md`), where
 // `<repoRoot>/.git` is a FILE (a gitdir pointer), not a directory. `upgrade`'s
 // managed-block (hook) classification and writes used a bare
@@ -1004,7 +1004,7 @@ describe('vinaya upgrade — raw git hooks inside a linked worktree', () => {
       expect(hookFindings.some((f) => f.message.includes('is missing'))).toBe(false)
       // Every file-level finding is ok; the ONE non-ok is the deliberate
       // clone-gap routing warn a `.git/hooks` install now always carries
-      // (atta-labs/attalabs#927) — git never tracks `.git/hooks`, so this
+      // — git never tracks `.git/hooks`, so this
       // install shape leaves every fresh clone without ring 0.
       const nonOk = hookFindings.filter((f) => f.severity !== 'ok')
       expect(nonOk.length).toBe(1)
@@ -1016,7 +1016,7 @@ describe('vinaya upgrade — raw git hooks inside a linked worktree', () => {
   }, 20_000) // real `runInit` + `worktree add` + two `runUpgrade`s + `runDoctor` — bun's 5s default is too tight on a cold CI runner
 })
 
-// issue-545, O2 — rings.ring1_forgeWriteInterception/ring2_asyncAudits had
+// rings.ring1_forgeWriteInterception/ring2_asyncAudits had
 // their meaning inverted; `vinaya upgrade` migrates a config still holding
 // the old literal starter default (`false`), version-gated so it fires at
 // most once per repo.

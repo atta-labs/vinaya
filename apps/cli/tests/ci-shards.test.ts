@@ -1,4 +1,4 @@
-// task-run-v1 20, O3: `ci.yml` shards the apps/cli test suite across six
+// `ci.yml` shards the apps/cli test suite across six
 // jobs by an explicit, measured-balanced file list (`ci-shards/shard-{1..6}
 // .txt`, one path per line, relative to `apps/cli/`) rather than a directory
 // split (Trap: sharding by directory concentrates the suite's few genuinely

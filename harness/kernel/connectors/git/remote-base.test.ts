@@ -1,4 +1,4 @@
-// task-run-v1 20, O5/O6 — real git repos, never mocked: a bare "remote", a
+// Real git repos, never mocked: a bare "remote", a
 // clone with an upstream, and a fresh repo with no remote at all, proving
 // the fallback chain actually falls back rather than just reading right on
 // the happy path.

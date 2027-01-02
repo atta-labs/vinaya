@@ -468,7 +468,7 @@ describe('vinaya doctor — never mutates', () => {
     const generated = readFileSync(join(root, REVIEW_WORKFLOW_PATH), 'utf-8')
     expect(generated).toContain('vinaya/waiver:review')
 
-    // The exact shape `task-run-v1 16` shipped, before this task added the
+    // The exact shape first shipped, before the generator gained the
     // waiver-label check alongside it: a single-condition pre-check that
     // only ever reads comments, never labels.
     // The verdict read stays as generated (it now reads the run's REST
@@ -785,7 +785,7 @@ describe('vinaya doctor — never mutates', () => {
   })
 })
 
-// task 5 (#152) — the three agent-vendor emitters diagnosed like any other
+// The three agent-vendor emitters diagnosed like any other
 // vinaya-owned artifact, PLUS the one property specific to them: a vendor the
 // adopter deliberately excluded via `--agents` gets no finding at all, never
 // a false "not installed" error.
@@ -982,7 +982,7 @@ describe('vinaya doctor — agent-vendor emitters (--agents)', () => {
   })
 })
 
-// Code review, PR #279: these two diagnostics (added alongside the matching
+// These two diagnostics (added alongside the matching
 // `init`-time print notes in lib/artifacts.ts) had zero test coverage at
 // all — no test file touched them. `info`, not `warn`/`error`: same
 // blast-radius reasoning as codeowners/branch-protection above, so neither
@@ -1029,7 +1029,7 @@ describe('vinaya doctor — principals and vinaya-on-PATH (PR #279 review)', () 
     it('reports info-gap when a vendor is selected but no `vinaya` file sits on PATH', async () => {
       await runInit(['--yes', '--agents=claude'], initDeps())
       // A PATH with no `vinaya` on it — but with a reachable `gh`, so the
-      // separate `[gh]`-reachability finding (issue #836) stays `info` and the
+      // separate `[gh]`-reachability finding stays `info` and the
       // `healthy === true` assertion still isolates the point here: an `info`
       // vinaya-on-path gap never flips the exit code.
       const binDir = join(root, 'gh-only-bin')
@@ -1105,7 +1105,7 @@ describe('vinaya doctor — raw git hooks inside a linked worktree', () => {
       expect(hookFindings.some((f) => f.message.includes('is missing'))).toBe(false)
       // Every file-level finding is ok; the ONE non-ok is the deliberate
       // clone-gap routing warn a `.git/hooks` install now always carries
-      // (atta-labs/attalabs#927) — git never tracks `.git/hooks`, so this
+      // — git never tracks `.git/hooks`, so this
       // install shape leaves every fresh clone without ring 0.
       const nonOk = hookFindings.filter((f) => f.severity !== 'ok')
       expect(nonOk.length).toBe(1)
@@ -1128,7 +1128,7 @@ describe('vinaya doctor — raw git hooks inside a linked worktree', () => {
   }, 20_000) // real `runInit` + two `git commit`s + `worktree add` — bun's 5s default is too tight on a cold CI runner
 })
 
-// Regression coverage for Issue #77: C5 (`evaluateC5`) only ever tests a
+// Regression coverage: C5 (`evaluateC5`) only ever tests a
 // binding's glob against the current PR's changed files, so a binding whose
 // code was deleted or renamed wholesale never fires on any diff again — it
 // reads as healthy forever. These tests need a REAL git-tracked-file list

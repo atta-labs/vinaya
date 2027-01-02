@@ -339,7 +339,7 @@ describe('resolveDoctrineRoot', () => {
   })
 
   // `base` is a plain tmpdir fixture, never git-initialized — passed as
-  // `cwd` too so the new tree-first candidate (O1, atta-labs/vinaya#408)
+  // `cwd` too so the new tree-first candidate
   // finds no git worktree here and falls through to the package-relative
   // resolution these fixtures actually exercise, rather than silently
   // picking up whatever real repo the test runner's own cwd happens to sit

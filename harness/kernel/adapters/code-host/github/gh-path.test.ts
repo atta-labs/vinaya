@@ -1,4 +1,4 @@
-// issue #836 — `vinaya` finds `gh` at its standard install locations when
+// `vinaya` finds `gh` at its standard install locations when
 // started with a PATH that lacks it.
 //
 // Two layers, matching the fix's own two halves:

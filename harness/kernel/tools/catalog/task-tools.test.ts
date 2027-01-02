@@ -69,7 +69,7 @@ describe('TASK_TOOL_CATALOG', () => {
   // The catalog text is the only documentation the Operator is served for this
   // tool, and the handler continues more states than a fresh start: an exited
   // or driverless run, a pause whose ruling was already consumed as a resume,
-  // an `infrastructure` pause inside the loop's own retry bound, and — issue-936
+  // an `infrastructure` pause inside the loop's own retry bound, and
   // — a pause whose Principal ruling is already posted and postdates the one it
   // was raised under, which it continues by handing to `task_resume`'s own
   // handler rather than relaunching past that authentication. Text that denied

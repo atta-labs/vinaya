@@ -229,7 +229,7 @@ export function claudeDevToolName(tool: string): string {
  * prompt. A confined `codex exec` runs under `approval_policy = "never"`, which
  * in non-interactive mode means "auto-reject any tool that needs approval," so
  * a managed MCP call fails with "MCP tool call requires approval, but approval
- * policy is never" (Principal ruling 1040-3, confirmed live on macOS). The
+ * policy is never" (settled by a Principal ruling, confirmed live on macOS). The
  * documented per-server override is `mcp_servers.<id>.default_tools_approval_mode`
  * — "Default approval behavior for MCP tools on this server unless a per-tool
  * override exists," values `auto | prompt | writes | approve` — set to
