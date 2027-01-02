@@ -21,8 +21,11 @@ describe('what ran, as About names it', () => {
 
 describe('a task title', () => {
   test('drops the group, number and change type before the sentence', () => {
-    expect(taskSentence('[log-v1] 3 — feat(log): The server retries')).toBe('The server retries')
-    expect(taskSentence(null)).toBe('Task')
+    expect(taskSentence('[log-v1] 3 — feat(log): The server retries', 3)).toBe('The server retries')
+  })
+
+  test('names a task without title by its number', () => {
+    expect(taskSentence(null, 3)).toBe('Task 3')
   })
 })
 
