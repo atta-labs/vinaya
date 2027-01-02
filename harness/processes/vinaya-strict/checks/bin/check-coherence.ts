@@ -74,7 +74,7 @@ import {
   type TaskEntry
 } from '../coherence-checks'
 import { CHECK_SCHEMA_VERSION, emitCheckError, type CheckError } from '@harness/kernel/gates/checks/contract'
-import { loadConfig, resolveGateCutovers, resolveTrustedPrincipals } from '../../integration/config/compose'
+import { checkoutGateCutovers, trustedPrincipals } from '../../integration/config/read-settings'
 import { warnOnUnreadPrincipals } from '../principals-refusal'
 
 const CHECK_NAME = 'coherence'
@@ -528,7 +528,7 @@ async function main(): Promise<void> {
   // failed read is one warning and A1 alone goes unevaluated.
   let a1Principals: string[] | null = null
   try {
-    a1Principals = resolveTrustedPrincipals()
+    a1Principals = trustedPrincipals()
   } catch (err) {
     warnOnUnreadPrincipals(CHECK_NAME, err)
   }
@@ -651,7 +651,7 @@ async function main(): Promise<void> {
   // cutover — R1 grades every open Issue's `## Objectives` from Issue 1, O1);
   // this repo restates its own historical value so its pre-gate stock stays
   // green (O2).
-  const { objectivesSinceIssue } = resolveGateCutovers(loadConfig())
+  const { objectivesSinceIssue } = checkoutGateCutovers()
   results.push(checkR1(openIssuesBySlug, R1_GRANDFATHERED_ISSUES, registeredNames, objectivesSinceIssue))
 
   const failed = results.filter((r) => r.status === 'fail')

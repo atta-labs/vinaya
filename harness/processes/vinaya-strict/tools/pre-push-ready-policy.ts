@@ -27,7 +27,9 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { type VinayaConfig, loadTrustAnchorConfigOrThrow } from '../integration/config/compose.js'
+import type { Settings } from '@attalabs/vinaya-settings'
+import { loadTrustAnchorConfigOrThrow } from '../integration/config/compose.js'
+import { readDefaultBranch } from '../integration/config/read-settings.js'
 import {
   currentBranch,
   gitPath,
@@ -107,17 +109,23 @@ export function readyCiPlanCommand(policy: { workflow: string; check: string }):
 /** True for a Test Plan command shaped like the automatic required-CI line. */
 export const isReadyCiCommand = (command: string): boolean => command.trim().split(/\s+/)[0] === READY_CI_COMMAND_WORD
 
-/** The effective policy of a parsed trust-anchor config: `local` unless it opts in. */
-export function readyTestsPolicyOf(config: VinayaConfig | null): ReadyTestsPolicy {
-  const ready = config?.prePush?.readyTests
-  if (ready?.mode !== 'ci') return { mode: 'local' }
-  return { mode: 'ci', workflow: ready.workflow, check: ready.check }
+/** The default branch's `prePush.<group>` pair, or `null` when it names none. */
+function requiredCheckOf(settings: Settings, group: 'readyTests' | 'requiredCi'): RequiredCiPolicy | null {
+  const workflow = settings.get(`prePush.${group}.workflow`) as string | undefined
+  const check = settings.get(`prePush.${group}.check`) as string | undefined
+  return workflow === undefined || check === undefined ? null : { workflow, check }
 }
 
-/** The policy from the default branch's config; throws when the trusted read fails. */
-export function readTrustedReadyTestsPolicy(
-  load: () => VinayaConfig | null = () => loadTrustAnchorConfigOrThrow()
-): ReadyTestsPolicy {
+/** The policy the default branch's settings give: `local` unless they opt in. */
+export function readyTestsPolicyOf(settings: Settings): ReadyTestsPolicy {
+  const ready = settings.get('prePush.readyTests.mode') === 'ci' ? requiredCheckOf(settings, 'readyTests') : null
+  return ready === null ? { mode: 'local' } : ({ mode: 'ci', ...ready } as ReadyTestsPolicy)
+}
+
+const trustedSettings = (): Settings => readDefaultBranch(loadTrustAnchorConfigOrThrow).settings
+
+/** The policy from the default branch's settings; throws when the trusted read fails. */
+export function readTrustedReadyTestsPolicy(load: () => Settings = trustedSettings): ReadyTestsPolicy {
   return readyTestsPolicyOf(load())
 }
 
@@ -125,26 +133,24 @@ export function readTrustedReadyTestsPolicy(
 export type RequiredCiPolicy = { workflow: string; check: string }
 
 /**
- * The required-CI descriptor of a parsed trust-anchor config: `prePush.requiredCi`, or — when that is absent — the
+ * The required-CI descriptor of the default branch's settings: `prePush.requiredCi`, or — when that is absent — the
  * pair an existing `prePush.readyTests` opt-in names; `null` when neither is set (nothing extra is owed). Throws when
  * both are set and name different pairs: two trusted answers to one question are refused, never chosen between.
  */
-export function requiredCiPolicyOf(config: VinayaConfig | null): RequiredCiPolicy | null {
-  const declared = config?.prePush?.requiredCi
-  const ready = config?.prePush?.readyTests
-  const legacy = ready?.mode === 'ci' ? { workflow: ready.workflow, check: ready.check } : null
+export function requiredCiPolicyOf(settings: Settings): RequiredCiPolicy | null {
+  const declared = requiredCheckOf(settings, 'requiredCi')
+  const ready = readyTestsPolicyOf(settings)
+  const legacy = ready.mode === 'ci' ? { workflow: ready.workflow, check: ready.check } : null
   if (declared && legacy && (declared.workflow !== legacy.workflow || declared.check !== legacy.check))
     throw new Error(
       `prePush.requiredCi names ${declared.check} (${declared.workflow}) and prePush.readyTests names ${legacy.check} (${legacy.workflow}); the default branch must name one required check`
     )
-  if (declared) return { workflow: declared.workflow, check: declared.check }
+  if (declared) return declared
   return legacy
 }
 
-/** The required-CI descriptor from the default branch's config; throws when the trusted read fails or conflicts. */
-export function readTrustedRequiredCiPolicy(
-  load: () => VinayaConfig | null = () => loadTrustAnchorConfigOrThrow()
-): RequiredCiPolicy | null {
+/** The required-CI descriptor from the default branch's settings; throws when the trusted read fails or conflicts. */
+export function readTrustedRequiredCiPolicy(load: () => Settings = trustedSettings): RequiredCiPolicy | null {
   return requiredCiPolicyOf(load())
 }
 

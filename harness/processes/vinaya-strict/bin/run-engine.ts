@@ -559,6 +559,7 @@ import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { checkReadyBaseline } from '../loops/dev-review/v2/ready-baseline'
 import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
 import { trustedlyGenerated } from '../tools/task-contract/generated-output'
+import { readDefaultBranch } from '../integration/config/read-settings'
 import { readTrustedReadyTestsPolicy, readTrustedRequiredCiPolicy } from '../tools/pre-push-ready-policy'
 import {
   beginStoragePushes,
@@ -6250,11 +6251,12 @@ export function publicationReadyPolicies(
   run?: { task: number; env?: Readonly<Record<string, string | undefined>> }
 ) {
   const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))
+  const settings = () => readDefaultBranch(loadTrustAnchorConfigOrThrow, () => fetch(repository)).settings
   // An Operator's trial of one task: its run behaves as if the default branch asked for small test rounds.
   const roundTestsTrial = run !== undefined && isRoundTestsTrial(run.task, run.env ?? process.env)
   return {
-    readyTestsPolicy: () => readTrustedReadyTestsPolicy(load),
-    requiredCiPolicy: () => readTrustedRequiredCiPolicy(load),
+    readyTestsPolicy: () => readTrustedReadyTestsPolicy(settings),
+    requiredCiPolicy: () => readTrustedRequiredCiPolicy(settings),
     roundTestsSetting: () => (roundTestsTrial ? ('change' as const) : resolveRoundTests(load())),
     roundTestsTrial
   }

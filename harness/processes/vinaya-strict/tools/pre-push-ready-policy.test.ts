@@ -8,6 +8,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Settings } from '@attalabs/vinaya-settings'
+import { openTrustedSettingsText } from '@attalabs/vinaya-settings/text'
+import { VINAYA_CATALOGUE } from '../integration/config/catalogue-all.js'
 import {
   deferralMarkerText,
   isReadyCiCommand,
@@ -32,6 +35,13 @@ const HEAD = 'a'.repeat(40)
 const NOW = Date.parse('2026-10-29T00:00:00Z')
 const DRIVER = { pid: 4242, startTime: 'Thu Oct 29 00:00:00 2026' }
 const CI = { mode: 'ci' as const, workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK }
+
+/** The settings of a default branch whose configuration holds `config`; `null` for a branch without one. */
+const held = (config: unknown): Settings =>
+  openTrustedSettingsText(VINAYA_CATALOGUE, {
+    team: null,
+    defaultBranch: config === null ? null : JSON.stringify(config)
+  })
 
 const marker = (fields: Record<string, unknown> = {}) =>
   deferralMarkerText({
@@ -68,13 +78,13 @@ const decide = (over: Partial<Parameters<typeof resolveReadyTestsDeferral>[0]> =
 
 describe('the trusted opt-in', () => {
   it('absent means local tests; only the supported pair opts in', () => {
-    expect(readyTestsPolicyOf(null)).toEqual({ mode: 'local' })
-    expect(readyTestsPolicyOf({ prePush: { alwaysRun: [] } } as never)).toEqual({ mode: 'local' })
-    expect(readyTestsPolicyOf({ prePush: { readyTests: CI } } as never)).toEqual(CI)
+    expect(readyTestsPolicyOf(held(null))).toEqual({ mode: 'local' })
+    expect(readyTestsPolicyOf(held({ prePush: { alwaysRun: [] } }))).toEqual({ mode: 'local' })
+    expect(readyTestsPolicyOf(held({ prePush: { readyTests: CI } }))).toEqual(CI)
   })
 
   it('is read from the default branch, and a failed read throws rather than permitting deferral', () => {
-    expect(readTrustedReadyTestsPolicy(() => ({ prePush: { readyTests: CI } }) as never)).toEqual(CI)
+    expect(readTrustedReadyTestsPolicy(() => held({ prePush: { readyTests: CI } }))).toEqual(CI)
     expect(() =>
       readTrustedReadyTestsPolicy(() => {
         throw new Error('could not read the trust-anchor config from the default branch')
@@ -83,9 +93,7 @@ describe('the trusted opt-in', () => {
   })
 
   it("this repository's own configuration defers its ready and repair pushes' tests to the required check it owes", () => {
-    const config = JSON.parse(readFileSync(join(REPO_ROOT, 'vinaya.config.json'), 'utf8')) as Parameters<
-      typeof readyTestsPolicyOf
-    >[0]
+    const config = held(JSON.parse(readFileSync(join(REPO_ROOT, 'vinaya.config.json'), 'utf8')))
     expect(readyTestsPolicyOf(config)).toEqual({ mode: 'ci', workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK })
     expect(requiredCiPolicyOf(config)).toEqual({ workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK })
   })
@@ -95,25 +103,31 @@ describe('the required-CI descriptor, independent of where the tests run', () =>
   const PAIR = { workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK }
 
   it('the declared field is owed with tests local; absent with no opt-in, nothing is owed', () => {
-    expect(requiredCiPolicyOf({ prePush: { requiredCi: PAIR } } as never)).toEqual(PAIR)
-    expect(readyTestsPolicyOf({ prePush: { requiredCi: PAIR } } as never)).toEqual({ mode: 'local' })
-    expect(requiredCiPolicyOf(null)).toBeNull()
-    expect(requiredCiPolicyOf({ prePush: { alwaysRun: [] } } as never)).toBeNull()
+    expect(requiredCiPolicyOf(held({ prePush: { requiredCi: PAIR } }))).toEqual(PAIR)
+    expect(readyTestsPolicyOf(held({ prePush: { requiredCi: PAIR } }))).toEqual({ mode: 'local' })
+    expect(requiredCiPolicyOf(held(null))).toBeNull()
+    expect(requiredCiPolicyOf(held({ prePush: { alwaysRun: [] } }))).toBeNull()
   })
 
   it('an existing readyTests opt-in supplies its legacy pair when the field is absent, and the same pair agrees', () => {
-    expect(requiredCiPolicyOf({ prePush: { readyTests: CI } } as never)).toEqual(PAIR)
-    expect(requiredCiPolicyOf({ prePush: { readyTests: CI, requiredCi: PAIR } } as never)).toEqual(PAIR)
+    expect(requiredCiPolicyOf(held({ prePush: { readyTests: CI } }))).toEqual(PAIR)
+    expect(requiredCiPolicyOf(held({ prePush: { readyTests: CI, requiredCi: PAIR } }))).toEqual(PAIR)
   })
 
   it('conflicting descriptors refuse rather than choose', () => {
-    expect(() =>
-      requiredCiPolicyOf({ prePush: { readyTests: CI, requiredCi: { ...PAIR, check: 'Other' } } } as never)
-    ).toThrow('must name one required check')
+    const values: Record<string, string> = {
+      'prePush.readyTests.mode': 'ci',
+      'prePush.readyTests.workflow': PAIR.workflow,
+      'prePush.readyTests.check': PAIR.check,
+      'prePush.requiredCi.workflow': PAIR.workflow,
+      'prePush.requiredCi.check': 'Other'
+    }
+    const conflicting = { get: (name: string) => values[name] } as unknown as Settings
+    expect(() => requiredCiPolicyOf(conflicting)).toThrow('must name one required check')
   })
 
   it('is read from the default branch only, and a failed read throws', () => {
-    expect(readTrustedRequiredCiPolicy(() => ({ prePush: { requiredCi: PAIR } }) as never)).toEqual(PAIR)
+    expect(readTrustedRequiredCiPolicy(() => held({ prePush: { requiredCi: PAIR } }))).toEqual(PAIR)
     expect(() =>
       readTrustedRequiredCiPolicy(() => {
         throw new Error('could not read the trust-anchor config from the default branch')

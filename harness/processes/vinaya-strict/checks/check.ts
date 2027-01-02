@@ -19,12 +19,9 @@ import {
   type ResolveResult
 } from '@harness/kernel/gates/checks/resolver'
 import { CHECK_EXCLUDE_ENV, defaultParallelism, runChecks } from '@harness/kernel/gates/checks/runner'
-import {
-  brokenSettingsMessage,
-  type ConfigLoadResult,
-  configPath,
-  loadConfigChecked
-} from '../integration/config/compose'
+import { brokenSettingsMessage, configPath, type VinayaConfig } from '../integration/config/compose'
+import { checkedCheckoutSettings, type CheckedSettings } from '../integration/config/read-settings'
+import type { ProseRulesConfig as ProseRulesSetting } from '../tools/prose-rules'
 import { printJson } from '@harness/kernel/effects/envelope'
 import { checkProgressWriter } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { type ProseRulesPlan, proseRulesPlanSection } from '../tools/prose-rules-plan'
@@ -268,15 +265,15 @@ function refusal(message: string): CheckError {
  * (naming the rename requirement), while a config that failed to load at
  * all, or a duplicate id caught at this boundary, gets its own wording.
  *
- * A `loadConfigChecked()` failure (invalid JSON / schema) resolves core-only
+ * A `checkedCheckoutSettings()` failure (invalid JSON / schema) resolves core-only
  * plus a synthesized failure naming the config file: `--plan` still renders
  * whatever it can rather than crashing uncaught, and execution reads that
  * same failure as a refusal rather than proceeding as if the config didn't
  * exist.
  */
-function resolveForRun(configResult: ConfigLoadResult): { result: ResolveResult; refusals: CheckError[] } {
+function resolveForRun(configResult: CheckedSettings): { result: ResolveResult; refusals: CheckError[] } {
   const base = configResult.ok
-    ? resolveChecks(installedCheckRegistry(), configResult.config?.checks)
+    ? resolveChecks(installedCheckRegistry(), configResult.settings.get('checks') as VinayaConfig['checks'])
     : {
         resolved: resolveChecks(installedCheckRegistry(), undefined).resolved,
         failures: [
@@ -362,21 +359,21 @@ export async function checkCommand(args: string[]): Promise<void> {
   const positional = args.filter((a) => !a.startsWith('--'))
   const requestedName = positional[0]
 
-  const configResult = loadConfigChecked()
+  const configResult = checkedCheckoutSettings()
   const { result, refusals } = resolveForRun(configResult)
 
   if (planRequested) {
     const configFilePath = configPath()
     const rolePlan = await buildRolePlan(
       configFilePath ? dirname(configFilePath) : null,
-      configResult.ok ? configResult.config?.roles : undefined
+      configResult.ok ? (configResult.settings.get('roles') as VinayaConfig['roles']) : undefined
     )
     // Which writing rules each prose check runs, from the same rule set the
     // checks resolve; unavailable when the configuration did not load.
     const proseRules = proseRulesPlanSection(
       new Map(result.resolved.map((entry) => [entry.name, entry.state])),
-      configResult.ok ? configResult.config?.proseGates?.rules : null,
-      configResult.ok ? configResult.config?.decisionRecords?.path : undefined
+      configResult.ok ? (configResult.settings.get('proseGates.rules') as ProseRulesSetting) : null,
+      configResult.ok ? (configResult.settings.get('decisionRecords.path') as string | undefined) : undefined
     )
     if (jsonOutput) {
       process.stdout.write(`${JSON.stringify(renderPlanJson(result, rolePlan, proseRules.plan), null, 2)}\n`)

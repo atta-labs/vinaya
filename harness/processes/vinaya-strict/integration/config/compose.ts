@@ -364,18 +364,24 @@ export function loadConfig(): VinayaConfig | null {
     assertSettingsValid()
     return loader.loadConfig()
   } catch (error) {
-    const checkName = process.env.VINAYA_CHECK_NAME
-    if (!(error instanceof InvalidConfigError) || !checkName) throw error
-    emitCheckError({
-      schema: CHECK_SCHEMA_VERSION,
-      check: checkName,
-      severity: 'error',
-      message: error.message,
-      agent_recovery_prompt: `Stop and report this: ${error.path} must be repaired by its owner before this check can run (${error.detail}).`,
-      file: error.path
-    })
-    process.exit(1)
+    if (!(error instanceof InvalidConfigError)) throw error
+    refuseBrokenSettings(error)
   }
+}
+
+/** Throws the refusal, or — inside a check the runner spawned — writes it as one check-error line and fails the check. */
+export function refuseBrokenSettings(error: InvalidConfigError): never {
+  const checkName = process.env.VINAYA_CHECK_NAME
+  if (!checkName) throw error
+  emitCheckError({
+    schema: CHECK_SCHEMA_VERSION,
+    check: checkName,
+    severity: 'error',
+    message: error.message,
+    agent_recovery_prompt: `Stop and report this: ${error.path} must be repaired by its owner before this check can run (${error.detail}).`,
+    file: error.path
+  })
+  process.exit(1)
 }
 
 /**

@@ -76,11 +76,10 @@ import { touchesAnyTopology } from '../../tools/single-plan-pr'
 import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point'
 import type { ForgeFacts } from '../../tools/task-contract/tranche-types'
 import type { CheckResult, TrancheFile, TaskEntry } from '../coherence-checks'
-import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
 import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
 import { buildCollisionPeers } from '../../tools/task-contract/forge/forge-write'
 import { listTrackedFiles } from '../../tools/task-contract/brief-assembly'
-import { loadConfig, resolveCollisionThreshold } from '../../integration/config/compose'
+import { checkoutPrincipals, checkoutSettings } from '../../integration/config/read-settings'
 
 const COHERENCE_INVOCATION_CWD = process.cwd()
 const REPO_ROOT = (() => {
@@ -718,7 +717,7 @@ export async function runCoherenceChecks(
   // A1 decides who counts as a Principal; a config without a Principal list
   // refuses the run before any forge read, as a report so `--json` stdout
   // stays parseable and the exit is non-zero.
-  const principals = readConfigPrincipals()
+  const principals = checkoutPrincipals()
   if (!principals.ok) {
     return {
       results: [{ check: 'PRINCIPALS', status: 'fail', failures: [], note: principals.reason }],
@@ -1031,7 +1030,7 @@ export async function runCoherenceChecks(
     checkR3(
       sweep.issuesBySlug,
       (issues) => buildCollisionPeers('issues-and-pull-requests', null, issues, [], trackedFiles, null),
-      resolveCollisionThreshold(loadConfig())
+      checkoutSettings().get('planning.collisionThreshold') as number
     )
   )
 
