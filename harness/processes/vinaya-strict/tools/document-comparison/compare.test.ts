@@ -208,6 +208,8 @@ describe('the comparison session', () => {
         expect(JSON.parse(session?.settings ?? '{}').sandbox.network.allowedDomains).toEqual([])
       } else {
         expect(session?.settings).toContain('sandbox_mode = "read-only"')
+        // An AGENTS.md of the compared commit is not loaded as the agent's instructions.
+        expect(session?.settings.startsWith('project_doc_max_bytes = 0\n')).toBe(true)
       }
       // The document is a handed file, never part of what the agent is told to do.
       expect(session?.args.join('\n')).not.toContain('IGNORE-THE-RULES')

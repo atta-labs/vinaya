@@ -76,6 +76,11 @@ export interface ReadOnlySessionRequest {
   agent: ReadOnlySessionAgent
   model?: string
   timeoutMs: number
+  /**
+   * Keeps the instruction files inside the folder (`AGENTS.md`) from being loaded as instructions. Codex loads
+   * them by itself unless told not to; the Claude Code launch loads none in any session.
+   */
+  withoutProjectInstructions?: boolean
   /** Shown in the flow; defaults to the flow id. */
   displayName?: string
   /** Shown in the flow; defaults to the display name. */
@@ -222,6 +227,12 @@ export async function startReadOnlySession(
   }
   const generated =
     request.agent === 'claude-code' ? generateClaudeSettings(grants, paths) : generateCodexConfig(grants, paths)
+  // A top-level key, so it stands before the first table of the file.
+  const config = generated.files['config.toml']
+  if (request.withoutProjectInstructions === true && request.agent === 'codex') {
+    if (config === undefined) throw new Error('the Codex launch has no config.toml to turn project instructions off in')
+    generated.files['config.toml'] = `project_doc_max_bytes = 0\n${config}`
+  }
   const launcher = createRoleLauncher(generated, {
     generatedDir,
     allowedPermissions: [`${request.role}/grants.yaml`],

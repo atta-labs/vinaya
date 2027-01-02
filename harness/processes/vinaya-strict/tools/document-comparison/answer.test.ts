@@ -2,12 +2,17 @@ import { describe, expect, test } from 'bun:test'
 import type { StagedFile } from '../read-only-session/stage'
 import { type ComparisonBinding, type ItemAnswer, validateComparison } from './answer'
 
-const DOCUMENT = 'Add a greeting.\nAdd a farewell to every page.\n'
+const PLAN_LINES = ['Show a greeting on the first page.', 'Add a farewell to every page.']
+const DOCUMENT = `Add a greeting.\n${PLAN_LINES.join('\n')}\n`
 
 const FILES: Record<string, string> = {
   'src/greet.ts': 'export function greet() {\n  return "hello"\n}\n',
   'docs/greet.md': '# Greeting\n\nThe greeting says goodbye, and it\nnever repeats.\n',
   'docs/plan.md': `# The plan\n\n${DOCUMENT}`,
+  'docs/plan-edited.md': `# The plan\n\nStatus: done.\n\n- [x] ${PLAN_LINES[0]}\n- [x] ${PLAN_LINES[1]}\n`,
+  'docs/status.md': 'Add a greeting.\n\nThe pages are served.\n',
+  'docs/passwords.md': '# Passwords\n\n- The service never stores passwords. It keeps a hash\n  of each one.\n',
+  'README.md': 'The greeting is done.\n',
   '.changeset/greet.md': 'Adds a greeting.\n',
   'src/greet.test.ts': 'test()\n',
   'tests/notes.md': 'The greeting says hello.\n',
@@ -121,7 +126,27 @@ describe('what each answer names', () => {
       'test file'
     ],
     ['code as a spec', built('I1', { spec: code }), 'is no spec'],
-    ['the spec as its own code', built('I1', { code: spec }), 'spec itself'],
+    [
+      'an edited copy of the approved document as a spec',
+      built('I1', { spec: { ...spec, path: 'docs/plan-edited.md', lineStart: 3, lineEnd: 3 } }),
+      'copy of the approved document'
+    ],
+    [
+      'a spec passage that stands in the approved document',
+      built('I1', { spec: { ...spec, path: 'docs/status.md', lineStart: 1, lineEnd: 1 } }),
+      'stands in the approved document'
+    ],
+    ['a document as code', built('I1', { code: spec }), 'is a document, not code'],
+    [
+      'a README as code',
+      entry('I1', 'built-not-in-spec', { code: { ...code, path: 'README.md', lineEnd: 1 } }),
+      'is a document, not code'
+    ],
+    [
+      'a test as code',
+      entry('I1', 'built-not-in-spec', { code: { ...code, path: 'src/greet.test.ts', lineEnd: 1 } }),
+      'is a test file, not code'
+    ],
     ['a decision that was not handed over', entry('I1', 'changed-on-purpose', { decision: 'D7' }), 'not handed over']
   ])('%s is refused', (_name, first, detail) => {
     const refused = refusal(check([first, second]))
@@ -143,9 +168,28 @@ describe('a spec sentence called false', () => {
     const refused = refusal(check(items, claim('The greeting says hello.')))
     expect(refused).toEqual({
       reason: 'unverified',
-      detail: 'falseSentences.0: the sentence does not stand in docs/greet.md'
+      detail: 'falseSentences.0: the sentence does not stand whole in docs/greet.md'
     })
   })
+
+  const quoting = (sentence: string) =>
+    check(items, { falseSentences: [{ spec: 'docs/passwords.md', sentence, code }] })
+
+  test.each([
+    'The service never stores passwords.',
+    'The service never stores passwords',
+    'It keeps a hash of each one.',
+    'Passwords'
+  ])('a whole sentence or heading is accepted: %s', (sentence) => {
+    expect(quoting(sentence).ok).toBe(true)
+  })
+
+  test.each(['stores passwords', 'stores passwords.', 'The service never stores', 'a'])(
+    'a part cut out of a sentence is refused: %s',
+    (sentence) => {
+      expect(refusal(quoting(sentence)).detail).toContain('does not stand whole')
+    }
+  )
 })
 
 describe('an extra item', () => {

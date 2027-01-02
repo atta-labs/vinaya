@@ -160,6 +160,81 @@ const CHANGE_NOTE = /(^|\/)\.changeset\/|(^|\/)changelog(\.[^/]*)?$/
 const TEST_FILE = /(^|\/)(tests?|__tests__|__fixtures__|fixtures|evals)\/|\.test\.[^/]+$/
 const MARKDOWN = /\.mdx?$/
 
+/** A line without its heading, quote, list and checkbox markers, its white space joined. */
+const bare = (line: string): string => joined(line.replace(/^\s*(?:(?:[#>*+-]+|\d+[.)])\s+)*(?:\[[ xX]\]\s+)?/, ''))
+
+const bareLines = (text: string): string[] => text.split('\n').map(bare).filter(Boolean)
+
+/** A document line this long is a statement of its own, not a heading or a stock phrase. */
+const OWN_LINE_LENGTH = 20
+
+/**
+ * An edited copy of the approved document: the file still holds at least half of the document's statements,
+ * and at least two, whatever was ticked, restated in a status line or corrected since.
+ */
+function isCopy(text: string, document: string): boolean {
+  const own = bareLines(document).filter((line) => line.length >= OWN_LINE_LENGTH)
+  const held = bareLines(text).join(' ')
+  const found = own.filter((line) => held.includes(line)).length
+  return found >= 2 && found * 2 >= own.length
+}
+
+/** Whether every line of the cited passage stands in the approved document. */
+function fromDocument(place: Place, file: StagedFile, document: string): boolean {
+  const passage = bareLines(
+    file.text
+      .split('\n')
+      .slice(place.lineStart - 1, place.lineEnd)
+      .join('\n')
+  )
+  const held = bareLines(document).join(' ')
+  return passage.length > 0 && passage.every((line) => held.includes(line))
+}
+
+/** The runs of prose of a Markdown text: a paragraph, a heading, a list item or a table cell, each on one line. */
+function blocks(text: string): string[] {
+  const out: string[] = []
+  let open: string[] = []
+  const close = () => {
+    if (open.length > 0) out.push(joined(open.join(' ')))
+    open = []
+  }
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('|')) {
+      close()
+      out.push(...trimmed.split('|').map(joined))
+      continue
+    }
+    if (trimmed === '' || /^([#>*+-]+|\d+[.)])\s/.test(trimmed)) close()
+    if (trimmed !== '') open.push(bare(line))
+    if (trimmed.startsWith('#')) close()
+  }
+  close()
+  return out.filter(Boolean)
+}
+
+const SENTENCE_END = /[.!?]["'”’)\]*_`]*/.source
+const ENDS_BEFORE = new RegExp(`(?<!\\b(?:e\\.g|i\\.e))${SENTENCE_END} $`)
+const ENDS_QUOTE = new RegExp(`${SENTENCE_END}$`)
+const ENDS_AFTER = new RegExp(`^${SENTENCE_END}( |$)`)
+
+/** Whether `sentence` stands in the text as a whole sentence or block, never as a part cut out of one. */
+function standsWhole(sentence: string, text: string): boolean {
+  const quote = bare(sentence)
+  if (quote === '') return false
+  return blocks(text).some((block) => {
+    for (let at = block.indexOf(quote); at !== -1; at = block.indexOf(quote, at + 1)) {
+      const before = block.slice(0, at)
+      const after = block.slice(at + quote.length)
+      const starts = before === '' || ENDS_BEFORE.test(before)
+      const ends = after === '' || ENDS_AFTER.test(after) || (ENDS_QUOTE.test(quote) && after.startsWith(' '))
+      if (starts && ends) return true
+    }
+    return false
+  })
+}
+
 /** Why a file of the commit cannot stand for code or a spec at all, or `null`. */
 function neverProves(file: StagedFile, document: string): string | null {
   // Folded, because a file system that ignores case opens a file under any spelling.
@@ -167,6 +242,7 @@ function neverProves(file: StagedFile, document: string): string | null {
   if (path.startsWith(`${INPUTS_FOLDER}/`)) return 'is a handed file'
   if (CHANGE_NOTE.test(path)) return 'is a change note'
   if (joined(file.text).includes(joined(document))) return 'is the approved document'
+  if (isCopy(file.text, document)) return 'is a copy of the approved document'
   return null
 }
 
@@ -200,17 +276,28 @@ function placeErrors(place: Place, binding: ComparisonBinding): string[] {
   return file === null || file.text === '' ? [`${place.path} holds no line`] : []
 }
 
-function codeErrors(place: Place, specPath: string | null, binding: ComparisonBinding): string[] {
+function codeErrors(place: Place, binding: ComparisonBinding): string[] {
   const errors = placeErrors(place, binding)
   if (errors.length > 0) return errors
   const file = binding.readFile(posix.normalize(place.path))
   if (file === null) return [`${place.path} is not a file of the commit`]
   const never = neverProves(file, binding.document)
   if (never !== null) return [`${place.path} ${never}, not code`]
-  if (specPath !== null && binding.readFile(posix.normalize(specPath))?.path === file.path) {
-    return [`${place.path} is the spec itself, not the code it describes`]
-  }
+  const real = file.path.toLowerCase()
+  if (TEST_FILE.test(real)) return [`${place.path} is a test file, not code`]
+  if (MARKDOWN.test(real)) return [`${place.path} is a document, not code`]
   return []
+}
+
+/** Errors in the spec place of a built item: no spec, no such lines, or lines the approved document holds. */
+function specErrors(place: Place, binding: ComparisonBinding): string[] {
+  const spec = readSpec(place.path, binding)
+  if (typeof spec === 'string') return [spec]
+  const errors = placeErrors(place, binding)
+  if (errors.length > 0) return errors
+  return fromDocument(place, spec, binding.document)
+    ? [`${place.path}:${place.lineStart}-${place.lineEnd} stands in the approved document, which is no spec`]
+    : []
 }
 
 function proofErrors(answer: Comparison, binding: ComparisonBinding): string[] {
@@ -220,11 +307,8 @@ function proofErrors(answer: Comparison, binding: ComparisonBinding): string[] {
   }
   for (const entry of answer.items) {
     const where = `item ${entry.item}`
-    if (entry.code !== null) at(where, codeErrors(entry.code, entry.spec?.path ?? null, binding))
-    if (entry.spec !== null) {
-      const spec = readSpec(entry.spec.path, binding)
-      at(where, typeof spec === 'string' ? [spec] : placeErrors(entry.spec, binding))
-    }
+    if (entry.code !== null) at(where, codeErrors(entry.code, binding))
+    if (entry.spec !== null) at(where, specErrors(entry.spec, binding))
     if (entry.decision !== null && !binding.decisions.has(entry.decision)) {
       errors.push(`${where}: decision ${entry.decision} was not handed over`)
     }
@@ -233,10 +317,10 @@ function proofErrors(answer: Comparison, binding: ComparisonBinding): string[] {
     const where = `falseSentences.${i}`
     const spec = readSpec(claim.spec, binding)
     if (typeof spec === 'string') at(where, [spec])
-    else if (joined(claim.sentence) === '' || !joined(spec.text).includes(joined(claim.sentence))) {
-      errors.push(`${where}: the sentence does not stand in ${claim.spec}`)
+    else if (!standsWhole(claim.sentence, spec.text)) {
+      errors.push(`${where}: the sentence does not stand whole in ${claim.spec}`)
     }
-    at(where, codeErrors(claim.code, claim.spec, binding))
+    at(where, codeErrors(claim.code, binding))
   }
   const document = joined(binding.document)
   for (const [i, { quote }] of answer.extraItems.entries()) {
