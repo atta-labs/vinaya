@@ -1720,9 +1720,11 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
     ? 'driver-self'
     : ((escalationPr === null ? await deps.fetchNewestIssueRulingAuthor(task) : deps.fetchNewestRulingAuthor(pr)) ??
       'unknown-principal')
+  // Read once: the ordinal this resume is authenticated by is the one checked against the pause.
+  const ordinal = bare ? 0 : await rulingOrdinalOf(deps, held, task)
   const authenticatedFrom = bare
     ? `${pr}-${hostRepair ? 'host-repaired' : 'infrastructure-retry'}`
-    : authenticatedFromOrdinal(held, task, await rulingOrdinalOf(deps, held, task))
+    : authenticatedFromOrdinal(held, task, ordinal)
   if (!bare) {
     // A resume that needs a ruling goes on only past a ruling whose kind is read and is not `cancel`.
     let kind: Awaited<ReturnType<typeof fetchRulingKind>>
@@ -1748,10 +1750,9 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
       const readAround = deps.fetchRulingOrdinalsAround ?? fetchRulingOrdinalsAround
       const recordedOrdinal = deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? 0
       const baseline = await rulingBaselineOfPause(paused, recordedOrdinal, readAround)
-      const newest = await rulingOrdinalOf(deps, paused, task)
-      if (newest <= baseline)
+      if (ordinal <= baseline)
         return refuse(
-          `the newest Principal ruling on ${source} (ordinal ${newest}) is no newer than this pause, so nothing authenticates continuing task ${task}; post a ruling on ${source}, then run \`run-engine --resume ${pr}\`.`
+          `the newest Principal ruling on ${source} (ordinal ${ordinal}) is no newer than this pause, so nothing authenticates continuing task ${task}; post a ruling on ${source}, then run \`run-engine --resume ${pr}\`.`
         )
       const recorded = deps.readResolution(task, escalationId)
       if (recorded !== null && !answersPause(paused, recorded)) moveUnder = baseline

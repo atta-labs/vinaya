@@ -827,6 +827,25 @@ describe('--resume <pr>', () => {
     expect(moved).toEqual([1])
   })
 
+  test('a ruling posted while the resume reads never lends its freshness to the used one', async () => {
+    const run = claimFor('claude', ({ forge }) => forge.post())
+    writePauseState(run.runtimeDir, heldPause({ escalationId: undefined }))
+    let reads = 0
+    await expect(
+      claimResume(
+        run.runtimeDir,
+        { pr: PR, agent: 'claude' },
+        {
+          ...run.deps,
+          // The first read sees the used ruling; a newer one is there for any later read.
+          fetchNewestRulingOrdinal: () => ++reads,
+          fetchRulingOrdinalsAround: () => ({ atPause: 1, newest: 2 })
+        }
+      )
+    ).rejects.toThrow('is no newer than this pause')
+    expect(run.forge.claims).toEqual([])
+  })
+
   test('refuses when no pause is held for the task, or it names another pull request', async () => {
     const none = fakeForge()
     await expect(claimResume(fixtureDir('resume-claim-'), { pr: PR }, none.deps)).rejects.toThrow('no held pause state')

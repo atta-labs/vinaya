@@ -110,6 +110,31 @@ describe('the Evidence refresh step on a resumed round', () => {
     expect(requests[0]).not.toHaveProperty('error')
   })
 
+  test('a write refused for the request limit hands on the refusal, so the pause waits for the reset', async () => {
+    const requests: Array<{ cause?: string; error?: unknown }> = []
+    const refusal = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+    const task = {
+      runtimeDir: fixtureDir('refresh-evidence-limit-'),
+      issueNumber: 9,
+      branch: 'task/t/9',
+      worktreePath: '/wt',
+      remoteHead: () => 'h1',
+      handoff: { pause: (request: (typeof requests)[number]) => requests.push(request) },
+      bound: {
+        readWorktreeHead: () => 'h1',
+        findOpenPrForBranch: () => ({ number: 42, branch: 'task/t/9' }),
+        readComparisonBase: () => 'b1',
+        evidenceRetrySleep: () => {},
+        refreshPrEvidence: () => {
+          throw new Error(`pr report --push 42 failed:\n${refusal}`)
+        }
+      }
+    } as unknown as TaskInput
+    await refreshEvidenceStep(task, { results: {} } as never)
+    expect(requests).toHaveLength(1)
+    expect((requests[0]?.error as Error | undefined)?.message).toContain(refusal)
+  })
+
   test('a red local gate or an unpushed head writes nothing', async () => {
     const writes: string[] = []
     const run = stepFor(

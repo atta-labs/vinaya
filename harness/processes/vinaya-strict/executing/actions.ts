@@ -3718,6 +3718,7 @@ export async function refreshEvidenceStep(
   const sleep = task.bound?.evidenceRetrySleep ?? ((ms: number) => Bun.sleepSync(ms))
   const key = `evidence-refresh-${prNumber}-${head}-${base ?? 'no-base'}`
   let lastError = ''
+  let limited: Error | undefined
   for (let attempt = 1; attempt <= EVIDENCE_WRITE_ATTEMPTS; attempt += 1) {
     try {
       let reused = true
@@ -3729,13 +3730,15 @@ export async function refreshEvidenceStep(
       return ok(JSON.stringify({ evidence: reused ? 'reused' : 'written', head, base }))
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
+      limited = forgeRateLimitErrorOf(error)
       if (attempt < EVIDENCE_WRITE_ATTEMPTS) sleep(EVIDENCE_WRITE_SPACING_MS)
     }
   }
   return refuseThrough(task, 'refresh-evidence', {
     reason: 'infrastructure',
     detail: `the Evidence block for head ${head} never reached pull request ${prNumber} after ${EVIDENCE_WRITE_ATTEMPTS} attempts: ${lastError}`,
-    cause: 'evidence-not-written'
+    cause: 'evidence-not-written',
+    ...(limited === undefined ? {} : { error: limited })
   })
 }
 
