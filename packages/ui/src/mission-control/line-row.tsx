@@ -70,7 +70,7 @@ export const LineRow = memo(function LineRow({
   compact = false,
   onOpen
 }: LineRowProps) {
-  const title = taskSentence(task.title)
+  const title = taskSentence(task.title, task.task)
   const open = (button: HTMLButtonElement) => onOpen(repositoryId, task.task, button)
   if (compact)
     return (
