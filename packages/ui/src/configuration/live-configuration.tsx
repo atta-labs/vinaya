@@ -15,6 +15,8 @@ import { ConfigurationView } from './configuration-view'
 
 /** The query parameter that names the open part, so a reload and a link keep it. */
 export const PART_PARAM = 'part'
+/** The query parameter that names the open section, each a page of its own. */
+const SECTION_PARAM = 'section'
 
 const TITLE = 'Configuration could not be read'
 
@@ -75,8 +77,10 @@ export function LiveConfiguration({
         return !visitor && !reading?.locked && !(own === 'careful' && isStrictest(reading))
       })}
       visitor={visitor}
-      onPart={(id) => {
-        router.replace(addressWith(pathname, params, { [PART_PARAM]: id }), { scroll: false })
+      open={params.get(SECTION_PARAM)}
+      onOpen={(id, section) => {
+        const next = { [PART_PARAM]: id, [SECTION_PARAM]: section ?? null }
+        router.replace(addressWith(pathname, params, next), { scroll: false })
         window.scrollTo(0, 0)
       }}
     />

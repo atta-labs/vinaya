@@ -1,20 +1,18 @@
 'use client'
 
 import { BAR_HEIGHT, BAR_SLIDE, BAR_HIDES } from '../brain/bar-away'
-import { Badge, Button, Heading, Sheet, SheetContent, SheetTitle, Text } from '../components'
+import { Badge, Button, Heading, Sheet, SheetContent, SheetTitle, Text, ReadingBar } from '../components'
 import { cn } from '../lib/utils'
 import { Eye, Info, Menu } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigurationAnswer } from '@vinaya/configuration'
 import type { ConfigurationPart, SettingSection } from '@vinaya/configuration'
 import { ConfigurationNote } from './configuration-note'
-import { PART_ICONS } from './icons'
 import { type About, InfoDialog } from './info-dialog'
 import { OwnBadge } from './own-badge'
 import { OwnDialog } from './own-dialog'
 import { rowId, SettingRow } from './setting-row'
-import { PageRail, PartsNav } from './settings-nav'
-import { useNear } from './use-near'
+import { PartsNav } from './settings-nav'
 
 type Read = Extract<ConfigurationAnswer, { state: 'read' }>
 
@@ -41,35 +39,49 @@ export function ConfigurationView({
   answer,
   part,
   visitor,
-  onPart
+  open,
+  onOpen
 }: {
   answer: Read
   part: ConfigurationPart
   /** The reader is not of the team whose settings these are. */
   visitor: boolean
-  onPart: (id: string) => void
+  /** The section named in the address; the part's first when none is. */
+  open: string | null
+  onOpen: (part: string, section?: string) => void
 }) {
   const [about, setAbout] = useState<About | null>(null)
   const [menu, setMenu] = useState(false)
   const [own, setOwn] = useState<SettingSection | null>(null)
-  const ids = useMemo(() => part.sections.flatMap((section) => section.settings.map((setting) => setting.id)), [part])
-  const [near, hold] = useNear(ids)
+  // one section is one page
+  const section = part.sections.find((each) => each.id === open) ?? part.sections[0]!
+  const ids = useMemo(() => section.settings.map((setting) => setting.id), [section.id])
   const marks = new Set(Object.entries(answer.readings).flatMap(([id, reading]) => (reading.team ? [id] : [])))
-  const section =
-    part.sections.find((each) => each.settings.some((setting) => setting.id === near)) ?? part.sections[0]!
+  // once the page's title has gone under the top bar, the reading bar names it
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const look = () => setScrolled(window.scrollY > 80)
+    look()
+    window.addEventListener('scroll', look, { passive: true })
+    return () => window.removeEventListener('scroll', look)
+  }, [section.id])
+  // a setting of another page is reached once that page is open
+  const waiting = useRef<string | null>(null)
   const pick = (setting: string, to: string) => {
-    hold(setting)
+    if (!ids.includes(setting)) {
+      const holds = part.sections.find((each) => each.settings.some((one) => one.id === setting))
+      if (!holds) return
+      waiting.current = setting
+      return onOpen(part.id, holds.id)
+    }
     jump(to)
   }
-  // a section of another part is reached once that part is on the page
-  const waiting = useRef<string | null>(null)
   useEffect(() => {
-    const to = waiting.current
-    const opened = part.sections.find((each) => each.id === to)
-    if (!opened) return
+    const setting = waiting.current
+    if (setting === null || !ids.includes(setting)) return
     waiting.current = null
-    pick(opened.settings[0]!.id, opened.id)
-  }, [part.id])
+    pick(setting, rowId(setting))
+  }, [section.id])
   const parts = (close?: () => void) => {
     // in the phone's sheet the page scrolls only once the sheet has let go of it
     const after = (go: () => void) => {
@@ -82,18 +94,11 @@ export function ConfigurationView({
         at={part.id}
         section={section.id}
         marks={marks}
-        onPart={(id) => after(() => onPart(id))}
-        onSection={(id, to) =>
-          after(() => {
-            if (id === part.id) return pick(part.sections.find((each) => each.id === to)!.settings[0]!.id, to)
-            waiting.current = to
-            onPart(id)
-          })
-        }
+        onPart={(id) => after(() => onOpen(id))}
+        onSection={(id, to) => after(() => onOpen(id, to))}
       />
     )
   }
-  const Icon = PART_ICONS[part.id]
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
       <div className='flex w-full flex-1'>
@@ -106,38 +111,45 @@ export function ConfigurationView({
           {parts()}
         </div>
         <div className='flex min-w-0 flex-1 flex-col'>
-          <div className='mx-auto flex w-full max-w-224 flex-1 flex-col px-4 pt-8 pb-10 sm:px-8 md:pt-10'>
-            <div className='flex items-center gap-3'>
+          <ReadingBar
+            shown={scrolled}
+            title={part.name}
+            section={section.title}
+            className='top-(--brain-bar,0px)'
+            boxClassName='max-w-224 px-4 sm:px-8'
+          />
+          <div className='mx-auto flex w-full max-w-224 flex-1 flex-col px-4 pt-8 pb-10 sm:px-8'>
+            {/* the list at the left names the part; where it is folded away, this line does */}
+            <div className='flex items-center gap-3 md:hidden'>
               <Button
                 variant='ghost'
                 size='icon'
-                className='-ml-2 size-11 md:hidden'
+                className='-ml-2 size-11'
                 aria-label='All settings'
                 onClick={() => setMenu(true)}
               >
                 <Menu aria-hidden />
               </Button>
-              <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
-                <span className='inline-flex items-center gap-3'>
-                  <Icon size='heading' still />
-                  {part.name}
-                </span>
-              </Heading>
+              <Text variant='eyebrow' tone='muted'>
+                {part.name}
+              </Text>
               <span className='ml-auto'>
                 <ReadOnlySign />
               </span>
             </div>
-            <Text as='p' variant='lead' tone='muted' className='mt-4 mb-0'>
-              {part.does}
-            </Text>
             <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
-            {part.sections.map((each) => {
+            {[section].map((each) => {
               const can = each.settings.filter((setting) => setting.own)
               const mine = each.settings.filter((setting) => marks.has(setting.id)).length
               return (
-                <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
-                  <div className='flex flex-wrap items-center gap-x-3'>
-                    <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
+                <section
+                  key={each.id}
+                  id={each.id}
+                  aria-labelledby={`${each.id}-title`}
+                  className='scroll-mt-4 pt-4 md:pt-0'
+                >
+                  <div className='flex flex-wrap items-center gap-x-3 md:-mt-1.5 md:h-10'>
+                    <Heading level={1} variant='docTitle' tone='foreground' id={`${each.id}-title`} className='m-0'>
                       {each.title}
                     </Heading>
                     {can.length > 0 && (
@@ -157,6 +169,9 @@ export function ConfigurationView({
                         </Button>
                       </span>
                     )}
+                    <span className='ml-auto hidden md:flex'>
+                      <ReadOnlySign />
+                    </span>
                   </div>
                   <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
                     {each.line}
@@ -185,14 +200,6 @@ export function ConfigurationView({
                 : ': most are in vinaya.config.json in the project, and the info icon beside each one says where.'}
             </Text>
           </div>
-        </div>
-        <div
-          className={cn(
-            'sticky top-(--brain-bar,0px) hidden max-h-[calc(100dvh-var(--brain-bar,0px))] shrink-0 self-start overflow-y-auto w-64 xl:block',
-            BAR_SLIDE
-          )}
-        >
-          <PageRail part={part} section={section.id} near={near} onPick={pick} marks={marks} />
         </div>
       </div>
       <Sheet open={menu} onOpenChange={setMenu}>
