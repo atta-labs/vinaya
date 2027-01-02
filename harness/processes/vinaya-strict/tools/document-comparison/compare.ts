@@ -28,7 +28,7 @@ import { comparisonId, type ComparisonResult, createComparison, finishComparison
 export const COMPARER_ROLE = 'document-comparer'
 export const DOCUMENT_FILE = `${INPUTS_FOLDER}/document.md`
 export const ASKED_FILE = `${INPUTS_FOLDER}/asked.md`
-export const DECISIONS_FILE = `${INPUTS_FOLDER}/decisions.md`
+export const DECISIONS_FILE = `${INPUTS_FOLDER}/handed-decisions.md`
 
 /**
  * What the agent may do: read and search the folder it is handed, and nothing else. No write, no command of
