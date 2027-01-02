@@ -16,7 +16,7 @@ describe('the bar that makes way', () => {
   let bar: ReturnType<typeof useBarAway>
 
   function Bar() {
-    bar = useBarAway(true)
+    bar = useBarAway(true, true)
     return null
   }
 

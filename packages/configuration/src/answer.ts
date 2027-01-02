@@ -34,6 +34,8 @@ export type ConfigurationAnswer =
         /** How many settings in it are not used: the team's alone, locked by the team, or looser than the team's. */
         ignored: number
       }
+      /** The team's file as the screen may show it: addresses cut to their server, and no credential. */
+      file?: Readonly<Record<string, unknown>>
       /** By setting id. A setting that is absent could not be read. */
       readings: Readonly<Record<string, SettingReading>>
     }

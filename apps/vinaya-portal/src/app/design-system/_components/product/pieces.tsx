@@ -8,6 +8,7 @@ import { Descriptions } from './brain/Descriptions'
 import { Drawer } from './brain/Drawer'
 import { Feed } from './brain/Feed'
 import { Figures } from './brain/Figures'
+import { ReadingBars } from './brain/ReadingBars'
 import { ScreenBars } from './brain/ScreenBars'
 import { ScreenStates } from './brain/ScreenStates'
 import { Stats } from './brain/Stats'
@@ -66,6 +67,7 @@ export const PIECES: Record<PieceId, ComponentType> = {
   'figure-strip': Figures,
   'brain-bar': BrainBar,
   'screen-bar': ScreenBars,
+  'reading-bar': ReadingBars,
   'task-row': TaskRows,
   board: Board,
   'live-feed': Feed,

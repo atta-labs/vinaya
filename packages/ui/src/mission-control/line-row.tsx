@@ -135,7 +135,10 @@ export const LineRow = memo(function LineRow({
           <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
         </div>
         <div className='contents @min-[1100px]/board:col-start-2 @min-[1100px]/board:row-start-1 @min-[1100px]/board:flex @min-[1100px]/board:min-w-0 @min-[1100px]/board:flex-col @min-[1100px]/board:gap-2'>
-          <div className='col-span-2 col-start-2 row-start-1 min-w-0' data-cell='task'>
+          <div
+            className='col-span-2 col-start-2 row-start-1 flex min-h-11 min-w-0 flex-col justify-center'
+            data-cell='task'
+          >
             <Button
               variant='link'
               size='block'

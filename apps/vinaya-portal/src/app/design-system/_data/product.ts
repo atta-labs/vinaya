@@ -141,6 +141,12 @@ export const PRODUCT_GROUPS = [
         line: 'Over Statistics and Findings: name, what was read, filters and views',
         wide: true
       },
+      {
+        id: 'reading-bar',
+        name: 'Reading bar',
+        line: 'Over a long page: where the reader is, once the title has scrolled away',
+        wide: true
+      },
       { id: 'task-row', name: 'Task row', line: 'One task on the board’s Line view, in each state', wide: true },
       { id: 'board', name: 'Board', line: 'Mission Control. Press a count to filter, a task to open it', wide: true },
       { id: 'live-feed', name: 'Live feed', line: 'Every task’s lines in one stream, beside the board', wide: true },

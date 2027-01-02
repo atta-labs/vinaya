@@ -343,6 +343,8 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
       }}
     >
       <SheetContent
+        within='content'
+        data-unlit=''
         showCloseButton={false}
         className='gap-0 bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-150'
         finalFocus={finalFocus}

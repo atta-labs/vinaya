@@ -215,7 +215,8 @@ describe("The Brain's screens", () => {
   it("lands on Mission Control's live list, connecting until the page hears from the Brain", () => {
     const html = renderToStaticMarkup(createElement(MissionControlPage))
     expect(html).not.toContain('data-board-field="branch"')
-    expect(html).toContain('data-board-part="status"')
+    // reading the Log adds no notice to the page: the top bar says it
+    expect(html).not.toContain('data-board-part="status"')
     expect(html).toContain('data-board-part="list"')
     expect(html).toContain('data-board-status="connecting"')
     expect(html).toContain('Reading the Log')
