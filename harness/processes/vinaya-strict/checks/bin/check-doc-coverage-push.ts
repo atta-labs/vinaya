@@ -8,7 +8,7 @@
  * BEFORE evaluating C5 at all, and the check never hard-fails on a finding
  * — findings are emitted as `severity: 'warning'` and the process exits 0.
  * Its one refusal is a configuration one: a `vinaya/waiver:docs` label on a
- * repository that names no Principal (`resolveTrustedPrincipals`'s
+ * repository that names no Principal (`trustedPrincipals`'s
  * `not-configured`) is one `error` line and exit 1.
  *
  * Registered as a SEPARATE check from the already-registered `doc-coverage`
@@ -52,7 +52,7 @@ import { overrideActive } from '../../tools/task-contract/pr-tier'
 import { DOC_OWNERS_PATH, evaluateC5, owedNeutralNotes, prBodyGiven } from '../../tools/doc-owners'
 import { fileDiffAgainst } from '@harness/kernel/connectors/git/diff-evidence'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
-import { resolveTrustedPrincipals } from '../../integration/config/compose'
+import { trustedPrincipals } from '../../integration/config/read-settings'
 import { warnOnUnreadPrincipals } from '../principals-refusal'
 
 const CHECK_NAME = 'doc-coverage-push'
@@ -112,7 +112,7 @@ function waiverActiveFromEnv(): boolean {
   // is one warning, and the waiver counts as not active.
   let principalAllowlist: string[]
   try {
-    principalAllowlist = resolveTrustedPrincipals()
+    principalAllowlist = trustedPrincipals()
   } catch (err) {
     warnOnUnreadPrincipals(CHECK_NAME, err)
     return false

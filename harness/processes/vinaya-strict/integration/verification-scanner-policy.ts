@@ -33,6 +33,18 @@ export { underDeclaredRoot } from '@attalabs/test-selection'
  * exist in another repository select nothing there.
  */
 export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
+  // Reads the syntax of every source file in the check, gate, audit and script folders for a hand read of the file.
+  {
+    test: 'harness/processes/vinaya-strict/tests/checks-settings.test.ts',
+    roots: [
+      'harness/processes/vinaya-strict/checks/',
+      'harness/processes/vinaya-strict/gates/',
+      'harness/processes/vinaya-strict/retrospecting/',
+      'harness/processes/vinaya-strict/tools/',
+      'harness/processes/vinaya-strict/thinking/'
+    ],
+    trigger: 'content'
+  },
   {
     test: 'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts',
     roots: [

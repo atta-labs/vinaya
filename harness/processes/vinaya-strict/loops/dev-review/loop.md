@@ -1847,7 +1847,7 @@ The titles of Issues and pull requests keep Vinaya's own format whatever the key
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLineMatches( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLine( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:function commitFormatFits( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/gates/bin/commit-msg.ts contains:const format = loadConfig()?.commits -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/gates/bin/commit-msg.ts contains:const pattern = settings.get('commits.pattern') as string | undefined -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:commitFormat: () => readRepoCommitFormat(worktree), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer-prompt.ts contains:export function commitFormatNote( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...ownCommitHeader('regenerate'), -->

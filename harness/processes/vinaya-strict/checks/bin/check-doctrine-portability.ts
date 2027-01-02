@@ -44,7 +44,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { captureBaseline, compareToBaseline } from '../baseline-capture'
 import { checkDoctrinePortability, type PortabilityFinding, type PortabilitySourceFile } from '../doctrine-portability'
-import { loadConfig } from '../../integration/config/compose'
+import { checkoutSettings } from '../../integration/config/read-settings'
 import { DOCTRINE_REPO_PATHS } from '../../tools/doctrine/doctrine-map'
 import { doctrineRootLabel, doctrineShipsPrefix, doctrineSweepPaths } from '../../tools/doctrine/doctrine-sweep'
 import { findingsInThisDiff } from '@harness/kernel/connectors/git/diff-evidence'
@@ -53,7 +53,7 @@ import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/chec
 const CHECK_NAME = 'doctrine-portability'
 
 /** Same config key and same default as `reader-resolvable-prose`/`retired-vocabulary`: unset, the doctrine map's source paths are swept. */
-const CONFIGURED_ROOT = loadConfig()?.proseGates?.doctrineRoot
+const CONFIGURED_ROOT = checkoutSettings().get('proseGates.doctrineRoot') as string | undefined
 const DOCTRINE_ROOT = doctrineRootLabel(CONFIGURED_ROOT)
 const SHIPS_PREFIX = doctrineShipsPrefix(CONFIGURED_ROOT)
 /** The pathspecs the base ref is read through: the configured folder, or the doctrine map's source paths. */

@@ -76,11 +76,11 @@ import { touchesAnyTopology } from '../../tools/single-plan-pr'
 import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point'
 import type { ForgeFacts } from '../../tools/task-contract/tranche-types'
 import type { CheckResult, TrancheFile, TaskEntry } from '../coherence-checks'
-import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
 import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
 import { buildCollisionPeers } from '../../tools/task-contract/forge/forge-write'
 import { listTrackedFiles } from '../../tools/task-contract/brief-assembly'
-import { loadConfig, resolveCollisionThreshold } from '../../integration/config/compose'
+import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
+import { checkoutSettings } from '../../integration/config/read-settings'
 
 const COHERENCE_INVOCATION_CWD = process.cwd()
 const REPO_ROOT = (() => {
@@ -1031,7 +1031,7 @@ export async function runCoherenceChecks(
     checkR3(
       sweep.issuesBySlug,
       (issues) => buildCollisionPeers('issues-and-pull-requests', null, issues, [], trackedFiles, null),
-      resolveCollisionThreshold(loadConfig())
+      checkoutSettings().get('planning.collisionThreshold') as number
     )
   )
 

@@ -291,14 +291,15 @@ describe('registry env declarations', () => {
     expect(Object.keys(reviewGate?.env ?? {})).not.toContain('BASE_SHA')
   })
 
-  it('every principals-resolving source calls resolveTrustedPrincipals() exactly once with NO arguments, and never a local-git/env-derived config', () => {
+  it('every principals-resolving source reads the default branch exactly once with NO arguments, and never a local-git/env-derived config', () => {
+    // The review gate's own input assembly — the `review-gate` check bin is
+    // now the thin contract adapter over it, and the dev-review-loop
+    // driver's "is this review concluded?" read calls the SAME assembly, so
+    // this rule binds where the resolution actually happens. The bin itself
+    // is asserted to hold no copy of it, just below.
+    const assembly = '../../../harness/processes/vinaya-strict/loops/dev-review/review-gate-input.ts'
     const sources = [
-      // The review gate's own input assembly — the `review-gate` check bin is
-      // now the thin contract adapter over it, and the dev-review-loop
-      // driver's "is this review concluded?" read calls the SAME assembly, so
-      // this rule binds where the resolution actually happens. The bin itself
-      // is asserted to hold no copy of it, just below.
-      join('..', '..', '..', 'harness', 'processes', 'vinaya-strict', 'loops', 'dev-review', 'review-gate-input.ts'),
+      assembly,
       '../../../harness/processes/vinaya-strict/checks/bin/check-doc-coverage.ts',
       '../../../harness/processes/vinaya-strict/checks/bin/check-doc-coverage-push.ts',
       '../../../harness/processes/vinaya-strict/checks/bin/check-evidence-fresh.ts',
@@ -313,43 +314,57 @@ describe('registry env declarations', () => {
     ]
     for (const name of sources) {
       const src = readSource(name)
-      const calls = src.match(/resolveTrustedPrincipals\(([^)]*)\)/g) ?? []
-      expect(calls.length, `${name} should call resolveTrustedPrincipals exactly once`).toBe(1)
-      expect(calls[0], `${name} must pass no argument — the fetcher param is test-only`).toBe(
-        'resolveTrustedPrincipals()'
-      )
+      // A check asks `trustedPrincipals`, which resolves through `resolveTrustedPrincipals`; the assembly calls that
+      // resolver itself.
+      const call = name === assembly ? 'resolveTrustedPrincipals' : 'trustedPrincipals'
+      const calls = src.match(new RegExp(`\\b${call}\\(([^)]*)\\)`, 'g')) ?? []
+      expect(calls.length, `${name} should call ${call} exactly once`).toBe(1)
+      expect(calls[0], `${name} must pass no argument — the fetcher param is test-only`).toBe(`${call}()`)
       // The built-in fallback is for the command and library callers only: a
       // check that decides who counts as a Principal refuses instead.
       expect(src, `${name} must not fall back to the built-in Principal`).not.toContain('resolvePrincipalAllowlist')
       // The retired, PR-rewritable sources must not reappear for this purpose.
       expect(src, `${name} must not resolve principals from local git`).not.toContain('loadConfigFromRef')
       expect(src, `${name} must not resolve principals from the working tree`).not.toMatch(
-        /(resolvePrincipalAllowlist|resolveTrustedPrincipals)\(\s*loadConfig\(\)/
+        /(resolvePrincipalAllowlist|[rR]esolveTrustedPrincipals|trustedPrincipals)\(\s*loadConfig\(\)/
       )
+      expect(src, `${name} must not read principals from the checkout's copy`).not.toContain('readConfigPrincipals')
     }
+    const adapter = readSource('../../../harness/processes/vinaya-strict/integration/config/read-settings.ts')
+    expect(adapter).toContain(
+      'trustedPrincipals(fetcher: TrustAnchorFetcher = fetchDefaultTrustAnchorConfig): string[] {'
+    )
+    expect(
+      adapter.match(/\bresolveTrustedPrincipals\(/g)?.length,
+      'the adapter resolves through the refusing reader'
+    ).toBe(1)
   })
 
-  it('every remaining trust-anchor config read in a check-side source calls loadTrustAnchorConfig() exactly once with NO arguments', () => {
+  it('every remaining trust-anchor config read in a check-side source reads the default branch exactly once with NO arguments', () => {
     const sources = [
       // The review policy and the Objectives cutover, beside the Principal list.
-      join('..', '..', '..', 'harness', 'processes', 'vinaya-strict', 'loops', 'dev-review', 'review-gate-input.ts'),
+      ['../../../harness/processes/vinaya-strict/loops/dev-review/review-gate-input.ts', 'loadTrustAnchorConfig'],
       // The release actor, not a Principal.
-      '../../../harness/processes/vinaya-strict/checks/bin/check-body-bare-digits.ts'
-    ]
-    for (const name of sources) {
+      ['../../../harness/processes/vinaya-strict/checks/bin/check-body-bare-digits.ts', 'readDefaultBranch']
+    ] as const
+    for (const [name, call] of sources) {
       const src = readSource(name)
-      const calls = src.match(/loadTrustAnchorConfig\(([^)]*)\)/g) ?? []
-      expect(calls.length, `${name} should call loadTrustAnchorConfig exactly once`).toBe(1)
-      expect(calls[0], `${name} must pass no argument — the fetcher param is test-only`).toBe('loadTrustAnchorConfig()')
+      const calls = src.match(new RegExp(`\\b${call}\\(([^)]*)\\)`, 'g')) ?? []
+      expect(calls.length, `${name} should call ${call} exactly once`).toBe(1)
+      expect(calls[0], `${name} must pass no argument — the fetcher param is test-only`).toBe(`${call}()`)
       expect(src, `${name} must not read the trust anchor from local git`).not.toContain('loadConfigFromRef')
     }
+    const adapter = readSource('../../../harness/processes/vinaya-strict/integration/config/read-settings.ts')
+    expect(adapter).toContain('read: DefaultBranchRead = loadTrustAnchorConfig,')
+    expect(adapter).toContain('fetcher: TrustAnchorFetcher = fetchDefaultTrustAnchorConfig')
   })
 
   it('check-review-gate.ts resolves principals only through the shared assembly — never a second copy of its own', () => {
     const src = readCode('check-review-gate.ts')
     expect(src, 'the bin must not re-resolve the trust anchor itself').not.toContain('loadTrustAnchorConfig')
     expect(src, 'the bin must not build its own principal allowlist').not.toContain('resolvePrincipalAllowlist')
-    expect(src, 'the bin must not resolve the Principal list itself').not.toContain('resolveTrustedPrincipals')
+    expect(src, 'the bin must not resolve the Principal list itself').not.toMatch(/[tT]rustedPrincipals/)
+    expect(src, 'the bin must not read the default branch itself').not.toContain('readDefaultBranch')
     expect(src, 'the bin reaches the gate input through the one shared assembly').toContain('assembleReviewGateInput')
   })
 
@@ -360,8 +375,9 @@ describe('registry env declarations', () => {
   it('doc-coverage-push short-circuits on the waiver label BEFORE the network-bound trust-anchor read', () => {
     const src = readCode('check-doc-coverage-push.ts')
     const guardAt = src.indexOf('if (!labels.includes(WAIVER_LABEL)) return false')
-    const fetchAt = src.indexOf('resolveTrustedPrincipals()')
+    const fetchAt = src.indexOf('trustedPrincipals()')
     expect(guardAt, 'must guard on the waiver label before fetching').toBeGreaterThan(-1)
+    expect(fetchAt, 'must read the Principal list').toBeGreaterThan(-1)
     expect(guardAt, 'label guard must come BEFORE the trust-anchor fetch').toBeLessThan(fetchAt)
   })
 
@@ -373,7 +389,7 @@ describe('registry env declarations', () => {
   it('body-bare-digits short-circuits on the release branch BEFORE the network-bound trust-anchor read', () => {
     const src = readCode('check-body-bare-digits.ts')
     const guardAt = src.indexOf('pr.headRefName !== CHANGESET_RELEASE_BRANCH')
-    const fetchAt = src.indexOf('loadTrustAnchorConfig()')
+    const fetchAt = src.indexOf('readDefaultBranch()')
     expect(guardAt, 'must guard on the release branch before fetching').toBeGreaterThan(-1)
     expect(guardAt, 'branch guard must come BEFORE the trust-anchor fetch').toBeLessThan(fetchAt)
   })
@@ -383,13 +399,13 @@ describe('registry env declarations', () => {
   // set by any generated workflow), so its short-circuit is on PR_NUMBER
   // absence instead: no PR means no waiver can be active, and every
   // network-bound call — `fetchPrLabels`, `fetchWaiverLabelActor`,
-  // `resolveTrustedPrincipals` — must sit after that guard.
+  // `trustedPrincipals` — must sit after that guard.
   it('doc-coverage short-circuits on PR_NUMBER absence BEFORE any network-bound waiver read', () => {
     const src = readCode('check-doc-coverage.ts')
     const guardAt = src.indexOf('if (!prNumberStr) return false')
     const fetchLabelsAt = src.indexOf('fetchPrLabels(prNumber)')
     const fetchActorAt = src.indexOf('fetchWaiverLabelActor(prNumber, WAIVER_LABEL)')
-    const trustAnchorAt = src.indexOf('resolveTrustedPrincipals()')
+    const trustAnchorAt = src.indexOf('trustedPrincipals()')
     expect(guardAt, 'must guard on PR_NUMBER before any network read').toBeGreaterThan(-1)
     expect(guardAt, 'PR_NUMBER guard must come BEFORE fetching labels').toBeLessThan(fetchLabelsAt)
     expect(guardAt, 'PR_NUMBER guard must come BEFORE fetching the waiver actor').toBeLessThan(fetchActorAt)

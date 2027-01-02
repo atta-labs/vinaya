@@ -4,7 +4,21 @@
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
+
+/**
+ * As in the package build (`apps/cli/scripts/build.ts`): `jsonc-parser`, the settings library's parser, names a UMD
+ * file as its `main`, which asks for its own parts at run time, so its ES module files are bundled instead.
+ */
+const jsoncParserAsModules: Bun.BunPlugin = {
+  name: 'jsonc-parser-as-modules',
+  setup(builder) {
+    const fromSettings = createRequire(join(import.meta.dir, '../../../../packages/settings/package.json'))
+    const entry = fromSettings.resolve('jsonc-parser').replace(/([\\/])umd([\\/])/, '$1esm$2')
+    builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({ path: entry }))
+  }
+}
 
 /** Builds `entry` into `<packageDir>/dist/<name>.js` and returns that file. */
 export async function buildForNode(entry: string, packageDir: string, name: string): Promise<string> {
@@ -16,7 +30,8 @@ export async function buildForNode(entry: string, packageDir: string, name: stri
     naming: `${name}.[ext]`,
     target: 'node',
     format: 'esm',
-    conditions: ['source']
+    conditions: ['source'],
+    plugins: [jsoncParserAsModules]
   })
   if (!result.success) throw new Error(result.logs.map(String).join('\n'))
   return join(packageDir, 'dist', `${name}.js`)
