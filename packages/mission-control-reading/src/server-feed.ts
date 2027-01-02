@@ -5,6 +5,14 @@ import {
   type ReadGap,
   type Reader
 } from '@attalabs/vinaya-log-sdk/reader'
+import {
+  EARLIER_RECORDS_MAX,
+  EARLIER_RUN_RECORDS_MAX,
+  EARLIER_RUNS_MAX,
+  type EarlierBounds,
+  readEarlierRecords,
+  routeLines
+} from './earlier-records'
 import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type BrainRepository } from './repository'
 
 /**
@@ -27,7 +35,12 @@ export type RecordBatch = {
   failure?: string
 }
 
-export type CoverageLimitKind = 'opening-limited' | 'source-gap' | 'unreadable-records' | 'capacity-limited'
+export type CoverageLimitKind =
+  | 'opening-limited'
+  | 'earlier-records-missing'
+  | 'source-gap'
+  | 'unreadable-records'
+  | 'capacity-limited'
 
 export type CoverageLimit = { kind: CoverageLimitKind; detail: string }
 
@@ -66,12 +79,16 @@ export type ServerFeedOptions = {
   stretch?: number
   /**
    * Opens at a multiple of this position, reading up to that many records more than the stretch. Two servers that open
-   * in the same span of the Log then read exactly the same records, so they show the same tasks. A task's terminal
-   * lines are the same too, but not always their order or numbers: records of several writers that arrive in one read
-   * are interleaved by time, and two servers cut their reads at different places.
+   * in the same span of the Log then start at the same place, and those that also reach the same newest record read the
+   * same records, earlier ones included, so they show the same tasks. Two that open at different moments can differ in
+   * the earlier records they hold, since each reads up to its own newest record. A task's terminal lines are not always
+   * in the same order or numbers: records of several writers that arrive in one read are interleaved by time, and two
+   * servers cut their reads at different places.
    */
   align?: number
   pageSize?: number
+  /** Smaller bounds on the earlier records an opening reads; each one left out keeps its default. */
+  earlier?: Partial<EarlierBounds>
   home?: string
 }
 
@@ -89,11 +106,15 @@ export function causeOf(err: unknown): string {
   return 'an unknown error'
 }
 
+/** One page of the route, as the reader's source takes it. */
+type RoutePage = { documents: unknown[]; receivedTimes: unknown[]; cursor: string; count: number }
+
 /**
  * Follows a repository's records on its Log server's records route. Opening asks the route for its newest position
- * (`vinaya-log-last-seq`), reads from that position less the stretch, and pages on with `vinaya-log-next-after`; every
- * request carries the resolved read headers and nothing else. A refused, failed or malformed answer is a failure whose
- * message names the cause and, for a refused credential, the variable to set — never a value.
+ * (`vinaya-log-last-seq`), reads from that position less the stretch, and pages on with `vinaya-log-next-after`; then it
+ * reads the earlier records of the runs that have no start among those, and takes them first. Every request carries the
+ * resolved read headers and nothing else. A refused, failed or malformed answer is a failure whose message names the
+ * cause and, for a refused credential, the variable to set — never a value.
  */
 export function createServerFeed(options: ServerFeedOptions): RecordFeed {
   const pageSize = Math.max(1, Math.min(options.pageSize ?? RECORDS_PAGE_MAX, RECORDS_PAGE_MAX))
@@ -102,13 +123,15 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
   let failure: string | null = null
   let lastCount = 0
   let reader: Reader | null = null
+  /** A page already fetched, which the reader's next read takes instead of asking the route. */
+  let fetched: RoutePage | null = null
 
-  async function get(after: string, limit: number) {
+  async function get(query: string) {
     // A redirect is refused, never followed: following one could carry a custom read header to another origin.
     const init = { headers: resolveReadHeaders(options.readHeaders, options.env), redirect: 'error' as const }
     let response: Awaited<ReturnType<FetchLike>>
     try {
-      response = await options.fetchImpl(`${records}?after=${after}&limit=${limit}`, init)
+      response = await options.fetchImpl(`${records}?${query}`, init)
     } catch (err) {
       throw new Error(`the Log server could not be reached (${causeOf(err)}).`)
     }
@@ -127,35 +150,34 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
     return { body, headers: response.headers }
   }
 
+  async function fetchPage(after: string): Promise<RoutePage> {
+    const { body, headers: answer } = await get(`after=${after}&limit=${pageSize}`)
+    const next = answer.get('vinaya-log-next-after')
+    if (next === null || !POSITION.test(next)) {
+      throw new Error('the records route gave no next position (vinaya-log-next-after).')
+    }
+    const lines = routeLines(body)
+    return {
+      // A line that is no JSON document is handed on as no document, which the source reports.
+      documents: lines.map((line) => line?.record ?? null),
+      // A server that states no received time leaves every entry `undefined`.
+      receivedTimes: lines.map((line) => line?.received_at),
+      cursor: next,
+      count: lines.length
+    }
+  }
+
   const source = createOtlpSource({
     name: 'the Log server',
     foreign: false,
     ...(options.home === undefined ? {} : { home: options.home }),
     async supply(cursor) {
-      const after = cursor ?? '0'
       try {
-        const { body, headers: answer } = await get(after, pageSize)
-        const next = answer.get('vinaya-log-next-after')
-        if (next === null || !POSITION.test(next)) {
-          throw new Error('the records route gave no next position (vinaya-log-next-after).')
-        }
-        const lines = body.split('\n').filter((line) => line.trim() !== '')
-        lastCount = lines.length
+        const page = fetched ?? (await fetchPage(cursor ?? '0'))
+        fetched = null
+        lastCount = page.count
         failure = null
-        const documents: unknown[] = []
-        // A server that states no received time leaves every entry `undefined`.
-        const receivedTimes: unknown[] = []
-        for (const line of lines) {
-          let read: { record?: unknown; received_at?: unknown } | null = null
-          try {
-            read = JSON.parse(line) as { record?: unknown; received_at?: unknown } | null
-          } catch {
-            // Handed on as no document, which the source reports.
-          }
-          documents.push(read?.record ?? null)
-          receivedTimes.push(read?.received_at)
-        }
-        return { documents, receivedTimes, cursor: next }
+        return page
       } catch (err) {
         failure = err instanceof Error ? err.message : String(err)
         lastCount = 0
@@ -198,7 +220,7 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
   return {
     kind: 'server',
     async open() {
-      const probe = await get('0', 1)
+      const probe = await get('after=0&limit=1')
       const newest = probe.headers.get('vinaya-log-last-seq')
       if (newest === null || !POSITION.test(newest)) {
         throw new Error('the records route states no newest position (vinaya-log-last-seq).')
@@ -209,13 +231,51 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
         position: String(start),
         ...(options.home === undefined ? {} : { home: options.home })
       })
+      // Page until the route brings fewer than a page: the stretch is read whole before the board is presented. A page
+      // that fails after others leaves those read, and the next read asks for it again.
+      const pages: RoutePage[] = []
+      // The runs of a page not read are not known here, so their earlier records are not asked for.
+      let cutShort = false
+      for (let after = String(start); ; ) {
+        let page: RoutePage
+        try {
+          page = await fetchPage(after)
+        } catch (err) {
+          if (pages.length === 0) throw err
+          cutShort = true
+          break
+        }
+        pages.push(page)
+        if (page.count < pageSize) break
+        after = page.cursor
+      }
+      const earlier = await readEarlierRecords({
+        newest: pages.flatMap((page) => page.documents),
+        start,
+        pageSize,
+        bounds: {
+          runs: options.earlier?.runs ?? EARLIER_RUNS_MAX,
+          runRecords: options.earlier?.runRecords ?? EARLIER_RUN_RECORDS_MAX,
+          records: options.earlier?.records ?? EARLIER_RECORDS_MAX
+        },
+        get,
+        home: options.home
+      })
+      // The earlier records go first. Their page leaves the reader's position where the newest records begin.
+      if (earlier.documents.length > 0) {
+        pages.unshift({
+          documents: earlier.documents,
+          receivedTimes: earlier.receivedTimes,
+          cursor: String(start),
+          count: earlier.documents.length
+        })
+      }
       const batch: RecordBatch = { records: [], gaps: [] }
-      // Page until the route brings fewer than a page: the stretch is read whole before the board is presented.
-      for (;;) {
-        const page = await readOn(next)
-        batch.records.push(...page.records)
-        batch.gaps.push(...page.gaps)
-        if (lastCount < pageSize) break
+      for (const page of pages) {
+        fetched = page
+        const update = await read(next)
+        batch.records.push(...update.records)
+        batch.gaps.push(...update.gaps)
       }
       reader = next
       const limits: CoverageLimit[] =
@@ -227,6 +287,12 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
               }
             ]
           : []
+      if (earlier.missing || (cutShort && start > 0)) {
+        limits.push({
+          kind: 'earlier-records-missing',
+          detail: 'Earlier records of some tasks are missing: those tasks are shown from the newest records.'
+        })
+      }
       return { ...batch, startPosition: String(start), limits }
     },
     async pull() {
