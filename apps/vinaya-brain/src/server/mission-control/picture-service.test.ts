@@ -93,7 +93,7 @@ function documentsOf(repoDir: string): string[] {
 // ---------------------------------------------------------------------------
 // A fake records route: the route's documented answer shape, served from a list of stored documents.
 
-type Call = { url: string; after: number; limit: number; headers: Record<string, string> }
+type Call = { url: string; after: number; limit: number; trace: string | null; headers: Record<string, string> }
 
 function recordsRoute(documents: string[]) {
   const calls: Call[] = []
@@ -106,14 +106,16 @@ function recordsRoute(documents: string[]) {
       const parsed = new URL(url)
       const after = Number(parsed.searchParams.get('after') ?? '0')
       const limit = Math.min(Number(parsed.searchParams.get('limit') ?? '1000'), 1000)
-      calls.push({ url: `${parsed.origin}${parsed.pathname}`, after, limit, headers: init.headers })
+      const trace = parsed.searchParams.get('trace')
+      calls.push({ url: `${parsed.origin}${parsed.pathname}`, after, limit, trace, headers: init.headers })
       if (route.fail === 'network') throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
       const head = route.documents.length
-      const page = route.documents.slice(after, after + limit)
-      const body = page.map((record, i) =>
-        JSON.stringify({ seq: after + i + 1, kind: 'log', record: JSON.parse(record) })
-      )
-      const headers = new Map<string, string>([['vinaya-log-next-after', String(after + page.length)]])
+      const page = route.documents
+        .map((record, i) => ({ seq: i + 1, record }))
+        .filter((line) => line.seq > after && (trace === null || line.record.includes(`"traceId":"${trace}"`)))
+        .slice(0, limit)
+      const body = page.map(({ seq, record }) => JSON.stringify({ seq, kind: 'log', record: JSON.parse(record) }))
+      const headers = new Map<string, string>([['vinaya-log-next-after', String(page.at(-1)?.seq ?? after)]])
       if (!route.omitNewest) headers.set('vinaya-log-last-seq', String(head))
       const status = typeof route.fail === 'number' ? route.fail : 200
       return {
@@ -296,6 +298,43 @@ describe('a repository with logs.otlp follows the records route', () => {
       }
     ])
     expect(DEFAULT_STRETCH).toBe(5_000)
+  })
+
+  test('opening reads a run whose start is older than the stretch, and says so when it cannot', async () => {
+    const folder = logFolder()
+    await writeRun(folder, 3)
+    const all = documentsOf(folder.repoDir)
+    const startAt = all.findIndex((document) => document.includes('"vinaya.run.started"'))
+    // The start first, so the newest records hold none of it.
+    const documents = [all[startAt] as string, ...all.filter((_, i) => i !== startAt)]
+    const route = recordsRoute(documents)
+    const b = boot([serverRepository()], serverSource(route, documents.length - 1))
+    await b.service.start()
+    expect(route.calls.filter((call) => call.trace !== null).length).toBeGreaterThan(0)
+    for (const call of route.calls) expect(call.headers).toEqual({ authorization: `Bearer ${READ_VALUE}` })
+    expect(b.snapshot().picture.tasks[0]?.startedAt).not.toBeNull()
+    expect(b.snapshot().partialTasks).toEqual([])
+    expect(b.snapshot().coverage.limits.map((limit) => limit.kind)).toEqual(['opening-limited'])
+
+    const refused = recordsRoute(documents)
+    const partly = boot(
+      [serverRepository()],
+      createRealSourceFactory({
+        env: { VINAYA_LOG_READ_TOKEN: READ_VALUE },
+        stretch: documents.length - 1,
+        fetchImpl: async (url, init) => {
+          if (new URL(url).searchParams.has('trace')) throw new Error('socket hang up')
+          return refused.fetchImpl(url, init)
+        }
+      })
+    )
+    await partly.service.start()
+    expect(partly.snapshot().status).toEqual({ live: true, connection: 'live', reason: null })
+    expect(partly.snapshot().partialTasks).toEqual([3])
+    expect(partly.snapshot().coverage.limits).toContainEqual({
+      kind: 'earlier-records-missing',
+      detail: 'Earlier records of some tasks are missing: those tasks are shown from the newest records.'
+    })
   })
 
   test("a repository's own silence limits decide when its board shows a run quiet and presumed dead", async () => {

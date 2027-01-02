@@ -75,6 +75,9 @@ export const REJECTED_SAMPLE_BYTES = 512
  */
 type LineOutcome = { kind: 'stored'; message: string } | { kind: 'duplicate' } | { kind: 'rejected'; reason: string }
 
+/** A trace id as the records route takes it: 32 lower-case hexadecimal digits (spec § 5, "Records"). */
+const TRACE_ID = /^[0-9a-f]{32}$/
+
 /** The read route's default and maximum page size (spec § 5). */
 export const READ_LIMIT_MAX = 1000
 
@@ -356,9 +359,11 @@ export class RepoLog extends DurableObject<Env> {
    * at most `limit` (default and maximum `1000`), with the same paging rules
    * and `vinaya-log-next-after` header as the events read route. `run=<run
    * id>` keeps one run's records: those on the trace the Log SDK derives from
-   * that run id, read through the `trace_id` index rather than a scan. Every
-   * response also carries `vinaya-log-last-seq`, the newest stored record's
-   * `seq` (`0` when none), whatever `after`, `limit` and `run` ask for.
+   * that run id, read through the `trace_id` index rather than a scan.
+   * `trace=<trace id>` keeps one trace's records the same way, for a caller
+   * that holds a record and not its run's id; it cannot be sent with `run`.
+   * Every response also carries `vinaya-log-last-seq`, the newest stored
+   * record's `seq` (`0` when none), whatever the parameters ask for.
    */
   private readOtlpRecords(url: URL): Response {
     const after = parseNonNegativeInteger(url.searchParams.get('after'), 0)
@@ -371,9 +376,16 @@ export class RepoLog extends DurableObject<Env> {
     const run = url.searchParams.get('run')
     if (run === '') return jsonError(400, 'run must be a run id when present')
 
+    const trace = url.searchParams.get('trace')
+    if (trace !== null && !TRACE_ID.test(trace)) {
+      return jsonError(400, 'trace must be 32 lower-case hexadecimal digits when present')
+    }
+    if (trace !== null && run !== null) return jsonError(400, 'trace and run cannot be sent together')
+    const oneTrace = trace ?? (run === null ? null : runTraceId(run))
+
     type Row = { seq: number; kind: string; received_at: number; line: string }
     const rows = (
-      run === null
+      oneTrace === null
         ? this.sql.exec<Row>(
             'SELECT seq, kind, received_at, line FROM otlp_records WHERE seq > ? ORDER BY seq LIMIT ?',
             after,
@@ -381,7 +393,7 @@ export class RepoLog extends DurableObject<Env> {
           )
         : this.sql.exec<Row>(
             'SELECT seq, kind, received_at, line FROM otlp_records WHERE trace_id = ? AND seq > ? ORDER BY seq LIMIT ?',
-            runTraceId(run),
+            oneTrace,
             after,
             limit
           )

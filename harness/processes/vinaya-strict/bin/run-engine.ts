@@ -309,6 +309,7 @@ import {
   conflictReentryEvent,
   createDriverExitRecorder,
   recordWatchedChangeEnded,
+  startRoundOnHandle,
   taskRunId,
   writeRunLifecycleEvent
 } from '../loops/dev-review/driver/driver-lifecycle'
@@ -1640,7 +1641,9 @@ export function withDispatchUsage(
   onUsage: (launch: LaunchUsage) => void,
   now: () => number = Date.now,
   attributionOf?: (role: LaunchUsage['role']) => LaunchLogAttribution,
-  startTurn?: StartLaunchTurn
+  startTurn?: StartLaunchTurn,
+  /** Told the role of a launch before its process is spawned, so what it writes precedes the whole turn. */
+  beforeLaunch?: (role: LaunchUsage['role']) => void
 ): SpawnFn {
   const roots = {
     developer: join(generatedRoot, 'developer'),
@@ -1648,6 +1651,10 @@ export function withDispatchUsage(
     security: join(generatedRoot, 'security-reviewer')
   } as const
   return (command, args, options) => {
+    try {
+      const launching = launchRoleOf(roots, args, options?.env)
+      if (launching !== undefined) beforeLaunch?.(launching)
+    } catch {}
     const child = spawnFn(command, args, options)
     try {
       const role = launchRoleOf(roots, args, options?.env)
@@ -2610,6 +2617,19 @@ function markPauseContinued(
   writePauseState(runtimeDir, { ...held, continuedAt: new Date().toISOString() })
 }
 
+/** The default branch's tip as the local `origin/main` ref names it: what a task branch is cut from; empty when git cannot say. */
+function defaultBranchTip(repoRoot: string): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', '--quiet', 'origin/main'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+  } catch {
+    return ''
+  }
+}
+
 export async function runEngine(options: EngineRunOptions): Promise<EngineRunResult> {
   const saved = { task: process.env.VINAYA_TASK, host: process.env.VINAYA_HOST, pr: process.env.VINAYA_PR }
   process.env.VINAYA_TASK = String(options.args.task)
@@ -2710,20 +2730,36 @@ async function runEngineLegs(
   })
   // The run starts on its Log handle as the first leg begins, so its liveness is written through the first Developer
   // turn too. A process that continues the run carries it on: the handle writes no second start.
-  try {
-    const loopState = options.taskInput?.loopState
-    if (loopState !== undefined && options.sink.runId !== undefined)
-      writeRunLifecycleEvent(
-        loopStartedEvent(loopState),
-        {
+  const recorder = options.turnRecorder ?? runRecorder()
+  const runWhere =
+    options.sink.runId === undefined
+      ? null
+      : {
           runId: options.sink.runId,
           ...(resolvedRepo === null ? {} : { repository: `${resolvedRepo.owner}/${resolvedRepo.repo}` })
-        },
-        { round: options.taskInput?.reviewRound?.() ?? 1 }
-      )
+        }
+  try {
+    const loopState = options.taskInput?.loopState
+    if (loopState !== undefined && runWhere !== null)
+      writeRunLifecycleEvent(loopStartedEvent(loopState), runWhere, { recorder })
   } catch {
     // A run that cannot be started on its handle still runs.
   }
+  // A round is recorded as started when the Developer gets its turn in it. The start of a round already open does
+  // nothing. The starting commit is the worktree's merge base, or the default branch's tip before there is a worktree.
+  const startRound = (round: number): void => {
+    try {
+      if (runWhere === null) return
+      const worktree = options.taskInput?.worktreePath
+      let startingCommit = worktree ? worktreeCommit(worktree, 'baseHead') : 'unknown'
+      if (startingCommit === 'unknown') startingCommit = defaultBranchTip(options.repoRoot)
+      startRoundOnHandle(runWhere, round, { recorder, ...(startingCommit === '' ? {} : { startingCommit }) })
+    } catch {
+      // A start that cannot be written never stops the run.
+    }
+  }
+  // Only the first leg of a run this process started can know its round before the Developer's turn.
+  let firstLeg = true
   // The words of the run's stops and returns are kept under the id its Log records carry.
   const keepWords = (words: WordsToKeep): void =>
     keepRunWords(runWordsPath(options.runtimeDir, args.task), {
@@ -2737,7 +2773,9 @@ async function runEngineLegs(
     baseHead: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'baseHead') : null),
     flow: options.process.flowKey,
     reviewRound: options.taskInput?.reviewRound,
-    head: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'head') : null)
+    head: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'head') : null),
+    // A sink that names no run gives the runner nowhere to record a turn's start: a resumed leg's restatement is it.
+    restatedStartsRecorded: runWhere === null
   })
   const logPath = loopLogPathFor(null, args.task, options.runtimeDir)
   // The translator's rows and the runner's own reach the sink through this one wrapper, each narrated once.
@@ -3767,6 +3805,19 @@ async function runEngineLegs(
         narrate(`held clean verdict from round ${recovery.held.round} still covers the head; the gates decide it`)
         options.taskInput.recoveredVerdicts = recovery.held.bodies
       }
+      // A new run whose first round is 1 has it open from before any turn, so its sign of life carries it. A run
+      // that is carried on, resumed, or numbered after earlier rounds starts its round at the Developer's turn.
+      if (
+        firstLeg &&
+        runWhere !== null &&
+        choice.kind === 'fresh' &&
+        (recovery?.nextRound ?? 1) === 1 &&
+        !recovery?.held &&
+        (options.taskInput?.reviewRound?.() ?? 1) === 1 &&
+        recorder.startedHere(runWhere.runId)
+      )
+        startRound(1)
+      firstLeg = false
       if (choice.kind === 'completed') {
         legOutcome = { reason: 'completed' }
       } else if (choice.kind === 'exhausted') {
@@ -3916,7 +3967,10 @@ async function runEngineLegs(
                       Date.now,
                       (role) =>
                         claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
-                      turnStarter
+                      turnStarter,
+                      (role) => {
+                        if (role === 'developer') startRound(options.taskInput?.reviewRound?.() ?? 1)
+                      }
                     ),
                     join(runDir, 'generated'),
                     (counts, launch) =>
