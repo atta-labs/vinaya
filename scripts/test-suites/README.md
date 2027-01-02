@@ -242,6 +242,18 @@ logs and the link to the run; each later red night adds a comment with the same.
 A night on which every job succeeded adds one comment saying so, only once until
 the next red night, and writes nothing when no Issue is open.
 
+<!-- VINAYA:CLAIM: scripts/ci/nightly-report.ts contains:The logs of the failed jobs say: changes with a missed test -->
+For the selection safety check, a red night says first how many changes the logs
+of the failed jobs report with a missed test, how many they report as not
+measured, and how many are unknown. Each job is one change. A job whose log has
+both lines counts as a missed test; one whose log has neither, or cannot be read,
+is unknown.
+
+<!-- VINAYA:CLAIM: scripts/ci/nightly-report.ts contains:return gh([...request, '--allow-escape-sequences']) -->
+A log with terminal codes is asked for with `gh api --allow-escape-sequences`,
+and without the option only when `gh` says that it does not know it. Every
+terminal code is removed before a line is read or kept.
+
 Closing the Issue is a person's act: whoever has dealt with what it reports
 closes it, and the next red night opens a new one. The reporter finds its Issue
 by the label, its own authorship and a hidden marker line naming the check, so
