@@ -1,6 +1,7 @@
 'use client'
 
 /** One round's card: its start, length and outcome, and a row for each seat. The task page and the Console show it. */
+import { adviceWithWords } from './advice-trail'
 import { UserRound } from 'lucide-react'
 import { type ReviewerView, type RoundView, seatTitle, type TaskView } from '@vinaya/mission-control'
 import {
@@ -120,10 +121,14 @@ export function RoundCard({
           </Heading>
           {round.outcome ? <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0' /> : null}
         </div>
-        {round.startedAt === null ? null : (
+        {round.startedAt === null && lasted === null ? null : (
           <Text as='span' size='xs' tone='muted'>
-            started {updateTimeText(round.startedAt, timeZone)}
-            {lasted === null ? null : ` · ${durationText(lasted)}`}
+            {[
+              round.startedAt === null ? null : `started ${updateTimeText(round.startedAt, timeZone)}`,
+              lasted === null ? null : durationText(lasted)
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </Text>
         )}
       </div>
@@ -212,7 +217,7 @@ export function RoundCard({
           )
         })}
       </div>
-      {round.advice?.map((entry, index) => (
+      {adviceWithWords(round).map((entry, index) => (
         // the same rows as the seats above: name left, result right, then the times and the detail
         <div key={index} className='border-t border-border' data-round-advice=''>
           {adviceAgents(entry).map(({ role, title, mark }) => {

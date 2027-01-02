@@ -144,7 +144,7 @@ Choosing a row's title opens a drawer beside the live board. The board and drawe
 - **Rounds.** Each round shows its duration (start time on hover) and the Developer's stated confidence, with a dash when no confidence was recorded. Each reviewer has a column with its verdict mark and a few words on one line — “Approved”, the blocking count (“1 blocking”), or “Changes requested” when that count is unknown, and “Not reviewed” — with its verdict, blocking total and findings by severity on hover. A recorded reviewer seat without a verdict reads “unknown”. Shared findings have no severity counts in individual columns.
 - **Usage.** Three figures side by side: the run's duration, the sum of its completed waits and any current wait, and total tokens. If a current wait has no recorded start, the total wait reads “unknown”. For a task that became ready to merge, the duration stops at the recorded ready time. If that time is missing, the duration reads “unknown”. A known token subtotal ends in “+” if part of the total is unknown. Missing values read “unknown”.
 
-The drawer's rounds show the Advisor's verdict, the advice check's verdict and the person's decision for each recorded advice entry. They stand in a row below their round, across the full width of the table, and a round with no entry has no such row. Missing values read “unknown”.
+The drawer's rounds show, for each question asked of the Advisor or ruled on, the Advisor's verdict, the advice check's verdict when the check ran, and the person's decision when one is recorded. They stand in a row below their round, across the full width of the table, and a round with no such question has no such row. A round start that was not recorded is not given.
 
 ## The task page
 

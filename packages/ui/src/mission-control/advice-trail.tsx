@@ -6,6 +6,11 @@ import { adviceDecisionShort, adviceGlyphState } from './task-words'
 
 type Advice = NonNullable<RoundView['advice']>[number]
 
+/** The questions of a round with something to say: asked of the Advisor, or ruled on. */
+export function adviceWithWords(round: RoundView): Advice[] {
+  return round.advice?.filter((entry) => entry.asked || entry.decision) ?? []
+}
+
 /** Every question of a round that reached the Advisor, in the order they were asked. */
 export function askedAdvice(round: RoundView): Advice[] {
   return round.advice?.filter((entry) => entry.asked) ?? []

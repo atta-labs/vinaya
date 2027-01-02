@@ -1,5 +1,6 @@
 'use client'
 
+import { adviceWithWords } from './advice-trail'
 import {
   Button,
   Card,
@@ -173,7 +174,8 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
       </TableHeader>
       <TableBody>
         {task.rounds.map((round) => {
-          const advised = Boolean(round.advice?.length)
+          const advice = adviceWithWords(round)
+          const advised = advice.length > 0
           const roundId = `${tableId}-r${round.n}`
           return (
             <Fragment key={round.n}>
@@ -181,7 +183,11 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
                 <TableHead scope='row' id={roundId}>
                   R{round.n}
                 </TableHead>
-                <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
+                <TableCell
+                  title={
+                    round.startedAt === null ? undefined : `started ${updateTimeText(round.startedAt, task.timeZone)}`
+                  }
+                >
                   {durationText(roundLasted(task, round, now))}
                 </TableCell>
                 <TableCell>
@@ -204,7 +210,7 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
                   {/* the round's own row header names this cell too */}
                   <TableCell colSpan={3 + columns.length} headers={roundId}>
                     <div className='flex flex-col gap-3'>
-                      {round.advice?.map((entry, index) => (
+                      {advice.map((entry, index) => (
                         <Details
                           key={index}
                           className='gap-1'

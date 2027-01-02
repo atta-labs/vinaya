@@ -114,7 +114,11 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
           ))}
         </span>
         <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
-        <div className={cn('relative min-h-30 flex-1', questions > 0 && 'min-h-38')}>
+        <div
+          className='relative min-h-30 flex-1'
+          // one more lane's height for each question, so no lane of a crowded round is cut
+          style={questions > 0 ? { minHeight: `calc(var(--spacing) * ${30 + 7.5 * questions})` } : undefined}
+        >
           {note ? (
             <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
               {note}
