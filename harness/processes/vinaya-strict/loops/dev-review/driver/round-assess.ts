@@ -887,6 +887,8 @@ export function loadLoopState(task: number): ParsedRecord<LoopStateRecord> {
  * reuses for confidence/reappearance/no_progress/max_rounds — never a new
  * schema value, so these events validate and land in the outbox exactly
  * like a policy-decided pause's do, so this pause never skips the log.
+ * The round ends `stopped` for every caller: the loop ended it for a reason of
+ * its own, even when a check was red at that moment.
  * `state` is read only for its
  * running totals; it is never written back, since the loop returns
  * immediately after this — a resume starts a fresh `LoopState` regardless
@@ -923,7 +925,7 @@ export function driverDecidedPauseEvents(
       insertions: stats.insertions,
       deletions: stats.deletions,
       wall_ms: stats.wallMs,
-      outcome: 'changes_requested'
+      outcome: 'stopped'
     },
     {
       ...envelope,
