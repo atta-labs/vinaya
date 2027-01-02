@@ -48,6 +48,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeTaskByCommand } from '@harness/kernel/adapters/tracker/github-issues/task-commands'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process.js'
 import { recordCliOperationAtExit } from '@harness/kernel/log/client/cli-operation-log.js'
 import { vinayaProcessIntegration } from '@harness/workflow/integration/process/process-integration.js'
@@ -705,11 +706,7 @@ function ghEditBody(issueRef: string, newBody: string): void {
   const bodyResult: BodyResult = { body: newBody, source: { kind: 'file', argIndex: 1, inlineForm: false } }
   const { finalArgs, cleanup } = resolveShippableArgs(['--body-file', '__amend_placeholder__'], bodyResult)
   try {
-    const out = execFileSync('gh', ['issue', 'edit', issueRef, ...finalArgs], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'inherit']
-    })
-    console.log(out.trim())
+    console.log(writeTaskByCommand('edit', [issueRef, ...finalArgs]).trim())
   } finally {
     cleanup()
   }
@@ -881,9 +878,7 @@ export async function main(): Promise<void> {
   const { finalArgs, cleanup } = resolveShippableArgs(createArgs, bodyResult)
   try {
     const finalGhArgs = isEdit ? [ghArgs[0] as string, ...finalArgs] : finalArgs
-    const ghCmd = isEdit ? ['issue', 'edit', ...finalGhArgs] : ['issue', 'create', ...finalGhArgs]
-    const out = execFileSync('gh', ghCmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
-    console.log(out.trim())
+    console.log(writeTaskByCommand(isEdit ? 'edit' : 'create', finalGhArgs).trim())
   } finally {
     cleanup()
   }

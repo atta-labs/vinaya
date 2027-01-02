@@ -73,6 +73,12 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:event.event !== 'labeled' -->
 - `listLabelEvents` verifies that the reference names an Issue, then pages its timeline and keeps the labeling events in timeline order.
 
+## What the contract does not hold
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/task-commands.ts contains:export function writeTaskByCommand( -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/task-commands.ts contains:export function removeTask<T>( -->
+`task-commands.ts` keeps two things as `gh` commands. `writeTaskByCommand` creates or edits a task with the options a person typed, passed on as they are, because a contract field would drop an option it does not know. `removeTask` and `removeLabel` delete a trial task and its label.
+
 ## Deadlines, budgets and the CI snapshot
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:const DEFAULT_TIMEOUT_MS = 30_000 -->

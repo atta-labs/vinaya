@@ -10,6 +10,10 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import {
+  queryBranchTaskNumber,
+  queryBranchTasksByLabel
+} from '@harness/kernel/adapters/code-host/github/branch-task-queries'
 import { resolveTaskIssueRef } from '../../tools/task-contract/forge/list-tasks'
 import { LOG_CONTEXT_LOOKUP_DEADLINE_MS } from '@harness/kernel/log/log-sink.js'
 
@@ -75,36 +79,18 @@ async function issueForTrancheTask(
 ): Promise<number | null> {
   let stdout: string
   try {
-    ;({ stdout } = await execFileAsync(
-      'gh',
-      [
-        'issue',
-        'list',
-        '--state',
-        'all',
-        '--label',
-        `vinaya/tranche:${tranche}`,
-        '--json',
-        'number,title,labels',
-        '--limit',
-        String(TRANCHE_ISSUE_LIST_LIMIT),
-        // From the already-resolved repository, never the directory's remote
-        // — the same reason `confirmBacklogIssue` passes it.
-        ...(repo === null ? [] : ['--repo', repo])
-      ],
-      {
-        cwd,
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-        // The child dies WITH the deadline, not just the promise the caller
-        // is waiting on: `withDeadline` answers `null` at the call site, but
-        // a hanging, proxied or unauthenticated `gh` left running holds the
-        // event loop open and delays this process's own exit long past it —
-        // on the pre-push-hook path, the very path this feature exists for.
-        timeout: LOG_CONTEXT_LOOKUP_DEADLINE_MS,
-        killSignal: 'SIGKILL'
-      }
-    ))
+    // From the already-resolved repository, never the directory's remote — the
+    // same reason `confirmBacklogIssue` passes it. The child dies WITH the
+    // deadline, not just the promise the caller is waiting on: `withDeadline`
+    // answers `null` at the call site, but a hanging, proxied or
+    // unauthenticated `gh` left running holds the event loop open and delays
+    // this process's own exit long past it — on the pre-push-hook path, the
+    // very path this feature exists for.
+    stdout = await queryBranchTasksByLabel(`vinaya/tranche:${tranche}`, TRANCHE_ISSUE_LIST_LIMIT, {
+      cwd,
+      repo,
+      timeoutMs: LOG_CONTEXT_LOOKUP_DEADLINE_MS
+    })
   } catch {
     return null
   }
@@ -154,16 +140,7 @@ type BacklogConfirmation = 'confirmed' | 'denied' | 'unknown'
 async function confirmBacklogIssue(issue: number, cwd: string, repo: string | null): Promise<BacklogConfirmation> {
   let stdout: string
   try {
-    ;({ stdout } = await execFileAsync(
-      'gh',
-      ['issue', 'view', String(issue), '--json', 'number', ...(repo === null ? [] : ['--repo', repo])],
-      {
-        cwd,
-        encoding: 'utf8',
-        timeout: LOG_CONTEXT_LOOKUP_DEADLINE_MS,
-        killSignal: 'SIGKILL'
-      }
-    ))
+    stdout = await queryBranchTaskNumber(issue, { cwd, repo, timeoutMs: LOG_CONTEXT_LOOKUP_DEADLINE_MS })
   } catch (err) {
     // `gh` exits non-zero for both "no such Issue" and "I could not ask" —
     // only its own message tells them apart, and only the first is a denial.

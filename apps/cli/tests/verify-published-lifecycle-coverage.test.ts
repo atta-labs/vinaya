@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { describe, expect, test } from 'bun:test'
 import { COMMANDS } from '@harness/workflow/integration/commands.js'
 import {
@@ -114,14 +115,39 @@ describe('run report', () => {
 type Runner = NonNullable<Parameters<typeof exerciseArchiveTranche>[1]>
 
 // Answers every command from memory and records it: no login is read and nothing is created.
-function standIn(answer: (command: string) => { status?: number; stdout?: string }) {
+function standIn(answer: (command: string) => { status?: number; stdout?: string; stderr?: string }) {
   const calls: string[] = []
-  const runner: Runner = (bin, args) => {
+  const environments: (NodeJS.ProcessEnv | undefined)[] = []
+  const runner: Runner = (bin, args, _cwd, env) => {
     const command = [bin, ...args].join(' ')
     calls.push(command)
+    if (args[0] !== 'auth' && bin === 'gh') environments.push(env)
     return { status: 0, stdout: '', stderr: '', ...answer(command) }
   }
-  return { calls, runner }
+  return { calls, environments, runner }
+}
+
+// The repository the script's own look-up answers: this checkout's `origin`.
+const HOST = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/.exec(
+  execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: import.meta.dir, encoding: 'utf8' }).trim()
+)?.[1] as string
+
+/** What the code host answers each request of the archive exercise. */
+function codeHost(command: string): { status?: number; stdout?: string; stderr?: string } {
+  const at = '2026-10-18T09:00:00Z'
+  const url = `https://github.com/${HOST}`
+  const task = { number: 9, html_url: `${url}/issues/9`, created_at: at, updated_at: at, state: 'open', labels: [] }
+  const group = { number: 7, title: 'g', description: null, state: 'closed', html_url: `${url}/milestone/7` }
+  const answer = (value: unknown) => ({ stdout: JSON.stringify(value) })
+  if (command.includes('vinaya-archive tranche')) return { stdout: 'closed (Milestone #7)' }
+  if (command.startsWith(`gh api repos/${HOST}/labels/`)) return { status: 1, stderr: 'gh: Not Found (HTTP 404)' }
+  if (command.startsWith(`gh api -X POST repos/${HOST}/labels `)) return answer({ name: 'l' })
+  if (command.includes('/milestones')) return answer({ ...group, state: command.includes('POST') ? 'open' : 'closed' })
+  // The list by label answers a task carrying the label asked for, as the code host does.
+  const listed = /\/issues\?.*labels=([^&]+)/.exec(command)?.[1]
+  if (listed !== undefined) return answer([{ ...task, labels: [{ name: decodeURIComponent(listed) }] }])
+  if (command.includes('/issues')) return answer(task)
+  return {}
 }
 
 describe('archive exercise and the GitHub login', () => {
@@ -138,36 +164,40 @@ describe('archive exercise and the GitHub login', () => {
   test('with a GitHub login that refuses the first write, it fails', async () => {
     const { calls, runner } = standIn((command) => ({ status: command.startsWith('gh auth token') ? 0 : 1 }))
     const outcome = await exerciseArchiveTranche('/stand-in/vinaya', runner)
-    expect(calls[1]).toStartWith('gh label create ')
+    expect(calls[1]).toStartWith(`gh api repos/${HOST}/labels/`)
     expect(outcome.status).toBe('fail')
-    expect(outcome.detail).toContain('`gh label create` failed')
+    expect(outcome.detail).toContain('ensureLabel: ')
   })
 
   test('with a GitHub login and every call succeeding, it creates, archives, reads back, removes and passes', async () => {
-    const { calls, runner } = standIn((command) => {
-      if (command.includes('/milestones -f ')) return { stdout: '{"number":7}' }
-      if (command.startsWith('gh issue create')) return { stdout: 'https://github.com/o/r/issues/9' }
-      if (command.startsWith('gh issue list')) return { stdout: '[{"number":9}]' }
-      if (command.includes('vinaya-archive tranche')) return { stdout: 'closed (Milestone #7)' }
-      if (command.endsWith('/milestones/7')) return { stdout: '{"state":"closed"}' }
-      return {}
-    })
+    const { calls, environments, runner } = standIn(codeHost)
     const outcome = await exerciseArchiveTranche('/stand-in/vinaya', runner)
-    expect(outcome.status).toBe('pass')
+    expect(outcome).toMatchObject({ status: 'pass' })
+    const repo = `repos/${HOST}`
+    const slug = /--yes$/.test(calls.find((c) => c.includes('vinaya-archive')) ?? '')
+      ? (calls.find((c) => c.includes('vinaya-archive'))?.split(' ')[2] as string)
+      : ''
+    const label = `vinaya/tranche:${slug}`
     const steps = [
-      /^gh auth token /,
-      /^gh label create /,
-      /^gh api repos\/\S+\/milestones -f title=/,
-      /^gh issue create /,
-      /^gh issue close 9 /,
-      /^gh issue list /,
-      /^\/stand-in\/vinaya-archive tranche \S+ --yes$/,
-      /^gh api repos\/\S+\/milestones\/7$/,
-      /^gh api -X DELETE repos\/\S+\/milestones\/7$/,
-      /^gh issue delete 9 /,
-      /^gh label delete /
+      'gh auth token --hostname github.com',
+      `gh api ${repo}/labels/${encodeURIComponent(label)}`,
+      `gh api -X POST ${repo}/labels -f name=${label} `,
+      `gh api -X POST ${repo}/milestones -f title=${slug}`,
+      `gh api -X POST ${repo}/issues -f title=Scratch — ${slug} -f body=`,
+      `gh api ${repo}/issues/9 --jq del(.body)`,
+      `gh api -X PATCH ${repo}/issues/9 -f state=closed`,
+      `gh api ${repo}/issues?state=all&labels=${encodeURIComponent(label)}&per_page=100&page=1`,
+      `/stand-in/vinaya-archive tranche ${slug} --yes`,
+      `gh api ${repo}/milestones/7`,
+      `gh api -X DELETE ${repo}/milestones/7`,
+      `gh issue delete 9 -R ${HOST} --yes`,
+      `gh label delete ${label} -R ${HOST} --yes`
     ]
     expect(calls).toHaveLength(steps.length)
-    for (const [i, step] of steps.entries()) expect(calls[i]).toMatch(step)
+    for (const [i, step] of steps.entries()) expect(calls[i]).toStartWith(step)
+    expect(calls[4]).toContain(`-f labels[]=${label}`)
+    // Every call carries the environment of whoever runs the script.
+    expect(environments).toHaveLength(steps.length - 2)
+    for (const env of environments) expect(env).toBe(process.env)
   })
 })

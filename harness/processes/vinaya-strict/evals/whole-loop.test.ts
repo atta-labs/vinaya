@@ -1089,7 +1089,7 @@ function cloneAtBase(): string {
 }
 
 describe('a trial writes nothing outside the named sandbox', () => {
-  it('writes nothing outside the named sandbox when either new write is called directly', () => {
+  it('writes nothing outside the named sandbox when either new write is called directly', async () => {
     const targets: [string, string, string][] = [
       ['atta-labs/vinaya', 'PRIVATE', 'never writes to'],
       ['example-owner/another-private', 'PRIVATE', 'not the sandbox'],
@@ -1101,7 +1101,7 @@ describe('a trial writes nothing outside the named sandbox', () => {
       forge.visibility = visibility
       const clone = cloneAtBase()
       expect(() => writeSetupCommit(deps, repo, clone, repository.base)).toThrow(message)
-      expect(() => postEvalTrialRecord(deps, repo, 1)).toThrow(message)
+      await expect(postEvalTrialRecord(deps, repo, 1)).rejects.toThrow(message)
       expect(forge.writes).toEqual([])
     }
   })
@@ -2355,17 +2355,17 @@ describe('nothing stays open in the sandbox', () => {
 
   it("nothing stays open in the sandbox unreported: the real forge's closes throw when `gh` fails", async () => {
     const root = fixtureDir('whole-loop-close')
-    writeFileSync(join(root, 'gh'), '#!/bin/sh\necho "rate limited" >&2\nexit 1\n')
+    writeFileSync(join(root, 'gh'), '#!/bin/sh\necho "connection reset" >&2\nexit 1\n')
     chmodSync(join(root, 'gh'), 0o755)
     writeFileSync(
       join(root, 'close.ts'),
       `import { GH_FORGE } from ${JSON.stringify(join(import.meta.dir, 'whole-loop'))}
 for (const close of [GH_FORGE.closeIssue, GH_FORGE.closePullRequest]) {
   try {
-    close('${SANDBOX}', 1)
+    await close('${SANDBOX}', 1)
     console.log('silent')
   } catch (error) {
-    console.log(error.message)
+    console.log(error.message.split('\\n')[0])
   }
 }
 `
@@ -2375,13 +2375,13 @@ for (const close of [GH_FORGE.closeIssue, GH_FORGE.closePullRequest]) {
       { cwd: root, env: { PATH: `${root}:${process.env.PATH}`, HOME: root, TMPDIR: tmpdir() } },
       30_000
     )
-    expect(run.stdout.trim().split('\n')).toEqual([
-      'gh issue close failed: rate limited',
-      'gh pr close failed: rate limited'
-    ])
+    const [issueClose, pullRequestClose, ...rest] = run.stdout.trim().split('\n')
+    expect(issueClose).toStartWith('closing Issue 1 failed: getTask: ')
+    expect(pullRequestClose).toBe('gh pr close failed: connection reset')
+    expect(rest).toEqual([])
   }, 60_000)
 
-  it('nothing stays open in the sandbox, and no other repository is ever closed in', () => {
+  it('nothing stays open in the sandbox, and no other repository is ever closed in', async () => {
     for (const [repo, visibility, message] of [
       ['atta-labs/vinaya', 'PRIVATE', 'never writes to'],
       ['example-owner/another-private', 'PRIVATE', 'not the sandbox'],
@@ -2390,7 +2390,7 @@ for (const close of [GH_FORGE.closeIssue, GH_FORGE.closePullRequest]) {
       const { forge, deps } = harness()
       forge.visibility = visibility
       forge.open = { issues: [7], pullRequests: [8] }
-      expect(() => closeSandboxItems(deps, repo)).toThrow(message)
+      await expect(closeSandboxItems(deps, repo)).rejects.toThrow(message)
       expect(forge.writes).toEqual([])
     }
   })
@@ -3323,4 +3323,133 @@ describe('the copy of the accepted solution', () => {
     expect(copy).not.toBe('')
     expect(seen).toEqual({ held: false, inside: false })
   }, 120_000)
+})
+
+// ── The trial's tasks on the real code host, behind a stand-in `gh` ─────────
+
+const RECORDING_GH = `import { appendFileSync } from 'node:fs'
+const argv = process.argv.slice(2)
+const path = argv.find((a) => a.startsWith('repos/'))
+const method = argv.includes('-X') ? argv[argv.indexOf('-X') + 1] : 'GET'
+const fields = argv.filter((a, i) => argv[i - 1] === '-f')
+const call = argv[0] === 'api' ? [method, path.split('&page=')[0], ...fields].join(' ') : argv.join(' ')
+appendFileSync(process.env.CALLS, JSON.stringify({ call, token: process.env.GH_TOKEN }) + '\\n')
+if (process.env.FAIL_READS) {
+  process.stderr.write('connection reset')
+  process.exit(1)
+}
+const print = (value) => process.stdout.write(JSON.stringify(value))
+const at = '2026-10-18T09:00:00Z'
+const repo = path?.split('/').slice(1, 3).join('/')
+const url = 'https://github.com/' + repo + '/issues/1'
+const row = { number: 1, html_url: url, created_at: at, updated_at: at, title: 't', body: 'b', state: 'open', labels: [] }
+const comment = { id: 5, body: 'c', html_url: url + '#issuecomment-5', created_at: at, user: { login: 'trial-bot' } }
+if (argv[0] === 'pr') print([])
+else if (method === 'GET' && path.includes('/labels/')) {
+  process.stderr.write('gh: Not Found (HTTP 404)')
+  process.exit(1)
+} else if (path.endsWith('/labels')) print(method === 'POST' && path.includes('/issues/') ? [] : { name: 'trial' })
+else if (path.includes('/comments')) {
+  if (method === 'POST') print(comment)
+  else print(argv.includes('--slurp') ? [[comment]] : [comment])
+} else if (path.includes('/issues?')) print([row])
+else print(row)
+`
+
+describe('a trial’s tasks go through the shared functions', () => {
+  /** Runs `body` in a process whose `gh` records each call with its login, and returns the calls and the output. */
+  async function recorded(body: string, env: Record<string, string> = {}) {
+    const root = fixtureDir('whole-loop-recorded')
+    const calls = join(root, 'calls')
+    writeFileSync(join(root, 'gh.mjs'), RECORDING_GH)
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'gh.mjs')}" "$@"\n`)
+    chmodSync(join(root, 'gh'), 0o755)
+    const from = (name: string) => JSON.stringify(join(import.meta.dir, name))
+    writeFileSync(
+      join(root, 'run.ts'),
+      `import { GH_BATCH_FORGE as forge } from ${from('batch-run')}
+import { fetchIssueBody } from ${from('agent-compliance/eval-agent-compliance')}
+const repo = ${JSON.stringify(SANDBOX)}
+${body}
+`
+    )
+    const run = await spawnBudgetedAsync(
+      [process.execPath, join(root, 'run.ts')],
+      {
+        cwd: root,
+        env: { PATH: `${root}:${process.env.PATH}`, HOME: root, TMPDIR: tmpdir(), CALLS: calls, ...env }
+      },
+      60_000
+    )
+    const made = readFileSync(calls, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { call: string; token: string })
+    return { made, out: run.stdout.trim(), err: run.stderr }
+  }
+
+  it('creates, labels, comments on, reads, lists and closes them in the sandbox with the trial’s login', async () => {
+    const { made, out, err } = await recorded(
+      `const issue = await forge.createIssue(repo, 'A title', 'A body')
+await forge.ensureLabel(repo, 'trial')
+await forge.addLabel(repo, issue, 'trial')
+const text = await forge.issueText(repo, issue)
+await forge.createIssueComment(repo, issue, 'A comment')
+const comments = await forge.issueComments(repo, issue)
+const open = await forge.openItems(repo)
+await forge.closeIssue(repo, issue)
+const past = await fetchIssueBody(repo, issue)
+console.log(JSON.stringify({ issue, text, comments, open, past }))`,
+      { GH_TOKEN: 'trial-token' }
+    )
+    expect(JSON.parse(out || `{"stderr":${JSON.stringify(err)}}`)).toEqual({
+      issue: 1,
+      text: { title: 't', body: 'b', labels: [] },
+      comments: [
+        { body: 'c', url: `https://github.com/${SANDBOX}/issues/1#issuecomment-5`, author: { login: 'trial-bot' } }
+      ],
+      open: { issues: [1], pullRequests: [] },
+      past: 'b'
+    })
+    const issues = `repos/${SANDBOX}/issues`
+    expect(made.map((each) => each.call)).toEqual([
+      `POST ${issues} title=A title body=A body`,
+      `GET repos/${SANDBOX}/labels/trial`,
+      `POST repos/${SANDBOX}/labels name=trial`,
+      `GET ${issues}/1`,
+      `POST ${issues}/1/labels labels[]=trial`,
+      `GET ${issues}/1`,
+      `GET ${issues}/1`,
+      `POST ${issues}/1/comments body=A comment`,
+      `GET ${issues}/1/comments?per_page=100`,
+      `GET ${issues}?state=open&per_page=100`,
+      `pr list --repo ${SANDBOX} --state open --json number --limit 100`,
+      `GET ${issues}/1`,
+      `GET ${issues}/1`,
+      `PATCH ${issues}/1 state=closed state_reason=not_planned`,
+      `GET ${issues}/1`
+    ])
+    expect(made.map((each) => each.token)).toEqual(made.map(() => 'trial-token'))
+  }, 90_000)
+
+  it('ends a failed read of a past task by the grader with no body, and a trial’s with a throw', async () => {
+    const { out, err } = await recorded(
+      `const past = await fetchIssueBody(repo, 1)
+const failed = []
+for (const read of [forge.issueText, forge.issueComments]) {
+  await Promise.resolve(read(repo, 1)).catch((error) => failed.push(error.message.split(':')[0]))
+}
+await Promise.resolve(forge.openItems(repo)).catch((error) => failed.push(error.message.split(':')[0]))
+console.log(JSON.stringify({ past, failed }))`,
+      { FAIL_READS: '1' }
+    )
+    expect(JSON.parse(out || `{"stderr":${JSON.stringify(err)}}`)).toEqual({
+      past: null,
+      failed: [
+        'reading Issue 1 failed',
+        'reading the comments of Issue 1 failed',
+        `listing the open Issues of ${SANDBOX} failed`
+      ]
+    })
+  }, 90_000)
 })

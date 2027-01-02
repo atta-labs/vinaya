@@ -899,3 +899,114 @@ describe('the script decides through the validation the Planner tools call', () 
     expect(script.stderr).not.toMatch(/sink factory/i)
   }, 300_000)
 })
+
+describe('a task written with a person’s own options', () => {
+  const OPTIONS = ['--add-assignee', '@me', '--not-a-known-option=kept', '-m', 'a milestone']
+  let dir = ''
+  let calls = ''
+  let savedPath: string | undefined
+  let savedRepo: string | undefined
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'open-issue-write-'))
+    calls = join(dir, 'calls')
+    const row = {
+      number: 7,
+      html_url: 'https://github.com/test-owner/test-repo/issues/7',
+      created_at: '2026-10-18T09:00:00Z',
+      updated_at: '2026-10-18T09:00:00Z',
+      title: 't',
+      body: '',
+      state: 'open',
+      labels: []
+    }
+    const principals = Buffer.from(JSON.stringify({ principals: ['fixture-principal'] })).toString('base64')
+    writeFileSync(
+      join(dir, 'gh'),
+      [
+        '#!/bin/sh',
+        // One argument a line, and a blank line after each call.
+        `{ printf '%s\\n' "$@"; echo; } >> "${calls}"`,
+        `if [ "$2" = "edit" ] || [ "$2" = "create" ]; then echo https://github.com/o/r/issues/7; exit 0; fi`,
+        `if [ "$2" = "list" ]; then echo '[]'; exit 0; fi`,
+        `case "$2" in`,
+        `  repos/*/contents/vinaya.config.json) echo '${principals}' ;;`,
+        `  repos/*/issues/7) echo '${JSON.stringify(row)}' ;;`,
+        `  *) echo '[]' ;;`,
+        'esac',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    savedRepo = process.env.VINAYA_REPO
+    process.env.VINAYA_REPO = 'test-owner/test-repo'
+    savedPath = process.env.PATH
+    process.env.PATH = `${dir}:${process.env.PATH ?? ''}`
+  })
+
+  afterAll(() => {
+    process.env.PATH = savedPath
+    if (savedRepo === undefined) delete process.env.VINAYA_REPO
+    else process.env.VINAYA_REPO = savedRepo
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const sent = (): string[][] => {
+    const text = existsSync(calls) ? readFileSync(calls, 'utf8') : ''
+    rmSync(calls, { force: true })
+    return text
+      .split('\n\n')
+      .filter(Boolean)
+      .map((call) => call.split('\n'))
+  }
+
+  // In a process of its own: this one keeps the search path it had when it started.
+  const write = (command: 'create' | 'edit', args: string[]): void => {
+    const module = require.resolve('@harness/kernel/adapters/tracker/github-issues/task-commands')
+    const run = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `(await import(${JSON.stringify(module)})).writeTaskByCommand(${JSON.stringify(command)}, ${JSON.stringify(args)})`
+      ],
+      { encoding: 'utf8', env: process.env }
+    )
+    expect(run.status, run.stderr).toBe(0)
+  }
+
+  it.each(['create', 'edit'] as const)('sends exactly the %s command with every option as typed', (command) => {
+    const args = command === 'edit' ? ['7', '--title', 't', ...OPTIONS] : ['--title', 't', ...OPTIONS]
+    write(command, args)
+    expect(sent()).toEqual([['issue', command, ...args]])
+  })
+
+  const script = (args: string[]) =>
+    spawnSync(process.execPath, [join(__dirname, 'open-issue.ts'), ...args], {
+      encoding: 'utf8',
+      env: process.env,
+      timeout: 240_000
+    })
+
+  it('sends an edit the script lets through with the extra options', () => {
+    const run = script(['edit', '7', '--body', 'an ordinary note', ...OPTIONS])
+    expect(run.status, run.stderr).toBe(0)
+    expect(sent().filter((call) => call[1] === 'edit')).toEqual([
+      ['issue', 'edit', '7', '--body', 'an ordinary note', ...OPTIONS]
+    ])
+  }, 300_000)
+
+  it.each([
+    ['create', []],
+    ['edit', ['edit', '7']]
+  ] as const)(
+    'sends no %s command for a body the write gate refuses',
+    (_command, lead) => {
+      const body = '## Objectives\n\nO1. A task with nothing else.\n'
+      const run = script([...lead, '--title', '[demo-v1] 1 — Fix(x): y', '--body', body, ...OPTIONS])
+      expect(run.status).toBe(1)
+      expect(run.stderr).toContain('Issue check(s)')
+      expect(sent().filter((call) => call[1] === 'edit' || call[1] === 'create')).toEqual([])
+    },
+    300_000
+  )
+})

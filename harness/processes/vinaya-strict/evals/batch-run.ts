@@ -90,6 +90,7 @@ import {
   requireIdleSandbox,
   requireNamedSandbox,
   requireSandbox,
+  trialTracker,
   requireSandboxAdmin,
   sandboxGit,
   sandboxRemoteUrl,
@@ -148,8 +149,8 @@ export interface BatchPullRequest {
 export interface BatchForge extends WholeLoopForge {
   /** Force-updates the repository's `main` to a commit the checkout at `from` holds, pushing what it lacks. */
   pushBase(repo: string, from: string, commit: string, workDirectory: string): void
-  ensureLabel(repo: string, label: string): void
-  addLabel(repo: string, issue: number, label: string): void
+  ensureLabel(repo: string, label: string): void | Promise<void>
+  addLabel(repo: string, issue: number, label: string): void | Promise<void>
   enableWorkflow(repo: string, workflow: number): void
   /** The newest pull request whose head is the branch, with its merge. */
   pullRequestOfBranch(repo: string, branch: string): BatchPullRequest | null
@@ -595,9 +596,12 @@ function requireStandIn(path: string, binDir: string): void {
 }
 
 /** The refusals that read and never write. */
-function preflight(options: BatchRunOptions, deps: BatchPorts): { batch: BatchCase; revision: SourceRevision } {
+async function preflight(
+  options: BatchRunOptions,
+  deps: BatchPorts
+): Promise<{ batch: BatchCase; revision: SourceRevision }> {
   requireNamedSandbox(deps, options.sandbox)
-  requireIdleSandbox(deps, options.sandbox)
+  await requireIdleSandbox(deps, options.sandbox)
   let revision: SourceRevision
   try {
     revision = deps.revision()
@@ -719,14 +723,14 @@ async function publish(
   const batch = writeRunCase(deps.caseDir, join(clone, '.git', 'vinaya-batch-case'), tranche)
   const label = trancheLabel(tranche)
   requireSandbox(deps, sandbox)
-  deps.forge.ensureLabel(sandbox, label)
+  await deps.forge.ensureLabel(sandbox, label)
   const issues = new Map<number, number>()
   for (const task of batch.tasks) {
     requireSandbox(deps, sandbox)
-    const issue = deps.forge.createIssue(sandbox, task.title, task.text)
+    const issue = await deps.forge.createIssue(sandbox, task.title, task.text)
     issues.set(task.number, issue)
-    deps.forge.addLabel(sandbox, issue, label)
-    postEvalTrialRecord(deps, sandbox, issue)
+    await deps.forge.addLabel(sandbox, issue, label)
+    await postEvalTrialRecord(deps, sandbox, issue)
     // Named one by one, so the loop can set each branch it pushes as an upstream.
     const branch = `task/${tranche}/${task.number}`
     git(clone, ['config', '--add', 'remote.origin.fetch', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
@@ -925,7 +929,7 @@ function watchForStuckRun(
   sandbox: string,
   published: Published,
   runtimeDirectory: string
-): () => BatchEnd | null {
+): () => Promise<BatchEnd | null> {
   const { batch, issues } = published
   const issueOf = (number: number) => issues.get(number) as number
   const paused = batch.tasks.filter((task) => task.solution === null)
@@ -936,23 +940,23 @@ function watchForStuckRun(
   let readAt = Number.NEGATIVE_INFINITY
   let allMergedAt: number | null = null
 
-  const readTask = (number: number) => {
+  const readTask = async (number: number) => {
     const found = deps.forge.pullRequestOfBranch(sandbox, `task/${batch.tranche}/${number}`)
     if (found?.mergedAt == null) return
     unmerged.delete(number)
     const body = closeOutComment(issueOf(number))
     const isThere =
       sent.has(number) &&
-      deps.forge.issueComments(sandbox, found.number).some((comment) => comment.body.trim() === body)
+      (await deps.forge.issueComments(sandbox, found.number)).some((comment) => comment.body.trim() === body)
     if (!isThere) {
       requireSandbox(deps, sandbox)
       sent.add(number)
-      deps.forge.createIssueComment(sandbox, found.number, body)
+      await deps.forge.createIssueComment(sandbox, found.number, body)
     }
     uncommented.delete(number)
   }
 
-  return () => {
+  return async () => {
     const unknown = batch.tasks.find((task) => holdsUnrecognisedChange(runtimeDirectory, issueOf(task.number)))
     if (unknown !== undefined) return { kind: 'unrecognised-change', task: unknown.number }
     const now = deps.now()
@@ -960,7 +964,7 @@ function watchForStuckRun(
       readAt = now
       for (const number of uncommented) {
         try {
-          readTask(number)
+          await readTask(number)
         } catch (error) {
           // The run goes on: the next read tries again, and the time limit still holds.
           deps.log(`batch-run: reading or writing on the code host failed: ${String(error)}`)
@@ -979,7 +983,7 @@ async function awaitBatch(
   deps: BatchPorts,
   deadline: number,
   pollMs: number,
-  stuck: () => BatchEnd | null
+  stuck: () => Promise<BatchEnd | null>
 ): Promise<BatchEnd> {
   let code: number | null = null
   let interrupted = false
@@ -993,7 +997,7 @@ async function awaitBatch(
     await Promise.race([batch.exited, deps.interrupted, deps.sleep(pollMs)])
     if (code !== null) return { kind: 'exited', code }
     if (interrupted) return { kind: 'interrupted' }
-    const end = stuck()
+    const end = await stuck()
     if (end !== null) return end
     if (deps.now() >= deadline) return { kind: 'timed-out' }
   }
@@ -1019,7 +1023,7 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
     stopAsked = true
   })
   try {
-    const { batch: committed, revision } = preflight(options, deps)
+    const { batch: committed, revision } = await preflight(options, deps)
     const root = mkdtempSync(join(deps.workRoot(), 'batch-run-'))
     const runtimeDirectory = join(root, 'runtime')
     let running: RecordedProcess | null = null
@@ -1123,7 +1127,9 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
           await stopRunProcesses(runtimeDirectory, running).catch((error) =>
             deps.log(`batch-run: stopping the run's processes failed: ${String(error)}`)
           )
-          attemptCleanUp(deps, `closing what is open in ${sandbox}`, () => closeSandboxItems(deps, sandbox))
+          await closeSandboxItems(deps, sandbox).catch((error) =>
+            deps.log(`batch-run: closing what is open in ${sandbox} failed: ${String(error)}`)
+          )
         } finally {
           setSandboxActions(deps, sandbox, false)
         }
@@ -1154,11 +1160,11 @@ export const GH_BATCH_FORGE: BatchForge = {
     const run = sandboxGit(copy, ['push', '--quiet', '--force', sandboxRemoteUrl(repo), `${commit}:refs/heads/main`])
     if (run.status !== 0) throw new Error(`pushing the base to ${repo} failed: ${run.stderr.trim().slice(-500)}`)
   },
-  ensureLabel(repo, label) {
-    requireGh(['label', 'create', label, '--repo', repo, '--force'], `creating the label ${label}`)
+  async ensureLabel(repo, label) {
+    await trialTracker(repo, process.env).ensureLabel({ name: label })
   },
-  addLabel(repo, issue, label) {
-    requireGh(['issue', 'edit', String(issue), '--repo', repo, '--add-label', label], `labelling Issue ${issue}`)
+  async addLabel(repo, issue, label) {
+    await trialTracker(repo, process.env).updateTask(String(issue), { addLabels: [label] })
   },
   enableWorkflow(repo, workflow) {
     requireGh(

@@ -8,6 +8,8 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import {
   closedTaskReferences,
   lessonCheckMerged,
+  liveLessonsForge,
+  liveTaskComments,
   pullAddsCheck,
   replacementCheckPaths,
   type LessonsDeps,
@@ -25,6 +27,8 @@ import {
   readLessons
 } from '@harness/workflow/tools/lessons/store'
 import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { FROZEN_BRIEF_MARKER } from '@harness/workflow/tools/legacy-markers'
+import { lessonWindows } from '@harness/workflow/tools/lessons/find'
 import { parseBuildArgs } from '../src/commands/build'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-command-'))
@@ -884,5 +888,66 @@ describe('vinaya lessons decide', () => {
     }
     expect(await h.decide(id, '--accept', '--reason', 'yes')).toBe(1)
     expect(state(h, id)).toBe('proposed')
+  })
+})
+
+describe('the comments a search reads', () => {
+  const comment = (number: number, body: string) => ({
+    id: 1,
+    body,
+    html_url: `https://github.com/o/r/issues/${number}#issuecomment-1`,
+    created_at: '2026-11-01T00:00:00Z',
+    user: { login: 'boss' }
+  })
+  /** Answers each comment list from `held`, by the task or pull request number; `null` there fails the read. */
+  const scripted = (held: Record<number, string[] | null>) => {
+    const asked: string[] = []
+    const runner = (args: string[]): string => {
+      const path = args.find((arg) => arg.startsWith('repos/')) ?? ''
+      asked.push(path.split('?')[0] ?? '')
+      const number = Number(/issues\/(\d+)\/comments/.exec(path)?.[1])
+      const bodies = held[number]
+      if (bodies === null || bodies === undefined) throw new Error('gh: connection reset')
+      const rows = /[?&]page=1(&|$)/.test(path) || !path.includes('page=') ? bodies.map((b) => comment(number, b)) : []
+      return JSON.stringify(args.includes('--slurp') ? [rows] : rows)
+    }
+    return { asked, runner }
+  }
+
+  test('pull request comments come with their author, and task comments with their time', async () => {
+    const { asked, runner } = scripted({ 5: ['a review'], 7: ['a brief'] })
+    expect(await liveLessonsForge('o/r', runner).comments(5)).toEqual([{ author: 'boss', body: 'a review' }])
+    expect(await liveTaskComments('o/r', runner)(7)).toEqual([
+      { author: 'boss', body: 'a brief', createdAt: '2026-11-01T00:00:00Z' }
+    ])
+    expect(asked).toEqual(['repos/o/r/issues/5/comments', 'repos/o/r/issues/7/comments'])
+  })
+
+  test('a failed read of the pull requests’ comments is reported as a failure', async () => {
+    const h = harness()
+    h.deps.forge = { ...h.deps.forge, comments: liveLessonsForge('o/r', scripted({}).runner).comments }
+    expect(await h.find()).toBe(1)
+    expect(h.err.join('')).toContain('the reviews could not be read from the code host')
+    expect(h.sessions).toHaveLength(0)
+  })
+
+  test.each([
+    ['cannot be read', null, 1],
+    ['are none', [], 0]
+  ] as const)('a change whose first task’s comments %s leaves %d changes out', async (_what, first, leftOut) => {
+    const brief = `<!-- ${FROZEN_BRIEF_MARKER.current}:v1 -->\nbrief`
+    const { runner } = scripted({ 1: first === null ? null : [...first], 2: [brief] })
+    const [window] = await lessonWindows(
+      [{ id: 'a', sentence: PRODUCT }],
+      new Map([['a', Date.parse('2026-10-01T00:00:00Z')]]),
+      [9],
+      ['boss'],
+      {
+        closedTasks: async () => ({ issues: [1, 2], mergedAt: '2026-12-01T00:00:00Z' }),
+        issueComments: liveTaskComments('o/r', runner)
+      }
+    )
+    expect(window?.leftOut).toBe(leftOut)
+    expect([...(window?.later ?? [])]).toEqual(leftOut === 0 ? [9] : [])
   })
 })
