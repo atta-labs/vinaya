@@ -82,7 +82,7 @@ let createdLabels: string[]
  * doctrine pointer is human-facing prose and deliberately unpinned. Formerly
  * described as the single thing every generated published-shape
  * invocation pins to (`ownVersion()` in lib/artifacts.ts), workflows and git
- * hooks alike (atta-labs/vinaya#86).
+ * hooks alike.
  */
 const OWN_VERSION = (
   JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf-8')) as { version: string }
@@ -204,23 +204,22 @@ describe('vinaya init', () => {
     })
     expect(rc).toBe(0)
 
-    // The minimal manifest (2026-07-23 re-ruling, +doc-owners #665; the
-    // workflows item grew to three with the archivist workflow #761, to four
+    // The minimal manifest, doc-owners starter included (the workflows item
+    // grew to three with the archivist workflow, to four
     // with the review-verdict workflow — the comment half of the review gate
     // split into its own file so verdict comments can re-trigger the
     // required run — to five with vinaya-body-checks.yml, the same
     // pull_request_target trust boundary carrying body-bare-digits'
     // Changesets-release exemption, which a plain pull_request job cannot
     // safely resolve. It grew to six with vinaya-task-log-collector.yml
-    // (task-log-v1 task 4) and dropped back to five when that workflow was
-    // retired outright (task-files-v1 6, O2) — telemetry reaches its
+    // and dropped back to five when that workflow was
+    // retired outright — telemetry reaches its
     // configured destination live now, so nothing uploads a log artifact or
     // runs a collector any more:
     // config + root AGENTS.md and the CLAUDE.md importing it (with
     // .gemini/settings.json naming it for the gemini vendor) + five workflows (tracked) +
-    // three hook stubs (pre-commit/pre-push/commit-msg, the last added by
-    // Issue #63) + the .vinaya/doc-owners starter, PLUS — as of task 5
-    // (#152) — the three agent-vendor emitters (tasks 2/3/4), installed by
+    // three hook stubs (pre-commit/pre-push/commit-msg) +
+    // the .vinaya/doc-owners starter, PLUS the three agent-vendor emitters, installed by
     // default since `init`'s own `--agents` flag defaults to `all`. Nothing
     // else is written.
     const doctrineRoot = resolveDoctrineRoot()
@@ -310,7 +309,7 @@ describe('vinaya init', () => {
       'scripts/vinaya-checks',
       '.github/ISSUE_TEMPLATE/vinaya-task.md',
       '.github/pull_request_template.md',
-      // task-files-v1 6, O2: no workflow uploads a log artifact or runs a
+      // No workflow uploads a log artifact or runs a
       // collector any more.
       '.github/workflows/vinaya-task-log-collector.yml'
     ]) {
@@ -321,7 +320,7 @@ describe('vinaya init', () => {
     expect(createdLabels).toContain('vinaya/tier:0')
     expect(createdLabels).toContain('vinaya/needs:principal-input')
     // the full declared literal set, not just the tier + needs families
-    // (Issue #54's 6-of-16 gap) — every `form: 'literal'` LABELS entry is
+    // (the gap when only those families were seeded) — every `form: 'literal'` LABELS entry is
     // seeded, and the open-ended `tranche:` prefix family is not (its suffix
     // is unknowable at install time; it has its own creation path instead).
     for (const l of LABELS.filter((entry) => entry.form === 'literal')) {
@@ -1138,7 +1137,7 @@ describe('workflows', () => {
     expect(checks).toContain(`${PUBLISHED_PROGRAM('check')} --all --diff-only`)
     // PR_NUMBER wiring is what makes the review-gate adapter EVALUATE —
     // without it the check reads "local dev" and exits 0 unconditionally,
-    // a vacuous gate (PR #813 review blocker). Guard all three PR-facing
+    // a vacuous gate (once a review blocker). Guard all three PR-facing
     // workflows.
     expect(review).toContain('PR_NUMBER')
     expect(checks).toContain('PR_NUMBER')
@@ -1152,19 +1151,19 @@ describe('workflows', () => {
     // included) and needs it, read live over REST (once per run, into the
     // forge snapshot) rather than from the event payload (a rerun of an old
     // run must read the CURRENT body); the
-    // review job runs only `check review-gate` now (#870), which never
+    // review job runs only `check review-gate` now, which never
     // reads PR_BODY, so it must NOT carry this wiring — re-adding it would
     // regress to the exact bug this fix closes.
     expect(checks).toContain('gh api "repos/{owner}/{repo}/pulls/$PR_NUMBER"')
     expect(checks).not.toContain('gh pr view')
     expect(checks).not.toContain('github.event.pull_request.body')
     expect(review).not.toContain('github.event.pull_request.body')
-    // review-gate is the review job's sole check (#870) — decoupled from the
+    // review-gate is the review job's sole check — decoupled from the
     // PR_BODY-driven check --all it used to run.
     expect(review).toContain(`${PUBLISHED_PROGRAM('check')} review-gate`)
     expect(review).not.toContain('check --all')
     // A body-only edit must re-trigger the checks workflow so test-plan/
-    // closes-n re-evaluate against the corrected body (#870).
+    // closes-n re-evaluate against the corrected body.
     expect(checks).toContain('edited')
     // Per-check step summary: the job's one check name names no check, so a
     // red run's guilty check must be readable on the run's Summary page.
@@ -1203,7 +1202,7 @@ describe('workflows', () => {
   })
 })
 
-// atta-labs/attalabs#929. In a repo whose workspaces glob reaches a member named
+// In a repo whose workspaces glob reaches a member named
 // `@attalabs/vinaya`, npm resolves `npx --yes @attalabs/vinaya` to that local
 // member — the decision is made on the package NAME, before any version spec is
 // read — and execs its unbuilt `bin`, so every generated job died with `sh:
@@ -1316,8 +1315,8 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     await captureStdout(() => runInit(['--yes'], makeDeps()))
     const files = generated()
 
-    // Fourteen invocations (the archivist's issue-closed job and its daily catch-up add one each, the checks, review and verdict jobs each write their forge snapshot with `pr snapshot`, and the review workflow's evidence-fresh job writes its own and runs `check evidence-fresh`) — the "Export task-log artifact" step task-log-v1
-    // task 4 added is deleted outright (task-files-v1 6, O1/O2): telemetry
+    // Fourteen invocations (the archivist's issue-closed job and its daily catch-up add one each, the checks, review and verdict jobs each write their forge snapshot with `pr snapshot`, and the review workflow's evidence-fresh job writes its own and runs `check evidence-fresh`) — the "Export task-log artifact" step that once
+    // existed is deleted outright: telemetry
     // delivers live to a configured server destination now, so there is no
     // artifact left to export.
     // One more is no job's own run: the command the waiting review gate tells a person to use.
@@ -1330,7 +1329,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // atta-labs/attalabs, which declares `ci.setup`, and 0.9.0 in /tmp. There
     // the CI version was an accident of a devDependency no workflow
     // referenced. With no `ci.setup` declared no install step is generated at
-    // all, so a bare spec resolved registry latest (atta-labs/vinaya#86).
+    // all, so a bare spec resolved registry latest.
     expect(occurrences(files, 'npx --yes @attalabs/vinaya ')).toBe(0)
     expect(occurrences(files, 'npx --yes @attalabs/vinaya@latest')).toBe(0)
     expect(occurrences(files, 'node apps/cli/dist/index.js')).toBe(0)
@@ -1342,7 +1341,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
   })
 
   it('every workflow and hook invocation is pinned, all to the generator’s own version', async () => {
-    // The symmetry atta-labs/vinaya#86 restored. The two emitters share one
+    // The symmetry between the two emitters: they share one
     // `ownVersion()`; a second version source appearing on either side would
     // let them drift, which is exactly the state that made an adopter's CI
     // version an untracked accident. Reading the version from the package
@@ -1355,13 +1354,13 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     }
     // Count, not just uniqueness: a set-only assertion would still pass if the
     // workflows lost their pin entirely and the hook alone contributed the
-    // single value. Fourteen workflow invocations (O4, issue-545: the
+    // single value. Fourteen workflow invocations (the
     // archivist's post-merge job now also self-archives the tranche; its
     // issue-closed job does the same for a hand-closed task; the checks,
     // review and verdict jobs each write their forge snapshot; the review
     // workflow's evidence-fresh job writes its own and runs the check) plus
-    // one hook — the "Export task-log artifact" step task-log-v1 task 4 added is
-    // deleted outright (task-files-v1 6, O1/O2).
+    // one hook — the "Export task-log artifact" step that once existed is
+    // deleted outright.
     // One more is the command the waiting review gate tells a person to use.
     expect(specs).toHaveLength(16)
     expect([...new Set(specs)]).toEqual([OWN_VERSION])
@@ -1373,7 +1372,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // runs of the same workflow. Both report under one check name and the
     // merge box counts both, so one can go green while its twin holds a
     // stale red that no later verdict clears — measured live on
-    // atta-labs/vinaya#18, two runs in the same second, one of each.
+    // one of this repo's PRs, two runs in the same second, one of each.
     await captureStdout(() => runInit(['--yes'], makeDeps()))
     const files = generated()
 
@@ -1387,7 +1386,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
       // The SHA half is load-bearing: keyed on the PR alone, a rerun of an
       // EARLIER commit's run (which the verdict retrigger performs) lands in
       // the same group and cancels the CURRENT commit's run. Measured on
-      // PR #22 — the current run was cancelled after one second.
+      // a live PR — the current run was cancelled after one second.
       expect(wf).toContain('github.event.pull_request.head.sha')
     }
   })
@@ -1446,7 +1445,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
   it('the verdict retrigger re-runs ONE run — re-running all fights the concurrency group', async () => {
     // Re-running every matching run puts them all in one concurrency group at
     // once; `cancel-in-progress` then kills all but the last, and cancelled
-    // runs report red. Measured on PR #21: one verdict re-ran four runs, three
+    // runs report red. Measured on a live PR: one verdict re-ran four runs, three
     // were cancelled, and a PR with a clean APPROVE showed three reds.
     // The concurrency group prevents duplicates; this step only has to tell
     // the one surviving run that a verdict landed.
@@ -1498,7 +1497,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // guards the merge button. Gating the retrigger on a clean evaluation
     // made it one-way: an APPROVE turned the check green, and a later
     // REQUEST CHANGES re-ran nothing, so it kept reporting green while the
-    // PR stayed mergeable. Measured on this repo's own PR #6 — 52 minutes.
+    // PR stayed mergeable. Measured on one of this repo's own PRs — 52 minutes.
     await captureStdout(() => runInit(['--yes'], makeDeps()))
     const verdict = generated().get(REVIEW_VERDICT_WORKFLOW_PATH) ?? ''
 
@@ -1591,8 +1590,8 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     const files = generated()
 
     // All fourteen invocations move — none left on the broken path. The
-    // "Export task-log artifact" step task-log-v1 task 4 added is deleted
-    // outright (task-files-v1 6, O1/O2).
+    // "Export task-log artifact" step that once existed is deleted
+    // outright.
     expect(occurrences(files, 'npx --yes @attalabs/vinaya')).toBe(0)
     expect(occurrences(files, VENDORED_BIN)).toBe(14)
     // Every job in `WORKFLOWS` installs and builds its own copy (8 — see
@@ -1910,8 +1909,8 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
   })
 
   it('O1/O2 (task-run-v1 18, #525): the pre-check honours the review waiver, its label and verdict-marker conditions derived from the same constants `check-review-gate.ts` uses', async () => {
-    // #525: PR #517 (Version Packages, carrying `vinaya/waiver:review`) went
-    // red at this gate in four seconds — the pre-check task 16 added never
+    // A Version Packages PR carrying `vinaya/waiver:review` once went
+    // red at this gate in four seconds — the evidence pre-check never
     // learned the waiver the full gate downstream already honours. The
     // pre-check must now also build (and hand off to the real gate) on an
     // unverified label alone, without duplicating the label string or the
@@ -1923,7 +1922,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
 
     expect(review).not.toContain('contains("VERDICT")')
 
-    // Source-level guarantee (round 2, MAJOR finding): a generated-text
+    // Source-level guarantee: a generated-text
     // match alone cannot tell "imports the shared constant" apart from "a
     // hand-typed literal that happens to equal today's value" — both
     // produce byte-identical output. Reading the generator's OWN source and
@@ -1996,11 +1995,11 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
 
   it('the hook stubs resolve the vendored bin too (atta-labs/attalabs#935 corrects this case)', async () => {
     // This test previously asserted the opposite — "a vendoring repo's hooks
-    // stay exactly as they are" — which was #929's stated scope: workflows
+    // stay exactly as they are" — the stated scope of the first vendoring fix: workflows
     // only. That scope left the two hook emitters on the published spec, and
     // in a vendoring repo the published spec cannot resolve: npm matches the
     // package NAME against the local member and execs its unbuilt bin, so
-    // `|| exit 1` blocked every commit and push. #935 is that remainder.
+    // `|| exit 1` blocked every commit and push. The hooks are that remainder.
     // The version pin the old assertion protected is unrelated to this, and
     // still holds for the ordinary adopter — asserted below and in the two
     // `selfHost: null` hook tests above.
@@ -2065,7 +2064,7 @@ describe('generated pre-push hook: affected tests (#407 O4)', () => {
     expect(prePush).toContain('bun harness/processes/vinaya-strict/integration/pre-push-select-tests.ts')
     expect(prePush).not.toContain('--concurrency=1')
     expect(prePush).not.toContain('turbo test --affected')
-    // Ordering (round-5 ruling): Biome runs literally before anything else
+    // Ordering: Biome runs literally before anything else
     // in the hook, including the doctrine gate — then the check, then
     // typecheck, then the selector.
     const biomeIdx = prePush.indexOf('bunx biome check')
@@ -2106,7 +2105,7 @@ describe('generated pre-push hook: affected tests (#407 O4)', () => {
     // `runInit` just wrote, never retyped here, so this proof can never pass
     // against a pattern the generator no longer emits — in a real `sh`, then
     // proves a `git` call afterward can no longer see the ambient GIT_DIR/
-    // GIT_WORK_TREE this test seeds. The live incident (task-run-v1 20): a
+    // GIT_WORK_TREE this test seeds. The live incident: a
     // fixture test's own git fixture, created elsewhere, inherited the
     // pre-push hook's real GIT_DIR and had several of its own commits land
     // for real on the branch being pushed.
@@ -2184,7 +2183,7 @@ git rev-parse --git-dir 2>&1 || true
         encoding: 'utf8'
       })
       expect(withSeparator).not.toContain('EVIL PRELOAD RAN')
-      // Bun 1.4.2's own reporter (Issue #706) no longer names a passing
+      // Bun 1.4.2's own reporter no longer names a passing
       // file in its summary output — only the pass count proves the real
       // test actually ran, not a preload of the malicious file.
       expect(withSeparator).toContain('1 pass')
@@ -2613,7 +2612,7 @@ describe('detectVendoredVinaya', () => {
   })
 })
 
-// atta-labs/attalabs#935. #929 fixed the four generated WORKFLOWS and left the two
+// The first vendoring fix covered the four generated WORKFLOWS and left the two
 // hook emitters on the published `npx @attalabs/vinaya@<version>` spec — which
 // in a vendoring repo resolves to that repo's own unbuilt member and blocks
 // every commit and push with `sh: vinaya: command not found`. Both shapes are
@@ -2660,7 +2659,7 @@ describe('generated git hooks: published vs vendored invocation (atta-labs/attal
   })
 
   it('ordinary adopter: byte-for-byte the published shape, with no build guard', () => {
-    // The constraint #929 established for workflows, applied here: an adopter
+    // The constraint established for workflows, applied here: an adopter
     // with no local copy must not pay for a problem they do not have.
     for (const body of hookBodies(null)) {
       expect(body).toContain('npx --yes -p @attalabs/vinaya@')
@@ -2858,7 +2857,7 @@ describe('vinaya init product', () => {
 
     const rc = await runInitProduct(['mobile', '--path', 'apps/mobile', '--yes'], makeDeps())
     expect(rc).toBe(0)
-    // No forge op at all (#72). The `project:<name>` label is gone: project is
+    // No forge op at all. The `project:<name>` label is gone: project is
     // a field, not a label, so it created something no shipped consumer read.
     expect(createdLabels).toEqual([])
     expect(existsSync(join(root, 'governance'))).toBe(false)
@@ -3178,7 +3177,7 @@ describe('vinaya eject — raw git hooks inside a linked worktree', () => {
   }
 
   /**
-   * Mirrors `upgrade.test.ts`'s linked-worktree test for the eject side (#68).
+   * Mirrors `upgrade.test.ts`'s linked-worktree test for the eject side.
    *
    * The defect it pins: hooks are never per-worktree, so a `.git/hooks/*`
    * managed block's real home is the MAIN checkout's shared hooks directory.
@@ -3263,7 +3262,7 @@ describe('vinaya eject — raw git hooks inside a linked worktree', () => {
   })
 })
 
-// task 5 (#152) — wiring the three agent-vendor emitters (tasks 2/3/4) into
+// Wiring the three agent-vendor emitters into
 // init/upgrade/eject/doctor via `--agents` + the persisted `managed.agents`
 // selection.
 describe('--agents flag parsing', () => {
@@ -3391,7 +3390,7 @@ describe('vinaya eject removes all three agent-vendor emitters from a full insta
   })
 })
 
-// Code review, PR #279: both new onboarding notes below were copy-pasted
+// Both new onboarding notes below were copy-pasted
 // under `group: 'Branch protection (printed, never applied)'` — a literal
 // section header (`renderInstallDiff`, lib/ops.ts) neither note is about,
 // so they rendered nested under the wrong heading with zero coverage to
@@ -3617,10 +3616,10 @@ describe('generated workflows — PR-body heredoc delimiter is real randomness (
   })
 })
 
-// task 17, O3 — the "Fetch PR body" step re-reads until the body is
+// The "Fetch PR body" step re-reads until the body is
 // internally consistent with what this run already knows, instead of
 // trusting a single `gh pr view` that can race a `pr report --push`/`pr
-// edit` still landing on the forge (measured live: #485/#520/#523 went red
+// edit` still landing on the forge (measured live: three PRs went red
 // on closes-n, then green on the very next run with no code change).
 describe('generated workflows — verified PR-body fetch, bounded backoff (O3)', () => {
   it('both vinaya-checks.yml and vinaya-body-checks.yml wait for a real CLOSES region, and fail loudly on exhaustion', () => {

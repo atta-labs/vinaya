@@ -22,7 +22,7 @@ import { createFolderLogSource } from './log-sync-folder-source.js'
 import { deleteCacheFiles, type LogSyncDeps, runLogSync } from './log-sync.js'
 import { createServerLogSource, type ServerSourceFetch } from './log-sync-server-source.js'
 
-// The one place the parts the rest of this tranche proved separately — the
+// The one place the parts proved separately — the
 // folder source, the server source, the durable SQLite cache and the ten
 // questions plus the confidence comparison — meet with nothing faked except
 // the network (`harness/kernel/log/log-sync.md`). A real folder is written with
@@ -31,7 +31,7 @@ import { createServerLogSource, type ServerSourceFetch } from './log-sync-server
 // server source runs unchanged, and `runLogSync` is the same library
 // function `vinaya sync` calls. A defect this test finds inside one of
 // those parts is an escalation naming that part, never a fix here
-// (Issue #931, "Traps to avoid").
+// (a trap the integration test was written to avoid).
 
 const [FIXTURE_OWNER, FIXTURE_REPO_NAME] = FIXTURE_REPO.split('/')
 const REPO = { owner: FIXTURE_OWNER as string, repo: FIXTURE_REPO_NAME as string }
@@ -205,7 +205,7 @@ function allAnswers(dataset: Dataset): Record<QuestionId, unknown> {
   return out
 }
 
-/** The one `findings_compared` line the fixtures ever name a recurring finding on (`three-rounds-recurring-finding`, unit 102, round 2 — `convergence.test.ts`'s own documented fact). Found structurally, never by a hand-copied line number. */
+/** The one `findings_compared` line the fixtures ever name a recurring finding on (`three-rounds-recurring-finding`, unit 102, its second round — `convergence.test.ts`'s own documented fact). Found structurally, never by a hand-copied line number. */
 function findRecurringFindingsLineIndex(lines: readonly string[]): number {
   const index = lines.findIndex((raw) => {
     const parsed = JSON.parse(raw) as { kind?: string; event?: string; recurring?: unknown }

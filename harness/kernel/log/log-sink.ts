@@ -921,7 +921,7 @@ export function telemetryOutboxRoot(): string {
  * The retry-queue outbox path `log()` itself appends to first for a
  * `logs.url` server destination (O2) — keyed by repo (or `unresolved`, never
  * a value from an unvalidated `resolveRepo()` result) and by Issue (or
- * `none`), never by PR (task 2, `harness/kernel/log/log.md`).
+ * `none`), never by PR (`harness/kernel/log/log.md`).
  */
 export function outboxPathFor(
   deps: Pick<LogSinkDeps, 'outboxRoot'>,

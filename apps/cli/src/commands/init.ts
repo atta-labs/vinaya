@@ -520,7 +520,7 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
   // Strict slug. The two things this used to guard — a
   // `governance/products/<name>/` path segment and a manifest record — are
   // both gone: the governance scaffold was cut by the minimal-manifest
-  // re-ruling, and this command no longer writes the manifest at all (#72).
+  // re-ruling, and this command no longer writes the manifest at all.
   // Strict because the name is written verbatim into a markdown table cell
   // and every downstream consumer compares it literally. Which characters
   // break which parser is the parsers' own business — `list-tasks.ts`'s
@@ -549,7 +549,7 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
   }
 
   // `init product` reaches no forge at all. Its one forge op used to be a
-  // `project:<name>` label; that label is gone (#72) because project is a
+  // `project:<name>` label; that label is gone because project is a
   // FIELD, not a label — the `project:*` family was retired outright, and a
   // task's project is read from the Issue body's `**Project:**` field.
   // Creating a label nothing reads made `init product` require a GitHub

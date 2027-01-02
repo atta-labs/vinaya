@@ -239,7 +239,7 @@ for (const n of ['verify-dispatch', 'verify-docs', 'verify-coherence']) {
   normalizeExecutable(join(checkOutdir, `${n}.js`))
 }
 
-// task-run-v1 20, O5/O6 — the pre-push hook's changed-files lister and test
+// The pre-push hook's changed-files lister and test
 // selector, two more `bin` entries (`package.json`'s `vinaya-changed-files`,
 // `vinaya-select-tests`) alongside the main `vinaya` entrypoint, bundled
 // exactly like a check bin so an adopter's published install can

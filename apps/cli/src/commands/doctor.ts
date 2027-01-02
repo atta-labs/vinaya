@@ -1178,7 +1178,7 @@ export function diagnoseBriefSchemaDrift(config: VinayaConfig | null): Finding[]
 // the two surfaces can't drift apart. `info` severity — this never fails
 // `vinaya doctor`'s exit code, matching the "not a wall of noise" scope:
 // the heuristic only fires on checks that genuinely have no declaration,
-// which core checks won't after task 2's audit.
+// which core checks won't, since each was audited for one.
 // ---------------------------------------------------------------------------
 function diagnoseEnvDeclarations(repoRoot: string, config: VinayaConfig | null): Finding[] {
   // The RESOLVED set, not the pre-flip `[...core, ...custom]` concat: after

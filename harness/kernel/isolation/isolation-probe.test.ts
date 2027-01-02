@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 
 /** A standalone script (no local imports) run BOTH bare and under
  * sandbox-exec by the two tests below. Attempts the two operations
- * round 3's security finding proved the profile left open: writing
+ * a security finding proved the profile left open: writing
  * outside the confined child's allowed directory, and connecting out
  * over the network to an address that is NOT the ssh-agent socket
  * check 5 already covers. Prints `{writeBlocked, netBlocked}` as JSON. */
@@ -149,7 +149,7 @@ test.skipIf(isSandboxSupported())(
 )
 
 /**
- * Round 3 security finding: the profile's `(allow default)` baseline left
+ * A security finding: the profile's `(allow default)` baseline left
  * file-write to any path outside the confined worktree, and general
  * outbound network connections, both open — neither is one of the six
  * named PROBE_CHECK_NAMES, so the six-check suite above never caught it.

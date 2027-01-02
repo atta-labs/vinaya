@@ -226,7 +226,7 @@ describe('writeLoopState / readLoopState (control-store-v1 task 4, O1)', () => {
     // fix, `readIfExists` rethrew this raw and `readLoopState` had no catch
     // of its own, so it escaped every caller — `recoverLoopState` in
     // the driver included, before that function's own try block
-    // even starts — reproducing round 1's "escapes uncaught instead of a
+    // even starts — reproducing the earlier "escapes uncaught instead of a
     // decided pause" failure class through a different trigger.
     const path = join(dir, '554', 'control', 'loop-state.json')
     mkdirSync(path, { recursive: true })

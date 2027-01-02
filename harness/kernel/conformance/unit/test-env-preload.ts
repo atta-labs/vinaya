@@ -16,7 +16,7 @@
  *    configured for any fixture here) or prints a one-per-process "not
  *    recording" line to stderr — breaking a fixture that polls its own
  *    outbox for a landed event, or one that parses a spawned child's stderr
- *    as pure JSON. #721 fixed the same leak for the in-process loop
+ *    as pure JSON. An earlier fix closed the same leak for the in-process loop
  *    harness's own `withWorldEnv`; per-fixture patches then chased it
  *    across every individual real-subprocess helper (`stripVinayaEnv` and
  *    its several local duplicates, `dev-review-loop.test.ts`'s own
@@ -28,8 +28,8 @@
  *    process's own env never carries once this runs.
  *  - `VINAYA_HOST`/`VINAYA_ROLE`/`VINAYA_ATTEMPT`/`VINAYA_PARENT_EVENT` —
  *    the dispatch-identity keys a REAL dispatched Developer/Reviewer
- *    session (this one included) sets on itself; #721's own
- *    `OWNED_ENV_KEYS` clears the same four for the in-process harness for
+ *    session (this one included) sets on itself; the in-process harness's own
+ *    `OWNED_ENV_KEYS` clears the same four for
  *    the identical reason. Every existing fixture that strips `VINAYA_*` by
  *    prefix already covers these; cleared here too so a fixture that does
  *    NOT (the same `prose-gates-doctrine-root.test.ts` class of gap) never
