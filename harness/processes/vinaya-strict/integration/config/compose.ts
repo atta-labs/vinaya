@@ -1,4 +1,3 @@
-import { CustomEventDeclarationsSchema } from '@harness/kernel/log/custom'
 import { basename } from 'node:path'
 import { z } from 'zod'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract.js'
@@ -17,7 +16,6 @@ import {
 import { type ConfigProvider, installConfigProvider } from '@harness/kernel/config/loader/config-provider.js'
 import {
   hookBlockPathRule,
-  KERNEL_CHECK_ENTRY_FIELDS,
   KERNEL_CONFIG_REFINEMENTS,
   kernelConfigFragment,
   isSafeRepoRelPath,
@@ -101,13 +99,13 @@ import {
   tokensCollectTrustKey,
   trustAnchorFallbackWarning,
   trustTokensCollectCommand,
-  VINAYA_CHECK_ENTRY_FIELDS,
   VINAYA_CONFIG_FILENAME,
   VINAYA_CONFIG_SECTION,
   VINAYA_GLOBAL_CONFIG_FILENAME,
   VINAYA_GLOBAL_ONLY_KEYS,
   VINAYA_HOME
 } from './vinaya-config-section.js'
+import { settingNames, VINAYA_KERNEL_LEAVES } from './vinaya-config-fragment.js'
 import type { GateCutovers } from '../../tools/task-contract/gate-cutovers'
 import type { ReviewPolicy } from '../../tools/task-contract/review-policy'
 
@@ -123,21 +121,7 @@ export { type RiskyChange, riskyPathMatcher } from './vinaya-config-section.js'
 // they were one schema, interleaving the two owners, so every refusal reads
 // exactly as it did.
 
-// One check entry's fields: the kernel's, with Vinaya's `principalOwed` after `ownWorkflow`.
-const { validates, advisory, ...kernelCheckFieldsBeforeValidates } = KERNEL_CHECK_ENTRY_FIELDS
-const CHECK_ENTRY_FIELDS = {
-  ...kernelCheckFieldsBeforeValidates,
-  ...VINAYA_CHECK_ENTRY_FIELDS,
-  validates,
-  advisory
-}
-
-const KERNEL_FRAGMENT = kernelConfigFragment({
-  agentVendors: AGENT_VENDORS,
-  hookBlockPrefixes: CANONICAL_HOOK_BLOCK_PREFIXES,
-  logEvents: CustomEventDeclarationsSchema,
-  checkEntryFields: CHECK_ENTRY_FIELDS
-})
+const KERNEL_FRAGMENT = kernelConfigFragment(VINAYA_KERNEL_LEAVES)
 
 /** Every top-level key, kernel and Vinaya, in the order the composed schema declares them. */
 export const CONFIG_KEY_ORDER = [
@@ -188,30 +172,7 @@ const VinayaConfigObjectSchema = z.object(
   )
 )
 
-/**
- * Every setting's name as written in the file, group names included, taken from
- * the schema itself: objects (and each object of a union) are walked, anything
- * else is a setting with nothing to name inside it.
- */
-function settingNames(schema: z.ZodTypeAny, prefix: string, names: Set<string>): Set<string> {
-  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
-    return settingNames(schema.unwrap(), prefix, names)
-  if (schema instanceof z.ZodDefault) return settingNames(schema.removeDefault(), prefix, names)
-  if (schema instanceof z.ZodEffects) return settingNames(schema.innerType(), prefix, names)
-  if (schema instanceof z.ZodUnion) {
-    for (const option of schema.options as z.ZodTypeAny[]) settingNames(option, prefix, names)
-  }
-  if (schema instanceof z.ZodObject) {
-    for (const [key, value] of Object.entries(schema.shape as z.ZodRawShape)) {
-      const name = prefix ? `${prefix}.${key}` : key
-      names.add(name)
-      settingNames(value, name, names)
-    }
-  }
-  return names
-}
-
-const SETTING_NAMES = settingNames(VinayaConfigObjectSchema, '', new Set())
+const SETTING_NAMES = settingNames(VinayaConfigObjectSchema)
 
 /** A misspelled lock would lock nothing, so a name that is no setting is refused. */
 function hardSettingsNameSettings(config: { hardSettings?: string[] | undefined }, ctx: z.RefinementCtx): void {

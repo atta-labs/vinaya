@@ -1828,7 +1828,7 @@ One function judges a line against the pattern, built without flags, and one wri
 
 The titles of Issues and pull requests keep Vinaya's own format whatever the key says, because the task number and the task type are read from them.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:.object({ pattern: z.string().min(1), template: z.string().min(1) }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-fragment.ts contains:.object({ pattern: z.string().min(1), template: z.string().min(1) }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLineMatches( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLine( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:function commitFormatFits( -->
