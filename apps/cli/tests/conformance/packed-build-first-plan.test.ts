@@ -159,6 +159,14 @@ function installedTemplate(): string {
 }
 
 describe('the installed build in a new repository', () => {
+  // The settings library and its parser are bundled into the installed command.
+  it('lists the settings with the default branch read', () => {
+    const listed = ok('node', [bin, 'config', 'list', '--json'], work, env)
+    const { data } = JSON.parse(listed) as { data: { defaultBranch: { read: boolean }; settings: { name: string }[] } }
+    expect(data.defaultBranch.read).toBe(true)
+    expect(data.settings.map(({ name }) => name)).toContain('principals')
+  }, 120_000)
+
   it('hands the agent the installed template and the one doctrine command, then corrects a refused plan', () => {
     const first = build()
     expect(first.handed, first.output).toHaveLength(1)
