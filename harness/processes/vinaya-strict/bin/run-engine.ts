@@ -15,6 +15,7 @@ import { detectVendoredVinaya } from '../tools/self-host'
 import { briefCliInvocation } from '../tools/own-version'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
+import { readDefaultBranchFile } from '@harness/kernel/config/loader/config-loader'
 import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -67,7 +68,6 @@ import {
   GRAPHQL_RESET_MAX_QUESTIONS,
   GRAPHQL_RESET_QUESTION_ARGS,
   GRAPHQL_RESET_QUESTION_TIMEOUT_MS,
-  rateLimitBudget,
   readGraphqlResetAnswer,
   readRateLimitReset,
   type RateLimitReader
@@ -103,7 +103,6 @@ import {
   DispatchSignInRefused,
   DispatchUsageLimit,
   bodyErrorsAreOutage,
-  engineRateLimitPauseDetail,
   isGitHubRateLimitError,
   isSelfResumingPauseDetail,
   isUsageLimitPauseDetail,
@@ -315,13 +314,13 @@ import {
 } from '../loops/dev-review/driver/driver-lifecycle'
 import {
   clearDriverLock,
-  escalationIdFor,
   escalationPrOf,
   isDriverPidAlive,
   isHostRepairPause,
   readDriverLock,
   readResolutionRecord,
-  answersPause,
+  answerOfPause,
+  escalationIdOfPause,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
   acceptedScopeResultOf,
@@ -462,7 +461,8 @@ import {
   ENGINE_FORGE_RETRY_MAX_ATTEMPTS,
   classifyDriverError,
   decideStop,
-  uncaughtErrorDetail
+  uncaughtErrorDetail,
+  forgeRateLimitErrorOf
 } from '../loops/dev-review/driver/stop-decision'
 import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
 import type { ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
@@ -2216,11 +2216,9 @@ function liveCouncilStart(
     input.fetchConfig ??
     (() => {
       if (input.repository === null) throw new Error('no repository')
-      return execFileSync('gh', ['api', `repos/${input.repository}/contents/vinaya.config.json`, '--jq', '.content'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: NEXT_INVESTIGATION_READ_LIMIT_MS,
-        killSignal: 'SIGKILL'
+      return readDefaultBranchFile(input.repository, 'vinaya.config.json', {
+        cwd: input.repoRoot,
+        timeout: NEXT_INVESTIGATION_READ_LIMIT_MS
       })
     })
   return () => {
@@ -2590,7 +2588,7 @@ export function pauseStillHeld(
   const held = readPauseState(runtimeDir, task)
   if (held === null) return false
   try {
-    const resolved = readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+    const resolved = answerOfPause<{ decision: string; consumedAt?: string }>(held, readResolution)
     return resolved === null || resolved.decision === 'cancel'
   } catch {
     return true
@@ -2609,8 +2607,7 @@ function markPauseContinued(
   const held = readPauseState(runtimeDir, task)
   if (held === null) return
   try {
-    const answer = readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
-    if (answer !== null && answersPause(held, answer)) return
+    if (answerOfPause(held, readResolution) !== null) return
   } catch {
     return
   }
@@ -2993,8 +2990,13 @@ async function runEngineLegs(
       },
       options.loopId,
       options.handoffDeps
-        ? { ...options.handoffDeps, log: handoffLog }
-        : { ...liveHandoffDeps(handoffLog), readRestarts: readEngineRestarts }
+        ? { rateLimitReader: options.rateLimitReader, ...options.handoffDeps, log: handoffLog }
+        : {
+            ...liveHandoffDeps(handoffLog),
+            readRestarts: readEngineRestarts,
+            rateLimitReader: options.rateLimitReader,
+            report: narrate
+          }
     )
   // A resumed leg hands its own pauses off afresh: one handoff answers for one leg.
   let handoff = makeHandoff()
@@ -3046,21 +3048,12 @@ async function runEngineLegs(
     const round = taskForHandoff?.reviewRound?.() ?? 1
     const error = new Error(message)
     const errorClass = classifyDriverError(error)
-    let narration: string | undefined
-    if (errorClass === 'rate_limit') {
-      // The retry wrapper and GitHub CLI command errors can put their own context before the forge's text.
-      const graphql = /(?:^|\n|: )\s*(GraphQL:.*)/.exec(message)?.[1]
-      const budget = rateLimitBudget(graphql ?? message)
-      const reset = /secondary rate limit/i.test(message) ? null : readRateLimitReset(budget, options.rateLimitReader)
-      narration = engineRateLimitPauseDetail(budget, reset)
-    }
     // The decision function names the pause. A forge connection failure was already retried where the forge was
     // read (`retryingForge`), so its bound is spent by the time an error reaches here.
     const stop = decideStop({
       kind: 'driver_error',
       runner: 'engine',
       errorClass,
-      narration,
       message,
       round,
       attempts: ENGINE_FORGE_RETRY_MAX_ATTEMPTS
@@ -3068,7 +3061,8 @@ async function runEngineLegs(
     await handoff.pause({
       reason: stop.type === 'pause' ? stop.reason : 'infrastructure',
       detail: stop.type === 'pause' ? stop.detail : uncaughtErrorDetail(round, message),
-      error,
+      // A refused request is handed on as it was thrown: the handoff words its wait from it.
+      error: forgeRateLimitErrorOf(facts.error ?? thrown) ?? error,
       cause,
       ...(facts.notRetried ? { notRetried: true } : {})
     })
@@ -3626,7 +3620,7 @@ async function runEngineLegs(
             // A predecessor may have gone past this pause and crashed: this child waits in it again.
             if (held.continuedAt !== undefined) writePauseState(options.runtimeDir, { ...held, continuedAt: undefined })
             narrate(
-              `the task holds its ${held.reason} pause (escalation ${held.escalationId ?? escalationIdFor(held.task, held.round, held.head)}); the run returns to it before any step runs`
+              `the task holds its ${held.reason} pause (escalation ${escalationIdOfPause(held)}); the run returns to it before any step runs`
             )
             pausedFor = held.reason
             narrateStage({ round: held.round, stage: stageOfPause(held.reason, held.detail), reason: held.reason })
@@ -4406,7 +4400,7 @@ export async function readNonScopeContinuation(
 ): Promise<NonScopeContinuation | null> {
   const held = reads.readPause(runtimeDir, task)
   if (held === null) return null
-  const resolution = reads.readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+  const resolution = answerOfPause(held, reads.readResolution)
   if (resolution === null || resolution.decision !== 'resume' || resolution.authenticatedBy === 'driver-self')
     return null
   if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
@@ -4582,10 +4576,7 @@ export async function readResumeRulingKind(
   try {
     const held = reads.readPause(runtimeDir, task)
     if (held === null) return null
-    const resolution = reads.readResolution(
-      task,
-      held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
-    )
+    const resolution = answerOfPause(held, reads.readResolution)
     if (resolution === null || resolution.decision !== 'resume' || resolution.authenticatedBy === 'driver-self')
       return null
     if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
@@ -6345,11 +6336,7 @@ async function liveRuntimeDir(repoRoot: string, flow?: string, task?: number): P
 /** Ready policies must describe the same repository whose ref the controller verifies. */
 export function publicationReadyPolicies(
   repository: string,
-  fetch: (repository: string) => string = (slug) =>
-    execFileSync('gh', ['api', `repos/${slug}/contents/vinaya.config.json`, '--jq', '.content'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    }),
+  fetch: (repository: string) => string = (slug) => readDefaultBranchFile(slug, 'vinaya.config.json'),
   run?: { task: number; env?: Readonly<Record<string, string | undefined>> }
 ) {
   const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))
@@ -6600,11 +6587,12 @@ async function runLive(
               return {
                 ok: false,
                 reason: JSON.stringify(updated.error),
-                retryable: updated.error.errorClass === 'internal'
+                retryable: updated.error.errorClass === 'internal',
+                error: new Error(updated.error.output)
               }
             return { ok: true }
           } catch (error) {
-            return { ok: false, reason: error instanceof Error ? error.message : String(error), retryable: true }
+            return { ok: false, reason: error instanceof Error ? error.message : String(error), retryable: true, error }
           }
         },
         log: (line) => process.stderr.write(`${new Date().toISOString()}  ${line}\n`),
@@ -7378,10 +7366,7 @@ export async function superviseLive(
         const held = readPauseState(runtimeDir, args.task)
         if (held === null) return false
         try {
-          return (
-            readResolutionRecord(args.task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
-              ?.decision === 'cancel'
-          )
+          return answerOfPause(held, readResolutionRecord)?.decision === 'cancel'
         } catch {
           return false
         }

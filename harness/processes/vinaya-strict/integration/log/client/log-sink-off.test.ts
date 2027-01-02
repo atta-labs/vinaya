@@ -1,3 +1,4 @@
+import { defaultBranchSettingsFrom, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,7 +35,7 @@ function fixture(config: VinayaConfig) {
   const outbox = join(root, 'outbox')
   let serverDestinations = 0
   const deps: LogSinkOverrides = {
-    readConfig: () => config,
+    readSettings: () => settingsFrom(config),
     outboxRoot: () => outbox,
     home: () => root,
     cwd: () => root,
@@ -46,8 +47,8 @@ function fixture(config: VinayaConfig) {
     stderr: () => {},
     resolveLogDestination: (_repo, env, folderOnly) => {
       const destination = resolveLogDestinationFrom({
-        localConfig: config,
-        trustAnchorConfig: config,
+        localSettings: settingsFrom(config),
+        trustAnchorSettings: defaultBranchSettingsFrom(config),
         unattended: true,
         env,
         defaultFolder: folder,
@@ -91,8 +92,8 @@ describe('Log recording restrictions', () => {
 
   it('disabled recording wins over a worker spool and every destination', () => {
     const result = resolveLogDestinationFrom({
-      localConfig: { logs: false },
-      trustAnchorConfig: { logs: { url: 'https://logs.example.com' } },
+      localSettings: settingsFrom({ logs: false }),
+      trustAnchorSettings: defaultBranchSettingsFrom({ logs: { url: 'https://logs.example.com' } }),
       unattended: true,
       env: { VINAYA_LOG_SPOOL_DIR: '/spool' },
       defaultFolder: '/logs',
@@ -115,22 +116,24 @@ describe('Log recording restrictions', () => {
       roots.push(root)
       const url = `http://127.0.0.1:${server.port}/ingest`
       const sinkPath = join(import.meta.dir, '../../../../../kernel/log/log-sink.ts')
+      const providerPath = join(import.meta.dir, '../../../../../kernel/config/loader/config-provider.ts')
       const runnerPath = join(import.meta.dir, '../../../bin/run-engine.ts')
       const script = join(root, 'engine-sink.ts')
       writeFileSync(
         script,
         `
           import { resolveLogDestinationFrom } from ${JSON.stringify(sinkPath)}
+          import { defaultBranchSettingsFrom, settingsFrom } from ${JSON.stringify(providerPath)}
           import { createEngineLogSink } from ${JSON.stringify(runnerPath)}
           const config = { logs: { url: ${JSON.stringify(url)} } }
           const sink = createEngineLogSink({
-            readConfig: () => config,
+            readSettings: () => settingsFrom(config),
             env: () => ({ VINAYA_TASK: '42', VINAYA_ROLE: 'developer' }),
             resolveRepo: async () => ({ owner: 'example', repo: 'test' }),
             resolveLogDestination: (_repo, env, folderOnly) =>
               resolveLogDestinationFrom({
-                localConfig: config,
-                trustAnchorConfig: config,
+                localSettings: settingsFrom(config),
+                trustAnchorSettings: defaultBranchSettingsFrom(config),
                 unattended: true,
                 env,
                 defaultFolder: ${JSON.stringify(join(root, 'logs'))},
@@ -156,8 +159,8 @@ describe('Log recording restrictions', () => {
 
   it('keeps a configured local folder when a sink restricts server delivery', () => {
     const result = resolveLogDestinationFrom({
-      localConfig: { logs: { folder: '/local/logs' } },
-      trustAnchorConfig: { logs: { folder: '/local/logs' } },
+      localSettings: settingsFrom({ logs: { folder: '/local/logs' } }),
+      trustAnchorSettings: defaultBranchSettingsFrom({ logs: { folder: '/local/logs' } }),
       unattended: true,
       env: {},
       defaultFolder: '/default',

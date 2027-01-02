@@ -24,7 +24,8 @@ import {
   MAX_INFRASTRUCTURE_RETRIES
 } from '../loops/dev-review/driver/round-assess'
 import { renderNoPushStopComment, renderPauseComment } from '../loops/dev-review/driver/pause-resume'
-import { createActions, type TaskInput } from '../executing/actions'
+import { createActions, judgeBeforeMechanicalGates, type TaskInput } from '../executing/actions'
+import { readinessRefusedForLimit } from '../loops/dev-review/run-control/start-readiness'
 import {
   createHandoff,
   type Handoff,
@@ -33,6 +34,7 @@ import {
   type PauseRequest
 } from '../executing/handoff'
 import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
+import { takeHandoffCause } from '../executing/pause-cause'
 import { keepRunWords, readRunWords, runWordsPath, type WordsToKeep } from '../executing/run-words'
 import { heldReviews } from './round-fakes'
 import {
@@ -93,8 +95,11 @@ function setup(options: {
   // The pause record must already be on disk when the forge is told: a comment is the last thing written.
   const onDisk: boolean[] = []
   const inner = recorded.deps
+  const reported: string[] = []
   const deps = {
     ...inner,
+    rateLimitReader: () => '{"resources":{}}',
+    report: (line: string) => void reported.push(line),
     ...(options.restarts === undefined ? {} : { readRestarts: () => options.restarts as number }),
     postPauseComment: (...args: Parameters<typeof inner.postPauseComment>) => {
       onDisk.push(readPauseState(runtimeDir, TASK) !== null)
@@ -133,6 +138,7 @@ function setup(options: {
   const handoff = createHandoff(run, 'loop-1', deps)
   return {
     handoff,
+    reported,
     control,
     recorded,
     runtimeDir,
@@ -992,5 +998,74 @@ describe('the words of a stop are kept', () => {
     expect(broken.recorded.calls).toEqual(whole.recorded.calls)
     expect(broken.control.haltReason).toBe(handoffHaltReason('escalation'))
     expect(readPauseState(broken.runtimeDir, TASK)).toMatchObject({ reason: 'escalation', detail: 'words' })
+  })
+})
+
+describe('a pause whose refused read is handed on waits for the reset', () => {
+  const refusal = new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)')
+  const wrapped = new Error(`forge read the run attempt jobs list failed at once: ${refusal.message}`, {
+    cause: refusal
+  })
+
+  test('no retry is spent, the cause is the request limit, and the record needs no read of the code host', async () => {
+    takeHandoffCause('loop-1')
+    const run = setup({
+      agent: 'claude',
+      // Every read of the code host fails.
+      versions: () => {
+        throw refusal
+      }
+    })
+    const result = await run.handoff.pause({
+      reason: 'infrastructure',
+      detail: 'the required CI could not be read',
+      cause: 'forge-unreadable',
+      error: wrapped
+    })
+    expect(result.infrastructureRetries).toBe(0)
+    expect(result.escalationId).toBeDefined()
+    expect(run.recorded.calls).toContain('escalation:infrastructure')
+    expect(takeHandoffCause('loop-1')).toBe('forge-rate-limit')
+    const held = readPauseState(run.runtimeDir, TASK)
+    expect(held?.escalationId).toBe(result.escalationId as string)
+    expect(held?.detail).toStartWith('GitHub rate limit: GitHub refused a REST request')
+    // The step's own words stay in the driver log.
+    expect(run.reported.some((line) => line.includes('the required CI could not be read'))).toBe(true)
+  })
+
+  test("an error made of the pause's own words changes nothing", async () => {
+    const run = setup({ agent: 'claude' })
+    const detail = 'head abc unchanged after dispatch; failing check(s): rate limit exceeded'
+    await run.handoff.pause({ reason: 'infrastructure', detail, error: new Error(detail) })
+    expect(readPauseState(run.runtimeDir, TASK)?.detail).toBe(detail)
+  })
+})
+
+describe('a refusal told only in words keeps the request limit behind it', () => {
+  const limit = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+
+  test('the protected-change judgement hands on the error its shortened words came from', async () => {
+    const paused: PauseRequest[] = []
+    await judgeBeforeMechanicalGates({
+      bound: {
+        protectedChangeRefusal: async () => ({
+          error: { check: 'protected-change', errorClass: 'infrastructure', output: 'Command failed: gh api', fix: '' },
+          cause: new Error(`Command failed: gh api\n${limit}`)
+        })
+      },
+      handoff: { pause: async (request: PauseRequest) => void paused.push(request) }
+    } as unknown as TaskInput)
+    const handed = paused[0]?.error as Error | undefined
+    expect(handed?.message).toContain(limit)
+  })
+
+  test('a readiness result that failed only on forge reads is told apart from one that says not ready', () => {
+    const output = [
+      JSON.stringify({ severity: 'error', message: `severity:infra ${limit}` }),
+      'all required controls are active'
+    ].join('\n')
+    expect(readinessRefusedForLimit(output)?.message).toContain(limit)
+    expect(readinessRefusedForLimit(`${output}\nNOT READY`)).toBeUndefined()
+    expect(readinessRefusedForLimit(output.replace(limit, 'HTTP 401: Bad credentials'))).toBeUndefined()
   })
 })

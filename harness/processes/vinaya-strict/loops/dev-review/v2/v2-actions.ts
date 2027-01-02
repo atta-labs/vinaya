@@ -16,6 +16,7 @@ import {
   TESTS_FIRST_RED_HEADER
 } from '@harness/workflow/executing/developer-prompt'
 import { reviewOrderOf } from './review-order'
+import { forgeRateLimitErrorOf } from '../driver/stop-decision'
 import {
   checkPremiseAtHead,
   describeFailingCheckRun,
@@ -438,9 +439,9 @@ export interface V2Functions {
     pr: number
     head: string
   }) =>
-    | Promise<{ ok: true } | { ok: false; reason: string; retryable: boolean }>
+    | Promise<{ ok: true } | { ok: false; reason: string; retryable: boolean; error?: unknown }>
     | { ok: true }
-    | { ok: false; reason: string; retryable: boolean }
+    | { ok: false; reason: string; retryable: boolean; error?: unknown }
   /** Injectable delay before the single Evidence retry. */
   sleep?: (ms: number) => Promise<void>
   /** One line for the driver log. */
@@ -1263,7 +1264,12 @@ export async function readyPush(
       policy = fns.readyTestsPolicy()
     } catch (error) {
       const detail = `the default branch's ready-tests policy could not be read, so the ready push of ${head} cannot tell whether its tests run locally or in required CI: ${error instanceof Error ? error.message : String(error)}. Nothing ran; resume once the forge read works.`
-      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', {
+        reason: 'infrastructure',
+        detail,
+        cause: 'forge-unreadable',
+        ...refusedForLimit(error)
+      })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1284,7 +1290,12 @@ export async function readyPush(
       owedCi = fns.requiredCiPolicy()
     } catch (error) {
       const detail = `the default branch's required-CI policy could not be read, so the ready push of ${head} cannot tell which required check it owes: ${error instanceof Error ? error.message : String(error)}. Nothing ran; resume once the trusted read works.`
-      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', {
+        reason: 'infrastructure',
+        detail,
+        cause: 'forge-unreadable',
+        ...refusedForLimit(error)
+      })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1387,7 +1398,12 @@ export async function readyPush(
       observed = fns.verifyReadyHead()
     } catch (error) {
       const detail = `the ready checks ran for ${head}, but the controller repository's task branch could not be read: ${String(error)}`
-      await pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      await pauseThrough(task, 'ready-push', {
+        reason: 'infrastructure',
+        detail,
+        cause: 'forge-unreadable',
+        ...refusedForLimit(error)
+      })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1774,14 +1790,15 @@ async function writeEvidenceFor(
   fns: V2Functions,
   pr: number,
   head: string
-): Promise<{ written: true } | { written: false; reason: string } | null> {
+): Promise<{ written: true } | { written: false; reason: string; error?: unknown } | null> {
   if (!fns.writeEvidence) return null
   const write = fns.writeEvidence
   const attempt = async () => {
     try {
       return await write({ pr, head })
     } catch (error) {
-      return { ok: false as const, reason: error instanceof Error ? error.message : String(error), retryable: true }
+      const reason = error instanceof Error ? error.message : String(error)
+      return { ok: false as const, reason, retryable: true, error }
     }
   }
   const logFailure = (reason: string) =>
@@ -1795,7 +1812,7 @@ async function writeEvidenceFor(
       if (!written.ok) logFailure(written.reason)
     }
   }
-  return written.ok ? { written: true } : { written: false, reason: written.reason }
+  return written.ok ? { written: true } : { written: false, reason: written.reason, error: written.error }
 }
 
 /**
@@ -1921,14 +1938,24 @@ export async function readCiOnce(
   // has its outcome only in the live step's result.
   const unrecorded = await writeLiveRecordFor(task, results, pr, head)
   if (unrecorded !== null) {
-    const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
+    await pauseThrough(task, 'read-ci-once', {
+      reason: 'infrastructure',
+      detail,
+      cause: 'evidence-not-written',
+      ...refusedForLimit(unrecorded.error)
+    })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const evidence = await writeEvidenceFor(fns, pr, head)
   if (evidence !== null && !evidence.written) {
     const detail = `the Evidence block for pull request #${pr} at ${head} could not be written: ${evidence.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    await pauseThrough(task, 'read-ci-once', {
+      reason: 'infrastructure',
+      detail,
+      cause: 'evidence-not-written',
+      ...refusedForLimit(evidence.error)
+    })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const step = await readCiStep(task, context, open.number)
@@ -1946,18 +1973,23 @@ export async function readCiOnce(
  * head are never written. A failed write is tried once more. Answers null once nothing is left to write, else why
  * the record could not be written.
  */
-async function writeLiveRecordFor(task: TaskInput, results: Results, pr: number, head: string): Promise<string | null> {
+async function writeLiveRecordFor(
+  task: TaskInput,
+  results: Results,
+  pr: number,
+  head: string
+): Promise<{ reason: string; error: unknown } | null> {
   const entries = liveOutcomesAt(results, head)
   if (entries.length === 0) return null
   const fns = v2Of(task)
-  const attempt = async (): Promise<string | null> => {
+  const attempt = async (): Promise<{ reason: string; error: unknown } | null> => {
     try {
       await writeLiveRecord(task, pr, entries)
       return null
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       fns.log?.(`Live record write for pull request #${pr} failed: ${reason.replace(/[\r\n]+/g, ' ')}`)
-      return reason
+      return { reason, error }
     }
   }
   if ((await attempt()) === null) return null
@@ -2277,12 +2309,19 @@ async function readRequiredCiStep(
     detail: string,
     extra: Record<string, unknown>,
     why: 'infrastructure' | 'poll-budget' = 'infrastructure',
-    cause: PauseCause = 'ci-not-finished'
+    cause: PauseCause = 'ci-not-finished',
+    error?: unknown
   ) => {
     // A stalled job already has its own queue or ceiling line.
     if (extra.stalled === undefined) progress?.paused(detail, why)
-    if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, recheck.autoRerun?.checks ?? [], detail, cause)
-    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause })
+    if (recheck)
+      return pauseOnUnchangedCiHead(task, results, recheck, recheck.autoRerun?.checks ?? [], detail, cause, error)
+    await pauseThrough(task, 'read-ci-once', {
+      reason: 'infrastructure',
+      detail,
+      cause,
+      ...refusedForLimit(error)
+    })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -2442,7 +2481,8 @@ async function readRequiredCiStep(
         `the required CI on ${owed.head} could not be read: ${strict.detail}. No Developer turn was sent and nothing was rerun; once the forge answers, resume — only a successful run on this head completes the task.`,
         { unreadable: strict.detail },
         'infrastructure',
-        'forge-unreadable'
+        'forge-unreadable',
+        strict.error
       )
     const generic = requiredRead(() => readGeneric(owed.head)) ?? 'pending'
     // A failing read of the run attempt a rerun was requested from is that attempt's old failure, never the rerun's
@@ -2687,6 +2727,15 @@ async function readRequiredCiStep(
     {},
     'poll-budget'
   )
+}
+
+/**
+ * What a pause hands on from a failed read: its error when the code host refused it for the request limit, so the
+ * handoff waits for the reset. A read refused for any other reason pauses with the step's own facts alone.
+ */
+function refusedForLimit(error: unknown): { error?: Error } {
+  const refused = forgeRateLimitErrorOf(error)
+  return refused === undefined ? {} : { error: refused }
 }
 
 /** Whether a red strict read is only jobs skipped for a draft that still wait for their new run. */
@@ -3121,9 +3170,16 @@ async function pauseOnUnchangedCiHead(
   { head, sendBack, rulingRerun, autoRerun }: UnchangedCiHead,
   failingChecks: string[],
   detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`,
-  cause: PauseCause = 'ci-setup-failed'
+  cause: PauseCause = 'ci-setup-failed',
+  /** The error behind a failed read, when one stands behind the pause. */
+  error?: unknown
 ): Promise<{ exitCode: number; stdout: string }> {
-  await pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail, cause })
+  await pauseThrough(task, 'prove-conflict-repair', {
+    reason: 'infrastructure',
+    detail,
+    cause,
+    ...refusedForLimit(error)
+  })
   const previous = latestRecord(results)
   return {
     exitCode: BACK,
@@ -3162,7 +3218,9 @@ async function recheckUnchangedCiHead(
         results,
         unchanged,
         [],
-        `The default branch's required-CI policy could not be read while rechecking ${head}: ${error instanceof Error ? error.message : String(error)}. Resume once the trusted read works.`
+        `The default branch's required-CI policy could not be read while rechecking ${head}: ${error instanceof Error ? error.message : String(error)}. Resume once the trusted read works.`,
+        undefined,
+        error
       )
     }
   }

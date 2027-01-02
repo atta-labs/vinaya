@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -107,20 +107,9 @@ export function fetchFailureReason(err: unknown): string {
 /** What both trust-anchor fetchers throw when no repository identity resolves. */
 export const NO_TRUST_ANCHOR_REPO_MESSAGE = 'could not resolve repo identity for the trust-anchor read'
 
-// One shape gate both identity sources pass through: a crafted remote must not
-// produce an `owner/a/b`-shaped value that lands on another contents endpoint.
-function wellFormedRepoSlug(slug: string): string | null {
-  return /^[^/\s]+\/[^/\s]+$/.test(slug) ? slug : null
-}
-
 function trustAnchorRepoFromRunner(): string | null {
   const fromRunner = process.env.GITHUB_REPOSITORY?.trim()
   return fromRunner ? wellFormedRepoSlug(fromRunner) : null
-}
-
-function trustAnchorRepoFromRemoteUrl(url: string): string | null {
-  const m = url.trim().match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/)
-  return m?.[1] && m[2] ? wellFormedRepoSlug(`${m[1]}/${m[2]}`) : null
 }
 
 /**
@@ -137,7 +126,7 @@ export function trustAnchorRepo(): string | null {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return trustAnchorRepoFromRemoteUrl(url)
+    return repoSlugFromRemoteUrl(url)
   } catch {
     return null
   }
@@ -155,7 +144,7 @@ export async function trustAnchorRepoAsync(): Promise<string | null> {
       timeout: 10_000,
       killSignal: 'SIGKILL'
     })
-    return trustAnchorRepoFromRemoteUrl(stdout)
+    return repoSlugFromRemoteUrl(stdout)
   } catch {
     return null
   }
@@ -578,20 +567,20 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
   }
 
   /**
-   * Fetches the file from the repository's default branch through the forge
-   * API, with no `ref`, so the forge picks the default branch from server-side
-   * settings. The content never comes from local git or the working tree; the
-   * pre-merge probe is the one exception, inert outside its one job.
+   * Reads the file from the repository's default branch through the forge API,
+   * with no `ref`, so the forge picks the default branch from server-side
+   * settings. A local copy's bytes are returned only when the forge answers
+   * that they are the file it holds (`readDefaultBranchFile`, below); the
+   * pre-merge
+   * probe is the one read of local git without that answer, inert outside its
+   * one job.
    */
   function fetchTrustAnchorConfig(): string {
     const probeRef = resolveCiTrustAnchorProbeRef(process.env, options.probeRefVariable)
     if (probeRef) return readTrustAnchorConfigAtRef(probeRef)
     const repo = trustAnchorRepo()
     if (!repo) throw new Error(NO_TRUST_ANCHOR_REPO_MESSAGE)
-    return execFileSync('gh', ['api', `repos/${repo}/contents/${localFileName}`, '--jq', '.content'], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    return readDefaultBranchFile(repo, localFileName)
   }
 
   /**
@@ -600,29 +589,31 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
    * `TRUST_ANCHOR_FETCH_TIMEOUT_MS`.
    */
   async function fetchTrustAnchorConfigAsync(): Promise<string> {
-    let kill = () => {}
+    const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        // `SIGKILL` so a hung or unauthenticated client is not left holding the event loop open.
-        kill()
+        // Reject first, so the deadline's words are the failure and not the killed child's.
         reject(new Error(`the read did not answer within ${TRUST_ANCHOR_FETCH_TIMEOUT_MS / 1000} seconds`))
+        // Kills the running child with `SIGKILL`, so a hung or unauthenticated client is not left holding the event
+        // loop open, and starts no other.
+        abort.abort()
       }, TRUST_ANCHOR_FETCH_TIMEOUT_MS)
     })
-    const run = async (command: string, args: string[]): Promise<string> => {
-      const child = execFileAsync(command, args, { encoding: 'utf-8', env: process.env })
-      kill = () => child.child.kill('SIGKILL')
-      return (await child).stdout
-    }
     const read = async (): Promise<string> => {
       const probeRef = resolveCiTrustAnchorProbeRef(process.env, options.probeRefVariable)
       if (probeRef) {
-        const raw = await run('git', ['show', `${probeRef}:${localFileName}`])
-        return Buffer.from(raw, 'utf-8').toString('base64')
+        const { stdout } = await execFileAsync('git', ['show', `${probeRef}:${localFileName}`], {
+          encoding: 'utf-8',
+          env: process.env,
+          signal: abort.signal,
+          killSignal: 'SIGKILL'
+        })
+        return Buffer.from(stdout, 'utf-8').toString('base64')
       }
       const repo = await trustAnchorRepoAsync()
       if (!repo) throw new Error(NO_TRUST_ANCHOR_REPO_MESSAGE)
-      return run('gh', ['api', `repos/${repo}/contents/${localFileName}`, '--jq', '.content'])
+      return readDefaultBranchFileAsync(repo, localFileName, { signal: abort.signal })
     }
     try {
       return await Promise.race([read(), expired])
@@ -799,4 +790,195 @@ export type ConfigLoader<Config> = {
   takeUnusableTrustAnchor(): boolean
   loadTrustAnchorConfigRead(fetcher?: () => Promise<string>): Promise<TrustAnchorRead<Config>>
   loadTrustAnchorConfigAsync(fetcher?: () => Promise<string>, options?: { quiet?: boolean }): Promise<Config | null>
+}
+
+// Reading one file of the repository's default branch without downloading what
+// this computer already holds. The forge is always asked; the local copy only
+// names what to ask about. Its git blob fingerprint, computed from the very
+// bytes that would be returned, goes out as `If-None-Match`, and the copy is
+// used only when the answer is 304 with that same fingerprint.
+
+/** How long one local git question may take; one that does not answer means "no copy". */
+const GIT_TIMEOUT_MS = 5_000
+
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024
+
+export type DefaultBranchReadOptions = {
+  /** The folder of the repository asked about; the working directory when absent. */
+  cwd?: string
+}
+
+/** One child process the read asks its driver for. `git` output is taken as bytes, the forge client's as text. */
+type Step = { program: 'git' | 'gh'; args: string[] }
+
+type Steps<Result> = Generator<Step, Result, Buffer | string>
+
+/** `owner/name`, or `null` for any other shape — a crafted remote must not land on another contents endpoint. */
+export function wellFormedRepoSlug(slug: string): string | null {
+  return /^[^/\s]+\/[^/\s]+$/.test(slug) ? slug : null
+}
+
+/** The repository a GitHub remote URL names, or `null`. */
+export function repoSlugFromRemoteUrl(url: string): string | null {
+  const m = url.trim().match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/)
+  return m?.[1] && m[2] ? wellFormedRepoSlug(`${m[1]}/${m[2]}`) : null
+}
+
+/** Git's own fingerprint of a file's content, which the forge sends as that file's `ETag`. */
+function blobFingerprint(bytes: Buffer): string {
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
+}
+
+function* git(...args: string[]): Steps<Buffer> {
+  return (yield { program: 'git', args }) as Buffer
+}
+
+/**
+ * The one local copy to ask about: the file at `refs/remotes/origin/HEAD`, else
+ * the one in the checkout's root. `null` when there is none, when `repo` is not
+ * the folder's `origin`, or when git cannot say.
+ */
+function* localCopy(repo: string, path: string, cwd: string): Steps<Buffer | null> {
+  try {
+    const origin = repoSlugFromRemoteUrl((yield* git('remote', 'get-url', 'origin')).toString('utf-8'))
+    if (origin?.toLowerCase() !== repo.toLowerCase()) return null
+    try {
+      return yield* git('show', `refs/remotes/origin/HEAD:${path}`)
+    } catch {
+      const root = (yield* git('rev-parse', '--show-toplevel')).toString('utf-8').replace(/\r?\n$/, '')
+      if (!root) return null
+      const file = join(root, path)
+      // A regular file only: reading a pipe or a device could block.
+      return statSync(file).isFile() ? readFileSync(file) : null
+    }
+  } catch {
+    return null
+  }
+}
+
+type Answer = { status: number; etag: string | null; body: string }
+
+/** What `gh api --include` printed — status line, headers, an empty line, the body — or `null` for anything else. */
+function parseAnswer(output: unknown): Answer | null {
+  const text = typeof output === 'string' ? output : Buffer.isBuffer(output) ? output.toString('utf-8') : ''
+  const end = text.match(/\r?\n\r?\n/)
+  const head = (end ? text.slice(0, end.index) : text).split(/\r?\n/)
+  const status = head[0]?.match(/^HTTP\/[\d.]+ (\d{3})\b/)?.[1]
+  if (!status) return null
+  const etag = head.map((line) => line.match(/^etag:\s*(?:W\/)?"([^"]*)"\s*$/i)?.[1]).find(Boolean) ?? null
+  return { status: Number(status), etag, body: end ? text.slice((end.index ?? 0) + end[0].length) : '' }
+}
+
+function isUnchanged(answer: Answer | null, fingerprint: string): boolean {
+  return answer?.status === 304 && answer.etag === fingerprint
+}
+
+/** The base64 `content` of a whole-file answer, or `null` when the body holds none. */
+function contentOf(body: string): string | null {
+  try {
+    const content = (JSON.parse(body) as { content?: unknown } | null)?.content
+    return typeof content === 'string' && content !== '' ? content : null
+  } catch {
+    return null
+  }
+}
+
+/** The whole read, for both drivers: the conditional request when there is a copy, else the plain one. */
+function* defaultBranchFile(repo: string, path: string, cwd: string): Steps<string> {
+  const endpoint = `repos/${repo}/contents/${path}`
+  const copy = yield* localCopy(repo, path, cwd)
+  if (copy !== null) {
+    const fingerprint = blobFingerprint(copy)
+    try {
+      const args = ['api', endpoint, '--include', '-H', `If-None-Match: "${fingerprint}"`]
+      const answer = parseAnswer(yield { program: 'gh', args })
+      if (isUnchanged(answer, fingerprint)) return copy.toString('base64')
+      const content = answer?.status === 200 ? contentOf(answer.body) : null
+      if (content !== null) return content
+    } catch (err) {
+      // The client ends with an error on a 304; its answer is still on the error.
+      if (isUnchanged(parseAnswer((err as { stdout?: unknown }).stdout), fingerprint)) return copy.toString('base64')
+    }
+  }
+  // Every other answer: the plain request, so each result and failure reads as the forge client words it.
+  return (yield { program: 'gh', args: ['api', endpoint, '--jq', '.content'] }) as string
+}
+
+/**
+ * The file `path` of `repo`'s default branch, base64-encoded as the forge
+ * contents API gives it; throws as the forge client does. `timeout` bounds the
+ * whole read, whose child is then killed.
+ */
+export function readDefaultBranchFile(
+  repo: string,
+  path: string,
+  options: DefaultBranchReadOptions & { timeout?: number } = {}
+): string {
+  const cwd = options.cwd ?? process.cwd()
+  const deadline = options.timeout === undefined ? null : Date.now() + options.timeout
+  const steps = defaultBranchFile(repo, path, cwd)
+  let failure: unknown
+  let next = steps.next()
+  while (!next.done) {
+    const { program, args } = next.value
+    const left = deadline === null ? null : deadline - Date.now()
+    if (left !== null && left <= 0) throw failure ?? new Error(`spawnSync ${program} ETIMEDOUT`)
+    let output: Buffer | string
+    try {
+      output =
+        program === 'git'
+          ? execFileSync('git', args, {
+              cwd,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              timeout: Math.min(GIT_TIMEOUT_MS, left ?? GIT_TIMEOUT_MS),
+              killSignal: 'SIGKILL',
+              env: process.env
+            })
+          : execFileSync('gh', args, {
+              encoding: 'utf-8',
+              stdio: ['ignore', 'pipe', 'pipe'],
+              maxBuffer: MAX_ANSWER_BYTES,
+              env: process.env,
+              ...(left === null ? {} : { timeout: left, killSignal: 'SIGKILL' as const })
+            })
+    } catch (err) {
+      failure = err
+      next = steps.throw(err)
+      continue
+    }
+    next = steps.next(output)
+  }
+  return next.value
+}
+
+/**
+ * `readDefaultBranchFile` without ever blocking on a child process. Aborting
+ * `signal` kills the running child and starts no other.
+ */
+export async function readDefaultBranchFileAsync(
+  repo: string,
+  path: string,
+  options: DefaultBranchReadOptions & { signal?: AbortSignal } = {}
+): Promise<string> {
+  const cwd = options.cwd ?? process.cwd()
+  const { signal } = options
+  const steps = defaultBranchFile(repo, path, cwd)
+  let next = steps.next()
+  while (!next.done) {
+    const { program, args } = next.value
+    signal?.throwIfAborted()
+    let output: Buffer | string
+    try {
+      const shared = { signal, killSignal: 'SIGKILL' as const, env: process.env }
+      output =
+        program === 'git'
+          ? (await execFileAsync('git', args, { ...shared, cwd, encoding: 'buffer', timeout: GIT_TIMEOUT_MS })).stdout
+          : (await execFileAsync('gh', args, { ...shared, encoding: 'utf-8', maxBuffer: MAX_ANSWER_BYTES })).stdout
+    } catch (err) {
+      next = steps.throw(err)
+      continue
+    }
+    next = steps.next(output)
+  }
+  return next.value
 }

@@ -729,6 +729,30 @@ const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs|fixtures|scripts)\/|\.(?:te
 
 export type CompatTrigger = { triggered: boolean; reasons: string[] }
 
+/** The process folder, and where a published package carries its declarations and its copy of that folder. */
+const PROCESS_FOLDER = 'harness/processes/vinaya-strict'
+const SHIPPED_TYPES = 'dist/types/'
+const SHIPPED_PROCESS = 'dist/vinaya-strict/'
+/** The table of shipped programs: each row names one built file of the package. */
+const PROGRAM_TABLE = `${PROCESS_FOLDER}/tools/programs.ts`
+
+/**
+ * What the snapshot's file lists say about the repository: the sources whose type file ships (`dist/types/<path>.d.ts`
+ * stands for `<path>.ts` or `<path>.tsx`), and the process folders with a file in the package's copy of the process.
+ */
+function shippedFrom(snapshot: Snapshot): { typed: Set<string>; processFolders: Set<string> } {
+  const typed = new Set<string>()
+  const processFolders = new Set<string>()
+  for (const file of Object.values(snapshot.packages).flatMap((pkg) => pkg.files)) {
+    if (file.startsWith(SHIPPED_TYPES) && file.endsWith('.d.ts')) {
+      const stem = file.slice(SHIPPED_TYPES.length, -'.d.ts'.length)
+      typed.add(`${stem}.ts`).add(`${stem}.tsx`)
+    } else if (file.startsWith(SHIPPED_PROCESS))
+      processFolders.add(dirname(`${PROCESS_FOLDER}/${file.slice(SHIPPED_PROCESS.length)}`))
+  }
+  return { typed, processFolders }
+}
+
 /** The shipping fields of a manifest text, serialized in a fixed order; `null` for text that is not JSON. */
 function shippingFields(text: string | null): string | null {
   if (text === null) return null
@@ -745,7 +769,11 @@ function shippingFields(text: string | null): string | null {
  * changed: a published package's manifest fields that decide exports, declarations or shipped files; a source or
  * declaration file under a published package's own folder or a reviewed internal module's repository file (an
  * implementation edit there can move a declaration or the tarball's file list); the fixed release
- * group or the snapshot itself. Tests, fixtures, scripts, documentation and data files decide none of them.
+ * group or the snapshot itself. Outside those folders: a source whose type file the snapshot lists (only an edit of
+ * one can ship a new type file); the table of shipped programs; and a file added to or removed from `harness/`, which
+ * can add or remove a built file, a doctrine page or a copied process file. Tests, fixtures, scripts, documentation
+ * and data files otherwise decide none of them, except a test added to or removed from a process folder whose files
+ * the snapshot lists, because the package copies whole role folders.
  * `readHead` and `readBase` read the candidate and the merged default branch; `changed` is the paths between them.
  */
 export function compatTrigger(input: {
@@ -765,6 +793,8 @@ export function compatTrigger(input: {
   const packages = Object.entries(snapshot.packages)
   const folders = packages.map(([, pkg]) => `${pkg.dir}/`)
   const internal = new Set(packages.flatMap(([, pkg]) => pkg.internalModules.map((module) => module.source)))
+  const shipped = shippedFrom(snapshot)
+  const addedOrRemoved = (path: string) => (input.readHead(path) === null) !== (input.readBase(path) === null)
   for (const path of input.changed) {
     if (path === SNAPSHOT_PATH) reasons.push(`${path} changed`)
     else if (path === '.changeset/config.json') reasons.push(`${path} changed`)
@@ -772,13 +802,19 @@ export function compatTrigger(input: {
       if (shippingFields(input.readHead(path)) !== shippingFields(input.readBase(path)))
         reasons.push(`${path}: a field that decides exports, declarations or shipped files changed`)
     } else if (internal.has(path)) reasons.push(`${path}: a reviewed internal module's source changed`)
-    else if (SOURCE_FILE.test(path) && !TEST_FILE.test(path)) {
+    else if (shipped.typed.has(path)) reasons.push(`${path}: its type file is shipped`)
+    else if (path === PROGRAM_TABLE) reasons.push(`${path}: the table of shipped programs changed`)
+    else if (path.startsWith('harness/')) {
+      if (!addedOrRemoved(path)) continue
+      if (!TEST_FILE.test(path)) reasons.push(`${path}: a harness file was added or removed`)
+      else if (shipped.processFolders.has(dirname(path)))
+        reasons.push(`${path}: a test was added to or removed from a shipped folder`)
+    } else if (SOURCE_FILE.test(path) && !TEST_FILE.test(path)) {
       if (folders.some((folder) => path.startsWith(folder))) reasons.push(`${path}: published source changed`)
     } else if (!TEST_FILE.test(path) && folders.some((folder) => path.startsWith(folder))) {
       // A file added or removed under a published folder, or a build configuration edit, can move the tarball's
       // file list or the declarations.
-      const added = (input.readHead(path) === null) !== (input.readBase(path) === null)
-      if (added || /(?:^|\/)tsconfig[^/]*\.json$/.test(path))
+      if (addedOrRemoved(path) || /(?:^|\/)tsconfig[^/]*\.json$/.test(path))
         reasons.push(`${path}: shipped file or build configuration changed`)
     }
   }

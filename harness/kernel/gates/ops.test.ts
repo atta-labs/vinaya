@@ -424,7 +424,7 @@ describe('containedManagedBlockAbs — per-kind bounds for a managed block (#68)
 
 describe('containedManagedBlockAbs resolves the common dir exactly once', () => {
   /**
-   * Pins the BLOCKER the code review on PR #175 disproved with a `git` shim.
+   * Pins a BLOCKER a code review found, disproving the earlier code with a `git` shim.
    *
    * An earlier revision let the target and the bound each call `gitCommonDir`
    * independently. They share the same *code*, which is not the same as

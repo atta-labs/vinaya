@@ -19,7 +19,7 @@ import type { LogCache, LogSource } from '../sync/contracts'
 // (`harness/kernel/public-api.ts`), so they are imported from the sync
 // engine's own module.
 import { type SyncSummary, syncSource } from '../sync/engine'
-import { configProvider, type ProvidedConfig } from '../../config/loader/config-provider.js'
+import { loadDefaultBranchSettingsAsync, loadSettings, logsOf } from '../../config/loader/config-provider.js'
 import { resolveLogsHeaderValues, resolveLogsReadHeadersFor } from '../../config/schema/config-schema.js'
 import { toEnvelope } from '../../effects/envelope.js'
 import {
@@ -227,29 +227,25 @@ export async function runLogSync(opts: SyncRunOptions, deps: LogSyncDeps = realL
 }
 
 export function realLogSyncDeps(): LogSyncDeps {
-  const config: ProvidedConfig | null = configProvider().loadConfig()
+  const settings = loadSettings()
   return {
     resolveRepo: () => resolveRepo(),
     resolveDestination: async (repo) => {
       const unattended = isUnattendedProcess(process.env)
-      const trustAnchorConfig = unattended
-        ? await withDeadline(
-            configProvider().loadTrustAnchorConfigAsync(undefined, { quiet: true }),
-            LOG_DESTINATION_ANCHOR_DEADLINE_MS,
-            null
-          )
+      const trustAnchorSettings = unattended
+        ? await withDeadline(loadDefaultBranchSettingsAsync({ quiet: true }), LOG_DESTINATION_ANCHOR_DEADLINE_MS, null)
         : null
       const defaultFolder = join(await runtimeDirForRepoAsync(repo), 'logs')
       return resolveLogDestinationFrom({
-        localConfig: config,
-        trustAnchorConfig,
+        localSettings: settings,
+        trustAnchorSettings,
         unattended,
         env: process.env,
         defaultFolder,
         repoRoot: repoRootSync()
       })
     },
-    readHeadersRaw: (url) => resolveLogsReadHeadersFor(url, config),
+    readHeadersRaw: (url) => resolveLogsReadHeadersFor(url, logsOf(settings)),
     resolveHeaders: (headers) => resolveLogsHeaderValues(headers, process.env),
     cacheDir: async (repo) => {
       const dir = join(await runtimeDirForRepoAsync(repo), LOGS_CACHE_DIR_NAME)

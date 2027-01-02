@@ -3,6 +3,7 @@
  * per-repository default, and the default-branch-only rule an unattended
  * caller puts a configured `runtimeDir` through.
  */
+import { defaultBranchSettingsFrom, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { describe, expect, it } from 'bun:test'
 import {
   lstatSync,
@@ -56,14 +57,19 @@ describe('defaultRuntimeDir — a per-repository folder under the machine Vinaya
 
 describe('resolveRuntimeDir — who is allowed to name the directory', () => {
   it('uses the per-repository default when nothing is configured', () => {
-    expect(resolveRuntimeDir({ repo: REPO, localConfig: withRuntimeDir(), unattended: false, home: '/h' })).toBe(
-      '/h/runtime/atta-labs-vinaya'
-    )
+    expect(
+      resolveRuntimeDir({ repo: REPO, localSettings: settingsFrom(withRuntimeDir()), unattended: false, home: '/h' })
+    ).toBe('/h/runtime/atta-labs-vinaya')
   })
 
   it('honours the working tree for an attended caller', () => {
     expect(
-      resolveRuntimeDir({ repo: REPO, localConfig: withRuntimeDir('/srv/runs'), unattended: false, home: '/h' })
+      resolveRuntimeDir({
+        repo: REPO,
+        localSettings: settingsFrom(withRuntimeDir('/srv/runs')),
+        unattended: false,
+        home: '/h'
+      })
     ).toBe('/srv/runs')
   })
 
@@ -71,8 +77,8 @@ describe('resolveRuntimeDir — who is allowed to name the directory', () => {
     expect(
       resolveRuntimeDir({
         repo: REPO,
-        localConfig: withRuntimeDir('/srv/runs'),
-        trustAnchorConfig: withRuntimeDir('/srv/runs'),
+        localSettings: settingsFrom(withRuntimeDir('/srv/runs')),
+        trustAnchorSettings: defaultBranchSettingsFrom(withRuntimeDir('/srv/runs')),
         unattended: true,
         home: '/h'
       })
@@ -83,8 +89,8 @@ describe('resolveRuntimeDir — who is allowed to name the directory', () => {
     expect(
       resolveRuntimeDir({
         repo: REPO,
-        localConfig: withRuntimeDir('/tmp/attacker'),
-        trustAnchorConfig: withRuntimeDir('/srv/runs'),
+        localSettings: settingsFrom(withRuntimeDir('/tmp/attacker')),
+        trustAnchorSettings: defaultBranchSettingsFrom(withRuntimeDir('/srv/runs')),
         unattended: true,
         home: '/h'
       })
@@ -95,8 +101,8 @@ describe('resolveRuntimeDir — who is allowed to name the directory', () => {
     expect(
       resolveRuntimeDir({
         repo: REPO,
-        localConfig: withRuntimeDir('/tmp/attacker'),
-        trustAnchorConfig: null,
+        localSettings: settingsFrom(withRuntimeDir('/tmp/attacker')),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: true,
         home: '/h'
       })
@@ -171,7 +177,7 @@ describe('resolveRuntimeDir — a value inside the repository is refused (securi
     expect(
       resolveRuntimeDir({
         repo: REPO,
-        localConfig: withRuntimeDir('/w/repo/.vinaya-runs'),
+        localSettings: settingsFrom(withRuntimeDir('/w/repo/.vinaya-runs')),
         unattended: false,
         home: '/h',
         repoRoot: '/w/repo'
@@ -183,7 +189,7 @@ describe('resolveRuntimeDir — a value inside the repository is refused (securi
     expect(
       resolveRuntimeDir({
         repo: REPO,
-        localConfig: withRuntimeDir('/w/repo'),
+        localSettings: settingsFrom(withRuntimeDir('/w/repo')),
         unattended: false,
         home: '/h',
         repoRoot: '/w/repo'
@@ -195,7 +201,7 @@ describe('resolveRuntimeDir — a value inside the repository is refused (securi
     expect(
       resolveRuntimeDir({
         repo: REPO,
-        localConfig: withRuntimeDir('/srv/runs'),
+        localSettings: settingsFrom(withRuntimeDir('/srv/runs')),
         unattended: false,
         home: '/h',
         repoRoot: '/w/repo'

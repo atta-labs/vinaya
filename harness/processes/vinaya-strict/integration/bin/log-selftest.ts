@@ -28,7 +28,8 @@ import { join } from 'node:path'
 import { buildHeader } from '@harness/kernel/log/envelope'
 import { LogEventSchema } from '@harness/kernel/log/schema'
 import { redact } from '@harness/kernel/log/redact'
-import { loadConfig, resolveLogsHeaderValues, type VinayaConfig } from '../config/compose.js'
+import { logsOf, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
+import { loadConfig, resolveLogsHeaderValues } from '../config/compose.js'
 import { resolveLogsReadHeadersFor } from '@harness/kernel/config/schema/config-schema.js'
 import { statsUrlFrom } from '@harness/kernel/log/client/log-sync-server-source.js'
 import {
@@ -154,11 +155,11 @@ export function buildSelftestLine(eventId: string, repo: string | null, now: Dat
 }
 
 export function realLogSelftestDeps(): LogSelftestDeps {
-  const config: VinayaConfig | null = loadConfig()
+  const settings = settingsFrom(loadConfig())
   return {
     resolveDestination: () => resolveUnattendedLogDestination(),
     resolveServerSetting: () => resolveUnattendedServerSetting(),
-    readReadHeaders: (url) => resolveLogsReadHeadersFor(url, config),
+    readReadHeaders: (url) => resolveLogsReadHeadersFor(url, logsOf(settings)),
     resolveHeaders: (headers) => resolveLogsHeaderValues(headers, process.env),
     readLastSeq: async (url, headers) => {
       try {

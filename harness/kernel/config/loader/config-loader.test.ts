@@ -26,6 +26,7 @@ import {
   resolveCiTrustAnchorProbeRef,
   schemaIssueDetail
 } from './config-loader'
+import { defaultBranchWorld, fingerprint } from './default-branch-copy-world'
 
 const LOCAL = 'kernel-loader-test.config.json'
 const schema = z.object({ name: z.string().optional(), secret: z.string().optional(), size: z.number().optional() })
@@ -245,6 +246,37 @@ describe('the configuration loader', () => {
     // A question git does not answer never lets the file in.
     expect(isTrackedByGit(join(root, 'home'), 'personal.json')).toBe(true)
   })
+})
+
+describe("the loader's fetch with a local copy of the default branch's file", () => {
+  const held = '{"name":"held"}\n'
+  const loader = createConfigLoader({
+    schema,
+    localFileName: LOCAL,
+    homeDir: '/nonexistent-home-for-this-test',
+    globalFileName: 'global.json',
+    globalOnlyKeys: [],
+    invalidMessage: (path, detail) => `${path} | ${detail}`,
+    trustAnchorFallbackWarning: (why) => `fallback (${why})\n`,
+    probeRefVariable: 'KERNEL_LOADER_TEST_PROBE_REF'
+  })
+
+  for (const [name, fetch] of [
+    ['fetchTrustAnchorConfig', async () => loader.fetchTrustAnchorConfig()],
+    ['fetchTrustAnchorConfigAsync', () => loader.fetchTrustAnchorConfigAsync()]
+  ] as const) {
+    test(`${name} makes one conditional call and returns the local content`, async () => {
+      const world = defaultBranchWorld({ file: LOCAL, content: held })
+      try {
+        expect(await fetch()).toBe(Buffer.from(held).toString('base64'))
+        expect(world.calls()).toEqual([
+          `api repos/o/r/contents/${LOCAL} --include -H If-None-Match: "${fingerprint(held)}"`
+        ])
+      } finally {
+        world.cleanup()
+      }
+    })
+  }
 })
 
 describe('the pre-merge probe ref', () => {

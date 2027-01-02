@@ -191,7 +191,7 @@ export type StatisticsRun = {
   readonly title: string
   /** `owner/repo`. */
   readonly repository: string
-  /** The work it named: `#911`, `Task 1`, `Phase 1`. */
+  /** The work it named: an Issue number, or a numbered task or phase of a plan. */
   readonly reference: string
   /** The task number Mission Control knows it by; `null` when the work was not a task. */
   readonly taskNumber: number | null

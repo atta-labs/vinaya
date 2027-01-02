@@ -92,8 +92,8 @@ import { type AnchorField, anchoredRegionBounds } from './anchored-region'
 import { maskCode, maskDetailsBlocks } from '../../adapters/code-host/github/strip-code'
 import { EVIDENCE_SUMMARY_PREFIX } from '../../connectors/git/numstat'
 
-// Zero-width and other Unicode default-ignorable characters — security review
-// round 4 found one embedded inside an otherwise-recognized token
+// Zero-width and other Unicode default-ignorable characters — a security
+// review found one embedded inside an otherwise-recognized token
 // ("te" + U+200B + "sts") defeats regex matching regardless of what the regex
 // is looking for, and the same risk applies to the masking boundaries
 // themselves: a fence marker, an anchor tag. Stripped from the WHOLE body
@@ -107,7 +107,7 @@ export const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g
 // A short list of named HTML entities a PR body could plausibly carry (GitHub
 // renders raw HTML in markdown) that would otherwise wrap a masking boundary
 // character — a fence backtick, an anchor's `<`/`>` — invisibly to every mask
-// below (round 4, finding 4).
+// below.
 const HTML_ENTITIES: Record<string, string> = {
   '&quot;': '"',
   '&apos;': "'",

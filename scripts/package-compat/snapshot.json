@@ -218,6 +218,7 @@
         "dist/types/harness/kernel/adapters/agents/agent-vendors.d.ts",
         "dist/types/harness/kernel/adapters/code-host/github/resolve-repo.d.ts",
         "dist/types/harness/kernel/adapters/code-host/github/strip-code.d.ts",
+        "dist/types/harness/kernel/config/catalogue.d.ts",
         "dist/types/harness/kernel/config/loader/config-loader.d.ts",
         "dist/types/harness/kernel/config/loader/config-provider.d.ts",
         "dist/types/harness/kernel/config/schema/config-schema.d.ts",

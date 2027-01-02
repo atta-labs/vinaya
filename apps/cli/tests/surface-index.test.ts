@@ -10,7 +10,7 @@ import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface
  * Enforces the layering rule against the real source tree — no hand-maintained
  * table as input.
  *
- * Predicate (Principal ruling, Issue #418): for a command's entry function,
+ * Predicate (a Principal ruling): for a command's entry function,
  * collect every call expression — transitively through same-file helpers —
  * whose callee resolves to an export of apps/cli/src/lib/** or of another
  * apps/cli/src/commands/*.ts file. Calls into harness/ (policy)

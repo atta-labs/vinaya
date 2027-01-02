@@ -15,6 +15,7 @@
  * `apps/vinaya/specs/vinaya-spec.md` — named a path that exists in no
  * checkout of this repo (a review finding).
  */
+import type { KernelSettings } from '../../config/loader/config-provider.js'
 import type { CheckEntry } from '../../config/schema/config-schema'
 import type { CheckSpec } from './contract'
 
@@ -75,7 +76,8 @@ export function isValidNamespacedKey(key: string): boolean {
  * algorithm section): which state a key resolves to never depends on
  * config-file key order, but render order legitimately follows file order.
  */
-export function resolveChecks(core: CheckSpec[], configChecks: Record<string, CheckEntry> | undefined): ResolveResult {
+export function resolveChecks(core: CheckSpec[], settings: KernelSettings | undefined): ResolveResult {
+  const configChecks = settings?.get('checks') as Record<string, CheckEntry> | undefined
   const resolved: ResolvedCheck[] = core.map((spec) => ({ name: spec.name, state: 'default', source: 'core', spec }))
   const failures: ResolverFailure[] = []
 

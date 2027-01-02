@@ -470,8 +470,8 @@ export type TaskStartResult = z.infer<typeof TaskStartResultSchema>
  *
  * The ADDRESS FORM is part of the identity, in two deliberate ways. A
  * standalone-Issue target hashes an `{ form: 'issue', issue }` shape no tranche
- * target can ever produce, so `{ issue: 729 }` and a tranche ordinal that
- * happens to resolve to Issue 729 are different requests and never share a
+ * target can ever produce, so an Issue target and a tranche ordinal that
+ * happens to resolve to the same Issue are different requests and never share a
  * claim — two addresses collapsing into one claim by accident is the failure
  * this shape rules out. A tranche target hashes exactly the shape it always
  * has, byte for byte, so every identity a tranche start computed before

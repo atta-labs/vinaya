@@ -172,7 +172,7 @@ function readManifest(repoRoot: string): ConfigRead {
 }
 
 // ---------------------------------------------------------------------------
-// issue-545, O2 — `rings.ring1_forgeWriteInterception`/`ring2_asyncAudits`
+// `rings.ring1_forgeWriteInterception`/`ring2_asyncAudits`
 // migration. Before this fix `false` (the starter default) meant "run the
 // ring" and `true` meant "skip it" — inverted from what the keys say. The
 // fix flips the meaning (`true` now runs, `false` now skips) and moves the

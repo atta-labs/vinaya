@@ -25,7 +25,7 @@ function keptEntry(key: string, revalidate: number | false, value?: KeptReply): 
       if (value === undefined) throw new Error('nothing kept')
       return value
     },
-    ['live-statistics-whole-v3', key],
+    ['live-statistics-whole-3', key],
     { revalidate }
   )()
 }

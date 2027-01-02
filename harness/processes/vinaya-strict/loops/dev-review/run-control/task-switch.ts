@@ -20,7 +20,7 @@ import { type AgentVendor, type DispatchEffort, isDispatchEffort } from '../disp
 import { developerBranchAndTitleFor, developerBranchFor, findOpenPrForBranch } from '../driver/developer-dispatch.js'
 import {
   answersPause,
-  escalationIdFor,
+  escalationIdOfPause,
   isDriverPidAlive,
   pauseStatePath,
   readDriverLock,
@@ -385,7 +385,7 @@ function readPauseAnswer(
     const answer = readResolution(
       defaultControlStoreDeps(() => tasksExecutionRoot(runtimeDir)),
       task,
-      held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
+      escalationIdOfPause(held)
     )
     if (answer.status === 'corrupt') return 'unreadable'
     if (answer.status === 'absent' || !answersPause(held, answer.value))

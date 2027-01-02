@@ -7,7 +7,7 @@ import { Badge, Card, cn, Heading, Text } from '@vinaya/ui'
 const FADE = 'transition-[opacity,transform] duration-[400ms] motion-reduce:transition-none'
 const shown = (on: boolean) => (on ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0')
 
-// The milestone report: the checkout-v2 milestone, its four figures and where the time went, read from the process
+// The milestone report: the example checkout milestone, its four figures and where the time went, read from the process
 // fixtures so every page that shows it tells one story.
 const REPORT_FIGURES = improveStats.map((stat) => ({
   label: stat.label,

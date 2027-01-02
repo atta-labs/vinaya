@@ -42,7 +42,15 @@ import {
   resolveLocalCopySettings
 } from './local-copy-writer.js'
 import { InvalidConfigError } from '../config/loader/config-loader.js'
-import { configProvider, type ProvidedConfig, readConfigIfValid } from '../config/loader/config-provider.js'
+import {
+  configProvider,
+  loadDefaultBranchSettings,
+  loadDefaultBranchSettingsAsync,
+  logsOf,
+  readSettingsIfValid,
+  settingsFrom,
+  type KernelSettings
+} from '../config/loader/config-provider.js'
 import {
   type LogsDestination,
   resolveLogsHeaderValues,
@@ -167,7 +175,7 @@ export function describeFolderFallback(reason: FolderFallbackReason): string {
 export type LogSinkDeps = {
   /** Restricts this sink to a local folder, even when a server is configured. */
   folderOnly?: boolean
-  readConfig: () => ProvidedConfig | null
+  readSettings: () => KernelSettings
 
   /** Trust asserted by a caller that structurally knows the producer; absent uses the derived default. */
   provenance?: Provenance
@@ -355,12 +363,8 @@ export function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Prom
   })
 }
 
-async function safeLoadTrustAnchorConfig(): Promise<ProvidedConfig | null> {
-  return withDeadline(
-    configProvider().loadTrustAnchorConfigAsync(undefined, { quiet: true }),
-    LOG_DESTINATION_ANCHOR_DEADLINE_MS,
-    null
-  )
+async function safeLoadTrustAnchorConfig(): Promise<KernelSettings | null> {
+  return withDeadline(loadDefaultBranchSettingsAsync({ quiet: true }), LOG_DESTINATION_ANCHOR_DEADLINE_MS, null)
 }
 
 /**
@@ -427,15 +431,16 @@ export function logsCredentialMissing(headers: Record<string, string> | undefine
 }
 
 export function resolveLogDestinationFrom(input: {
-  localConfig: ProvidedConfig | null
-  trustAnchorConfig: ProvidedConfig | null
+  localSettings: KernelSettings
+  trustAnchorSettings: KernelSettings | null
   unattended: boolean
   env: NodeJS.ProcessEnv
   defaultFolder: string
   repoRoot?: string | null
   folderOnly?: boolean
 }): ResolvedLogDestination {
-  if (input.localConfig?.logs === false || (input.unattended && input.trustAnchorConfig?.logs === false)) {
+  const branch = input.trustAnchorSettings
+  if (input.localSettings.get('logs') === false || (input.unattended && branch?.get('logs') === false)) {
     return { kind: 'none', reason: 'logs: false disables Log recording' }
   }
 
@@ -453,7 +458,8 @@ export function resolveLogDestinationFrom(input: {
   if (spoolDir !== undefined && spoolDir.trim() !== '') {
     return { kind: 'folder', folder: spoolDir }
   }
-  const local = resolveLogsSetting(input.localConfig)
+  const local = resolveLogsSetting(logsOf(input.localSettings))
+  const anchor = branch === null ? null : logsOf(branch)
   let effective: LogsDestination | null = null
   // Set only when an unattended run declared a `logs.url` server destination
   // the trust-anchor gate then refused — the one case O2 exists to make
@@ -462,7 +468,7 @@ export function resolveLogDestinationFrom(input: {
   let fallbackReason: FolderFallbackReason | undefined
   if (input.unattended) {
     if (local) {
-      effective = resolveTrustAnchorLogsDestination(local, input.trustAnchorConfig)
+      effective = resolveTrustAnchorLogsDestination(local, anchor)
       if (effective === null && 'url' in local) {
         // `null` trust-anchor config means the default branch's config could
         // not be read at all (offline/unauthenticated/timed-out `gh`, or no
@@ -470,12 +476,12 @@ export function resolveLogDestinationFrom(input: {
         // does not declare this url. The two are different incidents with
         // different fixes, so they are named apart rather than collapsed.
         fallbackReason =
-          input.trustAnchorConfig === null
+          branch === null
             ? { kind: 'anchor-unreadable', intendedUrl: local.url }
             : { kind: 'anchor-mismatch', intendedUrl: local.url }
       }
     } else {
-      effective = resolveLogsSetting(input.trustAnchorConfig)
+      effective = resolveLogsSetting(anchor)
     }
   } else {
     effective = local
@@ -563,7 +569,7 @@ export const LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS = 30_000
 /** Fresh reads a missed trust-anchor read gets per repository after the first, and re-resolutions a sink makes after its first; past this the fallback stands for the process. */
 export const LOG_DESTINATION_ANCHOR_MAX_RETRIES = 5
 
-type TrustAnchorSlot = { reading: Promise<ProvidedConfig | null>; retries: number; missedAt: number | null }
+type TrustAnchorSlot = { reading: Promise<KernelSettings | null>; retries: number; missedAt: number | null }
 
 /**
  * The per-repository trust-anchor cache behind `processTrustAnchor`, built
@@ -573,15 +579,15 @@ type TrustAnchorSlot = { reading: Promise<ProvidedConfig | null>; retries: numbe
  * throws counts as a miss.
  */
 export function createTrustAnchorCache(
-  read: () => Promise<ProvidedConfig | null>,
+  read: () => Promise<KernelSettings | null>,
   now: () => number = Date.now,
   bounds: { retryIntervalMs: number; maxRetries: number } = {
     retryIntervalMs: LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS,
     maxRetries: LOG_DESTINATION_ANCHOR_MAX_RETRIES
   }
-): { get: (repoRoot: string | null) => Promise<ProvidedConfig | null>; clear: () => void } {
+): { get: (repoRoot: string | null) => Promise<KernelSettings | null>; clear: () => void } {
   const slots = new Map<string | null, TrustAnchorSlot>()
-  const start = (repoRoot: string | null, retries: number): Promise<ProvidedConfig | null> => {
+  const start = (repoRoot: string | null, retries: number): Promise<KernelSettings | null> => {
     const slot: TrustAnchorSlot = {
       reading: Promise.resolve()
         .then(read)
@@ -610,7 +616,7 @@ export function createTrustAnchorCache(
 }
 
 const processTrustAnchorByRepo = createTrustAnchorCache(safeLoadTrustAnchorConfig)
-function processTrustAnchor(repoRoot: string | null): Promise<ProvidedConfig | null> {
+function processTrustAnchor(repoRoot: string | null): Promise<KernelSettings | null> {
   return processTrustAnchorByRepo.get(repoRoot)
 }
 
@@ -619,12 +625,12 @@ function processTrustAnchor(repoRoot: string | null): Promise<ProvidedConfig | n
  * local-copy place opens handles synchronously, so an unattended process's off switch cannot wait on the async read.
  * `null` when the settings cannot be read; the read prints nothing, whatever it meets.
  */
-const defaultBranchSettingsByRepo = new Map<string | null, ProvidedConfig | null>()
-function defaultBranchSettingsNow(repoRoot: string | null): ProvidedConfig | null {
+const defaultBranchSettingsByRepo = new Map<string | null, KernelSettings | null>()
+function defaultBranchSettingsNow(repoRoot: string | null): KernelSettings | null {
   if (defaultBranchSettingsByRepo.has(repoRoot)) return defaultBranchSettingsByRepo.get(repoRoot) ?? null
-  let settings: ProvidedConfig | null
+  let settings: KernelSettings | null
   try {
-    settings = configProvider().loadTrustAnchorConfig({ quiet: true })
+    settings = loadDefaultBranchSettings({ quiet: true })
   } catch {
     settings = null
   }
@@ -667,7 +673,7 @@ async function defaultResolveLogDestination(
   env: NodeJS.ProcessEnv,
   folderOnly = false
 ): Promise<ResolvedLogDestination> {
-  const localConfig = readConfigIfValid()
+  const localSettings = readSettingsIfValid()
   // THIS process's own classification, never the event env's: `dispatchRole`
   // hands its sink a synthetic env carrying the CHILD's `VINAYA_ROLE` for
   // attribution, and reading trust from that would treat an attended parent
@@ -678,9 +684,9 @@ async function defaultResolveLogDestination(
   // one read for it.
   const repoRoot = repoRootSync()
   const destination = resolveLogDestinationFrom({
-    localConfig,
+    localSettings,
     folderOnly,
-    trustAnchorConfig: unattended ? await processTrustAnchor(repoRoot) : null,
+    trustAnchorSettings: unattended ? await processTrustAnchor(repoRoot) : null,
     unattended,
     env,
     defaultFolder: join(await logRuntimeDir(repo), 'logs'),
@@ -708,28 +714,30 @@ async function defaultResolveLogDestination(
  * before the decision.
  */
 export function unresolvedLogDestination(env: NodeJS.ProcessEnv): ResolvedLogDestination {
-  const loaded = readConfigIfValid()
-  if (loaded?.logs === false) return { kind: 'none', reason: 'logs: false disables Log recording' }
+  const loaded = readSettingsIfValid()
+  if (loaded.get('logs') === false) return { kind: 'none', reason: 'logs: false disables Log recording' }
   if (hostFromEnv(env) === 'ci') {
     return {
       kind: 'none',
       reason: 'the process ended before its log destination was resolved, and a CI job never records to a folder'
     }
   }
-  if (loaded?.logs && loaded.logs.url !== undefined) {
-    const server = withoutRealServerInTests({ kind: 'server', url: loaded.logs.url })
+  const url = loaded.get('logs.url') as string | undefined
+  if (url !== undefined) {
+    const server = withoutRealServerInTests({ kind: 'server', url })
     if (server.kind === 'none') return server
   }
-  const localConfig = loaded?.logs && loaded.logs.url !== undefined ? { ...loaded, logs: undefined } : loaded
+  // A server is never chosen here, and a file naming one names no folder, so the destination rule is asked with none.
+  const localSettings = url === undefined ? loaded : settingsFrom(null)
   const unattended = isUnattendedProcess(process.env)
   const repoRoot = repoRootSync()
   const runtimeDir =
     process.env[RUNTIME_DIR_ENV_KEY] ||
-    resolveRuntimeDir({ repo: null, localConfig, trustAnchorConfig: null, unattended, repoRoot })
+    resolveRuntimeDir({ repo: null, localSettings: loaded, trustAnchorSettings: null, unattended, repoRoot })
   const defaultFolder = join(runtimeDir, 'logs')
   const resolved = resolveLogDestinationFrom({
-    localConfig,
-    trustAnchorConfig: null,
+    localSettings,
+    trustAnchorSettings: null,
     unattended,
     env,
     defaultFolder,
@@ -756,8 +764,8 @@ export async function resolveUnattendedLogDestination(
   const repo = resolved && isSafeRepoSegment(resolved.owner) && isSafeRepoSegment(resolved.repo) ? resolved : null
   const repoRoot = repoRootSync()
   return resolveLogDestinationFrom({
-    localConfig: readConfigIfValid(),
-    trustAnchorConfig: await processTrustAnchor(repoRoot),
+    localSettings: readSettingsIfValid(),
+    trustAnchorSettings: await processTrustAnchor(repoRoot),
     unattended: true,
     env,
     defaultFolder: join(await logRuntimeDir(repo), 'logs'),
@@ -780,8 +788,9 @@ export async function resolveUnattendedServerSetting(): Promise<{
   url: string
   headers?: Record<string, string>
 } | null> {
-  const local = resolveLogsSetting(readConfigIfValid())
-  const anchor = await processTrustAnchor(repoRootSync())
+  const local = resolveLogsSetting(logsOf(readSettingsIfValid()))
+  const branch = await processTrustAnchor(repoRootSync())
+  const anchor = branch === null ? null : logsOf(branch)
   const effective = local ? resolveTrustAnchorLogsDestination(local, anchor) : resolveLogsSetting(anchor)
   return effective && 'url' in effective ? { url: effective.url, headers: effective.headers } : null
 }
@@ -912,7 +921,7 @@ export function telemetryOutboxRoot(): string {
  * The retry-queue outbox path `log()` itself appends to first for a
  * `logs.url` server destination (O2) — keyed by repo (or `unresolved`, never
  * a value from an unvalidated `resolveRepo()` result) and by Issue (or
- * `none`), never by PR (task 2, `harness/kernel/log/log.md`).
+ * `none`), never by PR (`harness/kernel/log/log.md`).
  */
 export function outboxPathFor(
   deps: Pick<LogSinkDeps, 'outboxRoot'>,
@@ -1227,7 +1236,7 @@ function requireBranchIssueResolver(resolver: unknown, builder: string): void {
  */
 function defaultDeps(): Omit<LogSinkDeps, 'resolveBranchIssue' | 'resolveHeadSha'> {
   return {
-    readConfig: () => readConfigIfValid(),
+    readSettings: () => readSettingsIfValid(),
     outboxRoot: () => join(configProvider().homeDir, 'outbox'),
     home: () => homedir(),
     hostname: () => osHostname(),
@@ -1583,7 +1592,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   // (below) so a retry decides the destination for the same caller.
   let contextEnv: NodeJS.ProcessEnv = {}
   const resolveDestination = async (repo: RepoRef | null, env: NodeJS.ProcessEnv): Promise<ResolvedLogDestination> =>
-    deps.readConfig()?.logs === false
+    deps.readSettings().get('logs') === false
       ? { kind: 'none', reason: 'logs: false disables Log recording' }
       : await deps.resolveLogDestination(repo, env, deps.folderOnly)
   const context = (): Promise<SinkContext> => {
@@ -1971,7 +1980,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
     try {
       const call = snapshot()
       let ctx =
-        deps.readConfig()?.logs === false
+        deps.readSettings().get('logs') === false
           ? {
               repo: null,
               doctrine: 'unknown',
@@ -1980,7 +1989,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
           : settledContext
       if (ctx === undefined) {
         const destination =
-          deps.readConfig()?.logs === false
+          deps.readSettings().get('logs') === false
             ? { kind: 'none' as const, reason: 'logs: false disables Log recording' }
             : deps.unresolvedLogDestination(deps.env())
         if (destination.kind === 'folder' && !opts.quiet) {
@@ -2235,14 +2244,14 @@ function flushRegisteredWriters(since: number): Promise<void> {
  * the one rule behind every send of a local copy, whichever writer asks.
  */
 export async function resolveProcessOtlpAddress(source: {
-  readConfig: () => ProvidedConfig | null
+  readSettings: () => KernelSettings
   env: () => NodeJS.ProcessEnv
 }): Promise<OtlpAddressDecision> {
   const { resolveOtlpAddress } = await import('./otlp-address.js')
   const unattended = isUnattendedProcess(process.env)
   return resolveOtlpAddress({
-    localConfig: source.readConfig(),
-    trustAnchorConfig: unattended ? await processTrustAnchor(repoRootSync()) : null,
+    localSettings: source.readSettings(),
+    trustAnchorSettings: unattended ? await processTrustAnchor(repoRootSync()) : null,
     unattended,
     env: source.env()
   })
@@ -2261,7 +2270,10 @@ export function processLocalCopyPlace(repository: string | undefined): LocalCopy
       cwd: base.cwd(),
       handedRuntimeDir: base.env()[RUNTIME_DIR_ENV_KEY],
       unattended: isUnattendedProcess(process.env),
-      defaultBranchLogs: () => defaultBranchSettingsNow(repoRootSync())
+      defaultBranchLogs: () => {
+        const branch = defaultBranchSettingsNow(repoRootSync())
+        return branch === null ? null : { logs: branch.get('logs') }
+      }
     },
     repository
   )

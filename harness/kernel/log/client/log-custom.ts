@@ -20,7 +20,7 @@ import {
   CUSTOM_EVENT_NAME_PATTERN,
   checkCustomEvent
 } from '../custom'
-import { readConfigIfValid } from '../../config/loader/config-provider.js'
+import { readSettingsIfValid } from '../../config/loader/config-provider.js'
 import { type RunRecorder, runRecorder } from '../run-recorder.js'
 
 /** The run handle the record is written through; `undefined` while recording is off. */
@@ -45,8 +45,8 @@ export type EmitCustomEventDeps = {
 export const LOG_EMIT_COMMAND = 'log.emit'
 
 const defaultDeps: EmitCustomEventDeps = {
-  // The composed schema validated `logs.events` against `CustomEventDeclarationsSchema`.
-  declarations: () => ((readConfigIfValid()?.logs || undefined)?.events as CustomEventDeclarations | undefined) ?? {},
+  // The loader's composed schema validated `logs.events` against `CustomEventDeclarationsSchema`.
+  declarations: () => (readSettingsIfValid().get('logs.events') as CustomEventDeclarations | undefined) ?? {},
   handle: (scope) => runRecorder().handle(undefined, scope.repository, scope.workRef)
 }
 

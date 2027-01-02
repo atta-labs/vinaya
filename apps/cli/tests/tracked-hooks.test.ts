@@ -1,6 +1,6 @@
 import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
-// Tracked hooks (atta-labs/attalabs#927) — ring 0 must survive a clone.
+// Tracked hooks — ring 0 must survive a clone.
 //
 // The defect: a `.git/hooks` install writes hooks git never versions, so the
 // manifest survives every clone while the hooks do not — the installing
@@ -330,7 +330,7 @@ describe('ring 0 survives a clone', () => {
 })
 
 // ---------------------------------------------------------------------------
-// commit-msg — git actually fires the installed hook (issue-989)
+// commit-msg — git actually fires the installed hook
 // ---------------------------------------------------------------------------
 describe('commit-msg hook fires on a real commit (issue-989)', () => {
   it('refuses a bad header and accepts a good one, through the hook git actually runs', async () => {
@@ -502,7 +502,7 @@ describe('upgrade migrates a legacy .git/hooks install', () => {
   }, 20_000)
 
   it('the post-merge arm guard: on an already-migrated manifest, refuses to arm while a foreign raw hook would be disabled — then arms once it is gone', async () => {
-    // The round-1 reviewer's reproduction: machine A has its own active raw
+    // A reviewer's reproduction: machine A has its own active raw
     // hook; machine B (which cannot see it — raw hooks never travel with a
     // clone) migrates and merges. A pulls and runs upgrade — arming must
     // refuse exactly like the migration branch would have on A.
