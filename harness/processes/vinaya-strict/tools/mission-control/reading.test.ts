@@ -24,6 +24,7 @@ import {
   terminalTestCount
 } from './picture'
 import { createRecordFollow } from '../follow-records'
+import { START_REFUSAL_KINDS } from '../../loops/dev-review/run-control/start-refusal'
 import { writtenPauseCodes } from '@harness/kernel/log/fixtures/pause-codes'
 import { pauseWords, reasonWaitsOn } from '@harness/kernel/log/client/narration'
 import type { TerminalLine } from '../record-lines'
@@ -1679,6 +1680,7 @@ describe('the records are the only reading', () => {
       'HELD_LATE_TASKS_KEPT',
       'HELD_SESSION_TASKS_KEPT',
       'LEFT_RUNS_KEPT',
+      'START_REFUSAL_WORDS',
       'permittedNarratable',
       'reasonSentence',
       'reduceAllRecords',
@@ -3617,5 +3619,159 @@ describe('the record reading — each use of the Advisor', () => {
     expect(shown).toContain('The Advisor refused to answer.')
     expect(shown).not.toContain(secret)
     expect(task.rounds[0]?.advice?.[0]?.advisor.reason).toBe('unknown')
+  })
+})
+
+describe('the record reading — a refused start', () => {
+  /** What one refused command writes, on a trace of its own: the refusal under its task, then its own end with none. */
+  async function refusedStart(task: number, kind = 'task_not_ready', startAt = T0): Promise<RecordEvent[]> {
+    runCounter += 1
+    const runId = `refused-${task}-${runCounter}`
+    const start = openLog(runId, task)
+    start.command.completed({ action: 'task_start', target: `issue:${task}`, result: 'refused', errorType: kind })
+    await start.shutdown()
+    const end = openLog(runId, null)
+    end.command.completed({ action: 'cli_command', target: 'task run', result: 'refused', errorType: '2' })
+    await end.shutdown()
+    // Two writers of one millisecond are read in either order: put them back in the order written.
+    const written = await recordsOf(runId, startAt)
+    const events = ['task_start', 'cli_command'].map((action, i) => {
+      const event = written.find((e) => e.record.attributes[A.action] === action) as RecordEvent
+      return { ...event, position: i + 1, receivedAt: startAt + i }
+    })
+    expect(events.map((e) => [e.record.traceId, e.record.attributes[A.workRef]])).toEqual([
+      [written[0]?.record.traceId, String(task)],
+      [written[0]?.record.traceId, undefined]
+    ])
+    return events
+  }
+
+  /** The events read after what the picture has read already. */
+  const readOn = (picture: Picture, events: RecordEvent[]): Picture =>
+    reduceAllRecords(
+      picture,
+      events.map((event, i) => ({ ...event, position: (picture.readThrough ?? 0) + 1 + i }))
+    )
+  const fromNothing = () => tick(emptyPicture(), T0).picture
+  const row = ({ terminal: _terminal, terminalTestRuns: _runs, terminalMemory: _memory, ...rest }: TaskPicture) => rest
+
+  it('needs a look at once and however long it is silent, and a person acts', async () => {
+    const picture = readOn(fromNothing(), await refusedStart(960))
+    const later = tick(picture, T0 + 60 * MIN).picture
+    for (const task of [only(picture), only(later)]) {
+      expect(task).toMatchObject({
+        state: 'needs_a_look',
+        amber: false,
+        whoActs: 'the Principal',
+        command: null,
+        decision: null,
+        attentionSince: T0,
+        lastSign: T0,
+        loopIds: [],
+        nowLine: "The start was refused because the task's plan is not ready to start."
+      })
+    }
+    expect(picture.loops).toEqual({})
+  })
+
+  it('says in plain words why, for every kind a start records', async () => {
+    expect(Object.keys(reading.START_REFUSAL_WORDS).sort()).toEqual([...START_REFUSAL_KINDS].sort())
+    const lines = new Set<string>()
+    for (const kind of START_REFUSAL_KINDS) {
+      const { nowLine } = only(readOn(fromNothing(), await refusedStart(961, kind)))
+      expect(nowLine).toBe(`The start was refused ${reading.START_REFUSAL_WORDS[kind]}.`)
+      if (kind !== 'other') expect(nowLine).not.toContain(kind)
+      expect(nowLine).not.toContain('Stopped:')
+      lines.add(nowLine)
+    }
+    expect(lines.size).toBe(START_REFUSAL_KINDS.length)
+  })
+
+  it('gives the reason of the newest of two refusals, and reads an unknown kind as other', async () => {
+    const older = await refusedStart(962, 'task_held')
+    const newer = await refusedStart(962, 'host_paused')
+    const line = `The start was refused ${reading.START_REFUSAL_WORDS.host_paused}.`
+    expect(only(readOn(readOn(fromNothing(), older), newer)).nowLine).toBe(line)
+    expect(only(readOn(readOn(fromNothing(), newer), older)).nowLine).toBe(line)
+    const unknown = only(readOn(fromNothing(), await refusedStart(962, 'a_kind_of_later')))
+    expect(unknown.nowLine).toBe(`The start was refused ${reading.START_REFUSAL_WORDS.other}.`)
+  })
+
+  it('reads the row of a task that then starts as that of any started task', async () => {
+    const refused = readOn(fromNothing(), await refusedStart(963))
+    const { runId } = startRun(963)
+    const task = only(readOn(refused, await recordsOf(runId, T0 + 5 * MIN)))
+    expect(task).toMatchObject({ state: 'running', reason: null, waitedMs: 0, attentionSince: null })
+    expect(task.loopIds).toHaveLength(1)
+    expect(task.signals).not.toHaveProperty('refusal')
+    const text = [task.nowLine, ...task.feed.map((entry) => entry.text)].join(' ')
+    expect(text).not.toContain('refused')
+  })
+
+  it('drops the refusal at the record of a start that went on', async () => {
+    const refused = readOn(fromNothing(), await refusedStart(964))
+    const runId = `went-on-${++runCounter}`
+    const log = openLog(runId, 964)
+    log.command.completed({ action: 'task_start', target: 'issue:964', result: 'ok' })
+    await log.shutdown()
+    const task = only(readOn(refused, await recordsOf(runId, T0 + MIN)))
+    expect(task).toMatchObject({ state: 'running', reason: null, nowLine: 'Running.' })
+  })
+
+  it.each(['running', 'needs_you', 'presumed_dead'] as const)(
+    'changes nothing in the row of a %s task',
+    async (state) => {
+      const { runId, log } = startRun(965)
+      log.round.started({ number: 1 })
+      if (state === 'needs_you') log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
+      let picture = readOn(fromNothing(), await recordsOf(runId))
+      const now = state === 'presumed_dead' ? T0 + 60 * MIN : T0 + MIN
+      picture = tick(picture, now).picture
+      const before = only(picture)
+      expect(before.state).toBe(state)
+      const after = readOn(picture, await refusedStart(965, 'task_running', now))
+      expect(row(only(after))).toEqual(row(before))
+      expect(after.loops).toEqual(picture.loops)
+      expect(only(tick(after, now).picture).state).toBe(state)
+    }
+  )
+
+  it('puts a task held only for an agent session on the board as refused', async () => {
+    const runId = `refused-chat-${++runCounter}`
+    const chat = connect({
+      runId,
+      repository: 'acme/widgets',
+      repoRoot,
+      runtimeDir: join(logRoot, 'runtime'),
+      destination: { folder: join(logRoot, 'logs') },
+      workRef: '966',
+      processName: 'claude-code',
+      onError: (error) => writeErrors.push(error)
+    })
+    chat.run.started({ process: 'claude-code' })
+    await chat.shutdown()
+    const held = readOn(fromNothing(), await recordsOf(runId))
+    expect(held.tasks).toEqual([])
+    const picture = readOn(held, await refusedStart(966))
+    expect(only(picture).state).toBe('needs_a_look')
+    expect(picture.held).toBeUndefined()
+    expect(Object.values(picture.loops)).toEqual([966])
+  })
+
+  it('leaves off the board a task held only for its merge, and one that has left', async () => {
+    const runId = `refused-merged-${++runCounter}`
+    const log = openLog(runId, 967)
+    log.change.merged({ when: T0 })
+    await log.shutdown()
+    const held = readOn(fromNothing(), await recordsOf(runId))
+    const after = readOn(held, await refusedStart(967))
+    expect(after.tasks).toEqual([])
+    expect(row(after.held?.['967'] as TaskPicture)).toEqual(row(held.held?.['967'] as TaskPicture))
+
+    const run = startRun(968)
+    run.log.change.merged({ when: T0 })
+    const merged = readOn(fromNothing(), await recordsOf(run.runId))
+    const left = tick(merged, T0 + CHANGE_LEAVES_AFTER_MS).picture
+    expect(readOn(left, await refusedStart(968)).tasks).toEqual([])
   })
 })

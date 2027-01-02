@@ -20,15 +20,15 @@
  * truthful source there. On `edit <n>`, the target PR's ACTUAL head branch is
  * fetched from the forge (`gh pr view <n> --json headRefName`) — the local
  * checkout/env says nothing about PR #n, and deriving gates from it let task-PR
- * body edits from a `main` checkout silently skip `closes-n`/`verify-task`
- * (#417, bundled finding). A failed forge fetch is a hard refusal, never a
+ * body edits from a `main` checkout silently skip `closes-n`/`verify-task`.
+ * A failed forge fetch is a hard refusal, never a
  * fallback to the local branch.
  *
  * Gates (all must pass, in order):
  *   0b. single-plan-pr — plan branches only: refuses a diff that touches a
  *                       tranche's topology file when another OPEN PR's
  *                       diff already touches that SAME tranche's topology
- * file (task 19 / #336). Ordinary task-branch
+ * file. Ordinary task-branch
  *                       PRs touch no topology file, so this passes trivially.
  *   1. verify-brief   — brief-section grammar vs the current branch (task
  *                       branches: full contract; plan branches: no-Closes
@@ -74,8 +74,8 @@ function currentBranch(): string {
  * Fetches the target PR's real head branch from the forge. Edit invocations
  * can run from any checkout (a Principal session on `main`, most commonly),
  * so the local branch/`BRANCH` env says nothing about which gate set applies
- * to the PR being edited — the forge is the only truthful source (#417,
- * bundled finding). Fails loud/closed: a failed fetch is never silently
+ * to the PR being edited — the forge is the only truthful source.
+ * Fails loud/closed: a failed fetch is never silently
  * replaced with `currentBranch()`, which would reopen the exact gate bypass
  * this function exists to close.
  */
@@ -274,7 +274,7 @@ export async function main(): Promise<void> {
 
   // Edit mode: which gate set applies is a property of the TARGET PR, not of
   // whatever checkout/env this command happens to run from — resolve it from
-  // the PR's real head branch on the forge (#417, bundled finding). Create
+  // the PR's real head branch on the forge. Create
   // mode is unchanged: the PR doesn't exist yet, the local branch IS the
   // truthful source there.
   let branch: string

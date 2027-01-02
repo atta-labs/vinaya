@@ -170,7 +170,7 @@ export async function readTaskSurface(task: number, source?: TrackerSource): Pro
   return parsed.ok ? parsed.value : null
 }
 
-/** issue-711 O1 — this driver's base is always `main`, the same hardcoded base `gitRevParseOriginMain`/`defaultPullDefaultBranch` already use; never the PR's own `baseRefName` (the loop has no forge PR object to read one from). */
+/** This driver's base is always `main`, the same hardcoded base `gitRevParseOriginMain`/`defaultPullDefaultBranch` already use; never the PR's own `baseRefName` (the loop has no forge PR object to read one from). */
 export function defaultPatchIdOf(sha: string): string | null {
   try {
     return patchIdAt('main', sha)

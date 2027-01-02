@@ -29,7 +29,7 @@ describe('sanitizeKey / transcriptPointerPath', () => {
 })
 
 /**
- * `#315`: `sanitizeKey` alone collapses every run of non-alphanumeric
+ * `sanitizeKey` alone collapses every run of non-alphanumeric
  * characters to one `-`, so any two paths of the shape `<prefix><non-alnum
  * run>a<non-alnum run>b` land on the identical `sanitizeKey` output —
  * `/a/b` and `/a-b` are just one instance of an unbounded family of
@@ -59,7 +59,7 @@ describe('transcriptPointerPath — collision resistance (#315)', () => {
 
 describe('resolveTranscriptPath — legacy pointer migration (#315)', () => {
   const NEW_POINTER = transcriptPointerPath('/repo', '/tmp')
-  // The pre-#315 name: sanitizeKey alone, no digest — what a pointer already
+  // The legacy name: sanitizeKey alone, no digest — what a pointer already
   // on disk before this fix shipped (or written by a not-yet-upgraded
   // `track-transcript.sh`) is named.
   const LEGACY_POINTER = `/tmp/claude-transcript-${sanitizeKey('/repo')}.txt`
@@ -202,7 +202,7 @@ describe('resolveTranscriptPath', () => {
   })
 
   it('throws on a stale pointer — the current session id disagrees with the one the pointer was written for', () => {
-    // Regression (code review, PR #800): a worktree reused across sessions
+    // Regression: a worktree reused across sessions
     // can hold a pointer written by a PREVIOUS session, still present
     // because the new session's own Stop hook hasn't fired yet. Silently
     // reading it would reproduce the exact wrong-session-attribution bug
@@ -241,9 +241,9 @@ describe('resolveTranscriptPath', () => {
 })
 
 /**
- * `#328`: the real `import.meta.main` entry point must resolve the
+ * The real `import.meta.main` entry point must resolve the
  * transcript pointer through `hardenedMeteringDeps()`, not hand-rolled
- * `existsSync`/`readFileSync` — the same CWE-59 class `#313` closed at
+ * `existsSync`/`readFileSync` — the same CWE-59 class already closed at
  * every `resolveMeteringCapability` call site (`tokens-metering-io.test.ts`
  * is the sibling pattern this mirrors). These tests call `realDeps()` —
  * the exact function `import.meta.main` calls — rather than rebuilding an
@@ -309,7 +309,7 @@ describe('main', () => {
   })
 
   it('throws rather than emitting a plausible-looking `0/0/—` for a transcript with zero usable messages', () => {
-    // Regression (code review, PR #800): an empty, unparseable, or
+    // Regression: an empty, unparseable, or
     // not-yet-flushed transcript previously formatted as an exact `0/0/—`
     // line — indistinguishable, once parsed, from a session that genuinely
     // spent zero tokens.

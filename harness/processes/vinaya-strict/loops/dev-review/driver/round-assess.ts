@@ -517,7 +517,7 @@ export function engineRateLimitWaitMs(resetEpochSeconds: number | null, nowMs: n
 }
 
 /**
- * Ruling 986-1: the developer dispatch-success history one run
+ * The developer dispatch-success history one run
  * keeps so a resume failure can be classified correctly. Two independent
  * facts, from the SAME latched state so they can never drift:
  *
@@ -562,7 +562,7 @@ export async function assertDispatchOrEscalate(
   isResume: boolean,
   previousDispatchSucceededForVendor: boolean,
   subject: string,
-  // Ruling 986-1: whether the earlier success that makes this a
+  // Whether the earlier success that makes this a
   // stop-and-escalate was in a PREVIOUS round, not this same one. False when
   // the only prior success was this round's own fresh dispatch — e.g. round
   // 1's fresh developer dispatch succeeds, then the same round's resume to

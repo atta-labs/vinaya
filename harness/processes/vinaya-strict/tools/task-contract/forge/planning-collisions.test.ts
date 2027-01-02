@@ -239,7 +239,7 @@ describe('buildCollisionPeers — which peers each scope compares against', () =
   })
 
   it('still compares a pull request that names no task Issue — branch and body match neither the subject nor a substring of it', () => {
-    // #8510 must not match subject 851 through either the branch or the body.
+    // An Issue number that merely starts with the subject's digits must not match it through either the branch or the body.
     const other = pull(862, [A], [], { headRefName: 'task/issue-8510', body: 'Closes #8510\n' })
     const peers = buildCollisionPeers('pull-requests', 851, [], [other], tracked, null)
     expect(peers).toEqual([{ ref: 'pull/862', label: 'pull request #862', files: [A], conflictsWith: [] }])

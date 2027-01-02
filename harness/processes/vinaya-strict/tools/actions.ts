@@ -7,7 +7,7 @@
  * Two consumers read this one list: G3's "no seventh way into
  * GitHub" completeness story (`registry-checks.ts`) targets the
  * `crosses: 'into-github'` subset against `enforcement.md`'s Ring-0 gate rows;
- * task 506's DiagramModel places each action both inside a ring-0 gate (as a
+ * the DiagramModel places each action both inside a ring-0 gate (as a
  * guarded crossing) and on the edge between role/contract nodes (as a seam
  * hand-off). One list, so an `ACTIONS.length`-driven diagram edge count and
  * G3's crossing list can never drift apart.

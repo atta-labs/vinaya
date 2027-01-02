@@ -97,7 +97,7 @@ function wordCount(text: string): number {
  * `[start, end)` char offsets of the `## Objectives` section — from its
  * heading line to the next `##` heading, or the end of `body` — or `null`
  * when no heading is found. `objectivesSectionText` and
- * `body-bare-digits-logic.ts`'s `O<n>.`-prefix exemption (task-run-v1, O2)
+ * `body-bare-digits-logic.ts`'s `O<n>.`-prefix exemption
  * both locate the identical span through this one function, so the two
  * can never disagree on where the section starts or ends.
  */

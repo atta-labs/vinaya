@@ -847,7 +847,7 @@ export type DispatchAuthorization = { authorized: boolean; login: string | null 
  * every automated dispatch already runs under the Principal's own `gh`
  * identity (the same posture every other write in this model takes), so
  * gating the whole command costs no real automation path. Found live
- * (security review, round `1`): the first cut gated only `--agent`, leaving
+ * (security review): the first cut gated only `--agent`, leaving
  * plain posting open to any actor with `gh` write access — precisely the
  * gap a real by-hand recovery once exploited, posting
  * a comment `dispatchTask` never authorized. Checked BEFORE anything
@@ -1124,8 +1124,8 @@ export async function prepareTask(
   // `result.issue` is the real forge Issue number the render step already
   // resolved from the task id — used for every forge read/write below,
   // never `n` (the task id) again. Reusing `n` as an Issue number here was
-  // the live bug: dispatching task 3 posted its brief on Issue #3, an
-  // unrelated merged Issue, because this code used to read `n` here.
+  // the live bug: a dispatch posted its brief on the Issue numbered like the
+  // task id, an unrelated merged Issue, because this code used to read `n` here.
   const issue = result.issue
 
   // O2 — the SAME Issue write gate `task_issue_create`/`task_issue_edit` already

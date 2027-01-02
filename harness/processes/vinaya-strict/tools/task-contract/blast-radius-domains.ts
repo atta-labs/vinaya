@@ -53,8 +53,7 @@ export { LEGACY_PACKAGES_FILE } from '../legacy-paths'
  * Exported so `consumer-enumeration.ts` can resolve every workspace glob
  * (`apps/*` and `packages/*` alike) rather than re-deriving this same glob
  * grammar a second time — `deriveWorkspacePackageDomains` below deliberately
- * narrows to `packages/*` only, which is wrong for that module's purpose
- * (task 10 round-2 ruling item 3).
+ * narrows to `packages/*` only, which is wrong for that module's purpose.
  */
 export function resolveWorkspaceEntry(entry: string, listDirs: (dir: string) => string[]): string[] {
   if (entry.endsWith('/*')) {

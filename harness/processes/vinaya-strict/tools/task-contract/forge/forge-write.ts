@@ -568,7 +568,7 @@ export async function resolveMilestoneAttachOutcome(
  * interception, so brief-schema validation runs exactly as it always has.
  * `false` is the opt-OUT — the only value that changes behavior — and skips
  * brief-schema validation entirely by resolving to an empty section set.
- * (Prior to issue-545/O2 this boolean's sense was inverted; `vinaya upgrade`
+ * (This boolean's sense used to be inverted; `vinaya upgrade`
  * migrates a config still holding the old values.)
  */
 export function resolveSections(kind: 'pr' | 'issue' | 'milestone', retryCommand: string): BriefSection[] {
@@ -3090,7 +3090,7 @@ export async function validateRenderedBriefForIssue(input: {
   // time, before the write lands, and premises at plan time belong to
   // `checkIssuePremises` on this same write: it reads the working tree and
   // omits the deferred ones (O1/O2). Asserting them here instead would refuse
-  // the very write an `after #<n>:` deferral exists to allow — round 2's
+  // the very write an `after #<n>:` deferral exists to allow — a
   // review found exactly that — and would read the HEAD commit, which
   // `skipFreshness` leaves unpinned to the default branch. The render that
   // must assert every premise is the dispatch one (`dispatch-task.ts`), which

@@ -173,7 +173,7 @@ describe('vinaya archive — pre-flight', () => {
   })
 })
 
-// vinaya-token-determinism-v1 task 6 (#273) — the Archivist's own `Tokens: …`
+// The Archivist's own `Tokens: …`
 // row in the provenance comment it already posts.
 describe('renderArchiveTokensLine', () => {
   it('capable, real figures — a parseable `Tokens: …` line', () => {
@@ -374,7 +374,7 @@ describe('vinaya archive — provenance posting (fake `gh` on PATH)', () => {
   })
 })
 
-// rings.ring2_asyncAudits means what it says (issue-545, O2): `true`/absent
+// rings.ring2_asyncAudits means what it says: `true`/absent
 // RUNS the async audits, so the Archivist's real work runs. `false` is the
 // opt-OUT that skips it.
 describe('vinaya archive — rings.ring2_asyncAudits', () => {
@@ -439,7 +439,7 @@ describe('vinaya archive tranche — pre-flight', () => {
 })
 
 // ---------------------------------------------------------------------------
-// vinaya-milestone-model-v1 task 1 — `trancheArchivalStatus` is the pure
+// `trancheArchivalStatus` is the pure
 // derivation `runArchiveTranche` now runs on: "is this tranche done" from its
 // OWN `vinaya/tranche:<slug>`-labeled Issues, never from a Milestone's
 // `?milestone=<number>` Issue listing (which would have returned every
@@ -1129,7 +1129,7 @@ describe('runArchiveTranche — a Milestone stays open while a tranche it declar
         milestoneIssueStates: ['CLOSED']
       },
       async (patchedBody) => {
-        // The injected read would report `self-v1` — the tranche being
+        // The injected read would report the fixture's own tranche — the one being
         // archived — as `planned`, holding its own Milestone open forever if
         // the archived tranche were re-derived rather than taken as complete.
         const exit = await runArchiveTranche(
@@ -2416,7 +2416,7 @@ describe('vinaya archive — over the in-memory tracker', () => {
   })
 })
 
-/** Two open Milestones titled `done-v1`, numbered `1` and `2`, with one closed task on each. */
+/** Two open Milestones with one title, numbered `1` and `2`, with one closed task on each. */
 async function twinsFixture(options: MemoryTrackerOptions = {}): Promise<Tracker> {
   const twin = { title: 'done-v1', state: 'open' as const }
   const tracker = numbered({ groups: [twin, twin], ...options })
