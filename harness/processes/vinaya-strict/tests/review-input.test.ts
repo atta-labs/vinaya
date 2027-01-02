@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, wr
 import { dirname, join } from 'node:path'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
-import { writeHeldVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
+import { REVIEW_DIRECTION_RULES, writeHeldVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
 import { readReviewDiff, reviewBaseOf } from '../bin/run-engine'
 import { buildVerifiedReviewerCandidate } from '../loops/dev-review/driver/reviewer-isolation'
 import {
@@ -483,6 +483,53 @@ describe('the Vinaya review input', () => {
     const prompt = renderVinayaReviewerPrompt('reviewer', facts, roles[0] ?? null, null, repair)
     expect(prompt).toContain('This round reviews a conflict repair')
     expect(prompt).toContain(roles[0]?.paths?.diff as string)
+  })
+
+  test('a conflict repair, disputed findings and assumptions each carry the review direction rules once', () => {
+    const facts: ReviewerPromptFacts = {
+      objectives: 'O1. Do the thing.',
+      resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
+      rulings: [],
+      ciConclusion: 'not_run',
+      revision: 'rev',
+      manifest: {
+        headSha: 'a'.repeat(40),
+        baseSha: 'e'.repeat(40),
+        briefHash: 'b'.repeat(64),
+        objectivesVersion: 'c'.repeat(64),
+        rulingOrdinal: 0,
+        policyDigest: 'd'.repeat(64)
+      },
+      policy: DEFAULT_REVIEW_POLICY
+    }
+    const staged = { dir: '/s', paths: { brief: '/s/b', prBody: '/s/p', diff: '/s/d', priorFindings: '/s/f' } }
+    const repair = {
+      judgedHead: 'j'.repeat(40),
+      head: 'a'.repeat(40),
+      interdiff: '',
+      approvals: { reviewer: '', security: '' }
+    }
+    const contest = {
+      findingId: 'R1-CR-1',
+      severity: 'MAJOR',
+      location: 'src/a.ts:1',
+      description: 'd',
+      file: 'src/a.ts',
+      line: 1
+    }
+    // The prompt is the same for either agent: the renderer is never told which one reads it.
+    for (const role of ['reviewer', 'security'] as const) {
+      const prompts = {
+        repair: renderVinayaReviewerPrompt(role, facts, staged, null, repair),
+        contests: renderVinayaReviewerPrompt(role, facts, staged, null, null, [], [contest]),
+        assumptions: renderVinayaReviewerPrompt(role, facts, staged, null, null, ['The base is current.'])
+      }
+      expect(prompts.repair).toContain('This round reviews a conflict repair')
+      expect(prompts.contests).toContain('CONTESTED FINDINGS')
+      expect(prompts.assumptions).toContain("DEVELOPER'S ASSUMPTIONS")
+      for (const prompt of Object.values(prompts))
+        for (const rule of REVIEW_DIRECTION_RULES) expect(prompt.split(rule)).toHaveLength(2)
+    }
   })
 
   test('finding continuity stages open identities for both reviewer seats', async () => {
