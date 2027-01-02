@@ -1172,3 +1172,182 @@ describe('proseGates.rules — configured writing rules, end to end', () => {
     }
   })
 })
+
+describe('proseGates.productExceptions and dead entries, end to end', () => {
+  const CITATION = '// landed in sample-tranche-v1\n'
+
+  function exceptionsFixture(name: string, files: Record<string, string>, proseGates: Record<string, unknown>): string {
+    const root = initFixture(name)
+    const all = { 'doctrine/glossary.md': '## Glossary\n', 'doctrine/roles/x.md': '# X\n', ...files }
+    for (const [path, content] of Object.entries(all)) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), content)
+    }
+    writeProseGates(root, proseGates)
+    execFileSync('git', ['add', '-A'], { cwd: root })
+    execFileSync('git', ['commit', '-q', '-m', 'Chore: add fixture'], { cwd: root })
+    return root
+  }
+
+  function writeProseGates(root: string, proseGates: Record<string, unknown>): void {
+    writeFileSync(
+      join(root, 'vinaya.config.json'),
+      JSON.stringify({ checks: {}, proseGates: { doctrineRoot: 'doctrine', ...proseGates } }, null, 2)
+    )
+  }
+
+  function run(root: string, env: Record<string, string | undefined> = {}) {
+    const result = Bun.spawnSync(['bun', READER_BIN], {
+      cwd: root,
+      env: checkChildEnv({ PR_BODY: undefined, BASE_SHA: undefined, ...env })
+    })
+    const findings = result.stderr
+      .toString()
+      .split('\n')
+      .filter((line) => line.startsWith('{'))
+      .map((line) => JSON.parse(line) as { severity: string; message: string })
+    return { code: result.exitCode, messages: findings.map((f) => f.message), findings }
+  }
+
+  /** The files the product class reports, each once. */
+  const productHits = (messages: string[]): string[] =>
+    [...new Set(messages.filter((m) => m.includes('in product code')).map((m) => m.split(':')[0] as string))].sort()
+
+  it('a file, a folder, a pattern and a text exception each leave out what they name and nothing else', () => {
+    const root = exceptionsFixture(
+      'exceptions-each',
+      {
+        'src/one.ts': CITATION,
+        'src/folder/deep/two.ts': CITATION,
+        'src/folderx.ts': CITATION,
+        'src/a/x.sample.ts': CITATION,
+        'src/a/b/y.sample.ts': CITATION,
+        'src/quoted.ts': '// accepted-tranche-v2, not-accepted-tranche-v2\n'
+      },
+      {
+        productPaths: ['src'],
+        productExceptions: [
+          { path: './src/one.ts', reason: 'a file' },
+          { path: 'src/folder/', reason: 'a folder' },
+          { path: 'src/*/*.sample.ts', reason: 'a pattern' },
+          { text: 'accepted-tranche-v2', reason: 'a text' }
+        ]
+      }
+    )
+    try {
+      const out = run(root)
+      expect(out.code).toBe(1)
+      expect(productHits(out.messages)).toEqual(['src/a/b/y.sample.ts', 'src/folderx.ts', 'src/quoted.ts'])
+      const quoted = out.messages.filter((m) => m.startsWith('src/quoted.ts'))
+      expect(quoted).toHaveLength(1)
+      expect(quoted[0]).toContain('("not-accepted-tranche-v2")')
+      expect(out.messages.filter((m) => m.includes('matches nothing'))).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('comment findings and specification findings stay for an excepted file or text', () => {
+    const root = exceptionsFixture(
+      'exceptions-other-rules',
+      { 'src/one.ts': CITATION, 'src/notes.md': 'Landed in sample-tranche-v1.\n' },
+      {
+        productPaths: ['src'],
+        specPaths: ['src/notes.md'],
+        sourceComments: { globs: ['src'], severity: 'error' },
+        productExceptions: [
+          { path: 'src', reason: 'all of it' },
+          { text: 'sample-tranche-v1', reason: 'and the text' }
+        ]
+      }
+    )
+    try {
+      const out = run(root)
+      expect(out.code).toBe(1)
+      expect(productHits(out.messages)).toEqual([])
+      expect(out.messages.some((m) => m.startsWith('src/one.ts:1: comment cites'))).toBe(true)
+      expect(out.messages.some((m) => m.startsWith('src/notes.md:1: references'))).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('a file the product paths name by its full path is read even when an exception matches it', () => {
+    const root = exceptionsFixture(
+      'exceptions-named',
+      { 'src/named.ts': CITATION, 'src/other.ts': CITATION },
+      { productPaths: ['src', './src/named.ts'], productExceptions: [{ path: 'src', reason: 'the folder' }] }
+    )
+    try {
+      expect(productHits(run(root).messages)).toEqual(['src/named.ts'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses an entry with no reason, or with both or neither of path and text, naming the key', () => {
+    const root = exceptionsFixture('exceptions-malformed', {}, {})
+    try {
+      const cases: [Record<string, unknown>, string][] = [
+        [{ path: 'src' }, 'proseGates.productExceptions.0.reason'],
+        [{ text: 'x', reason: '  ' }, 'proseGates.productExceptions.0.reason'],
+        [{ path: 'src', text: 'x', reason: 'r' }, 'proseGates.productExceptions.0: needs exactly one'],
+        [{ reason: 'r' }, 'proseGates.productExceptions.0: needs exactly one']
+      ]
+      for (const [entry, named] of cases) {
+        writeProseGates(root, { productExceptions: [entry] })
+        const out = run(root)
+        expect(out.code).toBe(2)
+        expect(out.messages.join('\n')).toContain(named)
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('each kind of dead entry gives one warning and exit 0, whatever the change touches', () => {
+    const root = exceptionsFixture(
+      'exceptions-dead',
+      { 'src/one.ts': '// nothing to cite\n' },
+      {
+        productPaths: ['src', 'gone', 'gone'],
+        productExceptions: [
+          { path: 'src/*.md', reason: 'no such file' },
+          { text: 'never-tranche-v9', reason: 'cited nowhere' }
+        ],
+        sourceComments: { globs: ['no-comments'], allowlist: ['src/absent.ts'] },
+        specPaths: ['no-spec']
+      }
+    )
+    try {
+      const out = run(root, { BASE_SHA: 'HEAD' })
+      expect(out.code).toBe(0)
+      expect(out.findings.every((f) => f.severity === 'warning')).toBe(true)
+      expect(out.messages.sort()).toEqual(
+        [
+          'proseGates.productPaths entry "gone" matches nothing',
+          'proseGates.productExceptions entry "src/*.md" matches nothing',
+          'proseGates.productExceptions entry "never-tranche-v9" matches nothing',
+          'proseGates.sourceComments.globs entry "no-comments" matches nothing',
+          'proseGates.sourceComments.allowlist entry "src/absent.ts" matches nothing',
+          'proseGates.specPaths entry "no-spec" matches nothing'
+        ].sort()
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('a built-in default that matches nothing is silent, and an empty list of exceptions changes nothing', () => {
+    const root = exceptionsFixture('exceptions-none', { '.vinaya/notes.md': 'Landed in sample-tranche-v1.\n' }, {})
+    try {
+      const unset = run(root)
+      expect(unset.code).toBe(1)
+      expect(unset.messages.filter((m) => m.includes('matches nothing'))).toEqual([])
+      writeProseGates(root, { productExceptions: [] })
+      expect(run(root)).toEqual(unset)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

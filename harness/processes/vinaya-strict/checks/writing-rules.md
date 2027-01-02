@@ -104,12 +104,34 @@ stays the default severity of the `source-comment` scope; a rule's own
 class reads the shipped default set: the CLI source, the workflows folder,
 `.vinaya`, and the two package READMEs.
 
+`proseGates.productExceptions` lists what the product rules leave alone. Each
+entry gives a `reason` and exactly one of two things:
+
+- `path` — a repository-relative file or folder, or a pattern with `*` (within
+  one path segment) or `**` (across segments). The product rules do not read a
+  matching file. The comment rules and the specification rules still do. A file
+  that the product paths name by its own full path is read anyway.
+- `text` — one cited text. A product finding whose whole cited text equals it
+  is dropped; a longer or shorter citation is not.
+
+```json
+{ "productExceptions": [{ "path": "src/**/fixtures/*", "reason": "sample data quoting old names" }] }
+```
+
+An entry that matches nothing gives one warning naming the key and the entry,
+whatever the change touches, and never fails the run. The check judges the
+entries of `productPaths`, `productExceptions`, `sourceComments.globs`,
+`sourceComments.allowlist` and `specPaths`. An exception matches nothing when
+its path matches no file the product paths hold, or its text is cited in none
+of them. The built-in default paths are never reported.
+
 `proseGates.published.allow` lists literal text the published pass masks out
 before any rule reads it — the protocol mechanics a reader is meant to learn,
 such as the task branch convention. Unset, the shipped list applies; set, it
 replaces that list.
 
-With none of `proseGates.rules`, `proseGates.productPaths` and
+With none of `proseGates.rules`, `proseGates.productPaths`,
+`proseGates.productExceptions` and
 `proseGates.published.allow` set, every finding is identical to the findings
 before these keys existed.
 
@@ -155,7 +177,10 @@ malformed rule never falls back to no rule. The loader refuses:
 - a `patterns` map naming a scope the rule does not cover, or leaving one of
   its scopes with no pattern when there is no `pattern`;
 - a built-in default moved to a scope it does not ship with;
-- an exempt path or product path outside the repository — absolute, or
+- a product exception with no reason, with both or neither of `path` and
+  `text`, or with any other key;
+- an exempt path, product path or exception path outside the repository —
+  absolute, or
   climbing through `..`;
 - a configured pattern longer than 200 characters;
 - a configured pattern with star height above one, as the `safe-regex2`
