@@ -51,7 +51,8 @@ import {
 import {
   acceptedScopeResultOf,
   effortForRun,
-  escalationIdFor,
+  answersPause,
+  escalationIdOfPause,
   isDriverPidAlive,
   noPushResumeArgv,
   noPushResumeCommandFor,
@@ -420,13 +421,15 @@ function realReadWidenSurfaceFacts(issue: number): WidenSurfaceFacts {
   const root = runtimeDir()
   const pause = readPauseState(root, issue)
   if (pause === null) return { pause, escalationRecorded: false, resolution: null, turnResults: [] }
-  const escalationId = pause.escalationId ?? escalationIdFor(issue, pause.round, pause.head)
+  const escalationId = escalationIdOfPause(pause)
   const store = controlStoreDepsFor(root)
   const resolution = readResolution(store, issue, escalationId)
+  // An answer given before the pause began belongs to the earlier pause, and so does the record under its id.
+  const earlier = resolution.status === 'ok' && !answersPause(pause, resolution.value)
   return {
     pause,
-    escalationRecorded: readEscalationRecord(issue, escalationId, store) !== null,
-    resolution: resolution.status === 'ok' ? resolution.value : null,
+    escalationRecorded: !earlier && readEscalationRecord(issue, escalationId, store) !== null,
+    resolution: resolution.status === 'ok' && !earlier ? resolution.value : null,
     turnResults: readTurnResultRecords(root, issue, pause.round)
   }
 }
@@ -872,7 +875,7 @@ export function widenSurfaceEscalationOf(
       `runTask: ${label}'s pause (reason \`${pause.reason}\`, round ${pause.round}) is not a widen-surface escalation — the round's accepted Developer result asks for no \`widen_surface\` decision. Continue it with \`${continueCommand}\` once its own ruling is settled.`
     )
   }
-  const escalationId = pause.escalationId ?? escalationIdFor(issue, pause.round, pause.head)
+  const escalationId = escalationIdOfPause(pause)
   if (facts.resolution !== null) {
     throw new RunTaskError(
       `runTask: ${label}'s escalation '${escalationId}' already has a consumed '${facts.resolution.decision}' resolution (by ${facts.resolution.authenticatedBy}, from ${facts.resolution.authenticatedFrom}) — replay refused; the Surface is not widened twice. Continue the task with \`${continueCommand}\`.`

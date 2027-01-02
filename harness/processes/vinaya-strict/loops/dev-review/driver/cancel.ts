@@ -19,7 +19,7 @@ import { defaultTerminateInFlightLaunchesOnShutdown } from './runtime-defaults.j
 import { markProcessUnattended } from '@harness/kernel/run-paths.js'
 import { bindPauseToPullRequest } from './pause-resume.js'
 import { escalationPrOf } from './pause-resume.js'
-import { escalationIdFor } from './pause-resume.js'
+import { escalationIdOfPause } from './pause-resume.js'
 import { readEscalationRecord } from './pause-resume.js'
 import { isAgentVendor } from '../dispatch/dispatch.js'
 import type { ResolveEscalation, ResolveEscalationResult } from './pause-resume.js'
@@ -201,7 +201,7 @@ export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelD
     )
   }
   // The same escalation id a resume derives for this pause.
-  let escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
+  let escalationId = escalationIdOfPause(held)
   // The caller-supplied `agent` never decides on its own what gets
   // terminated, since nothing typed is checked against anything persisted.
   // The escalation record carries the agent the run was ACTUALLY

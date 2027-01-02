@@ -5,6 +5,11 @@ import type { WordsToKeep } from './run-words'
 import { noteHandoffCause, pauseCauseOf } from './pause-cause'
 import type { EscalationRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
+  rateLimitBudget,
+  readRateLimitReset,
+  type RateLimitReader
+} from '@harness/kernel/adapters/code-host/github/github-rate-limit'
+import {
   bindPauseToPullRequest,
   noPushResumeCommandFor,
   postIssuePauseComment,
@@ -17,11 +22,13 @@ import {
   type PauseState
 } from '../loops/dev-review/driver/pause-resume'
 import {
+  engineRateLimitPauseDetail,
   isForgeOutagePauseDetail,
   isRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   spendsInfrastructureRetry
 } from '../loops/dev-review/driver/round-assess'
+import { forgeRateLimitErrorOf } from '../loops/dev-review/driver/stop-decision'
 
 // The one place a pause on the Engine path is made durable. Every action whose
 // decision is `pause`, and every error that reaches the runner uncaught, comes
@@ -90,6 +97,8 @@ export interface HandoffDeps {
   bindPauseToPullRequest: typeof bindPauseToPullRequest
   /** Writes one Log event. */
   log: (event: DevReviewLoopEventInput) => void
+  /** Answers the limit's reset for a refused request; absent, the code host is asked. */
+  rateLimitReader?: RateLimitReader
   /** Reports a line to the run's own output; absent, standard error. */
   report?: (line: string) => void
   /** The restarts the supervisor has spent on the task; absent, none. */
@@ -182,12 +191,38 @@ export function commentRetryEvent(
   } as DevReviewLoopEventInput
 }
 
+/** The detail of the pause that waits for the request limit's reset, from the refusal's own message. */
+function rateLimitWaitDetail(message: string, read?: RateLimitReader): string {
+  // The retry wrapper and GitHub CLI command errors can put their own context before the forge's text.
+  const graphql = /(?:^|\n|: )\s*(GraphQL:.*)/.exec(message)?.[1]
+  const budget = rateLimitBudget(graphql ?? message)
+  const reset = /secondary rate limit/i.test(message) ? null : readRateLimitReset(budget, read)
+  return engineRateLimitPauseDetail(budget, reset)
+}
+
+/**
+ * The one place a refused request becomes a wait for its reset: an infrastructure pause whose error is the code
+ * host's request limit takes the waiting detail, whichever step raised it. An error made of the pause's own words is
+ * no typed fact and changes nothing.
+ */
+function waitingForRateLimit(request: PauseRequest, deps: HandoffDeps): PauseRequest {
+  if (request.reason !== 'infrastructure') return request
+  const refused = forgeRateLimitErrorOf(request.error)
+  if (refused === undefined || refused.message === request.detail) return request
+  ;(deps.report ?? defaultReport)(
+    `this pause waits for the request limit's reset; what the step said: ${request.detail}`
+  )
+  const { publicDetail: _publicDetail, ...rest } = request
+  return { ...rest, error: refused, detail: rateLimitWaitDetail(refused.message, deps.rateLimitReader) }
+}
+
 export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps): Handoff {
   // `pending` is the pause still running; `done` is the one that reached the halt. A pause that failed before it
   // leaves neither, so the next call tries again.
   let pending: Promise<HandoffResult> | undefined
   let done: HandoffResult | undefined
-  async function pause(request: PauseRequest): Promise<HandoffResult> {
+  async function pause(raised: PauseRequest): Promise<HandoffResult> {
+    const request = waitingForRateLimit(raised, deps)
     const round = run.round()
     const head = run.head()
     try {

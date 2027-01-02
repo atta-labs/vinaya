@@ -1154,6 +1154,57 @@ describe('pause cause', () => {
     expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
   })
 
+  const limit = () => new Error('gh: API rate limit exceeded for user ID 1. (HTTP 403)')
+  /** The live strict read of `head`, with the named read refused by `refusal`, bare or inside the read's wrapper. */
+  const refusedRead = (refused: 'runs' | 'jobs', wrapped: boolean, refusal: () => Error) => (head: string) =>
+    readRequiredCiLive({ head, ...REQUIRED_CI, now: Date.parse('2026-12-12') }, undefined, {
+      ...(wrapped ? { retry: <T>(read: () => T, name: string) => retryForgeRead(read, () => {}, name) } : {}),
+      gh: (args) => {
+        const jobs = args[1]?.includes('/jobs') === true
+        if (jobs === (refused === 'jobs')) throw refusal()
+        return JSON.stringify({
+          id: 5,
+          path: REQUIRED_CI.workflow,
+          head_sha: head,
+          run_attempt: 1,
+          status: 'in_progress',
+          conclusion: null,
+          html_url: null,
+          created_at: '2026-12-12T00:00:00Z',
+          run_started_at: '2026-12-12T00:00:01Z'
+        })
+      }
+    })
+
+  for (const refused of ['runs', 'jobs'] as const)
+    for (const wrapped of [false, true])
+      test(`a ${refused} read refused for the request limit${wrapped ? ', inside the wrapper,' : ''} waits for the reset and asks nobody`, async () => {
+        const observed = await runV2('claude', {
+          readyTests: READY_CI,
+          stagedBody: PLAN_BODY,
+          requiredCi: [refusedRead(refused, wrapped, limit)]
+        })
+        expect(observed.outcome).toBe('pause:infrastructure')
+        expect(pausedEvents(observed)).toHaveLength(1)
+        expect(pausedEvents(observed)[0]).toMatchObject({ cause: 'forge-rate-limit' })
+        // The waiting detail, with the line that names the record a cancel would answer: no ruling is asked for.
+        expect(observed.pauseDetails).toHaveLength(1)
+        expect(observed.pauseDetails[0]).toStartWith('GitHub rate limit:')
+        expect(observed.pauseDetails[0]).toContain('waits and resumes without a ruling. To cancel by Principal ruling')
+      })
+
+  test('a read refused as unauthorized pauses as an unreadable host', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      requiredCi: [refusedRead('jobs', true, () => new Error('HTTP 401: Bad credentials'))]
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)[0]).toMatchObject({ cause: 'forge-unreadable' })
+    expect(observed.pauseDetails[0]).toStartWith('the required CI on ')
+    expect(observed.pauseDetails[0]).toContain('HTTP 401')
+  })
+
   test('a driver with no strict required-CI reader names ci-setup-failed', async () => {
     const observed = await runV2('claude', {
       readyTests: { mode: 'local' },

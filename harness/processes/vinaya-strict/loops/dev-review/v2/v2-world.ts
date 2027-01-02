@@ -334,6 +334,8 @@ export interface Observed {
   /** The recorded result of each step, in the order the steps ran. */
   steps: Array<{ node: string; exitCode: number; stdout: string }>
   markers: string[]
+  /** Each pause comment's detail, in turn. */
+  pauseDetails: string[]
   published: Array<Record<string, unknown>>
   gateRuns: number
   outcome: string
@@ -1017,13 +1019,18 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
         }
       ])
     )
+  const pauseDetails: string[] = []
   const handoffDeps: HandoffDeps = {
     ...liveHandoffDeps(() => {}),
-    postPauseComment: (_task, _round, _head, _pr, reason) => {
+    // No spent budget to report, so a pause for the request limit asks no forge for its reset.
+    rateLimitReader: () => '{"resources":{}}',
+    postPauseComment: (_task, _round, _head, _pr, reason, detail) => {
+      pauseDetails.push(detail ?? '')
       markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     },
-    postIssuePauseComment: async (_task, _branch, _round, reason) => {
+    postIssuePauseComment: async (_task, _branch, _round, reason, detail) => {
+      pauseDetails.push(detail ?? '')
       markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     }
@@ -1199,6 +1206,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     events: rawEvents.map((event) => `${String(event.kind)}/${String(event.event)}`),
     steps,
     markers,
+    pauseDetails,
     published,
     gateRuns,
     outcome: trace.outcome === 'paused' ? `pause:${trace.pauseReason}` : trace.outcome,

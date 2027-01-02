@@ -147,7 +147,7 @@ import {
   rerunFailedWorkflowJobs,
   type GatePoll
 } from '../loops/dev-review/driver/gate-reading'
-import { CI_PARENT_WAIT_POLL_MS, decideStop } from '../loops/dev-review/driver/stop-decision'
+import { CI_PARENT_WAIT_POLL_MS, decideStop, forgeRateLimitErrorOf } from '../loops/dev-review/driver/stop-decision'
 import {
   buildManifestRecord,
   decideSecurityScan,
@@ -991,10 +991,13 @@ export async function judgeBeforeMechanicalGates(task: TaskInput) {
   const { check, errorClass, output, fix } = refusal.error
   const detail = `${check}: ${output}\n\n${fix}`
   if (errorClass === 'policy_refusal') return { exitCode: BACK, stdout: `${WORKTREE_POLICY_GATE_HEADER}\n\n${detail}` }
+  // The refusal carries the code host's words apart from the pause's own: a request limit is read from those.
+  const refused = forgeRateLimitErrorOf(new Error(output))
   return refuseThrough(task, 'run-mechanical-gates', {
     reason: 'infrastructure',
     detail,
-    cause: 'forge-unreadable'
+    cause: 'forge-unreadable',
+    ...(refused === undefined ? {} : { error: refused })
   })
 }
 
@@ -3044,7 +3047,16 @@ async function validateReviewerOutputs(
 
   // Both reviews stand only for inputs that did not move while the reviewers ran.
   if (inputs !== null && task.currentManifest !== undefined) {
-    const current = await safeReadLater(task.currentManifest)
+    let unread: unknown
+    const readManifest = task.currentManifest
+    const current = await safeReadLater(async () => {
+      try {
+        return await readManifest()
+      } catch (error) {
+        unread = error
+        throw error
+      }
+    })
     const changed = current === null ? null : changedReviewInputs(inputs.manifest, current, task.isToolBriefRepair)
     if (changed === null || changed.length > 0) {
       ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, round)
@@ -3057,9 +3069,10 @@ async function validateReviewerOutputs(
             ? 'the review inputs could not be read again before the verdicts were held, so neither verdict is kept'
             : await inputsChangedDetail(task, reason, inputs.manifest, current!, round)
         // Inputs that could not be read again are a forge read that failed; any other infrastructure reason names none.
+        const refused = forgeRateLimitErrorOf(unread)
         const cause =
           reason === 'infrastructure'
-            ? pauseCauseOf(changed === null ? { siteCause: 'forge-unreadable' } : {})
+            ? pauseCauseOf(changed === null ? { siteCause: 'forge-unreadable', error: refused } : {})
             : undefined
         events.push(
           ...driverDecidedPauseEvents(
@@ -3075,7 +3088,7 @@ async function validateReviewerOutputs(
           reason,
           detail,
           ...(reason === 'infrastructure' && cause !== undefined ? { cause } : {}),
-          ...(reason === 'infrastructure' ? { error: new Error(detail) } : {})
+          ...(reason === 'infrastructure' ? { error: refused ?? new Error(detail) } : {})
         })
         return out(BACK, 'pause', { type: 'pause', reason })
       }

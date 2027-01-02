@@ -81,7 +81,8 @@ import {
   fetchRulings
 } from '../driver/developer-dispatch.js'
 import {
-  escalationIdFor,
+  answersPause,
+  escalationIdOfPause,
   escalationPrOf,
   isDriverPidAlive,
   missingEscalationNextStep,
@@ -472,7 +473,7 @@ export function createTaskResumeHandler(
     const escalationPr = escalationPrOf(held)
     /** Where this pause's own comment was posted, and so where its ruling is read from. */
     const rulingSource = escalationPr === null ? `Issue ${issue}` : `PR ${escalationPr}`
-    let escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
+    let escalationId = escalationIdOfPause(held)
 
     const resolutionRead = readResolution(controlStoreDeps, issue, escalationId)
     const recordedResolution = resolutionRead.status === 'ok' ? resolutionRead.value : null
@@ -482,8 +483,8 @@ export function createTaskResumeHandler(
     // here, and a ruling newer than the pause moves the pause onto a fresh escalation below.
     const spentBeforePause =
       recordedResolution !== null &&
-      heldEscalation !== null &&
-      resolutionPredatesPause(heldEscalation, recordedResolution)
+      (!answersPause(held, recordedResolution) ||
+        (heldEscalation !== null && resolutionPredatesPause(heldEscalation, recordedResolution)))
     const existingResolution = spentBeforePause ? null : recordedResolution
     if (existingResolution) {
       if (existingResolution.decision === 'cancel') {

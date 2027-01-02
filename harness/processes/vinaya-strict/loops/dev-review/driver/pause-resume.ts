@@ -1086,6 +1086,20 @@ export function readPauseState(root: string, task: number): PauseState | null {
   }
 }
 
+/** The id a held pause's answer is looked up under: its own, else the natural id of its task, round and head. */
+export function escalationIdOfPause(held: Pick<PauseState, 'task' | 'round' | 'head' | 'escalationId'>): string {
+  return held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
+}
+
+/** The held pause's own answer as `read` finds it, or null: none recorded, or only one an earlier pause was given. */
+export function answerOfPause<T extends { consumedAt?: string }>(
+  held: PauseState,
+  read: (task: number, escalationId: string) => T | null
+): T | null {
+  const answer = read(held.task, escalationIdOfPause(held))
+  return answer !== null && answersPause(held, answer) ? answer : null
+}
+
 /**
  * Whether a resolution read under a held pause's id is that pause's own answer. A pause written with no escalation id
  * is read under its natural id, which an earlier pause at the same head may have been answered under.
@@ -1666,7 +1680,9 @@ export function reraiseSpentEscalation(
   const escalation = readEscalation(deps, held.task, escalationId)
   const resolution = readResolution(deps, held.task, escalationId)
   if (escalation.status !== 'ok' || resolution.status !== 'ok') return null
-  if (!resolutionPredatesPause(escalation.value, resolution.value)) return null
+  // A pause with no record of its own stands under an earlier pause's id, whose record is older than that answer.
+  const ownRecord = answersPause(held, resolution.value)
+  if (ownRecord && !resolutionPredatesPause(escalation.value, resolution.value)) return null
   // Claimed before the pause is read, so the read and the replacement stand under one claim: a caller that claimed
   // earlier can no longer write under its own, and one that claims later refuses the write below.
   const acquired = acquireOwnership(deps, held.task, `dev-review-loop:${held.task}:escalation:${escalationId}`)
@@ -1689,6 +1705,15 @@ export function reraiseSpentEscalation(
   const { version: _version, kind: _kind, task: _task, ...facts } = escalation.value
   const record = writeEscalation(deps, held.task, acquired.epoch, {
     ...facts,
+    // The earlier pause's record names its own facts; a pause with no record takes the held ones.
+    ...(ownRecord
+      ? {}
+      : {
+          reason: held.reason,
+          detail: held.detail,
+          pr: escalationPrOf(held),
+          agent: held.agent ?? facts.agent
+        }),
     escalationId,
     recordedAt: new Date().toISOString()
   })

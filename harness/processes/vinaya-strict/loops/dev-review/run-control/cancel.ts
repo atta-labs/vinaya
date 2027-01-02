@@ -45,7 +45,9 @@ import {
 } from '../driver/developer-dispatch.js'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import {
+  answersPause,
   escalationIdFor,
+  escalationIdOfPause,
   escalationPrOf,
   isDriverPidAlive,
   missingEscalationNextStep,
@@ -208,13 +210,16 @@ export function createTaskCancelHandler(
     const escalationPr = held ? escalationPrOf(held) : pr
     /** Where this pause's ruling was posted, and so where it is read from — the pull request when one exists, the task Issue when the pause predates one. */
     const rulingSource = escalationPr === null ? `Issue ${issue}` : `PR ${escalationPr}`
-    let escalationId = held?.escalationId ?? escalationIdFor(issue, packet.inputs.round, packet.inputs.head)
+    let escalationId = held
+      ? escalationIdOfPause(held)
+      : escalationIdFor(issue, packet.inputs.round, packet.inputs.head)
     const peekedEscalation = readEscalationRecord(issue, escalationId, controlStoreDeps)
     // Read before any wait: a cancel recorded already makes this call a repeat of it, one that reaches the record
     // during this call's own reads makes this the refused one of two attempts at once.
     const earlier = readResolution(controlStoreDeps, issue, escalationId)
     const resolvedBeforeThisCall =
       earlier.status === 'ok' &&
+      (held === null || answersPause(held, earlier.value)) &&
       !(peekedEscalation !== null && resolutionPredatesPause(peekedEscalation, earlier.value))
 
     // The same gate as `resume.ts`'s, for the same reason:

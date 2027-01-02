@@ -95,7 +95,9 @@ import {
   acquireDriverLockAtomic,
   bindPauseToPullRequest,
   clearDriverLock,
-  escalationIdFor,
+  answerOfPause,
+  answersPause,
+  escalationIdOfPause,
   escalationPrOf,
   fenceCancelledEffects,
   isAutomaticRecoveryPause,
@@ -995,9 +997,6 @@ const rulingAuthorOf = async (deps: ResumeDeps, held: PauseState, task: number):
   return pr === null ? deps.fetchNewestIssueRulingAuthor(task) : deps.fetchNewestRulingAuthor(pr)
 }
 
-const escalationIdOf = (held: PauseState): string =>
-  held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
-
 const authenticatedFromOrdinal = (held: PauseState, task: number, ordinal: number): string => {
   const pr = escalationPrOf(held)
   return pr === null ? `issue-${task}-${ordinal}` : `${pr}-${ordinal}`
@@ -1033,7 +1032,26 @@ export async function watchForRuling(
   const isOutage = isForgeOutagePauseDetail(held.detail)
   if (isRateLimit && held.escalationId === undefined)
     return { kind: 'refused', message: 'the forge rate-limit pause has no durable escalation to resolve' }
-  let escalationId = escalationIdOf(held)
+  let escalationId = escalationIdOfPause(held)
+  // A cancel of a pause with no record moves it onto a record of its own: the watch follows it there.
+  const followMovedPause = (): boolean => {
+    if (held.escalationId !== undefined) return false
+    const current = deps.readPauseState(root, task)
+    if (current?.escalationId === undefined || current.pausedAt !== held.pausedAt) return false
+    held = current
+    escalationId = current.escalationId
+    return true
+  }
+  /** The held pause's own answer: one given before it began, under the id it shares with an earlier pause, is none. */
+  const readAnswer = (): ResolutionRecord | null => {
+    followMovedPause()
+    return answerOfPause<ResolutionRecord>(held, (of) => deps.readResolution(of, escalationId))
+  }
+  // An earlier pause's answer stands under this id, so there is nothing to claim and nothing to write over.
+  const takenByEarlierPause = (): boolean => {
+    const record = deps.readResolution(task, escalationId)
+    return record !== null && !answersPause(held, record)
+  }
   const tolerate = <T>(read: () => T, fallback: T): T => {
     try {
       return read()
@@ -1107,7 +1125,7 @@ export async function watchForRuling(
     // A resolution read that fails is no evidence that none is held: it never lets the watch claim.
     const readResolutionNow = (): { read: true; record: ResolutionRecord | null } | { read: false } => {
       try {
-        return { read: true, record: deps.readResolution(task, escalationId) }
+        return { read: true, record: readAnswer() }
       } catch (error) {
         narrate(
           `the pause's resolution could not be read: ${error instanceof Error ? error.message : String(error)}; trying again`
@@ -1290,7 +1308,7 @@ export async function watchForRuling(
       while (!stop.aborted) {
         let record: ResolutionRecord | null
         try {
-          record = deps.readResolution(task, escalationId)
+          record = readAnswer()
         } catch (error) {
           narrate(
             `the pause's resolution could not be read: ${error instanceof Error ? error.message : String(error)}; trying again`
@@ -1342,6 +1360,7 @@ export async function watchForRuling(
           hostWait.answered()
         }
         try {
+          if (takenByEarlierPause()) return { kind: 'recovered', escalationId }
           await deps.resolveEscalation(
             task,
             escalationId,
@@ -1392,7 +1411,7 @@ export async function watchForRuling(
     const switched = runsOn !== undefined && runsOn !== agent
     if (!switched && !(watch.signedInAgain ?? signedInAgain)(agent, held.pausedAt)) return null
     try {
-      if (deps.readResolution(task, escalationId) !== null) return null
+      if (readAnswer() !== null) return null
       if (pr !== null) {
         const state = deps.fetchPrState(pr)
         if (state === 'MERGED' || state === 'CLOSED')
@@ -1416,6 +1435,7 @@ export async function watchForRuling(
         : `${agent} is signed in again; resuming`
     )
     try {
+      if (takenByEarlierPause()) return { kind: 'recovered', escalationId }
       await deps.resolveEscalation(
         task,
         escalationId,
@@ -1453,7 +1473,9 @@ export async function watchForRuling(
         }`
       )
     }
-    const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
+    // A pause moved onto a record of its own needs none written late.
+    if (recordPending && tolerate(followMovedPause, false)) recordPending = false
+    const resolution = recordPending ? null : tolerate(readAnswer, null)
     if (resolution?.decision === 'cancel') {
       // Another process's cancel fences its own effects and reports what it fenced.
       if (
@@ -1530,7 +1552,7 @@ export async function watchForRuling(
       if (around !== null && versions !== null) {
         try {
           held = late.write(held, versions, around.atPause)
-          escalationId = escalationIdOf(held)
+          escalationId = escalationIdOfPause(held)
           recordPending = false
           baseline = around.atPause
           newest = around.newest
@@ -1649,8 +1671,10 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
   if (agent === undefined) return refuse('this pause does not record an agent; retry once with --agent <claude|codex>.')
 
   const escalationPr = escalationPrOf(held)
-  const escalationId = escalationIdOf(held)
-  const resolved = deps.readResolution(task, escalationId)
+  const escalationId = escalationIdOfPause(held)
+  const paused = held
+  const answerNow = () => answerOfPause<ResolutionRecord>(paused, (of) => deps.readResolution(of, escalationId))
+  const resolved = answerNow()
   if (resolved?.decision === 'cancel') return refuse('the pause was cancelled.')
   if (resolved?.decision === 'resume') {
     if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
@@ -1710,7 +1734,7 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
       return refuse(
         `task ${task} was cancelled: the newest Principal ruling on ${source} (${authenticatedFrom}) is of the kind \`cancel\`. Nothing is resumed and no decision is recorded.`
       )
-    const consumedWhileReading = deps.readResolution(task, escalationId)
+    const consumedWhileReading = answerNow()
     if (consumedWhileReading !== null)
       return refuse(new ReplayedResolutionError(task, escalationId, consumedWhileReading).message)
   }
@@ -1727,6 +1751,11 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
       return { task, agent, held, escalationId, attached: true, by: 'driver' }
     }
     if (error instanceof ReplayedResolutionError) {
+      // The answer under this id is an earlier pause's: as with no record, a bare resume has nothing to claim.
+      if (bare && error.existing && !answersPause(held, error.existing)) {
+        if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
+        return { task, agent, held, escalationId, attached: true, by: 'driver' }
+      }
       if (error.raced || error.existing?.decision !== 'resume') return refuse(error.message)
       if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
       return {

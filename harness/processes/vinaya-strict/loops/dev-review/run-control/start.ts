@@ -146,7 +146,8 @@ import {
   type ProcessSnapshot
 } from '../dispatch/dispatch.js'
 import {
-  escalationIdFor,
+  answersPause,
+  escalationIdOfPause,
   isDriverPidAlive,
   type PauseState,
   pauseStatePath,
@@ -801,13 +802,13 @@ export function readHeldPauseResolution(issue: number, root: string = runtimeDir
   if (pauseOver(root, issue, held, newestPublication(root, issue))) return { status: 'none' }
 
   const csDeps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
-  const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
+  const escalationId = escalationIdOfPause(held)
   const resolution = readResolution(csDeps, issue, escalationId)
   // `absent` is a real answer — nobody has decided yet. `corrupt` is not:
   // a resolution that will not parse might be the `cancel` this gate
   // exists to protect, so it is never read as "no decision recorded".
   if (resolution.status === 'corrupt') return { status: 'unreadable' }
-  if (resolution.status === 'ok') {
+  if (resolution.status === 'ok' && answersPause(held, resolution.value)) {
     return { status: 'resolved', decision: resolution.value.decision, consumedAt: resolution.value.consumedAt }
   }
   return { status: 'undecided', held, csDeps }
@@ -960,7 +961,7 @@ async function assessPostedRuling(
   if (held === null) return null
   const pr = typeof held.prNumber === 'number' && held.prNumber > 0 ? held.prNumber : null
   const csDeps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
-  const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
+  const escalationId = escalationIdOfPause(held)
   const escalation = readEscalationRecord(issue, escalationId, csDeps)
   if (escalation === null) return null
   const rulings = pr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(pr)

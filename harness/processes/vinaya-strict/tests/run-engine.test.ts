@@ -1752,6 +1752,46 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     })
   }
 
+  test('a new start on a pause without a record does not take the answer an earlier pause was given as its own', async () => {
+    const first = await heldWorld('claude')
+    const { escalationId: _none, ...recorded } = readPauseState(first.runtimeDir, 7)!
+    writePauseState(first.runtimeDir, recorded)
+    let ordinal = 0
+    const claims: string[] = []
+    const run = replacement(first.runtimeDir, 'claude')
+    run.options.lifecycle = {
+      ...run.options.lifecycle,
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
+          readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+          // The earlier pause at the same head was answered before this one began.
+          readResolution: () => ({ decision: 'resume', consumedAt: '2000-01-01T00:00:00.000Z' }) as never,
+          resolveEscalation: (_task, escalationId) => {
+            claims.push(escalationId)
+            return { escalation: {} as never, resolution: {} as never, epoch: 1 }
+          },
+          fetchPrState: () => 'OPEN',
+          fetchNewestRulingOrdinal: () => ordinal,
+          fetchNewestRulingAuthor: () => 'principal-1'
+        },
+        pollMs: 1,
+        now: () => 0,
+        sleep: async () => {
+          expect(spawns(run.calls)).toEqual([])
+          ordinal = 1
+        }
+      }
+    }
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    expect(claims).toEqual(['7-2-abc'])
+    expect(readFileSync(loopLogPathFor(null, 7, first.runtimeDir), 'utf8')).toContain(
+      'the task holds its escalation pause (escalation 7-2-abc)'
+    )
+  })
+
   test('a paused computer lets a waiting run go on: its replacement starts and a ruling resumes it', async () => {
     await withPausedRuntime(async (runtimeDir) => {
       const first = await heldWorld('claude', runtimeDir)
