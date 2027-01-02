@@ -42,7 +42,7 @@ import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point'
 import { resolvePriorTrancheArchival } from '../../tools/prior-tranche-archival'
 import { createForgeSource } from '../../tools/sources/forge-adapter.js'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
-import { resolveTrustedPrincipals } from '../../integration/config/compose'
+import { trustedPrincipals } from '../../integration/config/read-settings'
 import { resolveEdge } from '../../tools/edge-resolve'
 import { warnOnUnreadPrincipals } from '../principals-refusal'
 
@@ -129,7 +129,7 @@ async function classifyReadiness(trancheSlug: string, taskId: string): Promise<D
 
   let principalAllowlist: string[]
   try {
-    principalAllowlist = resolveTrustedPrincipals()
+    principalAllowlist = trustedPrincipals()
   } catch (err) {
     warnOnUnreadPrincipals(CHECK_NAME, err)
     principalWarned = true

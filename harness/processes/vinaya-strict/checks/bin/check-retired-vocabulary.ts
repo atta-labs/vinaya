@@ -53,7 +53,8 @@ import { resolveProseRules, rulesOfGroup } from '../../tools/prose-rules'
 import { scanRetiredVocabulary, type VocabSourceFile } from '../retired-vocabulary'
 import { hasDoctrineEntry, resolveDoctrineRoot } from '../../tools/doctrine/resolve-doctrine'
 import { DOCTRINE_MAP, DOCTRINE_TREE } from '../../tools/doctrine/doctrine-map'
-import { loadConfigChecked } from '../../integration/config/compose'
+import type { VinayaConfig } from '../../integration/config/compose'
+import { checkedCheckoutSettings } from '../../integration/config/read-settings'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 import { findingsInThisDiff, repoRoot } from '@harness/kernel/connectors/git/diff-evidence'
 
@@ -64,8 +65,13 @@ const CHECK_NAME = 'retired-vocabulary'
  * `reader-resolvable-prose` follows: a malformed `proseGates.rules` entry
  * refuses the run instead of silently meaning "the defaults only".
  */
-const CONFIG = loadConfigChecked()
-const proseGates = CONFIG.ok ? CONFIG.config?.proseGates : undefined
+const CONFIG = checkedCheckoutSettings()
+type ProseGates = NonNullable<VinayaConfig['proseGates']>
+
+/** The setting `proseGates.<key>`; `undefined` when the configuration did not load. */
+function proseSetting<T>(key: string): T | undefined {
+  return CONFIG.ok ? (CONFIG.settings.get(`proseGates.${key}`) as T | undefined) : undefined
+}
 
 /**
  * Same default, same config key, and same fix as `reader-resolvable-prose`
@@ -82,7 +88,7 @@ const proseGates = CONFIG.ok ? CONFIG.config?.proseGates : undefined
  * never silently as a clean zero-finding pass.
  */
 function resolveCheckDoctrineRoot(): string | null {
-  const configured = proseGates?.doctrineRoot
+  const configured = proseSetting<string>('doctrineRoot')
   if (configured !== undefined) return configured
   const root = repoRoot()
   if (root !== null) {
@@ -167,14 +173,14 @@ function main(): void {
   }
 
   const paths =
-    proseGates?.doctrineRoot !== undefined
+    proseSetting<string>('doctrineRoot') !== undefined
       ? collect(DOCTRINE_ROOT)
       : DOCTRINE_MAP.map((entry) => join(DOCTRINE_ROOT, entry.source)).filter((p) => existsSync(p))
   const files = readAll(paths)
   // Only the retired group: the reader-resolvable group is
   // `reader-resolvable-prose`'s, and running it here too would print each of
   // its findings twice.
-  const rules = resolveProseRules(proseGates?.rules, { repoRoot: repoRoot() ?? process.cwd() })
+  const rules = resolveProseRules(proseSetting<ProseGates['rules']>('rules'), { repoRoot: repoRoot() ?? process.cwd() })
   const retiredRules = rulesOfGroup(rules, 'retired-vocabulary')
   const customIds = new Set(retiredRules.filter((rule) => rule.custom).map((rule) => rule.id))
   const findings = scanRetiredVocabulary(files, rules)

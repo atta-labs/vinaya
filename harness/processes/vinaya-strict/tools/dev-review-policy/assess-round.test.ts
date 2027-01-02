@@ -2064,3 +2064,86 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     expect(back.state.findingLedger?.streaks?.[recorded]).toBe(1)
   })
 })
+
+describe('assessRound — the outcome the end of a round names', () => {
+  const ended = (events: readonly { event: string }[]) =>
+    events.filter((e) => e.event === 'round_ended').map((e) => (e as unknown as { outcome: string }).outcome)
+  const red = (failure: string) => fakeGate(1, false, { failure })
+  const headless = (failure: string): Observations => ({
+    kind: 'mechanical_failure',
+    round: 1,
+    failure,
+    stats: fakeStats(1)
+  })
+  const blocking = (id: string, fingerprint: string) => ({
+    id,
+    severity: 'major',
+    state: null,
+    location: 'src/a.ts:10',
+    fingerprint,
+    severityScale: 'code-review',
+    policyTreatment: 'blocking' as const
+  })
+  const reviewed = (round: number, ...findings: ReturnType<typeof blocking>[]) => [
+    fakeGate(round, true, round > 1 ? { confidence: { value: 80 } } : {}),
+    fakeVerdicts(round, [blockingVerdict('reviewer', findings), cleanVerdict('security')])
+  ]
+  const roundOne = reviewed(1, blocking('F1', 'alpha'))
+
+  it('the time stop says stopped', () => {
+    const { events } = runScenario(freshState(), [fakeGate(1, true)], () => ({
+      elapsedMs: 181 * 60_000,
+      byPhaseMs: {}
+    }))
+    expect(ended(events)).toEqual(['stopped'])
+  })
+
+  it('a repeated failure of attempts that gave no head says stopped', () => {
+    const failure = 'push never landed'
+    const { events } = runScenario(freshState(), [headless(failure), headless(failure)])
+    expect(ended(events)).toEqual(['stopped'])
+  })
+
+  it('a stalled Developer whose red check is named again says stopped', () => {
+    const failure = 'failing check-run(s): test'
+    const { events } = runScenario(freshState(), [red(failure), headless(failure)])
+    // The red gate was judged; the stall that names it again is the loop's own stop.
+    expect(ended(events)).toEqual(['changes_requested', 'stopped'])
+  })
+
+  it('a confidence that is still missing says stopped', () => {
+    const { events, decisions } = runScenario(freshState(), [...roundOne, fakeGate(2, true), fakeGate(2, true)])
+    expect(decisions.at(-1)).toEqual({ type: 'pause', reason: 'confidence' })
+    expect(ended(events)).toEqual(['changes_requested', 'stopped'])
+  })
+
+  it('a second low confidence says stopped', () => {
+    const low = fakeGate(2, true, { confidence: { value: 40 } })
+    const { events, decisions } = runScenario(freshState(), [...roundOne, low, low])
+    expect(decisions.at(-1)).toEqual({ type: 'pause', reason: 'confidence' })
+    // The first low confidence sends the Developer back; only the pause is a stop.
+    expect(ended(events)).toEqual(['changes_requested', 'changes_requested', 'stopped'])
+  })
+
+  it('the pause after repeated failed checks keeps changes_requested', () => {
+    const { events, decisions } = runScenario(freshState(), [red('check test failed'), red('check test failed')])
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'repeat_failure' })
+    expect(ended(events)).toEqual(['changes_requested', 'changes_requested'])
+  })
+
+  it('the pause on a reappearing finding keeps changes_requested', () => {
+    const { events, decisions } = runScenario(freshState(), [
+      ...roundOne,
+      ...reviewed(2, blocking('F1', 'beta')),
+      ...reviewed(3, blocking('F1', 'alpha'))
+    ])
+    expect(decisions.at(-1)).toEqual({ type: 'pause', reason: 'reappearance' })
+    expect(ended(events)).toEqual(['changes_requested', 'changes_requested', 'changes_requested'])
+  })
+
+  it('the pause on a repeated finding keeps changes_requested', () => {
+    const { events, decisions } = runScenario(freshState(), [...roundOne, ...reviewed(2, blocking('F1', 'alpha'))])
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'repeat_finding' })
+    expect(ended(events)).toEqual(['changes_requested', 'changes_requested'])
+  })
+})

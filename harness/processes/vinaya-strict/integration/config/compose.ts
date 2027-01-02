@@ -1,4 +1,5 @@
-import { basename } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract.js'
 import { AGENT_VENDORS, type AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
@@ -364,18 +365,24 @@ export function loadConfig(): VinayaConfig | null {
     assertSettingsValid()
     return loader.loadConfig()
   } catch (error) {
-    const checkName = process.env.VINAYA_CHECK_NAME
-    if (!(error instanceof InvalidConfigError) || !checkName) throw error
-    emitCheckError({
-      schema: CHECK_SCHEMA_VERSION,
-      check: checkName,
-      severity: 'error',
-      message: error.message,
-      agent_recovery_prompt: `Stop and report this: ${error.path} must be repaired by its owner before this check can run (${error.detail}).`,
-      file: error.path
-    })
-    process.exit(1)
+    if (!(error instanceof InvalidConfigError)) throw error
+    refuseBrokenSettings(error)
   }
+}
+
+/** Throws the refusal, or — inside a check the runner spawned — writes it as one check-error line and fails the check. */
+export function refuseBrokenSettings(error: InvalidConfigError): never {
+  const checkName = process.env.VINAYA_CHECK_NAME
+  if (!checkName) throw error
+  emitCheckError({
+    schema: CHECK_SCHEMA_VERSION,
+    check: checkName,
+    severity: 'error',
+    message: error.message,
+    agent_recovery_prompt: `Stop and report this: ${error.path} must be repaired by its owner before this check can run (${error.detail}).`,
+    file: error.path
+  })
+  process.exit(1)
 }
 
 /**
@@ -396,6 +403,18 @@ export function loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult {
  */
 export const writeConfig: (scope: 'local' | 'global', config: VinayaConfig, repoRoot?: string) => void =
   loader.writeConfig
+
+/**
+ * The team's file of the folder `folder` itself, never one above it nor the machine-wide one: `null` when there is
+ * none, and `InvalidConfigError` when it cannot be used.
+ */
+export function readTeamConfigAt(folder: string): VinayaConfig | null {
+  const path = join(resolve(folder), VINAYA_CONFIG_FILENAME)
+  if (!existsSync(path)) return null
+  const detail = loader.fileProblem(path)
+  if (detail !== null) throw new InvalidConfigError(brokenSettingsMessage({ path, detail }), path, detail)
+  return loader.readRepoConfig(resolve(folder))
+}
 
 /** The directory holding this repo's own repo-local `vinaya.config.json`, or `null`. */
 export const repoLocalConfigDir: () => string | null = loader.repoLocalConfigDir

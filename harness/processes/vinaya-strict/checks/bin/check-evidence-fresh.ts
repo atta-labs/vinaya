@@ -55,7 +55,7 @@
 import { execFileSync } from 'node:child_process'
 import { isPrincipal } from '../../tools/task-contract/waiver-label'
 import { agentCommandText, extractAgentCommandLines } from '../../tools/pr-report/bin/pr-report'
-import { resolveTrustedPrincipals } from '../../integration/config/compose'
+import { trustedPrincipals } from '../../integration/config/read-settings'
 import {
   exitOnIncompleteForgeSnapshot,
   snapshotComments,
@@ -86,7 +86,7 @@ const DEVELOPER_ROUND_MARKER = new RegExp(`<!--\\s*${COMMENT_MARKER_PREFIX_PATTE
  * checked against the same principal allowlist `filterPrincipalRulings`/
  * `filterDeveloperStops` (`dev-review-loop/developer-dispatch.ts`) already
  * trust for the identical class of marker-comment forgery — read from the
- * default branch (`resolveTrustedPrincipals`), never from this PR's own
+ * default branch (`trustedPrincipals`), never from this PR's own
  * checkout, so a change on this branch cannot add itself to the list. A
  * marker-shaped comment from anyone else is no signal at all, exactly as if
  * it were never posted. A comment read failure still fails CLOSED (`true` —
@@ -96,7 +96,7 @@ const DEVELOPER_ROUND_MARKER = new RegExp(`<!--\\s*${COMMENT_MARKER_PREFIX_PATTE
 function fetchHasPriorDeveloperRound(prNumber: number): boolean {
   let allowlist: string[]
   try {
-    allowlist = resolveTrustedPrincipals()
+    allowlist = trustedPrincipals()
   } catch (err) {
     refuseUnresolvedPrincipals(CHECK_NAME, err)
   }
