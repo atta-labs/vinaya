@@ -1,8 +1,5 @@
-import {
-  LOCAL_CONFIG_FILENAME,
-  type VinayaConfig,
-  VinayaConfigSchema
-} from '@harness/workflow/integration/config/compose'
+import { LOCAL_CONFIG_FILENAME } from '@harness/workflow/integration/config/compose'
+import { openTeamText, type TeamSettings } from '@harness/workflow/integration/config/read-settings'
 
 /**
  * The team's configuration is the file on the repository's default branch, which the team trusts. It is asked of GitHub
@@ -43,7 +40,7 @@ async function boundedText(response: Response): Promise<string | null> {
   }
 }
 
-async function fetchTeamFile(remote: GitHubRepository, fetcher: Fetch): Promise<VinayaConfig | null> {
+async function fetchTeamFile(remote: GitHubRepository, fetcher: Fetch): Promise<TeamSettings | null> {
   try {
     const response = await fetcher(teamFileUrl(remote), {
       redirect: 'error',
@@ -53,8 +50,8 @@ async function fetchTeamFile(remote: GitHubRepository, fetcher: Fetch): Promise<
     if (!response.ok) return null
     const text = await boundedText(response)
     if (text === null) return null
-    const parsed = VinayaConfigSchema.safeParse(JSON.parse(text))
-    return parsed.success ? parsed.data : null
+    const opened = openTeamText(text)
+    return opened.ok ? opened.team : null
   } catch {
     return null
   }
@@ -64,9 +61,9 @@ async function fetchTeamFile(remote: GitHubRepository, fetcher: Fetch): Promise<
 export function createGitHubConfigReader(deps: SourceDeps = {}) {
   const fetcher: Fetch = deps.fetch ?? ((url, init) => fetch(url, init))
   const now = deps.now ?? Date.now
-  const kept = new Map<string, { read: Promise<VinayaConfig | null>; until: number }>()
+  const kept = new Map<string, { read: Promise<TeamSettings | null>; until: number }>()
 
-  return (remote: GitHubRepository): Promise<VinayaConfig | null> => {
+  return (remote: GitHubRepository): Promise<TeamSettings | null> => {
     const key = `${remote.owner}/${remote.repo}`
     const held = kept.get(key)
     if (held && now() < held.until) return held.read

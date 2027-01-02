@@ -118,6 +118,8 @@
       "version": "0.0.1",
       "dependencies": {
         "@attalabs/process-vinaya": "workspace:*",
+        "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@attalabs/vinaya-settings": "workspace:*",
         "@tailwindcss/postcss": "^4.0.0",
         "@vercel/analytics": "^2.0.1",
         "@vinaya/cms": "workspace:*",
@@ -142,7 +144,6 @@
         "three": "^0.185.1",
       },
       "devDependencies": {
-        "@attalabs/vinaya-log-sdk": "workspace:*",
         "@types/culori": "^4.0.0",
         "@types/jsdom": "^30.0.0",
         "@types/node": "^26.0.0",
@@ -218,6 +219,7 @@
         "@attalabs/harness": "workspace:*",
         "@attalabs/process-vinaya": "workspace:*",
         "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@attalabs/vinaya-settings": "workspace:*",
       },
       "devDependencies": {
         "typescript": "^5.7.0",

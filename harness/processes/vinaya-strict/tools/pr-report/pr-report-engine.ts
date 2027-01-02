@@ -24,6 +24,7 @@ import { buildCheckEnv, CHECK_EXCLUDE_ENV } from '@harness/kernel/gates/checks/r
 import { ScanContext } from '@harness/kernel/gates/checks/scan-context'
 import { toolchainHomeEnv } from '@harness/kernel/isolation/confinement'
 import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'
+import { VINAYA_SETTINGS } from '../../integration/config/catalogue.js'
 import { loadConfig, withPersonalSettings } from '../../integration/config/compose'
 import { collectBodyCheckErrors } from '../task-contract/forge/forge-write.js'
 import { EVIDENCE_SUMMARY_PREFIX, summariseNumstat } from '@harness/kernel/connectors/git/numstat'
@@ -560,7 +561,7 @@ function renderGroupB(outcomes: GateOutcome[], gradedBodySource: GradedBodySourc
  * command was recorded as a false `timeout` for lack of budget, never for
  * lack of correctness.
  */
-export const DEFAULT_COMMAND_TIMEOUT_MS = 900_000
+export const DEFAULT_COMMAND_TIMEOUT_MS = VINAYA_SETTINGS['report.commandTimeoutMs'].default
 
 export function resolveCommandTimeoutMs(): number {
   return loadConfig()?.report?.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS

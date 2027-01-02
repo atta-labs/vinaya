@@ -3,10 +3,15 @@
  * openings gives. Each keeps what its caller does today with a missing file, a broken one and a default branch that
  * does not answer, which the configuration's composition (`compose.ts`) decides.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { InvalidConfigError, type TrustAnchorFetcher } from '@harness/kernel/config/loader/config-loader.js'
 import {
+  InvalidConfigError,
+  schemaIssueDetail,
+  type TrustAnchorFetcher
+} from '@harness/kernel/config/loader/config-loader.js'
+import {
+  type Catalogue,
   createCatalogue,
   openSettings,
   openTrustedSettingsSync,
@@ -30,7 +35,9 @@ import {
   refuseBrokenSettings,
   repoLocalConfigDir,
   resolveTrustedPrincipals,
-  type VinayaConfig
+  type VinayaConfig,
+  LOCAL_CONFIG_FILENAME,
+  VinayaConfigSchema
 } from './compose.js'
 import { VINAYA_CONFIG_FRAGMENT } from './vinaya-config-fragment.js'
 
@@ -215,4 +222,61 @@ export function trustedPrincipals(fetcher: TrustAnchorFetcher = fetchDefaultTrus
       `vinaya.config.json on the default branch is unusable: ${error.settings.join(', ')}: ${error.reason}`
     )
   }
+}
+
+/**
+ * One team's file opened from its text, for a screen or a server that fetched or found it: every setting by its name,
+ * the setting list it was opened with, and `written`, the file as the configuration's schema reads it.
+ */
+export type TeamSettings = {
+  settings: Settings
+  catalogue: Catalogue
+  written: Readonly<Record<string, unknown>>
+}
+
+export type OpenedTeam = { ok: true; team: TeamSettings } | { ok: false; message: string }
+
+/**
+ * Opens `text`, or every default for `null`, which says there is no file. Text the configuration refuses, with the
+ * rules that join two settings, opens nothing: `message` says why. The one copy given stands for both the checkout
+ * and the default branch, so this answers no caller that decides a merge.
+ */
+export function openTeamText(text: string | null, catalogue: Catalogue = READ_CATALOGUE): OpenedTeam {
+  let written: Record<string, unknown> = {}
+  if (text !== null) {
+    let raw: unknown
+    try {
+      raw = JSON.parse(text)
+    } catch (error) {
+      return { ok: false, message: `not readable JSON (${(error as Error).message.split('\n')[0]})` }
+    }
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    if (!parsed.success) return { ok: false, message: `not a valid configuration (${schemaIssueDetail(parsed.error)})` }
+    written = parsed.data
+  }
+  try {
+    const settings = openTrustedSettingsText(catalogue, { team: text, defaultBranch: text })
+    return { ok: true, team: { settings, catalogue, written } }
+  } catch (error) {
+    if (!(error instanceof SettingsError)) throw error
+    return { ok: false, message: `not a valid configuration (${error.settings.join(', ')}: ${error.reason})` }
+  }
+}
+
+/**
+ * The file of the repository at `root`, else the one at `machinePath` when a caller gives it, else every default.
+ * It never looks above `root` or at the working directory. A file that cannot be used is a refusal naming it.
+ */
+export function openRootSettings(root: string, machinePath: string | null = null): OpenedTeam {
+  const local = join(root, LOCAL_CONFIG_FILENAME)
+  const path = existsSync(local) ? local : machinePath !== null && existsSync(machinePath) ? machinePath : null
+  if (path === null) return openTeamText(null)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf-8')
+  } catch (error) {
+    return { ok: false, message: `${path} is not readable JSON (${(error as Error).message.split('\n')[0]})` }
+  }
+  const opened = openTeamText(text)
+  return opened.ok ? opened : { ok: false, message: `${path} is ${opened.message}` }
 }

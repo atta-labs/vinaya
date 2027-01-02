@@ -55,11 +55,12 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
       answerJson(res, 200, answer)
       return
     }
-    const logs = team.config?.logs || undefined
-    const headers = [logs?.headers, logs?.readHeaders, logs?.otlp?.headers]
+    const headers = ['logs.headers', 'logs.readHeaders', 'logs.otlp.headers'].map(
+      (name) => team.team.settings.get(name) as Record<string, string> | undefined
+    )
     const keyNames = [...LOG_KEY_NAMES, ...headers.flatMap((each) => credentialVarNames(each ?? {}))]
     // a folder's own file stands in for the team's here too: its locks count as every other value of it does
-    const own = deps.mode === 'laptop' ? readOwnFile(repository.root, team.config) : null
+    const own = deps.mode === 'laptop' ? readOwnFile(repository.root, team.team) : null
     const answer: ConfigurationAnswer = {
       state: 'read',
       source: team.source,
@@ -67,9 +68,9 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
         (own.refused || own.strict || own.ignored > 0) && {
           ownFile: { refused: own.refused, strict: own.strict, ignored: own.ignored }
         }),
-      ...readingsOf(team.config, {
+      ...readingsOf(team.team, {
         mode: deps.mode,
-        own: own?.config ?? null,
+        own: own?.values ?? null,
         logKeys: keyNames.some((name) => Boolean(env[name]))
       })
     }

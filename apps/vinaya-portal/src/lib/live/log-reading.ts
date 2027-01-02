@@ -11,6 +11,8 @@ import {
   taskView,
   terminalPage
 } from '@vinaya/mission-control-reading'
+import { LOG_SETTINGS } from '@attalabs/vinaya-log-sdk/settings-catalogue'
+import { createCatalogue, openSettingsText } from '@attalabs/vinaya-settings/text'
 import config from '@repository-config'
 import {
   LIVE_REPOSITORY,
@@ -70,9 +72,15 @@ export type LiveReadingOptions = {
   keep?: KeepPicture
 }
 
+/** The one setting this page reads of the repository's file, which is built into it. */
+const LOG_SERVER = LOG_SETTINGS.otlpUrl.name
+const LOG_SERVER_SETTINGS = createCatalogue({ teamFile: 'vinaya.config.json', machineFile: '', ownFile: '' }, [
+  LOG_SETTINGS.otlpUrl
+])
+
 /** The records route of the one repository, on the configured Log server or on another one named by its origin. */
-export function recordsBase(serverUrl: string | undefined): string {
-  const { origin } = new URL(serverUrl || config.logs.otlp.url)
+export function recordsBase(serverUrl: string | undefined, team: string = JSON.stringify(config)): string {
+  const { origin } = new URL(serverUrl || (openSettingsText(LOG_SERVER_SETTINGS, { team }).get(LOG_SERVER) as string))
   return `${origin}/v1/repos/${LIVE_REPOSITORY.owner}/${LIVE_REPOSITORY.repo}/otlp`
 }
 

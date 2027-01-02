@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@attalabs/process-vinaya": "workspace:*",
+    "@attalabs/vinaya-log-sdk": "workspace:*",
+    "@attalabs/vinaya-settings": "workspace:*",
     "@tailwindcss/postcss": "^4.0.0",
     "@vercel/analytics": "^2.0.1",
     "@vinaya/cms": "workspace:*",
@@ -35,7 +37,6 @@
     "@vinaya/statistics": "workspace:*"
   },
   "devDependencies": {
-    "@attalabs/vinaya-log-sdk": "workspace:*",
     "@types/culori": "^4.0.0",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.0.0",

@@ -4,10 +4,10 @@ import { ReadingLog } from '../brain/reading-log'
 import { addressWith, NotRead, Screen, useAnswer } from '../findings/parts'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
-  CONFIGURATION_PARTS,
   CONFIGURATION_ROUTE,
   type ConfigurationAnswer,
   type ConfigurationPart,
+  configurationParts,
   type Setting,
   type SettingReading
 } from '@vinaya/configuration'
@@ -69,11 +69,13 @@ export function LiveConfiguration({
     )
   }
 
-  const { readings } = read.value
-  const part = CONFIGURATION_PARTS.find((each) => each.id === params.get(PART_PARAM)) ?? CONFIGURATION_PARTS[0]!
+  const shown = configurationParts(read.value.entries ?? [], read.value.hidden)
+  const readings = { ...shown.readings, ...read.value.readings }
+  const part = shown.parts.find((each) => each.id === params.get(PART_PARAM)) ?? shown.parts[0]!
   return (
     <ConfigurationView
-      answer={read.value}
+      answer={{ ...read.value, readings }}
+      parts={shown.parts}
       part={ownOnlyWhere(part, ({ id, own }) => {
         const reading = readings[id]
         return !visitor && !reading?.locked && !(own === 'careful' && isStrictest(reading))
