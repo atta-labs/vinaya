@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { interfaceState, isInterfaceFile, pictureStore, type Shot, SHOTS } from './ui-pictures'
+import { HAND_OVER_COMMAND, interfaceState, isInterfaceFile, pictureStore, type Shot, SHOTS } from './ui-pictures'
 import {
   openChrome,
   pictureKind,
@@ -22,7 +22,8 @@ import {
   type Pictured,
   runTake,
   type TakeDeps,
-  type Visit
+  type Visit,
+  waitWhileBusy
 } from './ui-pictures-take'
 
 const CHECK = join(import.meta.dir, 'ui-pictures.ts')
@@ -108,6 +109,7 @@ function stand(root: string, seen: Seen = () => ({}), extra: Partial<TakeDeps> =
         status: 200,
         url: visit.url,
         theme: visit.scheme,
+        busy: false,
         png: png(`${visit.url} ${visit.scheme} ${visit.width}`),
         ...seen(visit)
       }
@@ -322,6 +324,15 @@ describe('taking the pictures', () => {
     })
   }
 
+  test('refuses a page still busy at one of the four pictures, naming the hand-over form', async () => {
+    const root = repo()
+    const s = stand(root, (visit) => ({ busy: visit.scheme === 'dark' && visit.width === 390 }))
+    expect(await runTake([ADDRESS], s.deps)).toBe(1)
+    expect(s.text()).toContain('still shows that it is loading')
+    expect(s.text()).toContain(HAND_OVER_COMMAND)
+    expect(existsSync(folder(root))).toBe(false)
+  })
+
   test('refuses an address that is not a local http one', async () => {
     const root = repo()
     for (const address of ['https://localhost:3107/', 'http://example.com/', 'harness']) {
@@ -410,6 +421,104 @@ describe('handed-over pictures', () => {
     expect(pictureKind(Buffer.from('RIFF1234WAVE'))).toBeNull()
   })
 })
+
+describe('waiting for the data', () => {
+  /** Runs the wait over planted looks, the last one repeating, on a clock that only the sleeps move. */
+  async function wait(looks: boolean[], limit = 60_000) {
+    let time = 0
+    let looked = 0
+    const gaveUp = await waitWhileBusy(
+      async () => looks[Math.min(looked++, looks.length - 1)] as boolean,
+      {
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms
+        }
+      },
+      limit
+    )
+    return { gaveUp, looked, time }
+  }
+
+  test('ends after three free looks, in less than a second', async () => {
+    expect(await wait([false])).toEqual({ gaveUp: false, looked: 3, time: 500 })
+  })
+
+  test('goes on through a busy page, and counts three again when busy returns', async () => {
+    expect(await wait([true, true, true, false])).toEqual({ gaveUp: false, looked: 6, time: 1250 })
+    expect(await wait([true, false, false, true, false])).toEqual({ gaveUp: false, looked: 7, time: 1500 })
+  })
+
+  test('gives up on a page still busy after sixty seconds, and not on one freed just before', async () => {
+    expect(await wait([true])).toEqual({ gaveUp: true, looked: 241, time: 60_000 })
+    const freed = [...Array<boolean>(239).fill(true), false]
+    expect(await wait(freed)).toEqual({ gaveUp: false, looked: 242, time: 60_250 })
+  })
+})
+
+/** Serves one page, themed by the cookie, and runs the command on it with the real Chrome. */
+async function takeWithChrome(body: string, busyLimit?: number) {
+  const root = repo()
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) => {
+      const scheme = /vinaya-color-scheme=(light|dark)/.exec(request.headers.get('cookie') ?? '')?.[1] ?? 'none'
+      return new Response(`<!doctype html><html data-theme="${scheme}">${body}</html>`, {
+        headers: { 'content-type': 'text/html' }
+      })
+    }
+  })
+  const s = stand(root, () => ({}), { openBrowser: () => openChrome(busyLimit), listenerFolders: () => [root] })
+  try {
+    const status = await runTake([`http://127.0.0.1:${server.port}/`], s.deps)
+    return { root, status, text: s.text() }
+  } finally {
+    server.stop(true)
+  }
+}
+
+/** The height in pixels of each picture kept: a png holds it at byte 20. */
+const heights = (root: string) =>
+  Object.fromEntries(
+    SHOTS.map((shot) => {
+      const name = readdirSync(folder(root)).find((file) => file.endsWith(`${shot}.png`)) as string
+      return [shot, readFileSync(join(folder(root), name)).readUInt32BE(20)]
+    })
+  )
+
+// Transparent, as the shared loading element is in its first moment.
+const LOADING = '<div id="loading" aria-busy="true" style="opacity:0">loading</div>'
+
+// A sandboxed Developer cannot start a browser, so the real one runs in CI alone.
+test.skipIf(!process.env.CI)(
+  'the real Chrome waits for the content that replaces a busy element, and pictures it',
+  async () => {
+    const script = `<script>setTimeout(() => {
+      document.getElementById('loading').remove()
+      document.body.insertAdjacentHTML('beforeend', '<div style="height:6000px">data</div>')
+    }, 2000)</script>`
+    const { root, status, text } = await takeWithChrome(`<body>${LOADING}${script}</body>`)
+    if (status !== 0) console.error(text)
+    expect(status).toBe(0)
+    const tall = heights(root)
+    // Two pixels per point on a phone, one on a desktop.
+    expect([tall['light-phone'] >= 12_000, tall['dark-desktop'] >= 6000]).toEqual([true, true])
+  },
+  120_000
+)
+
+test.skipIf(!process.env.CI)(
+  'the real Chrome refuses a page that never drops its busy element, keeping nothing',
+  async () => {
+    const { root, status, text } = await takeWithChrome(`<body>${LOADING}</body>`, 2000)
+    expect(status).toBe(1)
+    expect(text).toContain('still shows that it is loading')
+    expect(text).toContain(HAND_OVER_COMMAND)
+    expect(existsSync(folder(root))).toBe(false)
+  },
+  120_000
+)
 
 // A sandboxed Developer cannot start a browser, so the real one runs in CI alone.
 test.skipIf(!process.env.CI)(
