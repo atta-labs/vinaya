@@ -6,7 +6,7 @@ Reading and validating harness configuration. Belongs to the "Any Process, One H
 - `schema/process-config-section.ts` — the interface a process's configuration section implements: its keys, its object fragment, its cross-key refinements, its machine-wide-only keys and its resolvers.
 - `loader/config-loader.ts` — the loader a process's composition creates for its composed schema: the repository-local, machine-wide, local-override and trust-anchor reads, and a writer that replaces a file in one step. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:function replaceFile(path: string, text: string): void { -->
 - `loader/config-provider.ts` — the provider kernel code reads configuration through, installed by a composition root, and the openings of what it loads by catalogue name ([settings.md](settings.md), "The Log, telemetry, run folders and check running").
-- `catalogue.ts` — one entry for each setting of the kernel's keys. Vinaya's checks, git hooks, audits and `vinaya config` ask for settings by these names, and so do the Log, telemetry, run folders and check running.
+- `catalogue.ts` — one entry for each setting of the kernel's keys. Vinaya's checks, git hooks, audits and `vinaya config` ask for settings by these names, and so do the Log, telemetry, run folders and check running. The Brain server and the website read by name too ([settings.md](settings.md), "The Brain and the website").
 - `settings.md` — the catalogue, reading order, trust rules and changing of the settings library in `packages/settings`, and who reads through it.
 
 ## A broken file

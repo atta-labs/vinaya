@@ -1,6 +1,6 @@
 # The settings library
 
-`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's checks, git hooks and audits read through it ([below](#checks-git-hooks-and-audits)), and so do `vinaya config` and the Log, telemetry, run folders and check running ([below](#the-log-telemetry-run-folders-and-check-running)).
+`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's checks, git hooks and audits read through it ([below](#checks-git-hooks-and-audits)), and so do `vinaya config`, the Configuration screen ([below](#the-brain-and-the-website)) and the Log, telemetry, run folders and check running ([below](#the-log-telemetry-run-folders-and-check-running)).
 
 ## The catalogue
 
@@ -45,7 +45,9 @@ A group may be a setting itself, beside the settings inside it, as `logs` is. It
 `VINAYA_CATALOGUE`, in `catalogue-all.ts`, joins them once with the harness and Log entries, with `hardSettings` as the lock list. `openVinayaSettings`, in `settings.ts`, opens a folder against it: with `fetchDefaultBranch` for every setting, without it for the `checkout` ones. Loading the catalogue loads nothing that runs the factory.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/catalogue.ts contains:schema: z.number().int().min(least), -->
-The five `reviewPolicy` entries accept only what `resolveReviewPolicy` accepts, so a value it would refuse stops the whole opening. The openings apply no rule that joins two keys, such as `prePush.roundTests` needing `prePush.readyTests`. They do not require the keys of a group, such as `securityScan.command`, or refuse an unknown key. The configuration's schema keeps those rules. A time or capacity that the running code supplies itself, such as `dispatch.timeoutMs`, has no default in its entry.
+The five `reviewPolicy` entries accept only what `resolveReviewPolicy` accepts, so a value it would refuse stops the whole opening. The openings apply no rule that joins two keys, such as `prePush.roundTests` needing `prePush.readyTests`. They do not require the keys of a group, such as `securityScan.command`, or refuse an unknown key. The configuration's schema keeps those rules. A time or capacity the factory applies on its own, such as `dispatch.timeoutMs`, has its default in its entry, and the factory takes it from there.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts contains:export const DEFAULT_TIMEOUT_MS = VINAYA_SETTINGS['dispatch.timeoutMs'].default -->
 
 ## Checks, git hooks and audits
 
@@ -90,6 +92,12 @@ The Log SDK reads the settings for itself, with its own `resolveSettings`, becau
 - It has no machine-wide file.
 
 The process's `tools/follow-view.ts`, which is outside these sources, calls it too, to find the records it shows.
+
+## The Brain and the website
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function openTeamText( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function openRootSettings( -->
+The Brain server, the website and the Configuration screen ask for each setting by its name. `openTeamText` opens the text of a team's file and `openRootSettings` the file of one repository's folder. Both refuse what the configuration's schema refuses, with its rules that join settings. [The screen's specification](../../../apps/vinaya-brain/specs/configuration.md) says what it shows.
 
 ## Listing and explaining
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { liveTaskInput } from '../bin/run-engine'
+import { VINAYA_CATALOGUE } from '../integration/config/catalogue-all'
 import { resolveReviewPolicy } from '../integration/config/compose'
 import { reviewPolicyForLoop } from '../loops/dev-review/driver/developer-dispatch'
 import { DEFAULT_MAX_ROUNDS, DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
@@ -43,7 +44,8 @@ describe('the one review-round default', () => {
   test('the screen’s default equals the policy’s', () => {
     const screen = (file: string) =>
       readFileSync(join(import.meta.dir, '../../../../packages/configuration/src', file), 'utf-8')
-    expect(screen('readings.ts')).toContain('maxRounds: DEFAULT_MAX_ROUNDS,')
+    // the value the screen reads for a file that sets no limit is the catalogue's own
+    expect(VINAYA_CATALOGUE.settings.get('reviewPolicy.maxRounds')?.default).toBe(DEFAULT_MAX_ROUNDS)
     const setting = /id: 'reviewPolicy\.maxRounds',[\s\S]*?standard: '([^']*)'/.exec(screen('settings.ts'))
     expect(setting?.[1]).toBe(`${DEFAULT_MAX_ROUNDS} rounds`)
   })

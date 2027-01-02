@@ -202,16 +202,18 @@ export const VINAYA_SETTINGS = {
     group: 'Planning',
     schema: fragment.projects
   }),
-  'dispatch.timeoutMs': checkout<number | undefined>('dispatch.timeoutMs', {
+  'dispatch.timeoutMs': checkout<number>('dispatch.timeoutMs', {
     help: "The longest time of a Developer's turn, in milliseconds.",
     group: 'Agents',
     schema: dispatch.timeoutMs,
+    default: 14_400_000,
     ownFile: choose
   }),
-  'dispatch.reviewerTimeoutMs': checkout<number | undefined>('dispatch.reviewerTimeoutMs', {
+  'dispatch.reviewerTimeoutMs': checkout<number>('dispatch.reviewerTimeoutMs', {
     help: "The longest time of a reviewer's turn, in milliseconds.",
     group: 'Agents',
     schema: dispatch.reviewerTimeoutMs,
+    default: 1_200_000,
     ownFile: choose
   }),
   'dispatch.killGraceMs': checkout<number | undefined>('dispatch.killGraceMs', {
@@ -225,10 +227,11 @@ export const VINAYA_SETTINGS = {
     schema: dispatch.agent,
     ownFile: choose
   }),
-  'batch.maxCapacity': checkout<number | undefined>('batch.maxCapacity', {
+  'batch.maxCapacity': checkout<number>('batch.maxCapacity', {
     help: 'The most tasks a batch runs at once.',
     group: 'Runs',
     schema: fragment.batch.unwrap().shape.maxCapacity,
+    default: 1,
     ownFile: choose
   }),
   factoryMode: protect<boolean>('factoryMode', {
@@ -401,10 +404,11 @@ export const VINAYA_SETTINGS = {
     group: 'Tests',
     schema: prePush.advisoryWorkflows
   }),
-  'report.commandTimeoutMs': checkout<number | undefined>('report.commandTimeoutMs', {
+  'report.commandTimeoutMs': checkout<number>('report.commandTimeoutMs', {
     help: 'The longest time of one evidence command, in milliseconds.',
     group: 'Runs',
     schema: commandTimeoutMs,
+    default: 900_000,
     ownFile: choose
   }),
   'decisionRecords.path': checkout<string | undefined>('decisionRecords.path', {
