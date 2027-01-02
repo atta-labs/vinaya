@@ -1,5 +1,5 @@
 /**
- * `EffectExecutor` (Issue #552) — the Test Plan's five named behaviors:
+ * `EffectExecutor` — the Test Plan's five named behaviors:
  * intent persisted before the write, a confirmed marker found on a rerun
  * posts nothing twice, a changed payload under the same key is a new
  * identity rather than a retry, a lost acknowledgement reconciles against
@@ -507,7 +507,7 @@ describe('EffectExecutor', () => {
 })
 
 /**
- * task-log-v1 task 6 (O1): the `effect` log family's write outcome: ONE
+ * O1: the `effect` log family's write outcome: ONE
  * `verified` event per execute call, carrying its final outcome (`success`,
  * `failure` or `uncertain`) — never a separate `attempted` or `observed`
  * line, and a replay that performed no new write records its own one. `effect_id` is the control-store

@@ -1025,8 +1025,7 @@ export function resolvePlanAutoApprove(config: VinayaSectionConfig | null): bool
 /**
  * ⚠️ **Read this before changing anything about how `principals` is
  * resolved.** Three consecutive attempts at this got it wrong, each fixing
- * the previous one's lever while leaving the same class open (across
- * several review rounds):
+ * the previous one's lever while leaving the same class open:
  *
  *   1. `loadConfig()` — read the PR's own working tree. A PR added its author
  *      to `principals` and self-approved.
@@ -1047,7 +1046,7 @@ export function resolvePlanAutoApprove(config: VinayaSectionConfig | null): bool
  * serves the repository's default-branch bytes from server-side state the PR
  * cannot touch, rather than from local git or the working tree.
  *
- * **Precisely scoped claim, because the previous two rounds were undone by
+ * **Precisely scoped claim, because two earlier attempts were undone by
  * overclaiming:** the CONTENT is server-side; the repository IDENTITY used to
  * address that API call still comes from `trustAnchorRepo()`, which reads
  * `GITHUB_REPOSITORY` (set by the Actions runner) and falls back to the
@@ -1187,7 +1186,7 @@ export function trustAnchorFallbackWarning(why: string): string {
 // "this value ran". A warning printed synchronously immediately before a
 // blocking `execFile` call gives a human no real window to react.
 //
-// Round 2's fix, direnv-shaped: a declaration must be explicitly TRUSTED
+// The fix, direnv-shaped: a declaration must be explicitly TRUSTED
 // once, per exact declaration, per machine, before `vinaya tokens` will ever
 // execute it — `getTokensCollectTrust` returns nothing (never runs, never
 // falls back) until `trustTokensCollectCommand` records it. Approval is a
@@ -1195,7 +1194,7 @@ export function trustAnchorFallbackWarning(why: string): string {
 // generated or automated flow) — this file contains no code path that
 // self-trusts.
 //
-// Round 2 shipped with a real gap round 3 closes: trust bound to the
+// Approval alone left a real gap: trust bound to the
 // command STRING alone, never to the CONTENT of the script it invoked —
 // approving `"node scripts/collect-usage.js"` once trusted whatever that
 // script currently contained, so a LATER commit editing only the script

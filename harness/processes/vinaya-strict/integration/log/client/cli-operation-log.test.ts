@@ -36,7 +36,7 @@ const ENTRY = join(
  * own fixed `SUBCOMMANDS` list — that file is outside this surface, so a
  * newly-catalogued `log`/`task` entry here falls back to the bare command,
  * the same operation-log target any other unlisted subcommand already gets,
- * rather than widening a file this task does not own.
+ * rather than widening that file.
  */
 const UNLISTED_SUBCOMMAND_TARGETS: ReadonlySet<string> = new Set(['log emit', 'task continue'])
 

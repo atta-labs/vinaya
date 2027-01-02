@@ -29,4 +29,4 @@ Anyone who wants run telemetry needs access to the configured folder or server; 
 
 ## Where it is applied
 
-`apps/cli/specs/log.md` describes the destinations, live delivery and the retry queue. `apps/cli/src/lib/log-sink.ts` resolves the destination and appends each event, and `resolveTrustAnchorLogsDestination` in `apps/cli/src/lib/config.ts` reads it from the default branch for an unattended run. The `logs` setting in `vinaya.config.json` names this repository's server.
+`harness/kernel/log/log.md` describes the destinations, delivery and the retry queue. `harness/kernel/log/log-sink.ts` resolves the destination, `harness/kernel/log/run-recorder.ts` writes the harness's records to each run's local copy, and `resolveTrustAnchorLogsDestination` in `harness/kernel/config/schema/config-schema.ts` reads the destination from the default branch for an unattended run. The `logs` setting in `vinaya.config.json` names this repository's server.

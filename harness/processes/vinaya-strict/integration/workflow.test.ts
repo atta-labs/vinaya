@@ -13,7 +13,7 @@ import {
 } from './artifacts.js'
 import type { VendoredVinaya } from '../tools/self-host.js'
 
-// Task-files-v1 6, O2: no workflow uploads a log artifact or runs a
+// O2: no workflow uploads a log artifact or runs a
 // collector — telemetry reaches its configured destination live instead
 // (`harness/kernel/log/log.md` § The destination; § CI events reach the
 // destination only through a configured server).

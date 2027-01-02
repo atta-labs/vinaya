@@ -112,7 +112,7 @@ export async function buildRolePlan(
  * `roles` override is honoured. Returns `null` when no doctrine can be
  * resolved (no bundled doctrine, or the role is absent from the plan) — the
  * caller then dispatches without the injected doctrine rather than failing the
- * round, exactly the pre-task behaviour.
+ * round.
  */
 export async function resolveRoleDoctrineText(role: 'reviewer' | 'security'): Promise<string | null> {
   const configResult = loadConfigChecked()

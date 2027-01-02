@@ -12,7 +12,7 @@ import { ABS_BIN, defineConformanceSuite, REPO_ROOT } from './harness.js'
 import { defineLiveGrantCases } from './role-grants-live.js'
 
 /**
- * The Claude runtime half of Part 2 (O2) — nine scenarios, shared verbatim
+ * The Claude runtime half of the conformance suite (O2) — nine scenarios, shared verbatim
  * with `codex.test.ts` via `harness.ts`'s `defineConformanceSuite`. This
  * file's own job is narrower: prove the server every scenario below drives
  * is the EXACT command Claude's `.mcp.json` adapter (`adapters.ts`) actually

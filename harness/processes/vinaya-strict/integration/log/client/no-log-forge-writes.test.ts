@@ -1,5 +1,5 @@
 /**
- * O4 (task-files-v1 6): a repository test proving no source file posts a log
+ * O4: a repository test proving no source file posts a log
  * comment or uploads a log artifact — the durable regression guard against a
  * later change reintroducing either. `log-callers.test.ts` already proves the
  * narrower "who may touch the outbox / call `log()`" claims; this file is the
@@ -83,7 +83,7 @@ describe('no source file posts a log comment or uploads a log artifact (O4)', ()
   it("no file defines the deleted flush's own chunking/posting functions", () => {
     // `\bflushOutbox\b` alone would still match the historical name inside
     // `flushOutboxToWebhook` — `log-webhook-drain.ts`'s own doc comment
-    // legitimately names what it was renamed FROM (task-files-v1 6, O1) —
+    // legitimately names what it was renamed FROM —
     // so `flushOutbox` is checked with a negative lookahead excluding that
     // one real collision, never a bare substring test.
     const deletedIdentifierPatterns = [

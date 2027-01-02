@@ -105,7 +105,7 @@ describe('no-privileged-api', () => {
       // CheckOutcome with a CheckError findable on `.errors`, proving the
       // JSON-lines-on-stderr contract round-trips through the SAME spawn
       // path a config-registered check would use. `[agent]` boxes are never
-      // graded here (task 12, #387) — an unticked one alone would advisory-PASS.
+      // graded here — an unticked one alone would advisory-PASS.
       process.env.PR_BODY = '## Test plan\n- [ ] **[principal]** review in browser'
       process.env.BRANCH = 'task/vinaya-demo-readiness-v1/4'
       try {

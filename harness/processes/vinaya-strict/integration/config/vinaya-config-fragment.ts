@@ -73,7 +73,7 @@ export type RoleEntry = z.infer<typeof RoleEntrySchema>
 // The upper bound the `report` key's own `superRefine` enforces on
 // `report.commandTimeoutMs` — 1 hour. A misconfigured value above this could
 // otherwise leave `pr report`'s evidence runner hanging on a stuck
-// subprocess for arbitrarily long (a round-2 security ruling).
+// subprocess for arbitrarily long (a security ruling).
 const MAX_REPORT_COMMAND_TIMEOUT_MS = 3_600_000
 
 // briefSchema: the config-defined brief schema
@@ -169,7 +169,7 @@ export type TokensCollectDeclaration = { interpreter: string; script: string }
  * if the string is not shaped that way. Deliberately RIGID, not a shell
  * tokenizer: exactly one interpreter token, one script-path token, nothing
  * else — no flags, no quoting, no `&&`/`|`/`;`, no extra arguments. This is
- * what makes the round-3 content-pinning fix (`tokens.collect trust cache`,
+ * what makes the content-pinning fix (`tokens.collect trust cache`,
  * below) rigorous rather than heuristic: there is exactly one file this
  * declaration can ever mean, identified by parsing alone, never by
  * guessing which whitespace-delimited token of an otherwise-arbitrary
@@ -271,19 +271,19 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // (above) is the one parser; no flags, no shell syntax (`&&`/`|`/`;`),
   // no quoting are ever part of this grammar, and the script segment must
   // satisfy `isSafeRepoRelPath`. This is deliberately RIGID, replacing an
-  // earlier, more permissive "any shell command" shape two rounds of
+  // earlier, more permissive "any shell command" shape that
   // security review found real holes in:
-  //   - Round 1: an arbitrary shell command ran with no printed trace at
+  //   - An arbitrary shell command ran with no printed trace at
   //     all. Fixed: `vinaya tokens` prints the exact command to stderr
   //     immediately before every run (`tokens.ts`) — an audit trail, never
   //     a gate on its own.
-  //   - Round 2: a printed trace is not a gate — nothing stopped a
+  //   - A printed trace is not a gate — nothing stopped a
   //     malicious or mistaken value from running the first time anyone ran
   //     `vinaya tokens`. Fixed: `vinaya tokens` REFUSES to run at all until
   //     a human has explicitly approved it, per exact declaration, per
   //     repo, per machine, via `vinaya tokens --trust-collect`
   //     (`tokens.collect trust cache`, below).
-  //   - Round 3: trust from round 2 bound to the command STRING alone,
+  //   - Approval bound to the command STRING alone,
   //     never to the CONTENT of the script it invoked — editing only the
   //     script, never this config, executed the new content silently on
   //     the next run. Closed by narrowing the grammar itself (this
@@ -654,7 +654,7 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // `DEFAULT_COMMAND_TIMEOUT_MS` in `commands/pr-report.ts`). Capped by the
   // `superRefine` below at `3600000` (1 hour) so a misconfigured value cannot
   // leave `pr report` hanging on a stuck subprocess for arbitrarily long
-  // (a round-2 security ruling) — checked there, not inline on the
+  // (a security ruling) — checked there, not inline on the
   // field itself, so this field's own type stays exactly what it always was.
   report: z
     .object({

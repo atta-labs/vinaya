@@ -911,6 +911,26 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     }
   },
 
+  'config set': ({ bin, fixtureDir, homeDir }) => {
+    // With no terminal and no `--yes` it shows the difference and writes nothing.
+    const r = run(bin, ['config', 'set', 'rings.ring2_asyncAudits', 'false'], fixtureDir, isolatedEnv(homeDir))
+    const ok = r.status === 1 && /ring2_asyncAudits/.test(r.stdout) && /Nothing was written/.test(r.stderr)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
+  'config unset': ({ bin, fixtureDir, homeDir }) => {
+    // The fixture does not set it, so there is nothing to remove and it exits 0.
+    const r = run(bin, ['config', 'unset', 'factoryMode'], fixtureDir, isolatedEnv(homeDir))
+    const ok = r.status === 0 && /nothing to change/i.test(r.stdout)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
   'council list': ({ bin, fixtureDir, homeDir }) => {
     // Read only: under the scratch `HOME` no proposal is stored, so the command says so and exits 0.
     const r = run(bin, ['council', 'list'], fixtureDir, isolatedEnv(homeDir))
@@ -1295,6 +1315,8 @@ export const RUN_ORDER = [
   'vinaya-sync',
   'config list',
   'config get',
+  'config set',
+  'config unset',
   'doctor',
   'stats',
   'findings',

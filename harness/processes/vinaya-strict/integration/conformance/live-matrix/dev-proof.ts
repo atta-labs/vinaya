@@ -1,7 +1,7 @@
 /**
  * `vinaya task-tools dev-proof --agent <claude|codex>` — the O1 live proof,
  * committed as a repeatable command rather than a throwaway `/tmp` script
- * (Principal ruling 1040-2). It reproduces, end to end, the exact trust
+ * (a Principal ruling). It reproduces, end to end, the exact trust
  * boundary the whole dev-tools route rests on:
  *
  *   1. the DRIVER process (this command) starts the dev-tools MCP server
@@ -134,9 +134,9 @@ export function proofContext(recorded: RecordedCall[]): DevToolContext {
  * vendor, so the prompt does too:
  *
  *  - Claude exposes an MCP tool as `mcp__<server>__<tool>` and the proven
- *    macOS PASS used that literal name (ruling 1040-2/round-1) — keep it.
+ *    macOS PASS used that literal name — keep it.
  *  - Codex namespaces the SAME tool as `<server>__<tool>` (no `mcp__`
- *    prefix). Round-2 bug: naming the Claude form made the Codex model unable
+ *    prefix). Seen live: naming the Claude form made the Codex model unable
  *    to find any such tool, so it answered the prompt directly and the
  *    driver-run server received no call (exit 0, echoed text null, TOOL CALL
  *    null). Describe the tool by its server and bare name instead, so the
@@ -159,7 +159,7 @@ function proofPrompt(agent: ProofAgent): string {
 /**
  * Codex's own `--json` events, reduced to what the proof must SHOW so a macOS
  * run reveals whether the bridge started, whether the tool was listed, and
- * whether a call was attempted or refused (ruling round-2): every
+ * whether a call was attempted or refused: every
  * `mcp_tool_call` item, any error event (an MCP server that failed to start
  * surfaces here), and the final agent message.
  */
@@ -207,7 +207,7 @@ export function parseAgentStream(stdout: string): Pick<AgentOutcome, 'isError' |
  * `turn.started`, `item.completed`, `turn.completed`; confirmed-live schema in
  * `dispatch.ts`). Codex emits NO Claude-style terminal `result` event, which
  * is why the old Claude parser reported `resultText: null` even on a clean
- * exit-0 Codex run (ruling round-2). The final agent message is the last
+ * exit-0 Codex run. The final agent message is the last
  * `agent_message` item's text — that is the value the proof's stamp check
  * reads. `mcp_tool_call` items and error events are collected for display.
  */
@@ -251,7 +251,7 @@ export function parseCodexProofStream(
 }
 
 /**
- * The Codex proof's verdict signal (ruling 1040-3-round on `062054e6`). Codex
+ * The Codex proof's verdict signal. Codex
  * emits `error` events for its own `--dangerously-bypass-hook-trust` warnings
  * even on a clean round trip, so `isError` (which those events set) is the
  * WRONG thing to gate PASS on — it made a proven call print INCOMPLETE. Judge
@@ -370,7 +370,7 @@ function buildAgentLaunch(
   }
   const codexHome = stageProofCodexHome(bridge, scratchDir, confinement)
   // The SAME argv a real dispatch uses (`dispatch.ts` VENDOR_TABLE):
-  // `--json` so the proof can read Codex's own events (ruling round-2), the
+  // `--json` so the proof can read Codex's own events, the
   // prompt read from stdin (`-`), and `--strict-config`/`--skip-git-repo-check`/
   // `--dangerously-bypass-hook-trust` so the proof runs exactly the production
   // path rather than a reduced one. `--sandbox workspace-write` matches the
@@ -395,7 +395,7 @@ function buildAgentLaunch(
 /**
  * Codex: a CODEX_HOME carrying a real `auth.json` copy, the sandbox config and
  * the `[mcp_servers.<name>]` table — staged through the SAME
- * `stageCodexPolicyHome` the confined dispatch uses (ruling bug 2: a
+ * `stageCodexPolicyHome` the confined dispatch uses (a
  * hand-made home with no `auth.json` cannot authenticate). The mcp table
  * rides the staged `config.toml` so the one generated file carries both.
  * Returns the home's path.
@@ -453,7 +453,7 @@ function runAgent(
       resolve({ outcome: { exitCode, ...parsed }, stderr })
     })
     // Always close stdin — a child reading its prompt from argv would still
-    // wait on EOF and hang to the timeout otherwise (ruling bug 1). Both
+    // wait on EOF and hang to the timeout otherwise. Both
     // agents now read the prompt from stdin (`claude -p`, `codex exec … -`).
     if (stdin !== null) child.stdin.write(stdin)
     child.stdin.end()
@@ -485,7 +485,7 @@ export async function devToolsProofCommand(args: string[]): Promise<void> {
   const bridge = devBridgeInvocation(socketPath)
   const launch = buildAgentLaunch(agent, bridge, scratchDir, confinement)
   // Both agents now read the one-shot prompt from stdin — `claude -p` and
-  // `codex exec … -` alike (ruling round-2: Codex no longer takes it as argv).
+  // `codex exec … -` alike (Codex does not take it as argv).
   const stdin = proofPrompt(agent)
 
   process.stdout.write(`\n=== O1 dev-tools proof — agent: ${agent} ===\n`)
@@ -510,7 +510,7 @@ export async function devToolsProofCommand(args: string[]): Promise<void> {
     }
     // Codex emits no Claude-style `result` event — print its own events so a
     // macOS run SHOWS whether the bridge started, whether the tool was listed
-    // and whether a call was attempted or refused (ruling round-2).
+    // and whether a call was attempted or refused.
     if (agent === 'codex' && ran.outcome.codex) {
       const { mcpToolCalls, errorEvents, finalMessage } = ran.outcome.codex
       process.stdout.write("\nCODEX OWN EVENTS (what the agent's own --json stream reported):\n")
@@ -547,7 +547,7 @@ export async function devToolsProofCommand(args: string[]): Promise<void> {
       typeof ran.outcome.resultText === 'string' && ran.outcome.resultText.includes(`driver pid ${process.pid}`)
     // Codex's verdict ignores `is_error` (set only by its bypass-hook-trust
     // warnings) and judges the `mcp_tool_call` status/error plus the
-    // driver-received call (ruling on `062054e6`); Claude's `result` event
+    // driver-received call; Claude's `result` event
     // carries a trustworthy `is_error`, so keep gating on it there.
     let proven: boolean
     if (agent === 'codex' && ran.outcome.codex) {

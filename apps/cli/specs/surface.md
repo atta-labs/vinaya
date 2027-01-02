@@ -18,6 +18,10 @@ Planner Issue/brief operations and Architect/Tranche Archivist Milestone operati
 <!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:const report = await read(process.cwd()) -->
 Reading the settings is inspection: `config list` and `config get` take their reader from the router, as `readSettings`, which hands back values already redacted, so the command file only parses words and renders.
 
+<!-- VINAYA:CLAIM: apps/cli/src/index.ts contains:configSetCommand(rest, planSettingChange) -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:const failed = planned.apply() -->
+Changing a setting is a person's act: `config set` and `config unset` take a planner from the router, as `planSettingChange`, which writes nothing until the command applies the plan. The command file parses words, asks and renders; what a change may do is the settings library's.
+
 A command is a function with argument parsing in front. Commands never call commands. One capability is one function.
 
 A change that adds or removes no exported function/const/class (a new field on an already-exported type, a new CLI flag on an already-listed command, a behavioral change inside an already-exported function) needs no documentation update anywhere — this file included — under this rule.

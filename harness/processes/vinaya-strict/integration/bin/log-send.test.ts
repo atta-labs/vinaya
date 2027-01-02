@@ -1,5 +1,5 @@
 /**
- * `vinaya log send` (O4, Issue #832) — delivers a repository's locally-held log
+ * `vinaya log send` (O4) — delivers a repository's locally-held log
  * events to the configured `logs.url` server, once, driving the SAME
  * `drainOutboxToWebhook` delivery a live event uses.
  *
@@ -151,8 +151,9 @@ describe('vinaya log send — delivers a repository’s local events to the conf
     const home = tempDir('log-send-home-')
     writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ logs: { url: legacyUrl } }))
 
-    // Folder events for task 804 (the fallback wrote them there), plus a stale
-    // outbox draining file for task 810 a dead drain left behind (O3, via send).
+    // Folder events for one task (the fallback wrote them there), plus a stale
+    // outbox draining file for another task that a dead drain left behind
+    // (O3, via send).
     seed(folderFile(home, 804), [ndjsonLine('folder-1', 804), ndjsonLine('folder-2', 804)])
     seed(outboxSibling(home, 810, '.draining.ndjson'), [ndjsonLine('stranded-1', 810)])
 

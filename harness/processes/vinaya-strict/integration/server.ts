@@ -11,8 +11,8 @@
  * declared command is this server, and this server is what a client discovers
  * against.
  *
- * MCP is a transport, not authorization (the catalog's own module doc, and
- * this task's own traps): the wire layer here NEVER reads a caller's identity
+ * MCP is a transport, not authorization (the catalog's own module doc): the
+ * wire layer here NEVER reads a caller's identity
  * from a tool-call argument. Authority is a property of the invocation
  * context — the environment this server was started in — carried as
  * `CallerContext` and handed to every handler, which is what lets `task_start`
@@ -24,7 +24,7 @@
  * transport is newline-delimited JSON-RPC 2.0: one message per line, no
  * embedded newlines, UTF-8 — implemented directly here rather than pulling in
  * an MCP SDK, so the change adds no dependency and every protocol fixture runs
- * hermetically against real framing (this task's PR body records that decision).
+ * hermetically against real framing.
  *
  * One launch serves one seat. The kernel's seat host (`seat-host.ts`) serves
  * whatever seat it is given; this module is Vinaya's seat table
