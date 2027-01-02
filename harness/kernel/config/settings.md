@@ -24,11 +24,11 @@ A setting is declared as one entry:
 
 ## Reading order
 
-<!-- VINAYA:CLAIM: packages/settings/src/open.ts contains:const machine = checkout ? null : readFileLayer(machinePath, catalogue) -->
+<!-- VINAYA:CLAIM: packages/settings/src/open.ts contains:const machine = checkout ? null : machineWide -->
 `openSettings` reads every file once and gives each declared setting its value. The result is a snapshot; a caller that must see a later change opens again.
 
 1. **The team's file**, for a `checkout` setting: found by walking up from the folder, never past the repository root.
-2. **The machine-wide file**, in `.vinaya` in the home directory, only when there is no team's file. A setting it may not set is left at its default.
+2. **The machine-wide file**, in `.vinaya` in the home directory, gives values only when there is no team's file; it is checked either way. A setting it may not set is left at its default.
 3. **The default branch's copy**, for a `default-branch` setting: the only source of its team value. The caller passes the reader; neither the checkout nor the machine-wide file stands in for it.
 4. **The developer's own file**, over any of the above, as far as the entry allows.
 5. **The default**, when none of them sets it.
@@ -44,8 +44,8 @@ A setting is declared as one entry:
 
 - `nothing`: an own value is ignored.
 - `choose`: a valid own value replaces the team's; for a group value, key by key. It does not count when `VINAYA_ROLE` or `GITHUB_ACTIONS` is set or the folder is in a linked worktree, unless the entry says `anywhere`. It never counts when git tracks the file, the file is a link or not a regular file, or git cannot say where the primary checkout is.
-- `tighten`: the own file may only move the setting to its careful value, such as adding a stop. This holds wherever a command runs. A file or a value that cannot be trusted counts as the careful value.
-- `remove`: the own file may only keep fewer of the team's list items. It holds wherever a command runs; a file or a value that cannot be trusted keeps none.
+- `tighten`: the own file may only move the setting to its careful value, such as adding a stop. This holds wherever a command runs. A file that cannot be trusted counts as the careful value.
+- `remove`: the own file may only keep fewer of the team's list items. It holds wherever a command runs; a file that cannot be trusted keeps none.
 
 ## When opening stops
 
@@ -54,8 +54,10 @@ Opening stops with a `SettingsError` naming the file, the settings and the reaso
 
 - the team's file, the machine-wide file or the default branch's copy cannot be read, is not a JSON object, or holds an invalid value for a declared setting;
 - a declared setting is read from the default branch and the caller passes no reader;
-- the own file is not a JSON object and one of its `choose` settings would count for this process, or a `choose` value that counts is invalid.
+- the own file cannot be read, is not a JSON object, or holds a value an own file cannot give a declared setting. This holds wherever the command runs, whether or not the value would count there.
 
-A missing file or a missing setting is not a failure: it gives the default. An own file that is unusable only for `tighten` and `remove` settings does not stop the opening, because their careful value is the safe answer. For broken JSON, the error names the setting at the fault where it can be told, and every declared setting where it cannot.
+A missing file or a missing setting is not a failure: it gives the default. Two own files are not checked: one git tracks, and one that is a link or not a regular file. Neither stops the opening; `choose` ignores it and `tighten` and `remove` take their careful value. A bad own value of a setting the team locked stops nothing, and neither does one of a `nothing` setting. For broken JSON, the error names the setting at the fault where it can be told, and every declared setting where it cannot.
+
+The reason can quote what a file holds. A caller that reports a machine-wide or own file where other people read leaves the reason out.
 
 Only declared settings are checked. Keys nobody declared, and rules that join two settings, are the caller's.

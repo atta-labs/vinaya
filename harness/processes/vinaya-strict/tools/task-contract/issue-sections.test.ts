@@ -129,3 +129,39 @@ describe('checkIssueSummary', () => {
     expect(withoutSummary(body)).toBe(body.replace('## Summary\r\n\r\nYou can now save the list.\r\n\r\n', ''))
   })
 })
+
+describe('checkIssueSummary on a new task', () => {
+  const NONE = 'issue-validation Summary: a new task needs a `## Summary` section, and the body shows a reader none.'
+  const of = (body: string) => checkIssueSummary(body, { newTask: true }).errors
+  const bare = `## Objectives\n\nO1. x\n\n${RATIONALE}`
+
+  it('accepts one plain Summary at the word limit and refuses one word more', () => {
+    expect(of(withSummary(words(80)))).toEqual([])
+    expect(of(withSummary(words(81)))).toEqual([
+      'issue-validation Summary: the `## Summary` section has 81 words, and at most 80 are allowed.'
+    ])
+  })
+
+  it.each([
+    ['no section', bare],
+    ['a fenced section', `\`\`\`\n## Summary\n\nText.\n\`\`\`\n\n${bare}`],
+    ['a folded section', `<details>\n## Summary\n\nText.\n</details>\n\n${bare}`],
+    ['a commented section', `<!--\n## Summary\n\nText.\n-->\n\n${bare}`],
+    ['the rationale under that heading', `## Summary\n\n${RATIONALE}`]
+  ])('refuses %s as missing', (_name, body) => {
+    expect(of(body)).toEqual([NONE])
+  })
+
+  it('refuses two sections, an empty one and folded or hidden text', () => {
+    expect(of(`## Summary\n\nOne.\n\n${withSummary('Two.')}`)).toEqual([
+      'issue-validation Summary: the body has 2 `## Summary` sections; a new task has exactly one.'
+    ])
+    expect(of(withSummary(''))).toEqual(['issue-validation Summary: the `## Summary` section is empty.'])
+    expect(of(withSummary('<details>\n\nText.\n\n</details>'))).toEqual([
+      'issue-validation Summary: the `## Summary` section holds a folded block; write it as plain sentences.'
+    ])
+    expect(of(withSummary('<!-- Text. -->'))).toContain(
+      'issue-validation Summary: the `## Summary` section shows a reader no text.'
+    )
+  })
+})

@@ -90,10 +90,30 @@ function stubGh(prUrl: string): { path: Record<string, string>; createBodyLogPat
   writeFileSync(createBodyLogPath, '')
   writeFileSync(callLogPath, '')
   const gh = join(dir, 'gh')
+  // The Issue a body's closing line names is read for the summary the body opens with.
+  const issuePath = join(dir, 'issue.json')
+  writeFileSync(
+    issuePath,
+    JSON.stringify({
+      number: 42,
+      html_url: 'https://github.com/acme/widget/issues/42',
+      created_at: '2027-01-01T00:00:00Z',
+      updated_at: '2027-01-01T00:00:00Z',
+      title: 'Fix(cli): Refuse the retired markers',
+      body: '',
+      state: 'open',
+      labels: [],
+      assignees: []
+    })
+  )
   writeFileSync(
     gh,
     `#!/bin/sh
 echo "$@" >> "${callLogPath}"
+if [ "$1" = "api" ]; then
+  case "$2" in repos/acme/widget/issues/*) cat "${issuePath}"; exit 0 ;; esac
+  exit 1
+fi
 if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
   shift 2
   bodyFile=""
@@ -111,7 +131,7 @@ exit 1
 `
   )
   chmodSync(gh, 0o755)
-  return { path: { PATH: `${dir}:${process.env.PATH ?? ''}` }, createBodyLogPath, callLogPath }
+  return { path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GH_REPO: 'acme/widget' }, createBodyLogPath, callLogPath }
 }
 
 function initRepo(): string {
@@ -205,7 +225,8 @@ describe('vinaya pr create — refuses a body still carrying the retired brief s
     expect(r.stderr).toContain(LEGACY_BRIEF_START)
     expect(r.stderr).toContain('pr-brief-comment')
 
-    expect(readFileSync(callLogPath, 'utf-8')).toBe('')
+    // The linked Issue may be read; no pull request is opened.
+    expect(readFileSync(callLogPath, 'utf-8')).not.toContain('pr create')
   })
 
   it('a body carrying only the trailing legacy brief-end marker (unpaired) is still refused', () => {
@@ -221,7 +242,8 @@ describe('vinaya pr create — refuses a body still carrying the retired brief s
     )
     expect(r.status).toBe(1)
     expect(r.stderr).toContain(LEGACY_BRIEF_END)
-    expect(readFileSync(callLogPath, 'utf-8')).toBe('')
+    // The linked Issue may be read; no pull request is opened.
+    expect(readFileSync(callLogPath, 'utf-8')).not.toContain('pr create')
   })
 
   it('an ordinary new-shaped body (no ## Reference section, no legacy markers) opens clean', () => {
@@ -297,6 +319,7 @@ describe('vinaya pr create — refuses once with the union of every failing find
     // second re-run, or vice versa.
     expect(r.stderr).toContain('forge-title')
     expect(r.stderr).toContain('body-bare-digits')
-    expect(readFileSync(callLogPath, 'utf-8')).toBe('')
+    // The linked Issue may be read; no pull request is opened.
+    expect(readFileSync(callLogPath, 'utf-8')).not.toContain('pr create')
   })
 })

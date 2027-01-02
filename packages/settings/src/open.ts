@@ -162,8 +162,8 @@ function readDefaultBranch(catalogue: Catalogue, options: OpenOptions): Layer | 
   return read.kind === 'missing' ? null : readLayer(file, read.text, catalogue)
 }
 
-/** The own file with its parsed object, or why it has none. */
-type Own = OwnFile & { raw: Json | null; broken: SettingsError | null }
+/** The own file with its parsed object; `null` only for a file that cannot be trusted and is no JSON object. */
+type Own = OwnFile & { raw: Json | null }
 
 /** Why a `choose` value of the own file does not count for this process, or `null` when it does. */
 function whyNotChosen(own: Own, anywhere: boolean, env: NonNullable<OpenOptions['env']>): string | null {
@@ -175,26 +175,52 @@ function whyNotChosen(own: Own, anywhere: boolean, env: NonNullable<OpenOptions[
   return own.unusable ?? own.unasked
 }
 
-function readOwnFile(catalogue: Catalogue, folder: string, env: NonNullable<OpenOptions['env']>): Own | null {
+/** A file that would be trusted and cannot be read or is no JSON object stops the opening, wherever it runs. */
+function readOwnFile(catalogue: Catalogue, folder: string): Own | null {
   const found = findOwnFile(folder, catalogue.files.ownFile)
   if (!found) return null
-  const own: Own = { ...found, raw: null, broken: null }
+  const names = [...catalogue.settings.keys()]
+  if (found.unreadable !== null) throw new SettingsError(found.path, names, found.unreadable)
+  let raw: Json | null = null
   if (found.text !== null) {
     try {
-      own.raw = parseObject(found.path, found.text, [...catalogue.settings.keys()])
+      raw = parseObject(found.path, found.text, names)
     } catch (err) {
-      own.broken = err as SettingsError
+      if (found.unusable === null) throw err
     }
   }
-  // A broken file stops the opening where one of its choices would have counted.
-  // Where none would, it only holds the careful values.
-  if (own.broken) {
-    for (const setting of catalogue.settings.values()) {
-      if (setting.ownFile.may !== 'choose') continue
-      if (whyNotChosen(own, setting.ownFile.anywhere === true, env) === null) throw own.broken
+  return { ...found, raw }
+}
+
+const isList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+/**
+ * Stops on a bad value in a trusted own file, whether or not it would count for this process. A value the team
+ * locked is never used, so it stops nothing; neither does a setting an own file cannot set, or an unknown key.
+ */
+function checkOwnValues(catalogue: Catalogue, own: Own, locks: readonly string[]): void {
+  const { path, raw } = own
+  if (own.unusable !== null || raw === null) return
+  for (const setting of catalogue.settings.values()) {
+    const { name, ownFile: policy } = setting
+    if (policy.may === 'nothing') continue
+    const held = lookUp(raw, name)
+    const group = name.split('.').slice(0, -1).join('.')
+    if ('blockedBy' in held && !isLocked(group, locks)) {
+      throw new SettingsError(path, [name], 'invalid value — its group is not an object')
+    }
+    if (isLocked(name, locks)) continue
+    if (policy.may === 'choose') {
+      if (held.found) validate(path, setting, held.value)
+      continue
+    }
+    const dotted = name.includes('.') && Object.hasOwn(raw, name) ? [raw[name]] : []
+    for (const value of held.found ? [...dotted, held.value] : dotted) {
+      const ok = policy.may === 'remove' ? isList(value) : value === policy.careful || value === policy.looser
+      if (!ok) throw new SettingsError(path, [name], 'invalid value — not one an own file can give it')
     }
   }
-  return own
 }
 
 /** Every value the file gives `name`, as one dotted key or inside its group; a group that is no object is one. */
@@ -227,9 +253,6 @@ function applyOwn(
     file: own.path,
     ownNotUsed: why
   })
-  // Why nothing in the file can be read, when nothing can.
-  const unreadable = own.broken?.reason ?? (own.raw === null ? (own.unusable ?? 'it cannot be read') : null)
-
   if (policy.may === 'nothing') {
     const named = own.raw !== null && cautiousValues(own.raw, name).length > 0
     return named ? keep('an own file cannot set it') : team
@@ -238,7 +261,7 @@ function applyOwn(
   if (policy.may === 'choose') {
     const held = own.raw === null ? null : lookUp(own.raw, name)
     if (held !== null && !held.found) return team
-    const why = whyNotChosen(own, policy.anywhere === true, env) ?? unreadable
+    const why = whyNotChosen(own, policy.anywhere === true, env)
     if (why !== null || held === null) return keep(why ?? 'it cannot be read')
     if (isLocked(name, locks)) return keep(LOCKED)
     let value: unknown = held.value
@@ -260,24 +283,19 @@ function applyOwn(
 
   const values = own.raw === null ? [] : cautiousValues(own.raw, name)
   if (isLocked(name, locks)) return values.length > 0 ? keep(LOCKED) : team
-  const distrust = own.unusable ?? unreadable
-
-  if (policy.may === 'tighten') {
-    if (distrust !== null) return take(policy.careful, `${distrust}, so the careful value counts`)
-    if (values.length === 0) return team
-    if (values.includes(policy.careful)) return take(policy.careful)
-    if (values.every((value) => value === policy.looser)) return keep('an own file can only make it more careful')
-    return take(policy.careful, 'its value is not one it can take, so the careful value counts')
+  if (own.unusable !== null) {
+    const careful = policy.may === 'tighten' ? policy.careful : []
+    return take(careful, `${own.unusable}, so the careful value counts`)
   }
-
-  if (distrust !== null) return take([], `${distrust}, so the careful value counts`)
   if (values.length === 0) return team
-  const isList = (value: unknown): value is string[] =>
-    Array.isArray(value) && value.every((item) => typeof item === 'string')
-  if (!values.every(isList)) return take([], 'its value is not a list of names, so the careful value counts')
+
+  // `checkOwnValues` has already stopped on any other value.
+  if (policy.may === 'tighten') {
+    return values.includes(policy.careful) ? take(policy.careful) : keep('an own file can only make it more careful')
+  }
   const normalize = policy.normalize ?? ((item: string) => item)
   const listed = Array.isArray(team.value) ? (team.value as string[]).map(normalize) : []
-  const lists = values.map((list) => new Set(list.map(normalize)))
+  const lists = (values as string[][]).map((list) => new Set(list.map(normalize)))
   const added = [...new Set(lists.flatMap((list) => [...list]))].filter((item) => !listed.includes(item))
   const why = added.map((item) => `${item}: the team's list does not hold it, and an own file can only remove`)
   const kept = listed.filter((item) => lists.every((list) => list.has(item)))
@@ -294,10 +312,11 @@ export function openSettings(catalogue: Catalogue, options: OpenOptions): Settin
   const env = options.env ?? process.env
   const machinePath = join(options.home ?? homedir(), '.vinaya', catalogue.files.machineFile)
   const checkout = readTeamFile(options.folder, catalogue)
-  // The machine-wide file stands in for a missing team's file, never beside one.
-  const machine = checkout ? null : readFileLayer(machinePath, catalogue)
+  // The machine-wide file is always checked, and stands in only for a missing team's file.
+  const machineWide = readFileLayer(machinePath, catalogue)
+  const machine = checkout ? null : machineWide
   const defaultBranch = readDefaultBranch(catalogue, options)
-  const own = readOwnFile(catalogue, options.folder, env)
+  const own = readOwnFile(catalogue, options.folder)
 
   const resolved = new Map<string, Explanation>()
   const resolveSetting = (setting: Setting, locks: readonly string[]): Explanation => {
@@ -318,9 +337,11 @@ export function openSettings(catalogue: Catalogue, options: OpenOptions): Settin
   }
 
   const { lockList } = catalogue.files
-  const locks = lockList === undefined ? [] : resolveSetting(catalogue.settings.get(lockList) as Setting, []).value
+  const listed = lockList === undefined ? [] : resolveSetting(catalogue.settings.get(lockList) as Setting, []).value
+  const locks = (listed ?? []) as readonly string[]
+  if (own) checkOwnValues(catalogue, own, locks)
   for (const setting of catalogue.settings.values()) {
-    resolved.set(setting.name, resolveSetting(setting, (locks ?? []) as readonly string[]))
+    resolved.set(setting.name, resolveSetting(setting, locks))
   }
 
   const explain = (setting: Setting<unknown> | string): Explanation => {

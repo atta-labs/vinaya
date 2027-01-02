@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { cliPackageRoot } from '../../../../apps/cli/src/lib/package-root.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process.js'
+import { assertSettingsValid } from '../integration/config/compose.js'
 import { vinayaProcessIntegration } from '../integration/process/process-integration.js'
 import { PROGRAMS } from './programs.js'
 import { resolveAuthorRepoSourceEntry } from './self-host.js'
@@ -69,7 +70,10 @@ export async function runProgram(name: string, run: (argv: string[]) => unknown)
   maybeDeferToAuthorRepoSource(entry.source)
 
   try {
-    await run(process.argv.slice(2))
+    const argv = process.argv.slice(2)
+    // `check` refuses in its own check-error form, and its `--plan` still prints what it can.
+    if (name !== 'check' && !argv.includes('--help') && !argv.includes('-h')) assertSettingsValid()
+    await run(argv)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(`Error: ${message}`)

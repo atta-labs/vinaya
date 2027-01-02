@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -41,7 +41,8 @@ import {
   documentationEditMarkerPrefixes,
   makeCheckError,
   objectivesVersionMarkerPrefixes,
-  refuse
+  refuse,
+  validateTaskIssueOutcome
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   approveStoredPlanReview,
@@ -1281,6 +1282,230 @@ describe('publishApprovedTasks', () => {
     })
     return { forge, written, gated, live }
   }
+
+  describe('the summary of a task, through the real Issue gate', () => {
+    const body = (summary: string | null) =>
+      [
+        '**Project:** cli',
+        '',
+        ...(summary === null ? [] : ['## Summary', '', summary, '']),
+        '## Objectives',
+        '',
+        'O1. The reader of `src/a.ts` is told what it holds.',
+        '',
+        '## Documentation',
+        '',
+        'None.',
+        '',
+        '## Surface',
+        '',
+        'in: src',
+        'out: —',
+        '',
+        '## Parts',
+        '',
+        'Part 1 (O1) — the reader is told what the file holds.',
+        '',
+        '## Test plan',
+        '',
+        '```',
+        'bun test src/a.test.ts → passes: the reader is told what it holds (O1)',
+        '```',
+        '',
+        '## Stop conditions',
+        '',
+        '- None.',
+        '',
+        "## Task Issue — Planner's rationale",
+        '',
+        "**Boundary** — In: `src/a.ts`, the fixture's own source. Out: nothing.",
+        '',
+        '**Sizing** — n/a, test fixture.',
+        '',
+        '**Project(s) + blast radius** — `Project: cli`. No shared-primitive fan-out.',
+        '',
+        '**Dependency rationale** — `Depends-on: —`; `Conflicts-with: —`.',
+        '',
+        '**Traps to avoid** — n/a.',
+        '',
+        '**Suggested agent-class** — fast — test fixture.',
+        '',
+        '**Stop-and-escalate** — n/a.',
+        '',
+        '**Docs to keep coherent** — no-doc-surface.'
+      ].join('\n')
+    const GOOD = 'The reader is now told what the file holds.'
+    const LONG = Array.from({ length: 81 }, () => 'word').join(' ')
+    const planned = (summary: string | null, single = false): PlanDraft => ({
+      ...plan(),
+      ...(single ? { singleIssue: true } : {}),
+      tasks: [
+        {
+          number: 1,
+          issue: null,
+          title: single ? 'Fix(fixture): Tell the reader' : 'Tell the reader',
+          body: body(summary),
+          labels: []
+        }
+      ]
+    })
+
+    /** A checkout holding the pinned file, and a `gh` that names the Principal and lists nothing. */
+    async function inCheckout(run: () => Promise<void>): Promise<void> {
+      const tmp = mkdtempSync(join(tmpdir(), 'plan-summary-'))
+      const repo = join(tmp, 'repo')
+      const bin = join(tmp, 'bin')
+      mkdirSync(join(repo, 'src'), { recursive: true })
+      mkdirSync(bin)
+      writeFileSync(join(repo, 'src', 'a.ts'), 'export const a = 1\n')
+      writeFileSync(join(repo, 'src', 'a.test.ts'), 'export {}\n')
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: repo })
+      git('init', '-q', '-b', 'main')
+      git('add', '.')
+      git('-c', 'user.email=a@example.com', '-c', 'user.name=A', 'commit', '-q', '-m', 'seed')
+      git('remote', 'add', 'origin', repo)
+      const config = Buffer.from(JSON.stringify({ principals: ['maintainer'] })).toString('base64')
+      writeFileSync(
+        join(bin, 'gh'),
+        [
+          '#!/bin/sh',
+          `if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${config}'; exit 0; fi`,
+          `if [ "$1 $2" = "repo view" ]; then echo 'test-owner/test-repo'; exit 0; fi`,
+          `if [ "$2" = "list" ]; then echo '[]'; exit 0; fi`,
+          `case "$2" in repos/*/issues\\?*) echo '[]'; exit 0 ;; esac`,
+          'exit 1',
+          ''
+        ].join('\n'),
+        { mode: 0o755 }
+      )
+      const saved = {
+        cwd: process.cwd(),
+        path: process.env.PATH,
+        repo: process.env.VINAYA_REPO,
+        github: process.env.GITHUB_REPOSITORY
+      }
+      process.env.PATH = `${bin}:${saved.path ?? ''}`
+      process.env.VINAYA_REPO = 'test-owner/test-repo'
+      process.env.GITHUB_REPOSITORY = 'test-owner/test-repo'
+      process.chdir(repo)
+      try {
+        await run()
+      } finally {
+        process.chdir(saved.cwd)
+        process.env.PATH = saved.path
+        if (saved.repo === undefined) delete process.env.VINAYA_REPO
+        else process.env.VINAYA_REPO = saved.repo
+        if (saved.github === undefined) delete process.env.GITHUB_REPOSITORY
+        else process.env.GITHUB_REPOSITORY = saved.github
+        rmSync(tmp, { recursive: true, force: true })
+      }
+    }
+
+    const realForge = (over: Partial<PlannerForge> = {}) =>
+      recordingForge({ validate: validateTaskIssueOutcome, ...over })
+    const summaryFinding = (findings: Array<{ message: string; agent_recovery_prompt: string }>) =>
+      findings.find((f) => f.message.includes('issue-validation Summary'))
+
+    it('refuses a create without a summary with writing guidance', async () => {
+      await inCheckout(async () => {
+        const { forge, written } = realForge()
+        const out = await createIssue(
+          { title: 'Fix(fixture): Tell the reader', body: body(null), labels: [], validateOnly: true },
+          {},
+          forge
+        )
+        expect(out.ok).toBe(false)
+        if (!out.ok) {
+          expect(summaryFinding(out.findings)?.agent_recovery_prompt).toContain('Add one `## Summary` section')
+        }
+        expect(written).toEqual([])
+      })
+    }, 60000)
+
+    for (const single of [false, true]) {
+      const kind = single ? 'single' : 'tranche'
+      it(`writes no ${kind} Issue for an approved task without a summary`, async () => {
+        await inCheckout(async () => {
+          const draft = planned(null, single)
+          const deps = setup([1], draft)
+          const { forge, written } = realForge()
+          try {
+            const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+            expect(out.ok).toBe(false)
+            if (!out.ok) {
+              expect(summaryFinding(out.findings)?.agent_recovery_prompt).toContain('Add one `## Summary` section')
+            }
+            expect(written).toEqual([])
+          } finally {
+            cleanup()
+          }
+        })
+      }, 60000)
+
+      it(`publishes an approved ${kind} task with its summary intact`, async () => {
+        await inCheckout(async () => {
+          const draft = planned(GOOD, single)
+          const deps = setup([1], draft)
+          const { forge, written } = realForge()
+          try {
+            const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+            expect(out.ok).toBe(true)
+            expect(written.map((w) => w.body)).toEqual([body(GOOD)])
+          } finally {
+            cleanup()
+          }
+        })
+      }, 60000)
+    }
+
+    it('adopts the matching Issue an interrupted publication wrote, without a summary', async () => {
+      await inCheckout(async () => {
+        const draft = planned(null)
+        const deps = setup([1], draft)
+        const existing = publishedIssueOf(draft, draft.tasks[0] as PlanDraft['tasks'][number])
+        const { forge, written } = realForge({
+          listOpenIssuesWithLabel: async () => [{ number: 55, ...existing }],
+          readIssue: async () => existing
+        })
+        try {
+          const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+          expect(out.ok).toBe(true)
+          if (out.ok) expect(out.tasks.map((t) => [t.issue, t.alreadyPublished])).toEqual([[55, true]])
+          expect(written).toEqual([])
+        } finally {
+          cleanup()
+        }
+      })
+    }, 60000)
+
+    const edit = (summary: string | null, forge: PlannerForge) =>
+      editIssue({ issue: '7', title: 'Fix(fixture): Tell the reader', body: body(summary) }, {}, forge)
+    const editForge = () =>
+      stubForge({
+        validate: validateTaskIssueOutcome,
+        fetchLabels: async () => ({ labels: [] }),
+        readComments: async () => []
+      })
+
+    it('edits a published Issue that has no summary', async () => {
+      await inCheckout(async () => {
+        const forge = editForge()
+        const out = await edit(null, forge)
+        expect(out.ok ? [] : out.findings.map((f) => f.message)).toEqual([])
+        expect(forge.calls).toContain('edit issue 7')
+      })
+    }, 60000)
+
+    it('refuses an invalid summary supplied to a published Issue', async () => {
+      await inCheckout(async () => {
+        const forge = editForge()
+        const out = await edit(LONG, forge)
+        expect(out.ok).toBe(false)
+        if (!out.ok) expect(summaryFinding(out.findings)?.message).toContain('has 81 words')
+        expect(forge.calls).toEqual([])
+      })
+    }, 60000)
+  })
 
   it('writes each approved task as its preview Issue in task order and records the numbers, keeping the approval', async () => {
     const deps = setup()

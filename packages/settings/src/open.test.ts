@@ -239,23 +239,24 @@ describe('reading and explaining', () => {
     write(repo.root, 'own.json', { plan: { auto: true } })
     expect(open(repo, { defaultBranch: team }).explain(auto)).toMatchObject({ value: true, source: 'team' })
     expect(open(repo).explain(auto)).toMatchObject({ value: false, source: 'default' })
-
-    write(repo.root, 'own.json', { plan: 'off' })
-    expect(open(repo, { defaultBranch: team }).get(auto)).toBe(false)
   })
 
-  it('holds the careful value for a broken own file where none of its choices would count', () => {
+  it('holds the careful value for an own file that cannot be trusted, without stopping', () => {
     const repo = repository()
     const defaultBranch = branch({ plan: { auto: true }, servers: ['a.example'] })
-    write(repo.root, 'own.json', '{')
-    const options = { folder: repo.root, home: repo.home, env: { VINAYA_ROLE: 'developer' }, defaultBranch }
-    const settings = openSettings(createCatalogue(FILES, [size, auto, servers, locked]), options)
-    expect(settings.get(size)).toBe(3)
-    expect(settings.get(auto)).toBe(false)
-    expect(settings.get(servers)).toEqual([])
-    expect(settings.explain(auto).ownNotUsed[0]).toContain('so the careful value counts')
-    // `plan.models` counts for a role too, so with it declared the same file stops the opening.
-    expect(failure(() => open(repo, options)).reason).toContain('not valid JSON')
+    for (const untrusted of ['link', 'tracked']) {
+      if (untrusted === 'link') symlinkSync(write(temp(), 'elsewhere.json', '{'), join(repo.root, 'own.json'))
+      else {
+        rmSync(join(repo.root, 'own.json'))
+        write(repo.root, 'own.json', '{')
+        git(repo.root, 'add', 'own.json')
+      }
+      const settings = open(repo, { defaultBranch })
+      expect(settings.get(size)).toBe(3)
+      expect(settings.get(auto)).toBe(false)
+      expect(settings.get(servers)).toEqual([])
+      expect(settings.explain(auto).ownNotUsed[0]).toContain('so the careful value counts')
+    }
   })
 
   it("keeps only the team's servers an own list also holds", () => {
@@ -326,11 +327,44 @@ describe('a file that cannot be used', () => {
     expect(failure(() => open(repo, { defaultBranch: branch({ servers: 'x' }) })).settings).toEqual(['servers'])
   })
 
-  it('stops on an own file whose choice would count', () => {
+  it('stops on a broken machine-wide file even beside a team file', () => {
     const repo = repository()
-    write(repo.root, 'own.json', { run: { size: 'big' } })
-    expect(failure(() => open(repo))).toMatchObject({ settings: ['run.size'] })
-    write(repo.root, 'own.json', '[]')
-    expect(failure(() => open(repo)).reason).toBe('it must be a JSON object')
+    write(repo.root, 'team.json', {})
+    const machine = write(join(repo.home, '.vinaya'), 'config.json', '{')
+    expect(failure(() => open(repo)).file).toBe(machine)
+  })
+
+  it('stops on a broken own file or a bad own value wherever the command runs', () => {
+    const repo = repository()
+    git(repo.root, 'commit', '-q', '--allow-empty', '-m', 'start')
+    const linked = join(temp(), 'linked')
+    git(repo.root, 'worktree', 'add', '-q', linked)
+    const elsewhere = [{}, { env: { VINAYA_ROLE: 'developer' } }, { folder: linked }]
+    const bad: [unknown, string][] = [
+      ['{', 'not valid JSON'],
+      ['[]', 'it must be a JSON object'],
+      [{ run: { size: 'big' } }, 'invalid value'],
+      [{ plan: 'off' }, 'its group is not an object'],
+      [{ 'plan.auto': 'no' }, 'invalid value'],
+      [{ servers: 'a.example' }, 'invalid value']
+    ]
+    for (const [content, reason] of bad) {
+      write(repo.root, 'own.json', content)
+      for (const options of elsewhere) expect(failure(() => open(repo, options)).reason).toContain(reason)
+    }
+
+    const path = write(repo.root, 'own.json', {})
+    chmodSync(path, 0o000)
+    if (process.getuid?.() !== 0) expect(failure(() => open(repo)).reason).toContain('cannot be read')
+    chmodSync(path, 0o600)
+  })
+
+  it('does not check an own value the team locked, or a tracked own file', () => {
+    const repo = repository()
+    write(repo.root, 'own.json', { run: { size: 'big' }, plan: 'off', unknown: 1 })
+    const defaultBranch = branch({ locked: ['run', 'plan'] })
+    expect(open(repo, { defaultBranch }).get(size)).toBe(3)
+    git(repo.root, 'add', 'own.json')
+    expect(open(repo).get(size)).toBe(3)
   })
 })

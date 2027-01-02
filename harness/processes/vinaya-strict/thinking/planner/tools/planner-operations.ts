@@ -359,7 +359,8 @@ async function writeIssue(
 
   let renderSkipped: string | null = null
   let warnings: CheckError[] = []
-  if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
+  // A publication writes nothing but tasks, so each one is graded whatever its shape.
+  if (publishing || isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
     // No number exists until the write completes — null is fail-closed, never "old enough to skip".
     const createSource = { kind: 'create', milestone: input.milestone } as const
     const g = await gate(

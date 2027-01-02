@@ -15,6 +15,8 @@ export type OwnFile = {
   path: string
   /** Why the file cannot be trusted at all, or `null`. */
   unusable: string | null
+  /** Why a file that would be trusted cannot be read, or `null`. */
+  unreadable: string | null
   /** Why git could not be asked where this folder is, or `null`. */
   unasked: string | null
   linkedWorktree: boolean
@@ -77,9 +79,15 @@ function isTrackedByGit(root: string, fileName: string): boolean {
 export function findOwnFile(folder: string, fileName: string): OwnFile | null {
   const asked = gitPath(folder, '--git-common-dir')
   let common = asked
-  const found = (path: string, unusable: string | null, text: string | null = null): OwnFile => ({
+  const found = (
+    path: string,
+    unusable: string | null,
+    text: string | null = null,
+    unreadable: string | null = null
+  ): OwnFile => ({
     path,
     unusable,
+    unreadable,
     unasked: asked === null ? 'git could not say where the primary checkout is' : null,
     linkedWorktree: asked !== null && gitPath(folder, '--absolute-git-dir') !== asked,
     text
@@ -98,12 +106,13 @@ export function findOwnFile(folder: string, fileName: string): OwnFile | null {
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) return found(path, 'it is a link')
     if (!stat.isFile()) return found(path, 'it is not a regular file')
-    const tracked = isTrackedByGit(root, fileName)
     // A tracked file is still read, so that what it would have set can be named.
-    return found(path, tracked ? 'git tracks it' : null, readFileSync(path, 'utf-8'))
+    const text = readFileSync(path, 'utf-8')
+    return found(path, isTrackedByGit(root, fileName) ? 'git tracks it' : null, text)
   } catch (err) {
     const { code } = err as NodeJS.ErrnoException
     if (code === 'ENOENT' || code === 'ENOTDIR') return null
-    return found(path, `it cannot be read (${code ?? 'unknown error'})`)
+    if (isTrackedByGit(root, fileName)) return found(path, 'git tracks it')
+    return found(path, null, null, `cannot be read (${code ?? 'unknown error'})`)
   }
 }

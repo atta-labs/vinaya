@@ -136,10 +136,11 @@ function makeFixture(): Fixture {
 // --- the plans -----------------------------------------------------------------------
 
 /** A task body that renders: one objective, one pinned file the Surface covers, and the edge a test gives it. */
-function taskBody(o: { file: string; depends?: string }): string {
+function taskBody(o: { file: string; depends?: string; summary?: false }): string {
   return [
     '**Project:** cli',
     '',
+    ...(o.summary === false ? [] : ['## Summary', '', `You can now learn what part ${o.file} holds.`, '']),
     '## Objectives',
     '',
     `O1. The reader of \`src/${o.file}/index.ts\` is told what it holds.`,
@@ -698,7 +699,8 @@ describe('a plan from a draft to a started task', () => {
   it('starts an Issue written without a draft only after it is reviewed, approved and published, and never edits it', async () => {
     const written = stub.add({
       title: 'Fix(fixture): The reader of part a is told what it holds',
-      body: taskBody({ file: 'a' }),
+      // Written before a summary was asked of a new task.
+      body: taskBody({ file: 'a', summary: false }),
       labels: []
     })
     const before = issueText(stub, written)

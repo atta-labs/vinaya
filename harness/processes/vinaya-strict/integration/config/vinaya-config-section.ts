@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
@@ -36,6 +36,7 @@ import {
   type LocalOverrideLocation,
   NO_TRUST_ANCHOR_REPO_MESSAGE,
   parseLocalOverrideFile,
+  primaryRootOnDisk,
   readLocalOverrideFile,
   type TrustAnchorFetcher
 } from '@harness/kernel/config/loader/config-loader.js'
@@ -1254,6 +1255,88 @@ export type LocalPacingOverride = {
   readyPushTimeoutMinutes?: number
   /** Dotted paths present in the file that are outside the allowlist. */
   ignoredKeys: string[]
+}
+
+/** A person's own value that no reader could accept: why, or `null` when it is accepted. */
+function personalValueProblem(key: string, value: unknown): string | null {
+  const must = (ok: boolean, what: string) => (ok ? null : `${JSON.stringify(value)} is not ${what}`)
+  if (isLocalStopKey(key) || key === 'agentLocalPorts' || key === 'council.automatic' || key === 'council.advisor') {
+    return must(typeof value === 'boolean', 'true or false')
+  }
+  if (key === 'scopeBoundary') return must(value === 'refuse' || value === 'record', '"refuse" or "record"')
+  if (key === 'agentPackageServers') {
+    return must(Array.isArray(value) && value.every((host) => typeof host === 'string'), 'a list of server names')
+  }
+  if ((LOCAL_OVERRIDABLE_KEYS as readonly string[]).includes(key)) {
+    const least = key === 'reviewPolicy.maxTaskMinutes' ? 0 : 1
+    return must(Number.isInteger(value) && (value as number) >= least, `a whole number of at least ${least}`)
+  }
+  const parsed = localChoiceSchema(key as LocalChoiceKey).safeParse(value)
+  return parsed.success
+    ? null
+    : parsed.error.issues.map((issue) => [...issue.path, issue.message].join(': ')).join('; ')
+}
+
+/** Every setting of the person's own file that cannot be accepted, as `[setting, why]`. Unknown keys are not asked. */
+function personalProblems(raw: Record<string, unknown>): Array<[string, string]> {
+  const problems: Array<[string, string]> = []
+  const known = [...LOCAL_OVERRIDABLE_KEYS, ...LOCAL_STOP_KEYS, ...LOCAL_NARROWING_KEYS, ...LOCAL_CHOICE_KEYS]
+  for (const key of known) {
+    const [group, name] = key.split('.') as [string, string?]
+    const values: unknown[] = []
+    // A stop and a narrowing are also read as one dotted name.
+    if ((isLocalStopKey(key) || isLocalNarrowingKey(key)) && Object.hasOwn(raw, key)) values.push(raw[key])
+    if (name !== undefined && Object.hasOwn(raw, group)) {
+      const held = raw[group]
+      if (!held || typeof held !== 'object' || Array.isArray(held)) {
+        if (!problems.some(([named]) => named === group)) problems.push([group, 'must be an object'])
+      } else if (Object.hasOwn(held, name)) values.push((held as Record<string, unknown>)[name])
+    }
+    for (const value of values) {
+      const why = personalValueProblem(key, value)
+      if (why !== null) problems.push([key, why])
+    }
+  }
+  return problems
+}
+
+/**
+ * Why the person's own file at the primary checkout cannot be used, or `null`: there is none, it is accepted, or git
+ * tracks it, which its readers answer for themselves. A bad value of a setting the team locked is never used, so it is
+ * no problem; `teamList` is asked only when there is a bad value. Nothing is spawned for a file that is accepted.
+ */
+export function personalFileProblem(
+  teamList: () => TeamList,
+  cwd: string = process.cwd()
+): { path: string; detail: string } | null {
+  const root = primaryRootOnDisk(cwd)
+  if (root === null) return null
+  const path = join(root, LOCAL_OVERRIDE_FILENAME)
+  let raw: unknown
+  let problems: Array<[string, string]>
+  try {
+    if (!lstatSync(path).isFile()) return null
+    raw = JSON.parse(readFileSync(path, 'utf-8'))
+    problems =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? personalProblems(raw as Record<string, unknown>)
+        : [['(root)', 'must be a JSON object']]
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    problems = [['(root)', `${code ? 'unreadable' : 'invalid JSON'}: ${(error as Error).message}`]]
+  }
+  if (problems.length === 0) return null
+  if (isTrackedByGit(root, LOCAL_OVERRIDE_FILENAME)) return null
+  if (problems.some(([key]) => key !== '(root)')) {
+    const team = teamList()
+    if (!('unread' in team)) problems = problems.filter(([key]) => !isHardSetting(key, team.hardSettings))
+  }
+  if (problems.length === 0) return null
+  return {
+    path,
+    detail: problems.map(([key, why]) => `${key === '(root)' ? '(root):' : `${key} is not valid:`} ${why}`).join('; ')
+  }
 }
 
 /** What the default branch says about personal values: the settings it locks, or `null` when that could not be read. */

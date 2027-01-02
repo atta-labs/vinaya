@@ -41,6 +41,20 @@ This form is **forge-agnostic.** It depends on no GitHub feature, no `.github/PU
 **Start from the template file:** copy `artifacts/templates/pr-report-template.md` and fill its placeholders — it packages this canonical form as a literal skeleton, with each gate-read field (`Closes #N`, `Project:`, `Tier:`, the Test Plan section) wrapped in its Vinaya anchor pair (an HTML comment pair, invisible on the rendered PR) so a pasted reference brief or quoted example can never be mistaken for the real field. Anchors are optional — prose-only bodies keep parsing exactly as before (`doctrine/enforcement.md`) — but the template seeds them by default; keep them. There is no `## Reference` section to fill, and the PR open rejects a body still carrying either legacy `brief:start`/`brief:end` marker, written under the retired comment prefix.
 
 ```markdown
+<the summary, in plain sentences, for the person who merges. The tool writes it
+from the task Issue on every body write; write it yourself only with no linked task.>
+
+# Details for the agents
+
+<!-- VINAYA:CLOSES:START -->
+Closes #<issue>
+<!-- VINAYA:CLOSES:END -->
+
+**For:** `<model + environment that executed the task>`
+<!-- VINAYA:PROJECT:START -->
+**Project:** <project(s), comma-separated>
+<!-- VINAYA:PROJECT:END -->
+
 ## Decisions
 
 <one line per choice the brief left open, e.g. `- <choice>: <what you picked
@@ -83,8 +97,12 @@ Emitted by `vinaya-pr-report --write <body-file>` — see
 edited, shared-package consumers affected, non-goals. End with the Tier
 field on its own line:>
 
+<!-- VINAYA:TIER:START -->
 **Tier:** 1
+<!-- VINAYA:TIER:END -->
 ```
+
+The summary stands first, then the one `# Details for the agents` heading, then the report. `Closes`, `For` and `Project` sit between that heading and the first level-two section. A body written before this layout has no heading and is read as before. A new body holds no folded `<details>` block.
 
 **Field rules (read once, follow forever):**
 

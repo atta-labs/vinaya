@@ -4,6 +4,8 @@
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/find.ts contains:export async function searchLessons( -->
 
+Tried and left out: naming fragile files. Reviewed problems do predict later fixes, but counting how often a file changes predicts about as well. The evidence for `vinaya lessons find` comes from Vinaya alone, and the command is unproven on any other product.
+
 ## What is read
 
 The newest merged pull requests, a hundred unless `--changes <number>` says otherwise. The closed pull requests are read newest first by creation, page by page, and no page is asked for after the last one needed.

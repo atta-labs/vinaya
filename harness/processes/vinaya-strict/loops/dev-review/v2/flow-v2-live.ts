@@ -23,6 +23,7 @@ import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-too
 import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
 import { credentialRefusal } from '../actions/live-developer-context'
+import { isGitHubOutageText } from '../driver/round-assess'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
@@ -255,8 +256,14 @@ import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } 
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
-import { summaryOf, withoutSummary } from '@harness/workflow/tools/task-contract/issue-sections'
-import { shownSummary, withSummarySection } from './pull-request-summary'
+import { withoutSummary } from '@harness/workflow/tools/task-contract/issue-sections'
+import {
+  completeTaskBody,
+  type LinkedTask,
+  readLinkedTask,
+  reportOf,
+  unreadableTaskReason
+} from './pull-request-summary'
 import { unmetPersonChecks } from './person-checks'
 import {
   type ExplicitCommandsResult,
@@ -517,9 +524,9 @@ const personCheckRefusal = (lines: string[]) => ({
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
  * title and body instead of opening, and `update_pull_request_body` replaces the saved body; both save a body with
  * an Evidence section, adding the placeholder one to a body sent without it. Once a pull request is open, every tool
- * is the version 1 one. Every body the Developer sends, before or after the pull request is open, gets the task
- * Issue's `## Summary` when the text's checks take it, and no `## Summary` of the Developer's own either way.
- * Before any of that, a body that does not carry the task's checks for a person is refused.
+ * is the version 1 one. Every body the Developer sends, before or after the pull request is open, starts with the
+ * summary of the linked task, read once per write; a task that cannot be read stops the write. Before any of that, a
+ * body that does not carry the task's checks for a person is refused.
  */
 export function withV2DevTools(
   base: DeveloperToolContext,
@@ -545,10 +552,10 @@ export function withV2DevTools(
       body: string
     ) => Promise<{ ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }>
     /**
-     * The task Issue's body, whose `## Summary` the pull request body carries and whose checks for a person its
-     * Test plan must hold; a read that throws adds no Summary and asks for no check.
+     * The linked task's title and body from one answer: the pull request body's summary comes from them, and its
+     * Test plan must hold the task's checks for a person. A read that throws stops the body write.
      */
-    readIssueBody?: () => string | Promise<string>
+    readTask: () => unknown
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -639,57 +646,78 @@ export function withV2DevTools(
     const fence = '`'.repeat(Math.max(3, longest + 1))
     return `Head ${head} is published, but the Test Plan command \`${last?.command ?? '(unknown)'}\` ${what} when the driver ran it on that head, so no green receipt is recorded for it and the pull request's Evidence for ${head} stays refused. Its output (tail, untrusted):\n\n${fence}\n${text}\n${fence}\n\nFix the code or the command, then publish_changes again in this turn.`
   }
-  /** The refusal of `body` for the task's checks for a person, or null. An Issue that cannot be read asks for none. */
-  const unmetPersonCheckRefusal = async (body: string): Promise<ReturnType<typeof personCheckRefusal> | null> => {
-    let issue: string
-    try {
-      issue = (await options.readIssueBody?.()) ?? ''
-    } catch {
-      return null
-    }
-    // Judged without a `## Summary`, which is never saved or sent as the Developer wrote it.
-    const unmet = unmetPersonChecks(issue, withoutSummary(body))
+  /** The refusal of `body` for the task's checks for a person, or null. */
+  const unmetPersonCheckRefusal = (task: LinkedTask, body: string): ReturnType<typeof personCheckRefusal> | null => {
+    // Judged on the report alone, without a `## Summary` of the Developer's own.
+    const unmet = unmetPersonChecks(task.body, withoutSummary(reportOf(body)))
     return unmet.length === 0 ? null : personCheckRefusal(unmet)
   }
-  /**
-   * The one completion of a Developer's body, for every way it gets in: `text` with the Issue's `## Summary`, when the
-   * text's checks take it. `text` is null when there is none to add or it is refused; `outage` is set when the checks
-   * could not run for the code host. Never throws.
-   */
-  const completeWithSummary = async (
-    title: string,
-    body: string
-  ): Promise<{ text: string | null; outage?: string }> => {
+  /** The one read of the linked task a body write makes, or its recoverable refusal. */
+  const linkedTask = async () => {
     try {
-      const summary = summaryOf((await options.readIssueBody?.()) ?? '')
-      if (summary === null) return { text: null }
-      const text = withSummarySection(body, shownSummary(summary))
-      // Judged as it will be saved or written, which is with the Evidence section.
-      const judged = addEvidenceSection(text)
-      if (credentialRefusal(title, judged) !== null) return { text: null }
-      const validated = options.validateBody ? await options.validateBody(title, judged) : { ok: true as const }
-      if (validated.ok) return { text }
-      return { text: null, ...(validated.outage === true ? { outage: validated.reason } : {}) }
-    } catch {
-      return { text: null }
+      return { ok: true as const, task: await readLinkedTask(options.readTask) }
+    } catch (error) {
+      const reason = unreadableTaskReason(error)
+      return {
+        ok: false as const,
+        refusal: isGitHubOutageText(reason)
+          ? forgeOutageRefusal('linked-task', reason, 'not_started')
+          : {
+              ok: false as const,
+              error: devToolError(
+                'dependency_unavailable',
+                'same_attempt',
+                'not_started',
+                'linked-task',
+                reason,
+                'Call this tool again once the task Issue can be read; nothing was saved or sent.'
+              )
+            }
+      }
     }
   }
+  const bodyRefusal = (output: string, code?: string) => ({
+    ok: false as const,
+    error: devToolError(
+      'policy_refusal',
+      'same_attempt',
+      'not_started',
+      'pr-body',
+      output,
+      'Fix the body and call the tool again; the previous body stays as it was.',
+      code
+    )
+  })
   /**
-   * Hands a body on to the open pull request's tool with the Summary. When that tool's own body check refuses the
-   * completed text, the Developer's text is handed on as sent, so they are only ever answered for their own.
+   * The completion of a body saved while no pull request is open: the summary of `task`, then the credential and body
+   * checks on the very bytes that are saved.
    */
-  const handOnWithSummary = async <R extends Awaited<ReturnType<DevToolContext['updatePullRequestBody']>>>(
-    title: string,
-    body: string,
-    send: (text: string) => Promise<R>
-  ): Promise<R> => {
-    const own = withoutSummary(body)
-    const { text } = await completeWithSummary(title, own)
-    if (text === null) return send(own)
-    const result = await send(text)
-    if (result.ok || result.error.check !== 'pr-body-gate' || result.error.retryDisposition === 'after_reset')
-      return result
-    return send(own)
+  const staged = async (title: string, body: string, task: LinkedTask) => {
+    const credentials = credentialRefusal(title, body)
+    if (credentials !== null) return { ok: false as const, refusal: stagedCredentialRefusal(credentials) }
+    const completed = completeTaskBody(addEvidenceSection(body), task)
+    if (!completed.ok) return { ok: false as const, refusal: bodyRefusal(completed.reason) }
+    const completedCredentials = credentialRefusal(title, completed.body)
+    if (completedCredentials !== null)
+      return { ok: false as const, refusal: stagedCredentialRefusal(completedCredentials) }
+    const validated = options.validateBody ? await options.validateBody(title, completed.body) : { ok: true as const }
+    if (!validated.ok) {
+      return {
+        ok: false as const,
+        refusal:
+          validated.outage === true
+            ? forgeOutageRefusal(
+                'pr-body',
+                `the staged pull-request body could not be checked: ${validated.reason}`,
+                'not_started'
+              )
+            : bodyRefusal(
+                `the staged pull-request body fails the checks its opening runs: ${validated.reason}`,
+                validated.code
+              )
+      }
+    }
+    return { ok: true as const, body: completed.body }
   }
   return {
     ...base,
@@ -737,40 +765,15 @@ export function withV2DevTools(
       return failure === null ? result : { ok: true, result: { ...result.result, explicitCommands: failure } }
     },
     openPullRequest: async (title, body) => {
-      const unmet = await unmetPersonCheckRefusal(body)
+      const read = await linkedTask()
+      if (!read.ok) return read.refusal
+      const unmet = unmetPersonCheckRefusal(read.task, body)
       if (unmet !== null) return unmet
-      if (openPr() !== null) return handOnWithSummary(title, body, (text) => base.openPullRequest(title, text))
-      const credentials = credentialRefusal(title, body)
-      if (credentials !== null) return stagedCredentialRefusal(credentials)
+      if (openPr() !== null) return base.openPullRequest(title, body, read.task)
       // The saved text is the one the draft and the final pull request get, so it is completed before it is checked.
-      // Only the driver writes a `## Summary`: no reviewer is handed one, so the Developer's own is never saved.
-      let text = addEvidenceSection(withoutSummary(body))
-      const completed = await completeWithSummary(title, text)
-      const outage = (reason: string) =>
-        forgeOutageRefusal('pr-body', `the staged pull-request body could not be checked: ${reason}`, 'not_started')
-      if (completed.outage !== undefined) return outage(completed.outage)
-      // A completed text the checks took needs no second check; a refused one leaves the Developer's own to judge.
-      const validated =
-        completed.text === null && options.validateBody
-          ? await options.validateBody(title, text)
-          : { ok: true as const }
-      if (!validated.ok && validated.outage === true) return outage(validated.reason)
-      if (!validated.ok) {
-        return {
-          ok: false,
-          error: devToolError(
-            'policy_refusal',
-            'same_attempt',
-            'not_started',
-            'pr-body',
-            `the staged pull-request body fails the checks its opening runs: ${validated.reason}`,
-            'Fix the body and call open_pull_request again; nothing was saved.',
-            validated.code
-          )
-        }
-      }
-      text = completed.text ?? text
-      options.store.write({ title, body: text })
+      const completed = await staged(title, body, read.task)
+      if (!completed.ok) return completed.refusal
+      options.store.write({ title, body: completed.body })
       return {
         ok: true,
         result: {
@@ -792,17 +795,15 @@ export function withV2DevTools(
       return { ok: true, result }
     },
     updatePullRequestBody: async (body) => {
-      const unmet = await unmetPersonCheckRefusal(body)
+      const read = await linkedTask()
+      if (!read.ok) return read.refusal
+      const unmet = unmetPersonCheckRefusal(read.task, body)
       if (unmet !== null) return unmet
-      if (openPr() !== null)
-        return handOnWithSummary(options.store.read()?.title ?? '', body, (text) => base.updatePullRequestBody(text))
-      const credentials = credentialRefusal(null, body)
-      if (credentials !== null) return stagedCredentialRefusal(credentials)
-      const staged = options.store.read()
-      const title = staged?.title ?? ''
-      const text = addEvidenceSection(withoutSummary(body))
-      const completed = await completeWithSummary(title, text)
-      options.store.write({ title, body: completed.text ?? text })
+      if (openPr() !== null) return base.updatePullRequestBody(body, read.task)
+      const title = options.store.read()?.title ?? ''
+      const completed = await staged(title, body, read.task)
+      if (!completed.ok) return completed.refusal
+      options.store.write({ title, body: completed.body })
       return {
         ok: true,
         result: {

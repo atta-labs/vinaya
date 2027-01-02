@@ -209,8 +209,6 @@ import {
   engineLiveDevToolsContext,
   liveTaskInput,
   V2_APPROVED_REPAIR_ALLOWANCE,
-  V2_DEFAULT_MAX_ROUNDS,
-  type withFlowDefaultMaxRounds,
   withPolicyCeilings,
   main,
   parseArgs,
@@ -644,6 +642,40 @@ async function ghCallsDuring(run: () => Promise<void>): Promise<string> {
     else process.env.PATH = savedPath
   }
 }
+
+describe('a settings file that breaks while a task runs', () => {
+  test('stops the run before the next agent, and the repaired run continues with no turn repeated', async () => {
+    const root = fixtureDir('engine-run-settings-')
+    mkdirSync(join(root, '.git'))
+    const settings = join(root, 'vinaya.config.json')
+    writeFileSync(settings, '{}')
+
+    const first = stubRun()
+    const spawn = first.options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    // The file breaks during the Developer's turn: after its launch, before the reviewers'.
+    first.options.spawnFn = (command, args, options) => {
+      const child = spawn(command, args, options)
+      writeFileSync(settings, '{ not json')
+      return child
+    }
+    const stopped = await runEngine({ ...first.options, repoRoot: root })
+    expect(stopped.exitCode).toBe(2)
+    expect(first.calls.filter((call) => call.startsWith('spawn:'))).toEqual(['spawn:develop'])
+    const trace = readTrace(stopped.tracePath)
+    expect(trace.outcome).toBe('paused')
+    expect(trace.pauseReason).toBe('sandbox_refused')
+    expect(readPauseState(first.runtimeDir, 7)?.detail).toContain(`${settings} is not a valid`)
+
+    writeFileSync(settings, '{}')
+    const second = stubRun({ runtimeDir: first.runtimeDir })
+    const resumed = await runEngine({ ...second.options, repoRoot: root })
+    expect(resumed.exitCode).toBe(0)
+    expect(second.calls.filter((call) => call.startsWith('spawn:')).sort()).toEqual([
+      'spawn:code-review',
+      'spawn:security-review'
+    ])
+  })
+})
 
 describe('a stub run on the Engine path', () => {
   test('writes the trace: steps in order with exit codes, streaming records as delivered, both verdicts parsed', async () => {
@@ -2639,8 +2671,8 @@ describe('agent-step failures and the live task context', () => {
     expect(backlog.branch).toBe('task/issue-9')
   })
 
-  describe("the review-round default follows the run's flow", () => {
-    type TrustedConfig = Parameters<typeof withFlowDefaultMaxRounds>[1]
+  describe('the review-round limit a run takes', () => {
+    type TrustedConfig = ReturnType<NonNullable<NonNullable<Parameters<typeof liveTaskInput>[4]>['loadTrustedConfig']>>
     const inputFor = (agent: 'claude' | 'codex', flow: 'v1' | 'v2', load: () => TrustedConfig) =>
       liveTaskInput({ task: 9, agent, dryRun: false, flow }, '/repo', '/runtime', 'l', {
         loadTrustedConfig: load,
@@ -2685,7 +2717,6 @@ describe('agent-step failures and the live task context', () => {
 
     for (const agent of ['claude', 'codex'] as const) {
       test(`version 2 defaults to eight only when maxRounds is absent: no config, an empty policy, other fields only (${agent})`, async () => {
-        expect(V2_DEFAULT_MAX_ROUNDS).toBe(8)
         for (const load of [
           () => null,
           () => ({}),
@@ -2702,7 +2733,7 @@ describe('agent-step failures and the live task context', () => {
         expect(major.reviewPolicy?.().codeReviewThreshold).toBe('MAJOR')
       })
 
-      test(`an explicit limit wins in version 2, three included, and version 1 keeps the shared three (${agent})`, async () => {
+      test(`an explicit limit wins in version 2, three included, and version 1 takes the same eight (${agent})`, async () => {
         for (const explicit of [1, 3, 5, 12]) {
           const seen = await effective(agent, 'v2', () => ({ reviewPolicy: { maxRounds: explicit } }) as never)
           expect([seen.cap, seen.state, seen.ceilings]).toEqual([
@@ -2713,7 +2744,7 @@ describe('agent-step failures and the live task context', () => {
         }
         for (const load of [() => null, () => ({ reviewPolicy: {} })]) {
           const seen = await effective(agent, 'v1', load as () => TrustedConfig)
-          expect([seen.cap, seen.state, seen.ceilings]).toEqual([3, 3, [3]])
+          expect([seen.cap, seen.state, seen.ceilings]).toEqual([8, 8, [8]])
         }
         const explicit = await effective(agent, 'v1', () => ({ reviewPolicy: { maxRounds: 6 } }) as never)
         expect(explicit.cap).toBe(6)
@@ -2730,13 +2761,13 @@ describe('agent-step failures and the live task context', () => {
         expect(() => unreadable.reviewPolicy?.()).toThrow('the forge read failed')
       })
 
-      test(`the eligible local pacing override keeps its precedence over the flow default and an explicit limit (${agent})`, async () => {
+      test(`the eligible local pacing override keeps its precedence over the default and an explicit limit (${agent})`, async () => {
         await fromCheckoutWith({ reviewPolicy: { maxRounds: 4 } }, async () => {
           expect((await effective(agent, 'v2', () => ({}) as never)).cap).toBe(4)
           expect((await effective(agent, 'v2', () => ({ reviewPolicy: { maxRounds: 3 } }) as never)).cap).toBe(4)
           expect((await effective(agent, 'v1', () => null)).cap).toBe(4)
         })
-        // An override that sets no round limit leaves the flow default alone.
+        // An override that sets no round limit leaves the default alone.
         await fromCheckoutWith({ reviewPolicy: { maxTaskMinutes: 10 } }, async () => {
           expect((await effective(agent, 'v2', () => null)).cap).toBe(8)
         })
@@ -3377,6 +3408,7 @@ describe('the Engine builds its Developer context from the shared live context',
       store: stagedPullRequestStore(join(runtimeDir, 'v2')),
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       runLocalChecks: () => {
         started.push('local checks')
         return { passed: true, output: '' }

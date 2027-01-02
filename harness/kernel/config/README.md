@@ -7,3 +7,18 @@ Reading and validating harness configuration. Belongs to the "Any Process, One H
 - `loader/config-loader.ts` — the loader a process's composition creates for its composed schema: the repository-local, machine-wide, local-override and trust-anchor reads.
 - `loader/config-provider.ts` — the provider kernel code reads configuration through, installed by a composition root.
 - `settings.md` — the catalogue, reading order and trust rules of the settings library in `packages/settings`, which these readers do not use yet.
+
+## A broken file
+
+A missing file is an ordinary state and takes the defaults. A file that exists and cannot be used is never read as missing: the loader's `loadConfig` throws `InvalidConfigError`, naming the file, the setting and the reason. An unknown key is not a fault. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:export class InvalidConfigError extends Error { -->
+
+A process's composition decides who stops. Vinaya's composition checks three files, the team's `vinaya.config.json`, the machine-wide `~/.vinaya/config.json` and a person's own `vinaya.config.local.json`, and refuses with one line. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/compose.ts contains:export function findBrokenSettings(cwd: string = process.cwd()): BrokenSettings[] { -->
+
+- Every command and program stops before it does anything, and so does every git hook and check. A check reports the refusal as a check error. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/program-entry.ts contains:assertSettingsValid() -->
+- A run in progress stops before its next agent turn. After the file is repaired, the run is continued as any stopped run is. What is posted on the task names a machine-wide or own file and its setting, not the reason, which can quote a private value. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts contains:assertSettingsValid() --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export function withSettingsGate( -->
+- `vinaya doctor`, `vinaya upgrade`, `vinaya init`, help and `vinaya version` still run. The health report lists each broken file in the words a command stops with. Install and upgrade write nothing from a broken team file. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/cli-services.ts contains:function runsWithBrokenSettings(command: string, args: readonly string[]): boolean { -->
+- Log recording never throws into its host: it reads through `readConfigIfValid` and keeps its records. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:export function readConfigIfValid(): ProvidedConfig | null { -->
+
+The default branch's copy is read as before: one that cannot be used gives each resolver its own default, and the callers that must not guess read it strictly.
+
+In the person's own file, a bad value of a setting the team locked is not used and stops nothing. A file git tracks is not checked: its readers say what they make of it.
