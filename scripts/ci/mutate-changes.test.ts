@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import ts from 'typescript'
 import {
   applyInsertions,
   changedLines,
@@ -31,6 +32,20 @@ async function load(text: string): Promise<Record<string, unknown>> {
   return (await import(path)) as Record<string, unknown>
 }
 
+function strictDiagnostics(file: string, source: string): string[] {
+  const path = join(scratch, file)
+  writeFileSync(path, source)
+  const program = ts.createProgram([path], {
+    strict: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    types: []
+  })
+  return ts
+    .getPreEmitDiagnostics(program)
+    .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+}
+
 describe('changedLines', () => {
   it('lists every line of every hunk and each pure deletion by the line before it', () => {
     const before = 'a\nb\nc\nd\ne\n'
@@ -41,6 +56,50 @@ describe('changedLines', () => {
 })
 
 describe('mutateSource', () => {
+  it('throws the mutation text even when the function shadows Error and globalThis', async () => {
+    const before =
+      'export function describe({ Error, globalThis }: { Error: string; globalThis: string }) {\n' +
+      '  return Error + globalThis\n}\n'
+    const after = before.replace('Error + globalThis', 'Error.trim() + globalThis')
+    const result = mutate('shadowed.ts', before, after)
+    expect(result.text).not.toBeNull()
+    const mutated = result.text as string
+    expect(strictDiagnostics('shadowed.ts', mutated)).toEqual([])
+
+    const mod = await load(mutated)
+    const describeValue = mod.describe as (value: { Error: string; globalThis: string }) => string
+    expect(() => describeValue({ Error: 'error', globalThis: 'global' })).toThrow(
+      'mutate-changes: shadowed.ts:2 describe'
+    )
+  })
+
+  it('preserves strict narrowing and an inferred filter predicate while still throwing', async () => {
+    const before = [
+      'export function unwrap(value: string | null): string {',
+      '  if (value === null) return ""',
+      '  return value',
+      '}',
+      'export const isString = (value: string | null) =>',
+      '  value !== null',
+      'export const onlyStrings = (values: (string | null)[]): string[] => values.filter(isString)',
+      ''
+    ].join('\n')
+    const after = before.replace('return ""', 'return "empty"').replace('value !== null', 'null !== value')
+    expect(strictDiagnostics('original.ts', after)).toEqual([])
+
+    const result = mutate('narrowing.ts', before, after)
+    expect(result.text).not.toBeNull()
+    const mutated = result.text as string
+    expect(strictDiagnostics('mutated.ts', mutated)).toEqual([])
+    expect(mutated.split('\n')).toHaveLength(after.split('\n').length)
+
+    const mod = await load(mutated)
+    expect(() => (mod.unwrap as (value: string | null) => string)(null)).toThrow('narrowing.ts:2 unwrap')
+    expect(() => (mod.onlyStrings as (values: (string | null)[]) => string[])(['value'])).toThrow(
+      'narrowing.ts:6 isString'
+    )
+  })
+
   it('body-only change: the function holding the line throws, naming file, line and function; others run', async () => {
     const before = [
       'export function add(a: number, b: number): number {',
@@ -56,7 +115,7 @@ describe('mutateSource', () => {
     expect(result.functions).toEqual([{ name: 'add', line: 2, functionLine: 1 }])
     expect(result.unplaceable).toEqual([])
     expect(result.text?.split('\n')[0]).toBe(
-      'export function add(a: number, b: number): number { throw new Error("mutate-changes: src/body.ts:2 add");'
+      'export function add(a: number, b: number): number { if (true as boolean) throw "mutate-changes: src/body.ts:2 add";'
     )
     const mod = await load(result.text as string)
     expect(() => (mod.add as (a: number, b: number) => number)(1, 2)).toThrow('mutate-changes: src/body.ts:2 add')
@@ -115,8 +174,8 @@ describe('mutateSource', () => {
     expect(result.text).toBe(
       [
         'export const make = (a: number, _c = 0) =>',
-        '  { throw new Error("mutate-changes: nested.ts:1 make"); return ((b: number) =>',
-        '    { throw new Error("mutate-changes: nested.ts:3 <anonymous>"); return (a - b) }) }',
+        '  { if (true as boolean) throw "mutate-changes: nested.ts:1 make"; return ((b: number) =>',
+        '    { if (true as boolean) throw "mutate-changes: nested.ts:3 <anonymous>"; return (a - b) }) }',
         ''
       ].join('\n')
     )
@@ -142,7 +201,9 @@ describe('mutateSource', () => {
     const afterSplit = beforeSplit.replace('({ sum: a + b })', '({ sum: b + a })')
     const inner = mutate('inner.ts', beforeSplit, afterSplit)
     expect(inner.functions).toEqual([{ name: 'inner', line: 3, functionLine: 2 }])
-    expect(inner.text).toContain('{ throw new Error("mutate-changes: inner.ts:3 inner"); return (({ sum: b + a })) }')
+    expect(inner.text).toContain(
+      '{ if (true as boolean) throw "mutate-changes: inner.ts:3 inner"; return (({ sum: b + a })) }'
+    )
     const mod = await load(inner.text as string)
     const made = (mod.outer as (a: number) => (b: number) => unknown)(1)
     expect(typeof made).toBe('function')
@@ -194,9 +255,11 @@ describe('mutateSource', () => {
     expect(result.unplaceable).toEqual([5, 18, 24])
     const lines = (result.text as string).split('\n')
     // After `super(n)`, which has no semicolon of its own, the throw starts a statement of its own.
-    expect(lines[6]).toBe('    super(n); throw new Error("mutate-changes: counter.ts:8 Counter.constructor");')
+    expect(lines[6]).toBe(
+      '    super(n); if (true as boolean) throw "mutate-changes: counter.ts:8 Counter.constructor";'
+    )
     expect(lines[9]).toBe(
-      '  increment(by: number): number { throw new Error("mutate-changes: counter.ts:11 Counter.increment");'
+      '  increment(by: number): number { if (true as boolean) throw "mutate-changes: counter.ts:11 Counter.increment";'
     )
     const mod = await load(result.text as string)
     expect(() => new (mod.Counter as new (n: number) => unknown)(1)).toThrow('counter.ts:8 Counter.constructor')
@@ -232,7 +295,7 @@ describe('mutateSource', () => {
     const after = ['export const View = () => <div>b</div>', ''].join('\n')
     const result = mutate('view.tsx', before, after)
     expect(result.text).toBe(
-      'export const View = () => { throw new Error("mutate-changes: view.tsx:1 View"); return (<div>b</div>) }\n'
+      'export const View = () => { if (true as boolean) throw "mutate-changes: view.tsx:1 View"; return (<div>b</div>) }\n'
     )
   })
 })
@@ -304,7 +367,7 @@ describe('mutate-changes command', () => {
       ]
     })
     const mutatedA = readFileSync(join(repo, 'src/a.ts'), 'utf8')
-    expect(mutatedA).toContain('throw new Error("mutate-changes: src/a.ts:2 a");')
+    expect(mutatedA).toContain('throw "mutate-changes: src/a.ts:2 a";')
     expect(parseErrorOf('src/a.ts', mutatedA)).toBeNull()
     expect(parseErrorOf('src/new.tsx', readFileSync(join(repo, 'src/new.tsx'), 'utf8'))).toBeNull()
 
