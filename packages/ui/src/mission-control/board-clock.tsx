@@ -26,6 +26,7 @@ import {
   clockRound,
   lastSignClass,
   lastSignText,
+  notBegun,
   nowClass,
   ROW_EDGES,
   roundStatus,
@@ -243,6 +244,9 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
   const { task, repository, repositoryId } = row
   const title = taskSentence(task.title, task.task)
   const sources = task.sources ?? []
+  const beforeRun = notBegun(task)
+  const model = task.model ?? (beforeRun ? null : 'model unknown')
+  const machine = task.machine ?? (beforeRun ? null : 'machine unknown')
   return (
     <div className='grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3'>
       <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
@@ -262,8 +266,8 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
         <Text as='div' size='xs' family='mono' tone='muted' className='flex flex-wrap gap-x-2 wrap-anywhere'>
           <span className='text-foreground'>{repository}</span>
           <span>#{task.task}</span>
-          <span>{task.model ?? 'model unknown'}</span>
-          <span>{task.machine ?? 'machine unknown'}</span>
+          {model !== null ? <span>{model}</span> : null}
+          {machine !== null ? <span>{machine}</span> : null}
           {task.group ? <span>{task.group}</span> : null}
           {task.milestone ? <span>{task.milestone}</span> : null}
           {sources.length > 0 ? (
@@ -301,9 +305,11 @@ function Now({ row, now, animated, onOpen }: { row: BoardRow; now: number; anima
         <Text as='span' size='xs' family='mono' className={lastSignClass(task)}>
           {lastSignText(now, task)}
         </Text>
-        <Text as='span' size='xs' tone='muted'>
-          {clockRound(task)}, {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
-        </Text>
+        {notBegun(task) ? null : (
+          <Text as='span' size='xs' tone='muted'>
+            {clockRound(task)}, {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
+          </Text>
+        )}
         {task.state === 'needs_you' ? (
           <Button
             size='sm'

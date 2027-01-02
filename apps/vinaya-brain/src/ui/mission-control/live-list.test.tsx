@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk'
-import { emptyPicture } from '@harness/workflow/tools/mission-control/picture.ts'
+import { emptyPicture, type RecordEvent } from '@harness/workflow/tools/mission-control/picture.ts'
 import { reduceRecord } from '@harness/workflow/tools/mission-control/reading.ts'
 import { MOCK_REPOSITORY, mockMissionControl, mockTerminal, STORY_ID_PATTERN } from '@vinaya/mission-control'
 import { JSDOM } from 'jsdom'
@@ -26,6 +26,64 @@ import { MotionProvider, useMotion } from './motion'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
 const MIN = 60_000
+
+const STARTING = 'Starting. Its first round begins soon.'
+const FAILED = 'The start failed before the first round.'
+
+/** Read the same task before its run, after a failed start, or after its first run records. */
+function readStart(phase: 'starting' | 'failed' | 'working'): TaskView {
+  const event = (
+    position: number,
+    name: string,
+    attributes: Record<string, string | number>,
+    kind: RecordEvent['record']['kind'] = 'event'
+  ): RecordEvent => {
+    const at = NOW - 2 * MIN - 5 + position
+    return {
+      position,
+      receivedAt: at,
+      record: {
+        kind,
+        name,
+        traceId: 'run',
+        spanId: 'span',
+        parentSpanId: null,
+        startTime: null,
+        time: String(BigInt(at) * 1_000_000n),
+        attributes,
+        resource: phase === 'failed' ? {} : { [A.osType]: 'darwin' },
+        seq: null,
+        writerId: null,
+        eventId: null,
+        provenance: 'reported',
+        source: 'test'
+      }
+    }
+  }
+  let picture = reduceRecord(
+    emptyPicture(),
+    event(1, E.commandCompleted, {
+      [A.workRef]: '5',
+      [A.workTitle]: 'A task that begins',
+      [A.action]: 'task_start',
+      [A.target]: 'issue:5',
+      [A.result]: 'ok'
+    })
+  )
+  if (phase === 'failed')
+    picture = reduceRecord(
+      picture,
+      event(2, E.commandCompleted, { [A.action]: 'cli_command', [A.target]: 'task run', [A.result]: 'error' })
+    )
+  if (phase === 'working') {
+    picture = reduceRecord(picture, event(2, E.runStarted, { [A.workRef]: '5', [A.roundLimit]: 6 }, 'started'))
+    picture = reduceRecord(picture, event(3, E.roundStarted, { [A.roundNumber]: 1 }, 'started'))
+    picture = reduceRecord(picture, event(4, E.changeOpened, { [A.change]: '17' }))
+  }
+  const read = picture.tasks[0]
+  if (!read) throw new Error('The start record did not produce a task')
+  return taskView(read)
+}
 
 function task(n: number, over: Partial<TaskView> = {}): TaskView {
   return {
@@ -1269,6 +1327,58 @@ describe('the connected list', () => {
     }
   }
 
+  it('shows only recorded facts in both Line rows before a run', () => {
+    for (const phase of ['starting', 'failed'] as const) {
+      const state = stateOf([repo('widgets', [readStart(phase)])])
+      for (const compact of [false, true]) {
+        const out = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, compact }))
+        const row = JSDOM.fragment(out).querySelector('[data-task-row]')
+        const words = row?.textContent ?? ''
+        expect(words).toContain('A task that begins')
+        expect(words).toContain('acme/widgets')
+        expect(words).toContain('#5')
+        expect(row?.querySelector('[data-cell="now"]')?.textContent).toBe(phase === 'starting' ? STARTING : FAILED)
+        expect(row?.querySelector('[data-cell="last-sign"]')?.textContent).toBe('2m ago')
+        expect(words).not.toMatch(/unknown|no round yet|round limit|rounds left|pull request/i)
+        expect(row?.querySelector('[data-cell="rounds"], [data-cell="pr"]')).toBeNull()
+        if (phase === 'starting') expect(words).toContain('mac')
+      }
+    }
+  })
+
+  it('keeps the Clock track and shows only recorded facts beside it before a run', async () => {
+    for (const phase of ['starting', 'failed'] as const) {
+      await shown('clock', [readStart(phase)], {}, (container) => {
+        const words = container.querySelector('[data-board-part="clock"] [data-task-row]')?.textContent ?? ''
+        expect(words).toContain('A task that begins')
+        expect(words).toContain('acme/widgets')
+        expect(words).toContain('#5')
+        expect(words).toContain(phase === 'starting' ? STARTING : FAILED)
+        expect(words).toContain('2m ago')
+        expect(words).toContain('No round yet')
+        expect(words).not.toMatch(/unknown|round 0|pull request/i)
+        if (phase === 'starting') expect(words).toContain('mac')
+      })
+    }
+  })
+
+  it('shows rounds and the pull request when a run records them and names its missing model', async () => {
+    const working = readStart('working')
+    const state = stateOf([repo('widgets', [working])])
+    const line = html(state)
+    expect(line).toContain('Round 1 of 6,')
+    expect(line).toContain('5 rounds left')
+    expect(line).toContain('data-pr="17"')
+    expect(line).toContain('model unknown')
+    const compact = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, compact: true }))
+    expect(compact).toContain('model unknown')
+    await shown('clock', [working], {}, (container) => {
+      const words = container.querySelector('[data-board-part="clock"] [data-task-row]')?.textContent ?? ''
+      expect(words).toContain('Round 1 of 6, PR 17')
+      expect(words).toContain('model unknown')
+    })
+  })
+
   it('gives each question of a round a lane inside its Clock box', async () => {
     const base = round(1, seats)
     const rounds = [{ ...base, startedAt: NOW - 10 * MIN, advice: [asked, asked] }]
@@ -1955,51 +2065,7 @@ describe('the mock engine', () => {
 })
 
 describe('a task nothing has run yet', () => {
-  const STARTING = 'Starting. Its first round begins soon.'
-  const FAILED = 'The start failed before the first round.'
   const UNKNOWN_FACT = /unknown|not recorded|not started|none yet|No rounds recorded/i
-
-  /** One command record of a start, as the reading takes it: the start names the task, its command's end does not. */
-  const command = (position: number, attributes: Record<string, string>) => ({
-    position,
-    receivedAt: NOW + position,
-    record: {
-      kind: 'event' as const,
-      name: E.commandCompleted,
-      traceId: 'run',
-      spanId: 'span',
-      parentSpanId: null,
-      startTime: null,
-      time: String(BigInt(NOW + position) * 1_000_000n),
-      attributes,
-      resource: {},
-      seq: null,
-      writerId: null,
-      eventId: null,
-      provenance: 'reported' as const,
-      source: 'test'
-    }
-  })
-  const view = (failed: boolean): TaskView => {
-    let picture = reduceRecord(
-      emptyPicture(),
-      command(1, {
-        [A.workRef]: '5',
-        [A.workTitle]: 'A task that begins',
-        [A.action]: 'task_start',
-        [A.target]: 'issue:5',
-        [A.result]: 'ok'
-      })
-    )
-    if (failed)
-      picture = reduceRecord(
-        picture,
-        command(2, { [A.action]: 'cli_command', [A.target]: 'task run', [A.result]: 'error' })
-      )
-    const read = picture.tasks[0]
-    if (!read) throw new Error('The start record did not produce a task')
-    return taskView(read)
-  }
 
   /** What the panel, the page and the drawer each write of one task. */
   async function drawn(shown: TaskView): Promise<{ panel: string; page: string; drawer: string }> {
@@ -2067,7 +2133,7 @@ describe('a task nothing has run yet', () => {
   }
 
   it('says it is starting where the rounds stand, and no unknown fact', async () => {
-    for (const text of Object.values(await drawn(view(false)))) {
+    for (const text of Object.values(await drawn(readStart('starting')))) {
       expect(text).toContain('A task that begins')
       expect(text).toContain(STARTING)
       expect(text).not.toMatch(UNKNOWN_FACT)
@@ -2075,7 +2141,7 @@ describe('a task nothing has run yet', () => {
   })
 
   it('says that a failed start failed', async () => {
-    for (const text of Object.values(await drawn(view(true)))) {
+    for (const text of Object.values(await drawn(readStart('failed')))) {
       expect(text).toContain(FAILED)
       expect(text).not.toContain(STARTING)
       expect(text).not.toMatch(UNKNOWN_FACT)

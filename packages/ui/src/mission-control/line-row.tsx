@@ -9,7 +9,7 @@ import { memo, useContext } from 'react'
 import { Button, FrameSurface, StatusMark, Text } from '../components'
 import { cn } from '../lib/utils'
 import { ClockContext, LineEnd, Rounds } from './line-rounds'
-import { lastSignClass, lastSignText, lastSignTone, nowClass, ROW_EDGES, taskSentence } from './task-words'
+import { lastSignClass, lastSignText, lastSignTone, notBegun, nowClass, ROW_EDGES, taskSentence } from './task-words'
 
 function LastSign({ task }: { task: TaskView }) {
   const { now, ages } = useContext(ClockContext)
@@ -17,16 +17,18 @@ function LastSign({ task }: { task: TaskView }) {
 }
 
 /** What the run recorded about the task: where it is, what ran it, and what it was started from. */
-function Facts({ task, repository }: { task: TaskView; repository: string }) {
+function Facts({ task, repository, beforeRun }: { task: TaskView; repository: string; beforeRun: boolean }) {
   const sources = task.sources ?? []
   const start = [task.group, task.milestone].filter((part): part is string => Boolean(part))
+  const model = task.model ?? (beforeRun ? null : 'model unknown')
+  const machine = task.machine ?? (beforeRun ? null : 'machine unknown')
   return (
     <Text as='div' size='xs' family='mono' tone='muted' className='flex min-w-0 flex-col gap-1'>
       <span className='flex flex-wrap gap-x-2 @min-[1100px]/board:gap-x-3' data-cell='label'>
         <span className='text-foreground'>{repository}</span>
         <span>#{task.task}</span>
-        <span>{task.model ?? 'model unknown'}</span>
-        <span>{task.machine ?? 'machine unknown'}</span>
+        {model !== null ? <span>{model}</span> : null}
+        {machine !== null ? <span>{machine}</span> : null}
       </span>
       {start.length > 0 || sources.length > 0 ? (
         <span className='flex flex-wrap gap-x-2 @min-[1100px]/board:gap-x-3' data-cell='start'>
@@ -71,6 +73,7 @@ export const LineRow = memo(function LineRow({
   onOpen
 }: LineRowProps) {
   const title = taskSentence(task.title, task.task)
+  const beforeRun = notBegun(task)
   const open = (button: HTMLButtonElement) => onOpen(repositoryId, task.task, button)
   if (compact)
     return (
@@ -89,7 +92,8 @@ export const LineRow = memo(function LineRow({
               {title}
             </Text>
             <Text as='div' size='xs' family='mono' tone='muted' className='truncate'>
-              {repository} #{task.task} {task.model ?? 'model unknown'}
+              {repository} #{task.task} {task.model ?? (beforeRun ? null : 'model unknown')}
+              {beforeRun && task.machine ? ` ${task.machine}` : null}
             </Text>
           </div>
           {/* on a narrow board the line about now goes under the task, so its title stays readable */}
@@ -161,18 +165,20 @@ export const LineRow = memo(function LineRow({
               </Text>
             </Button>
           </div>
-          <div className='col-span-3 col-start-1 row-start-6 min-w-0'>
-            <Facts task={task} repository={repository} />
+          <div className={cn('col-span-3 col-start-1 min-w-0', beforeRun ? 'row-start-4' : 'row-start-6')}>
+            <Facts task={task} repository={repository} beforeRun={beforeRun} />
           </div>
         </div>
         {/* one line of stations on a wide board; on a narrow one the rounds and the pull request take a row each */}
-        <div
-          className='contents @min-[1100px]/board:col-start-3 @min-[1100px]/board:row-start-1 @min-[1100px]/board:flex @min-[1100px]/board:min-w-0 @min-[1100px]/board:items-start'
-          data-cell='rounds'
-        >
-          <Rounds task={task} animated={animated} />
-          <LineEnd task={task} />
-        </div>
+        {beforeRun ? null : (
+          <div
+            className='contents @min-[1100px]/board:col-start-3 @min-[1100px]/board:row-start-1 @min-[1100px]/board:flex @min-[1100px]/board:min-w-0 @min-[1100px]/board:items-start'
+            data-cell='rounds'
+          >
+            <Rounds task={task} animated={animated} />
+            <LineEnd task={task} />
+          </div>
+        )}
         <div className='contents @min-[1100px]/board:col-start-4 @min-[1100px]/board:row-start-1 @min-[1100px]/board:flex @min-[1100px]/board:min-w-0 @min-[1100px]/board:flex-col @min-[1100px]/board:items-start @min-[1100px]/board:gap-2'>
           <Text
             as='p'
@@ -188,7 +194,8 @@ export const LineRow = memo(function LineRow({
             size='sm'
             family='mono'
             className={cn(
-              'col-start-3 row-start-4 self-center text-right @min-[1100px]/board:self-start @min-[1100px]/board:text-left',
+              'col-start-3 self-center text-right @min-[1100px]/board:self-start @min-[1100px]/board:text-left',
+              beforeRun ? 'row-start-3' : 'row-start-4',
               lastSignClass(task)
             )}
             data-cell='last-sign'
