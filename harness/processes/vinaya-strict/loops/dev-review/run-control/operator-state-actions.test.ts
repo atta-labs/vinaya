@@ -938,7 +938,7 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
         fetchIssueRulings: () => [],
         fetchNewestIssueRulingOrdinal: () => 0
       }
-      // `writePause*` records prNumber 900, so the ruling goes on PR 900, and the
+      // `writePause*` records a pull request number, so the ruling goes on that pull request, and the
       // next ordinal is one past the newest already posted there.
       expect(await defaultRulingPlacement(TASK, root, deps)).toEqual({ pr: 900, issue: TASK, nextOrdinal: 4 })
     })

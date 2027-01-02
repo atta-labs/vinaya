@@ -846,7 +846,7 @@ export async function fetchFrozenBrief(
   return found.content
 }
 
-/** The sentinel `fetchSourceRevision` returns for a frozen brief posted before task 4 ever rendered a `**Revision:**` line — a real fact ("this brief predates the guarantee"), never a thrown refusal: an in-flight task's loop dispatched against an older brief must keep running after this task merges, not break on its very next reviewer round. */
+/** The sentinel `fetchSourceRevision` returns for a frozen brief posted before briefs rendered a `**Revision:**` line — a real fact ("this brief predates the guarantee"), never a thrown refusal: an in-flight task's loop dispatched against an older brief must keep running, not break on its very next reviewer round. */
 export const NO_SOURCE_REVISION = '(none — pre-task-4 frozen brief)'
 
 /**
@@ -1082,7 +1082,7 @@ export type ObjectivesResolution = {
   version: string | null
   /** Present only when `text`/`version` came from an objectives-edit comment, not the frozen brief. */
   edit: ObjectivesEditSource | null
-  /** The parsed `id`/`text` list `text` resolves to — `[]` exactly when `text` is empty. task 4 threads this through to `buildVerdictFromReview`'s own `checkObjectiveIdCoverage` call, the same coverage rule `review post` already applies. */
+  /** The parsed `id`/`text` list `text` resolves to — `[]` exactly when `text` is empty. Threaded through to `buildVerdictFromReview`'s own `checkObjectiveIdCoverage` call, the same coverage rule `review post` already applies. */
   objectives: readonly Objective[]
 }
 
@@ -1097,7 +1097,7 @@ export type ObjectivesResolution = {
  * Issue's `## Objectives` section (same trust boundary `fetchFrozenBrief`
  * already enforces), with the version computed from it via the same
  * `objectivesOf`/`objectivesVersion` pair the gate calls. Never the live
- * Issue body directly (Traps to avoid; that same security-review finding).
+ * Issue body directly (the same trust boundary).
  *
  * One read of the Issue's comments serves both sources.
  */

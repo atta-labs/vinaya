@@ -16,12 +16,12 @@ function tempDir(prefix: string): string {
 }
 
 /**
- * Issue #660, O3 — this process's OWN environment, when it is itself a
+ * This process's OWN environment, when it is itself a
  * dispatched Developer/Reviewer session, carries `VINAYA_RUNTIME_DIR`
  * (checked before `$HOME` by `resolveRuntimeDirUncached`). Spreading
  * `...process.env` into a fixture's real subprocess hands it THIS machine's
  * real, shared runtime directory regardless of the fixture's own isolated
- * `$HOME` — confirmed live: this file's own hardcoded task `44` collided
+ * `$HOME` — confirmed live: this file's own hardcoded task number collided
  * with a stale launch record from an earlier leaked run of this exact file.
  * Same fix `dev-review-loop.test.ts`'s `fixtureChildEnv` already applies;
  * `VINAYA_RUN_ID` alone (the prior, narrower strip) was not enough.
@@ -34,13 +34,13 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak already fixed for the in-process loop harness.
   delete out.GITHUB_ACTIONS
   return out
 }
 
 /**
- * Issue #660, O3 round 3 (reviewer F2) — this file's own doc comment above
+ * This file's own doc comment above
  * claimed "the same fix `dev-review-loop.test.ts`'s `fixtureChildEnv`
  * already applies", but only the env-stripping half was ported: both real
  * `execFileSync` fixtures below (the orphan and reaper scripts) ran with no
@@ -423,7 +423,7 @@ describe("the Engine's re-run recovery (O2, Issue #605, code review, MAJOR) — 
     const binDir = tempDir('vinaya-reconcile-bin-')
     const promptFile = join(cwd, 'prompt.txt')
     writeFileSync(promptFile, PROMPT_FILE_CONTENT)
-    // O3 (Issue #670) — bounded to 30s rather than an unbounded wait: this
+    // Bounded to 30s rather than an unbounded wait: this
     // test's own `finally` below kills it well inside that window, but a
     // teardown that never runs still cannot leave this process burning a
     // core for hours. Same bound `dispatch.test.ts`'s own
@@ -482,10 +482,10 @@ describe("the Engine's re-run recovery (O2, Issue #605, code review, MAJOR) — 
         'process.exit(0)'
       ].join('\n')
     )
-    // `stripVinayaEnv` (this file's own O3 fix, above) supersedes the
+    // `stripVinayaEnv` (this file's own fix, above) supersedes the
     // narrower `VINAYA_RUN_ID`/`VINAYA_RUNTIME_DIR`-only deletes an earlier
-    // version of this fixture used — merged from origin/main's independent
-    // issue-657 O5 fix, same root cause (a `VINAYA_RUNTIME_DIR` inherited
+    // version of this fixture used — merged from an independent
+    // fix for the same root cause (a `VINAYA_RUNTIME_DIR` inherited
     // from the calling shell silently redirects this fixture's real launch
     // record to the operator's actual, non-isolated `~/.vinaya`).
     const spawnEnv: NodeJS.ProcessEnv = stripVinayaEnv({
@@ -526,12 +526,12 @@ describe("the Engine's re-run recovery (O2, Issue #605, code review, MAJOR) — 
       // script got far enough to write one) is still read below.
     }
 
-    // issue-657, O5 — a real, deliberately-orphaned process now exists
+    // A real, deliberately-orphaned process now exists
     // (the whole point of this test). Everything from here on is wrapped in
     // `try`/`finally` so a genuinely alive `orphanPid` is killed no matter
     // what happens next — an assertion failure, a throw inside the reaper
     // script, `execFileSync` itself throwing on a non-zero exit — never left
-    // to survive this test the way this file's own #605 incident did before
+    // to survive this test the way an earlier incident in this file did before
     // this fix (found live: a confined agent for a fake task left running
     // for two hours after a test like this one failed mid-way through).
     const orphanPidRaw = existsSync(orphanPidPath) ? readFileSync(orphanPidPath, 'utf8').trim() : ''
@@ -600,7 +600,7 @@ describe("the Engine's re-run recovery (O2, Issue #605, code review, MAJOR) — 
       expect(result.kind).toBe('pause')
     } finally {
       // The one real kill this test performs — unconditional, regardless of
-      // how the `try` block above exited. O1 (Issue #670): the pid AND its
+      // how the `try` block above exited. The pid AND its
       // process group both — the group kill (`-pid`) is a no-op (`ESRCH`)
       // whenever the vendor was never a group leader itself, and the real
       // cleanup on any path where it was. Guarded on `> 0` the same way

@@ -713,8 +713,8 @@ describe('Ruling ordinal: is read from its own first-seven-line window', () => {
   })
 })
 
-// ---- round 5: candidacy is whole-body, value stays windowed ----
-// Round 4's window narrowed where the VALUE is read; it must not narrow which
+// ---- candidacy is whole-body, value stays windowed ----
+// The read window narrowed where the VALUE is read; it must not narrow which
 // comments even COUNT as candidates. A later comment whose VERDICT-shaped
 // line sits outside its own first five lines is still the most recent
 // candidate — it must shadow an earlier clean verdict into DANGLING, not

@@ -53,7 +53,7 @@ import { resolveProcessOtlpAddress } from '@harness/kernel/log/log-sink.js'
 // Archivist's real work runs exactly as it always has. `false` is the
 // opt-OUT — the only value that changes behavior — and skips it. An
 // unreadable/invalid config resolves the same as absent: real work runs.
-// (Prior to issue-545/O2 this boolean's sense was inverted; `vinaya upgrade`
+// (This boolean's sense used to be inverted; `vinaya upgrade`
 // migrates a config still holding the old values.)
 function ring2AsyncAuditsDisabled(): boolean {
   return loadConfig()?.rings?.ring2_asyncAudits === false

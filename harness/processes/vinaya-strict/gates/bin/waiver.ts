@@ -49,11 +49,11 @@ function detectPrNumber(): string | null {
 // token. A positional scan (kind/PR-number) must skip both the flag AND its
 // value — otherwise `--reason docs`/`--reason 42` (reason text that happens
 // to look like a kind or PR number) gets silently bound to the wrong field
-// instead of the reason, with no prompt and no error (review finding F2).
+// instead of the reason, with no prompt and no error.
 const VALUE_FLAGS = ['--reason']
 const BOOLEAN_FLAGS = ['--print-only']
 
-/** `args` with every recognized flag — and, for a value flag, its consumed value token — removed, leaving only genuine positional candidates. Exported for direct unit testing of the F2 fix (`tests/waiver.test.ts`). */
+/** `args` with every recognized flag — and, for a value flag, its consumed value token — removed, leaving only genuine positional candidates. Exported for direct unit testing of that skip (`tests/waiver.test.ts`). */
 export function positionalArgs(args: string[]): string[] {
   const result: string[] = []
   for (let i = 0; i < args.length; i++) {

@@ -1374,7 +1374,7 @@ export function findPriorVerdictComment(
  * un-filtered before this call, or simply a missing value) sets that flag to
  * `''` instead, so a real `requireFlag` refusal fires loudly on the flag that
  * is actually missing, rather than silently swallowing the NEXT flag's name
- * and value (a review finding caught `--role` immediately before a
+ * and value (without this, `--role` immediately before a
  * `--json`-like token used to eat the following `--verdict APPROVE` pair
  * whole with no error at all).
  */
@@ -2290,8 +2290,8 @@ function checkRoundTwo(
 
   if (judgedHead === null) return // the prior comment carries no `Judged head:` line — cannot bound a delta.
   // A carried-forward id (any state) is the record of a prior finding, never new scope — the
-  // delta filter below applies only to newly-raised, id-less non-blocking findings (round 6
-  // A ruling on the comment-window finding demands every prior id restated, and restating one at
+  // delta filter below applies only to newly-raised, id-less non-blocking findings (a
+  // ruling on the comment-window finding demands every prior id restated, and restating one at
   // its true location must not then be refused by the very filter that demanded it).
   const newlyRaised = findings.filter((f) => {
     const id = findingIdState(f.description).id

@@ -8,9 +8,8 @@ const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..')
  * `brief-author` is retired as a role id — `author-the-brief` is
  * `performedBy: ['planner']`, the `needs-brief-correction` label and the
  * generated `/vinaya` command text both name the Planner, and
- * `vinaya doctrine --role brief-author` refuses (plan-brief-v1 task 3,
- * #428). This test is O1's own mechanical enforcement: any source file
- * under a scanned root that still names the retired role fails it.
+ * `vinaya doctrine --role brief-author` refuses. This test is O1's own mechanical enforcement:
+ * any source file under a scanned root that still names the retired role fails it.
  *
  * Excluded, deliberately:
  * - `*.test.ts` (co-located tests under `src/`) — several embed real,

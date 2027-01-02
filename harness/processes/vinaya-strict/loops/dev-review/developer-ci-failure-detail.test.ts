@@ -19,7 +19,7 @@ afterEach(cleanupWorlds)
 const ESC = String.fromCharCode(27)
 const TOKEN = `ghp_${'A1b2C3d4'.repeat(5)}`
 
-// Tails from PR #1225's two red attempts, reduced to the relevant lines. The
+// Tails from two real red CI attempts, reduced to the relevant lines. The
 // aggregate Vinaya CI tail contained only its generic failure, so it is
 // intentionally represented by an unreadable/name-only entry below.
 const MACOS_SOCKET_FAILURE = [

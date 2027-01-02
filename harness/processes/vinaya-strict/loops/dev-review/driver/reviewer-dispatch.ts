@@ -521,7 +521,7 @@ export function runtimeDir(): string {
   return runtimeDirForThisRepo()
 }
 
-// --- parent-built manifest record (task 5, O1) ---
+// --- parent-built manifest record ---
 
 /**
  * The control-store root, derived from the same runtime directory the
@@ -832,7 +832,7 @@ export type HeldCleanVerdict = {
 }
 
 /**
- * issue-711 O1 — the held-clean counterpart to `latestHeldRequestChanges`,
+ * The held-clean counterpart to `latestHeldRequestChanges`,
  * above: the HIGHEST round with any held verdict file at all, read only if
  * its own reviewer AND security pair are both still on disk, re-parse
  * clean, agree on every manifest field, cast APPROVE/PASS (the inverse of

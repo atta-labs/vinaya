@@ -91,8 +91,8 @@ function parsePremiseLine(line: string): PremiseAssertion | null {
  * (`checkPremiseCoverage`). Stops the block at the first blank line or the
  * first non-bullet line after the header.
  *
- * When the body carries an `VINAYA:PREMISE` anchor pair (`anchored-region.ts`,
- * task 30), the block is parsed exclusively inside that pair — the pair must
+ * When the body carries an `VINAYA:PREMISE` anchor pair (`anchored-region.ts`),
+ * the block is parsed exclusively inside that pair — the pair must
  * contain the `**Premise:**` header line and its bullets; a premise-shaped
  * block anywhere else in the body is ignored. Bodies without the pair parse
  * exactly as before.

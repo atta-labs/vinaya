@@ -36,7 +36,7 @@
  * Issue's ACTUAL current labels are fetched from the forge
  * (`gh issue view <n> --json labels`) and unioned with any argv labels. A
  * failed forge fetch is a hard refusal, never treated as "no tranche
- * label" (#417).
+ * label".
  *
  * Usage:
  *   bun harness/processes/vinaya-strict/thinking/planner/tools/open-issue.ts --title t --body-file <path> --label "vinaya/tranche:x" [gh args...]
@@ -324,8 +324,8 @@ export function formatLeftoverPrint(slug: string, taskId: string, facts: Leftove
  * — success or in-flight, every invocation, no flag — needs no agent to
  * remember to ask for it.
  *
- * On `create` too, deliberately (review correction on #311 — an earlier
- * revision of this PR restricted this to `edit` on the reasoning that "an
+ * On `create` too, deliberately (an earlier
+ * revision restricted this to `edit` on the reasoning that "an
  * Issue must exist before its branch can," which is true of THIS Issue's
  * own future branch but does not establish that no branch sharing the same
  * `task/<slug>/<n>` name exists yet: `n` is parsed from TITLE TEXT
@@ -359,15 +359,15 @@ export function printLeftoverStatus(
  *
  * Returns the Milestone's TITLE — what `--milestone` actually accepts —
  * never the slug. Those coincide only in the legacy 1:1 regime; an
- * intent-declared Milestone (vinaya-milestone-model-v1) is titled something
+ * intent-declared Milestone is titled something
  * else entirely, and `gh` handed a slug it does not match fails outright.
  * `lookupAttachTarget` (`resolveMilestoneAttachTarget`'s forge-fetching
  * sibling, the forge-state modules) resolves both cases; it is injected
  * here so this stays testable without a real `gh` call.
  *
  * Not a hard failure when no matching open Milestone exists yet — a
- * tranche's Milestone may not exist yet at first-Issue-cut time (task
- * 5/#429 backfilled Milestones after the fact for the first cohort; a
+ * tranche's Milestone may not exist yet at first-Issue-cut time (Milestones
+ * were backfilled after the fact for the first tranches; a
  * brand-new tranche's very first Issue necessarily precedes its own
  * Milestone in some workflows).
  */
@@ -389,7 +389,7 @@ export async function resolveMilestoneToAttach(
 // ---------- amend-deps subcommand --------------------------------------------
 //
 // `amend-deps` is the ONLY sanctioned way to change a task Issue's dependency
-// edges (Issue #481, drift class #1). It rewrites the structured
+// edges, so that the field and its history cannot drift apart. It rewrites the structured
 // `Dependency rationale` field AND appends the matching `**Amendment (...)**`
 // paragraph in ONE atomic write (`amendRationaleDeps`), with a runtime
 // round-trip parse gate — closing the five-incident class this session where
@@ -505,7 +505,7 @@ export type AmendDepsDeps = {
  * The `amend-deps` orchestrator. Every real invocation is gated on a runtime
  * round-trip parse (`parseRationaleDeps(newBody)` must deep-equal the requested
  * sets) — the rewrite is NEVER trusted by construction. This is the exact
- * "test against real data, not assumptions" trap (Issue #481) enforced on
+ * "test against real data, not assumptions" trap enforced on
  * every invocation forever.
  */
 export async function runAmendDeps(flags: AmendDepsFlags, deps: AmendDepsDeps): Promise<void> {
@@ -587,7 +587,7 @@ export async function runAmendDeps(flags: AmendDepsFlags, deps: AmendDepsDeps): 
  * not honor a `workspaces` key in `package.json` at all, so a pnpm adopter's
  * real workspace glob lives only in `pnpm-workspace.yaml` — reading just
  * `package.json` would silently derive zero `packages/*` domains for every
- * such adopter (review finding on this PR). `repoRoot` is injectable for
+ * such adopter. `repoRoot` is injectable for
  * tests; every real caller uses the default.
  */
 function readWorkspaces(repoRoot: string = REPO_ROOT): string[] {

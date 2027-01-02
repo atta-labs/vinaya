@@ -36,11 +36,11 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 // dead-branch-push's real work runs exactly as it always has. `false` is
 // the opt-OUT — the only value that changes behavior — and skips it. An
 // unreadable/invalid config resolves the same as absent: real work runs.
-// (Prior to issue-545/O2 this boolean's sense was inverted; `vinaya upgrade`
+// (This boolean's sense used to be inverted; `vinaya upgrade`
 // migrates a config still holding the old values.)
 //
 // Deliberately scoped to dead-branch-push ONLY, never direct-main-push
-// detection (security review finding, HIGH): dead-branch-push is a
+// detection: dead-branch-push is a
 // never-red notification channel — pure bookkeeping, safe to make opt-out.
 // direct-main-push-detection is a real pass/fail that fails CI and opens an
 // incident when a commit reaches `main` outside a PR merge — the mechanism

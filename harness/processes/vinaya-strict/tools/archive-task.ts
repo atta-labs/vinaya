@@ -107,7 +107,7 @@ export function hasProvenance(comments: string[]): boolean {
  * `Ticket:` field in a later section was extracted as the field's value.
  *
  * When `anchor` is given and the body carries that anchor pair
- * (`anchored-region.ts`, task 30), the pair replaces the header region as the
+ * (`anchored-region.ts`), the pair replaces the header region as the
  * one place the field is read from — same recognition the gate side
  * (`checkProjectField`) uses, preserving gate/archivist parity.
  */

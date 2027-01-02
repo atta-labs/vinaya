@@ -92,7 +92,7 @@ function roundComment(n: number): { body: string; author: { login: string } } {
 /**
  * A `gh` + `git` pair like `stubPath`, but also serving `gh api
  * repos/<repo>/contents/vinaya.config.json --jq .content` — the trust-anchor
- * read `resolveReviewPolicy` (O4, `#543`) is now sourced through — so a test
+ * read `resolveReviewPolicy` is now sourced through — so a test
  * can prove `reviewPolicy.maxRounds` from repo config is actually honored,
  * not the module's own retired `MAX_ROUNDS = 3` constant. `GITHUB_REPOSITORY`
  * is set so `trustAnchorRepo()` never falls through to a real `git remote`

@@ -57,7 +57,7 @@ describe('isSpecFile', () => {
 })
 
 describe('the frozen decision archives are not documentation', () => {
-  // Review finding: `isDocFile` was widened to `docs/**.md` when the archive
+  // `isDocFile` was once widened to `docs/**.md` when the archive
   // moved there, which made C3's code-requires-docs pairing satisfiable by
   // touching a file nobody reads. History is not a doc update.
   it('excludes the legacy archives from the doc set', () => {

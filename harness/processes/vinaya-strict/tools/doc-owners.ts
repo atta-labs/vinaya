@@ -118,8 +118,8 @@ export function readDocNeutrals(body: string): DocNeutral[] {
  * Full-line comment markers, scoped per source-language file extension. A
  * marker is listed for a language ONLY if no legitimate code construct in
  * that language can start a trimmed line with it — that constraint is what
- * keeps this fail-closed rather than a bare per-line prefix table (review
- * finding, task 4 code review): a flat asterisk/hash/double-dash/block-
+ * keeps this fail-closed rather than a bare per-line prefix table:
+ * a flat asterisk/hash/double-dash/block-
  * comment-delimiter table misclassifies real code as comment — a TS/JS
  * generator method (`*gen() {`), a TS/JS private class field
  * (`#count = 0`), SQL's `--` also being C-style pre-decrement (`--i;`), and
