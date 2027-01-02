@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   appendFileSync,
   existsSync,
@@ -34,6 +34,7 @@ import { devToolsSocketPath, driverDevBridgeInvocation } from '@harness/kernel/t
 import { programFile } from '../tools/programs.js'
 import { containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'
 import { stageCodexPolicyHome } from '@harness/kernel/adapters/agents/codex/auth.js'
+import { readClaudeLimitLine } from '@harness/kernel/adapters/agents/subscription-limits.js'
 import { buildWorkerEnv } from '@harness/kernel/isolation/confinement'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
 import { vinayaToolGrantPolicy } from '../integration/policies/vinaya-policies'
@@ -148,8 +149,11 @@ type TraceCall = import('../executing/evals/tool-selection-suite').TraceCall
  */
 const QUOTA_WINDOW: Record<StepOneAdapter, string> = {
   codex: 'primary',
-  'claude-code': 'five_hour'
+  'claude-code': 'seven_day'
 }
+
+/** The reader labels identifiers with a key; no label of a trial's reading is kept, so any key serves. */
+const UNKEPT_LABEL_KEY = randomBytes(32)
 
 /** Every value stored under `key` anywhere inside `value`. */
 function valuesUnder(value: unknown, key: string): unknown[] {
@@ -163,33 +167,53 @@ function valuesUnder(value: unknown, key: string): unknown[] {
 const finiteNonNegative = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0
 
-/** The utilization one vendor event reports for the adapter's charged window, or `null` when it reports none. */
-function quotaReading(adapter: StepOneAdapter, event: unknown): number | null {
-  const window = QUOTA_WINDOW[adapter]
-  if (adapter === 'codex') {
-    for (const limits of valuesUnder(event, 'rate_limits')) {
-      const entry = (limits as Record<string, unknown> | null)?.[window] as Record<string, unknown> | undefined
-      const used = entry?.used_percent ?? entry?.usedPercent
-      if (finiteNonNegative(used)) return used
-    }
-    return null
-  }
-  for (const info of valuesUnder(event, 'rate_limit_info')) {
-    const entry = info as Record<string, unknown> | null
-    if (entry?.rateLimitType === window && finiteNonNegative(entry.utilization)) return entry.utilization
+/** The utilization one Codex event reports for the charged window, or `null` when it reports none. */
+function codexQuotaReading(event: unknown): number | null {
+  for (const limits of valuesUnder(event, 'rate_limits')) {
+    const entry = (limits as Record<string, unknown> | null)?.[QUOTA_WINDOW.codex] as
+      | Record<string, unknown>
+      | undefined
+    const used = entry?.used_percent ?? entry?.usedPercent
+    if (finiteNonNegative(used)) return used
   }
   return null
 }
 
 /**
+ * The share of the weekly window a Claude trial used, from 0 to 1. Claude
+ * Code gives that window in whole points, so equal readings say only that less
+ * than one point was used: unavailable, as are fewer than two readings, a fall
+ * between any two and a changed reset time.
+ */
+function claudeQuotaOf(lines: readonly string[]): number | null {
+  const readings = lines.flatMap((line) => {
+    const result = readClaudeLimitLine(line, { key: UNKEPT_LABEL_KEY })
+    if (!result.ok) return []
+    return result.reading.windows.filter((window) => window.name === QUOTA_WINDOW['claude-code'])
+  })
+  const first = readings[0]
+  const last = readings.at(-1)
+  if (first === undefined || last === undefined) return null
+  const reset = readings.some(
+    (reading, index) =>
+      index > 0 &&
+      (reading.usedPercent < (readings[index - 1] as typeof reading).usedPercent || reading.resetsAt !== first.resetsAt)
+  )
+  if (reset || last.usedPercent === first.usedPercent) return null
+  return Math.round((last.usedPercent - first.usedPercent) * 1e6) / 1e8
+}
+
+/**
  * The subscription quota one trial consumed: the vendor's after reading minus
  * its before reading, both of the adapter's charged window and both taken from
- * that trial's own stream — the first and the last reading it reports. Equal
- * readings consumed zero. Without two readings of that window, or when the
- * window reset between them, the consumption is unavailable (`null`); it is
- * never inferred from any other number in the stream.
+ * that trial's own stream — the first and the last reading it reports. A Codex
+ * trial's figure is in percentage points, and equal readings consumed zero; a
+ * Claude trial's is `claudeQuotaOf`. Without two readings of that window, or
+ * when the window reset between them, the consumption is unavailable (`null`);
+ * it is never inferred from any other number in the stream.
  */
 export function subscriptionQuotaOf(adapter: StepOneAdapter, lines: readonly string[]): number | null {
+  if (adapter === 'claude-code') return claudeQuotaOf(lines)
   const readings: number[] = []
   for (const line of lines) {
     let event: unknown
@@ -199,7 +223,7 @@ export function subscriptionQuotaOf(adapter: StepOneAdapter, lines: readonly str
       // Vendor stdout can contain diagnostics; only structured telemetry counts.
       continue
     }
-    const reading = quotaReading(adapter, event)
+    const reading = codexQuotaReading(event)
     if (reading !== null) readings.push(reading)
   }
   if (readings.length < 2) return null
@@ -1175,7 +1199,8 @@ export function trialUsage(
       : handle === null
         ? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
         : tokensOf(adapter, handle)),
-    subscriptionQuota: handle === null ? 0 : subscriptionQuotaOf(adapter, transcript),
+    // A Claude trial's use is read from its stream alone: with no readings it is unavailable, never zero.
+    subscriptionQuota: handle === null && adapter === 'codex' ? 0 : subscriptionQuotaOf(adapter, transcript),
     estimatedCostUsd: 0
   }
 }
