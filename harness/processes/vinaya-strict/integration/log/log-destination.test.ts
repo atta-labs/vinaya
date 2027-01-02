@@ -1,5 +1,5 @@
 /**
- * The `logs` setting ([task-files-v1] 5, O1/O4): a folder (the default, under
+ * The `logs` setting (O1/O4): a folder (the default, under
  * this repository's own `runtimeDir`) or a server, mutually exclusive,
  * trust-anchor-gated for an unattended caller exactly as `runtimeDir` already
  * is. `resolveLogsSetting`/`resolveTrustAnchorLogsDestination`/
@@ -446,7 +446,7 @@ describe('log-sink — a folder fallback prints its reason exactly once (O2)', (
   })
 })
 
-// --- CI (task-files-v1 6, O3): a server or nothing, never an ephemeral
+// --- CI (O3): a server or nothing, never an ephemeral
 // runner's own folder, and never delivered without a real credential. -----
 
 describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', () => {
@@ -792,10 +792,8 @@ const LOG_SINK_FACTORY_PATH = join(
  * thread that server's `fetch` handler also needs to run on, and on Bun
  * 1.4.2 (a genuinely blocking synchronous spawn, unlike 1.2.14's
  * event-loop-spinning one) the request would never be answered at all
- * (found live running this task's own required Test Plan; escalated on
- * Issue #706 before this fix, since neither this file nor these two tests
- * were named among the seven Bun-1.4.2 failures the task's Boundary lists —
- * same root cause as O4's three named `log-webhook-drain.test.ts` tests).
+ * (found live; the same root cause as in the
+ * `log-webhook-drain.test.ts` tests).
  */
 async function runServerDestinationScript(home: string, cwd: string, url: string, effectId: string): Promise<void> {
   const script = join(cwd, `run-log-${effectId}.ts`)
@@ -897,8 +895,7 @@ describe('log-sink — a server destination appends locally first, then drains (
   })
 })
 
-// --- the sink's drain of pending writes before an abrupt exit (O5, Issue
-// #707) --------------------------------------------------------------------
+// --- the sink's drain of pending writes before an abrupt exit (O5) ---------
 //
 // `log()`'s own write does not land synchronously — it lands inside a `.then()`
 // continuation of `context()`'s repo/doctrine/destination resolution, which

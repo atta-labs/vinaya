@@ -2,7 +2,7 @@
  * `requestEffect` — target binding, protected-path refusal,
  * replayed-input-version refusal, and delegation to the SAME epoch-fenced
  * `EffectExecutor` every other control-store writer already uses ("owner
- * epoch checked", this task's Test Plan).
+ * epoch checked").
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'

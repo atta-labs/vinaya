@@ -9,8 +9,8 @@ import { VinayaConfigShape } from '../compose'
  * silently behind the schema — it does NOT check prose accuracy, which stays
  * a review concern.
  *
- * `CheckEntrySchema` itself is not exported (config.ts's real schema surface
- * is out of this task's scope) — its keys are recovered by pure Zod
+ * `CheckEntrySchema` itself is not exported, and this test does not widen the
+ * real schema's surface to export it: its keys are recovered by pure Zod
  * introspection off the public `VinayaConfigShape.checks` field
  * (`ZodOptional<ZodRecord<ZodString, ZodEffects<ZodObject<...>>>>`), never by
  * restructuring the schema for this test.

@@ -13,6 +13,7 @@ import {
   loadBunCheck,
   loadGateTrigger,
   newestProposals,
+  planSettingChange,
   readBatchStatus,
   loadRulingRecord,
   readSettings,
@@ -178,10 +179,16 @@ try {
         await (await import('./commands/config.js')).configListCommand(rest, readSettings)
       } else if (subcommand === 'get') {
         await (await import('./commands/config.js')).configGetCommand(rest, readSettings)
+      } else if (subcommand === 'set') {
+        await (await import('./commands/config.js')).configSetCommand(rest, planSettingChange)
+      } else if (subcommand === 'unset') {
+        await (await import('./commands/config.js')).configUnsetCommand(rest, planSettingChange)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('config')
       } else {
-        console.error(`Unknown 'config' subcommand: ${subcommand ?? '(none)'} (expected 'list' or 'get')`)
+        console.error(
+          `Unknown 'config' subcommand: ${subcommand ?? '(none)'} (expected 'list', 'get', 'set' or 'unset')`
+        )
         process.exit(2)
       }
       break

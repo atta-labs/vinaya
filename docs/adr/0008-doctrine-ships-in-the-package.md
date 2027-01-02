@@ -26,4 +26,4 @@ Upgrading the package upgrades the doctrine and the checks together, and there i
 
 ## Where it is applied
 
-`AGENTS.md` names the package and the command that resolves the front door, `aeg-root/skills/aeg/SKILL.md`. `vinaya doctrine` (`apps/cli/src/commands/doctrine.ts`) prints the doctrine's path on the current machine. Keeping a copy out of adopting repositories is upheld by review: no check refuses one.
+`AGENTS.md` names the package and the command that resolves the front door, `doctrine/skills/vinaya/SKILL.md` inside that package. `vinaya doctrine` (`apps/cli/src/commands/doctrine.ts`) prints the doctrine's path on the current machine. Keeping a copy out of adopting repositories is upheld by review: no check refuses one.

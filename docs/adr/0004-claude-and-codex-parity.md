@@ -26,4 +26,4 @@ The same task can be dispatched through either agent with the same guarantees, s
 
 ## Where it is applied
 
-`apps/cli/src/lib/enforcement-controls.ts` declares a required control per agent (`claude-settings-and-hooks` for Claude Code, `codex-hooks` for Codex), and an unattended dispatch starts no agent unless that agent's controls are active. Beyond that check, parity is upheld by review: no check confirms that a given enforcement change covered both agents.
+`harness/kernel/gates/enforcement-controls.ts` declares a required control per agent (`claude-settings-and-hooks` for Claude Code, `codex-hooks` for Codex), and an unattended dispatch starts no agent unless that agent's controls are active. Beyond that check, parity is upheld by review: no check confirms that a given enforcement change covered both agents.
