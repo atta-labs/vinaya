@@ -65,13 +65,13 @@ function TaskList({
   onPick: (key: string) => void
 }) {
   return (
-    <div className='flex min-h-full min-w-0 flex-col gap-4 p-2'>
+    <div className='flex min-h-full min-w-0 flex-col gap-2 pb-2'>
       {TASK_STATE_NAMES.map((state) => {
         const held = rows.filter((row) => row.task.state === state)
         if (held.length === 0) return null
         return (
           <div key={state} role='group' aria-label={STATUS_TABLE.task[state].word} className='flex flex-col gap-2'>
-            <div className='flex items-center justify-between gap-2 px-3 pt-2 pb-1'>
+            <div className='flex h-12 items-center justify-between gap-2 px-3'>
               <StatusMark kind='task' state={state} animated={false} />
               <Text as='span' size='sm' weight='bold' tone='foreground'>
                 {held.length}
@@ -175,7 +175,7 @@ function Picked({
         {taskSentence(task.title)}
       </Heading>
       <Tabs defaultValue='overview' className='flex min-w-0 flex-1 flex-col'>
-        <FrameBar className='flex items-end justify-between gap-3 px-1.5 pt-1.5'>
+        <FrameBar className='flex h-12 items-end justify-between gap-3 px-1.5'>
           <TabsList aria-label='Task detail' className='flex-1'>
             <TabsTrigger value='overview'>Overview</TabsTrigger>
             {read ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
@@ -200,8 +200,12 @@ function Picked({
         </FrameBar>
         <TabsContent value='overview' className='mt-2 flex flex-col gap-2'>
           {/* the rounds, and beside them everything said about the task */}
-          <div className='grid grid-cols-1 items-start gap-2 @min-[720px]/picked:grid-cols-[minmax(0,1fr)_21rem]'>
-            <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
+          <div className='grid grid-cols-1 gap-2 @min-[720px]/picked:h-[calc(100cqh-var(--spacing)*14)] @min-[720px]/picked:grid-cols-[minmax(0,1fr)_21rem] @min-[720px]/picked:grid-rows-1'>
+            <ScrollBox
+              className='flex min-h-0 min-w-0 flex-col gap-2 rounded-xl -outline-offset-2 @min-[720px]/picked:overflow-y-auto [&>*]:shrink-0'
+              aria-label='Rounds'
+              role='group'
+            >
               {rounds.length === 0 ? (
                 <FrameSurface plain className='flex-1 px-5 py-4'>
                   <Text size='sm' tone='muted' className='m-0'>
@@ -222,8 +226,8 @@ function Picked({
                   />
                 ))
               )}
-            </div>
-            <div className='flex min-w-0 flex-col gap-2'>
+            </ScrollBox>
+            <ScrollBox className='flex min-h-0 min-w-0 flex-col gap-2 rounded-xl -outline-offset-2 @min-[720px]/picked:overflow-y-auto [&>*]:shrink-0'>
               <FrameSurface plain className={cn('px-3.5 py-3', ROW_EDGES[task.state])}>
                 {/* always two lines of sentence and one of sign, so nothing under it moves as the words change */}
                 <Text as='p' size='md' className='m-0 line-clamp-2 min-h-[2lh]' title={task.nowLine || undefined}>
@@ -233,7 +237,7 @@ function Picked({
                   <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
                 </Text>
               </FrameSurface>
-              <FrameSurface plain className='px-3.5 py-3'>
+              <FrameSurface plain className='flex-1 px-3.5 py-3'>
                 <DescriptionList className='grid grid-cols-2 gap-3'>
                   {facts(row, now).map(([term, value]) => (
                     <DescriptionItem key={term} term={term} termTone='muted' stacked>
@@ -242,7 +246,7 @@ function Picked({
                   ))}
                 </DescriptionList>
               </FrameSurface>
-            </div>
+            </ScrollBox>
           </div>
         </TabsContent>
         {read ? (
@@ -306,7 +310,7 @@ export function ConsoleView({
           as='section'
           key={keyOf(row)}
           aria-label='Picked task'
-          className='@container/picked min-h-0 min-w-0 flex-1 overflow-y-auto rounded-xl -outline-offset-2'
+          className='[container:picked/size] min-h-0 min-w-0 flex-1 overflow-y-auto rounded-xl -outline-offset-2'
           data-scroll-box=''
         >
           <Picked row={row} now={now} links={links} onOpen={onOpen} />
