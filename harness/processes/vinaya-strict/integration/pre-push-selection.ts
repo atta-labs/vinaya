@@ -4,7 +4,7 @@
  * answers from the hook's own code rather than a copy that could drift.
  */
 import { affectedNames } from '@attalabs/test-selection'
-import { loadConfig } from './config/compose.js'
+import { checkoutSettings } from './config/read-settings.js'
 import {
   addedOrRenamedFilesSinceRemoteBaseAbsolute,
   changedFileDiffsSinceRemoteBase,
@@ -38,7 +38,7 @@ export function prePushSelection(
   const changed = changedFilesSinceRemoteBaseAbsolute(repoRoot, base, failure)
   const addedOrRenamed = addedOrRenamedFilesSinceRemoteBaseAbsolute(repoRoot, base, failure)
   const removed = removedFilesSinceRemoteBaseAbsolute(repoRoot, base, failure)
-  const alwaysRun = loadConfig()?.prePush?.alwaysRun ?? []
+  const alwaysRun = (checkoutSettings().get('prePush.alwaysRun') as string[] | undefined) ?? []
   // The changed NAMES and touched lines, when the compiler is there to parse
   // them; without it the selector falls back to the file-level answer on its own.
   const typescript = loadTypeScript(repoRoot)

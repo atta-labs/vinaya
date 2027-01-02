@@ -17,6 +17,7 @@ import {
   riskyPathMatcher,
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
+import { readDefaultBranch } from '@harness/workflow/integration/config/read-settings'
 import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { classifyBranchProtectionError } from '@harness/kernel/connectors/git/detect.js'
 import { type RequiredCiPolicy, readTrustedRequiredCiPolicy } from '@harness/workflow/tools/pre-push-ready-policy'
@@ -1574,19 +1575,19 @@ export function defaultMergeStepDeps(
   const probe = resolveCiTrustAnchorProbeRef() !== null
   const configPath = 'contents/vinaya.config.json'
   const fetchConfig = trustAnchor ?? (probe ? fetchDefaultTrustAnchorConfig : () => api(configPath, '.content'))
-  type ConfigRead = { config: VinayaConfig | null; revision?: string } | { error: unknown }
+  type ConfigRead = (ReturnType<typeof readDefaultBranch> & { revision?: string }) | { error: unknown }
   const readConfig = (): ConfigRead => {
     try {
-      if (trustAnchor || probe) return { config: loadTrustAnchorConfigStrict(fetchConfig) }
+      if (trustAnchor || probe) return readDefaultBranch(loadTrustAnchorConfigStrict, fetchConfig)
       let revision: string | undefined
-      const config = loadTrustAnchorConfigStrict(() => {
+      const read = readDefaultBranch(loadTrustAnchorConfigStrict, () => {
         const [oid, content] = api(configPath, '[.sha, (.content | gsub("\\n"; ""))] | @tsv').split('\t')
         if (!oid || !/^[a-f0-9]{40}$/i.test(oid) || !content)
           throw new Error('could not identify the default-branch configuration')
         revision = oid
         return content
       })
-      return { config, ...(revision === undefined ? {} : { revision }) }
+      return { ...read, ...(revision === undefined ? {} : { revision }) }
     } catch (error) {
       return { error }
     }
@@ -1654,7 +1655,7 @@ export function defaultMergeStepDeps(
       held = null
       return readTrustedRequiredCiPolicy(() => {
         if ('error' in read) throw read.error
-        return read.config
+        return read.settings
       })
     },
     readBranchRequiredChecks: (baseRef) => readBranchRequiredChecks(repo, baseRef),

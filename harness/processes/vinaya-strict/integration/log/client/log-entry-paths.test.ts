@@ -233,6 +233,10 @@ const workflowWithoutProducers = [
   "workflow:vinaya-review.yml:vinaya-evidence-fresh:Report this job's GitHub token budget",
   'workflow:selection-safety.yml:measure:Install dependencies',
   'workflow:selection-safety.yml:measure:Break the change on purpose and look for a selection miss',
+  'workflow:selection-safety.yml:report:Install dependencies',
+  "workflow:selection-safety.yml:report:Report the night on the check's Issue",
+  'workflow:test-independence.yml:report:Install dependencies',
+  "workflow:test-independence.yml:report:Report the night on the check's Issue",
   'workflow:statistics-read-ahead.yml:read:Ask until the figures are whole',
   'workflow:site-preview.yml:preview:Start a preview when the change is visible'
 ] as const
@@ -452,8 +456,9 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    // The 147th is the site's preview step: it holds GitHub's token only, so it reaches no Log server.
-    expect(noProducer).toHaveLength(147)
+    // The site's preview step and the two nightly report jobs' steps hold GitHub's token only, so they reach no Log
+    // server.
+    expect(noProducer).toHaveLength(151)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })

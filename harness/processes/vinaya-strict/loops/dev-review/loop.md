@@ -656,6 +656,21 @@ this landed had to finish, or be cancelled, first, and nothing here reads
 or migrates one on its own; that command is an operator's or a
 principal's own call, never something a run in progress reaches for.
 
+## The limit readings a task run saves
+
+A live task run saves the subscription limits of its agents (the Developer and both reviewers) on the computer that runs it. A shadow run, and work outside a task run, save none.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:limitReadings: liveLimitReadings(args.agent), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/limit-readings.ts contains:export const LIMIT_READINGS_DIRNAME = 'limit-readings' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/limit-readings.ts contains:if (agent !== 'codex') return { keyPath } -->
+- **What is read.** On Claude Code, every limit line in every agent's output is one reading, taken line by line as the output arrives, whether the agent ends well, fails or is stopped. On Codex, whose output holds no limits, the runner's own process asks the Codex program when an agent starts and when it ends, never inside an agent's sandbox. Agents that start or end while a question is open share its answer.
+- **Where it is.** `<runtimeDir>/limit-readings/<task>-<run>.jsonl`, one JSON object a line with the task, the run, the round, the seat, the moment (`line`, `start` or `end`) and either the reading or the reason it is not known. The folder and its files are readable only by their owner. The key the reader makes its labels with is `limit-readings.key` in the Vinaya home, made once for the computer.
+- **It stays on the computer.** No reading is sent to the Log or to the code host, or shown on a page. Nothing deletes an old one.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/limit-readings.ts contains:input.log(`a limit reading failed: ${reason}`) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:readings?.close() -->
+**A reading never changes the run.** Nothing waits for one: no agent and no run starts or ends later because of a question. A question still open when the run ends is stopped and saved as not known, which is usual for the question asked as the last agent ends. A reading that cannot be made or saved is saved as not known with its reason where saving works, and the driver log says each reason once per run, with no percentage and no text of an error.
+
 ## The driver's own lines
 
 The driver writes its own lines in the same form as the agents' lines —
@@ -1832,7 +1847,7 @@ The titles of Issues and pull requests keep Vinaya's own format whatever the key
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLineMatches( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLine( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:function commitFormatFits( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/gates/bin/commit-msg.ts contains:const format = loadConfig()?.commits -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/gates/bin/commit-msg.ts contains:const pattern = settings.get('commits.pattern') as string | undefined -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:commitFormat: () => readRepoCommitFormat(worktree), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer-prompt.ts contains:export function commitFormatNote( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...ownCommitHeader('regenerate'), -->

@@ -9,7 +9,7 @@
  *
  * De-hardcoded: the doctrine root, reader-facing page
  * globs, and legacy-slug corpus location all come from
- * `vinaya.config.json`'s `proseGates` key, read via `loadConfig()` — the
+ * `vinaya.config.json`'s `proseGates` key, read by catalogue name — the
  * cwd-walking resolver every other repo-local, non-trust config value uses.
  * Absent config falls back to this repo's own historical shape
  * (`doctrineRoot: 'harness/processes/vinaya-strict'`, dormant reader-facing sweep — no public web
@@ -77,7 +77,8 @@ import {
 import { DECISION_RECORD_CITATION_ID, resolveProseRules, rulesOfGroup } from '../../tools/prose-rules'
 import { hasDoctrineEntry, resolveDoctrineRoot } from '../../tools/doctrine/resolve-doctrine'
 import { DOCTRINE_MAP, DOCTRINE_TREE } from '../../tools/doctrine/doctrine-map'
-import { loadConfigChecked } from '../../integration/config/compose'
+import type { VinayaConfig } from '../../integration/config/compose'
+import { checkedCheckoutSettings } from '../../integration/config/read-settings'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 import { findingsInThisDiff, repoRoot } from '@harness/kernel/connectors/git/diff-evidence'
 
@@ -88,8 +89,13 @@ const CHECK_NAME = 'reader-resolvable-prose'
  * `proseGates.rules` entry refuses the run (`main()` below) instead of
  * silently meaning "the defaults, no custom rule".
  */
-const CONFIG = loadConfigChecked()
-const proseGates = CONFIG.ok ? CONFIG.config?.proseGates : undefined
+const CONFIG = checkedCheckoutSettings()
+type ProseGates = NonNullable<VinayaConfig['proseGates']>
+
+/** The setting `proseGates.<key>`; `undefined` when the configuration did not load. */
+function proseSetting<T>(key: string): T | undefined {
+  return CONFIG.ok ? (CONFIG.settings.get(`proseGates.${key}`) as T | undefined) : undefined
+}
 
 /**
  * `<doctrineRoot>/**` when `proseGates.doctrineRoot` is unset.
@@ -122,7 +128,8 @@ const proseGates = CONFIG.ok ? CONFIG.config?.proseGates : undefined
  * cwd-relative guess that only ever worked by coincidence).
  */
 function resolveCheckDoctrineRoot(): string | null {
-  if (proseGates?.doctrineRoot !== undefined) return proseGates.doctrineRoot
+  const doctrineRoot = proseSetting<string>('doctrineRoot')
+  if (doctrineRoot !== undefined) return doctrineRoot
   const root = repoRoot()
   if (root !== null) {
     const candidate = join(root, DOCTRINE_TREE)
@@ -140,8 +147,8 @@ const DOCTRINE_ROOT = resolveCheckDoctrineRoot()
  * here to sweep), so `check --all` in this repo stays dormant on this half
  * exactly as before.
  */
-const READER_FACING_PREFIX = proseGates?.readerFacingPrefix ?? null
-const READER_FACING_SUFFIX = proseGates?.readerFacingSuffix ?? null
+const READER_FACING_PREFIX = proseSetting<string>('readerFacingPrefix') ?? null
+const READER_FACING_SUFFIX = proseSetting<string>('readerFacingSuffix') ?? null
 const READER_FACING_ACTIVE = READER_FACING_PREFIX !== null && READER_FACING_SUFFIX !== null
 
 /**
@@ -151,25 +158,28 @@ const READER_FACING_ACTIVE = READER_FACING_PREFIX !== null && READER_FACING_SUFF
  * outcome and returns before this would ever be read.
  */
 const LEGACY_SLUG_DIR =
-  proseGates?.legacySlugDir ?? (DOCTRINE_ROOT === null ? null : `${DOCTRINE_ROOT}/tranches/completed`)
+  proseSetting<string>('legacySlugDir') ?? (DOCTRINE_ROOT === null ? null : `${DOCTRINE_ROOT}/tranches/completed`)
 
 /** `undefined` globs — the default — leaves the class dormant, same discipline as `READER_FACING_ACTIVE` above. */
-const SOURCE_COMMENTS_GLOBS = proseGates?.sourceComments?.globs ?? []
-const SOURCE_COMMENTS_ALLOWLIST = proseGates?.sourceComments?.allowlist ?? []
-const SOURCE_COMMENTS_SEVERITY: 'warning' | 'error' = proseGates?.sourceComments?.severity ?? 'warning'
+const SOURCE_COMMENTS_GLOBS = proseSetting<string[]>('sourceComments.globs') ?? []
+const SOURCE_COMMENTS_ALLOWLIST = proseSetting<string[]>('sourceComments.allowlist') ?? []
+const SOURCE_COMMENTS_SEVERITY: 'warning' | 'error' =
+  proseSetting<'warning' | 'error'>('sourceComments.severity') ?? 'warning'
 
 /** Exact repo-relative spec paths skipped entirely by the spec class (below) — a default path as readily as a per-product one — same "declared, not silent" discipline every other exemption list in this file already uses. */
-const SPEC_GRANDFATHER = proseGates?.specGrandfather ?? []
+const SPEC_GRANDFATHER = proseSetting<ProseGates['specGrandfather']>('specGrandfather') ?? []
 
 /** The product class's file set: `proseGates.productPaths`, or `PRODUCT_SLUG_SCOPE` when unset. */
-const PRODUCT_PATHS: readonly string[] = proseGates?.productPaths ?? PRODUCT_SLUG_SCOPE
+const PRODUCT_PATHS: readonly string[] = proseSetting<string[]>('productPaths') ?? PRODUCT_SLUG_SCOPE
 
 /**
  * `decisionRecords.path`, when set: the repository's decision-record folder.
  * It joins the spec class below, and switches on the decision-record
  * citation rule, which reads every scope but the folder itself.
  */
-const DECISION_RECORDS_PATH = CONFIG.ok ? CONFIG.config?.decisionRecords?.path : undefined
+const DECISION_RECORDS_PATH = CONFIG.ok
+  ? (CONFIG.settings.get('decisionRecords.path') as string | undefined)
+  : undefined
 const DECISION_RECORDS_PATHS: readonly string[] = DECISION_RECORDS_PATH === undefined ? [] : [DECISION_RECORDS_PATH]
 
 /**
@@ -189,7 +199,9 @@ const DECISION_RECORDS_PATHS: readonly string[] = DECISION_RECORDS_PATH === unde
  */
 const SPEC_PATHS = [
   ...new Set(
-    [...DEFAULT_SPEC_PATHS, ...(proseGates?.specPaths ?? []), ...DECISION_RECORDS_PATHS].map(normalizeSpecPath)
+    [...DEFAULT_SPEC_PATHS, ...(proseSetting<string[]>('specPaths') ?? []), ...DECISION_RECORDS_PATHS].map(
+      normalizeSpecPath
+    )
   )
 ]
 
@@ -495,7 +507,7 @@ function main(): void {
 
   const shipsPrefix = `${DOCTRINE_ROOT}/`
   const shipsPaths =
-    proseGates?.doctrineRoot !== undefined
+    proseSetting<string>('doctrineRoot') !== undefined
       ? collect(DOCTRINE_ROOT).filter((p) => p.endsWith('.md'))
       : DOCTRINE_MAP.map((entry) => join(DOCTRINE_ROOT, entry.source)).filter((p) => existsSync(p))
   const readerFacingPaths =
@@ -504,7 +516,7 @@ function main(): void {
       : []
 
   const productRoot = repoRoot() ?? process.cwd()
-  const rules = resolveProseRules(proseGates?.rules, {
+  const rules = resolveProseRules(proseSetting<ProseGates['rules']>('rules'), {
     sourceCommentSeverity: SOURCE_COMMENTS_SEVERITY,
     repoRoot: productRoot,
     decisionRecordsPath: DECISION_RECORDS_PATH
