@@ -858,9 +858,8 @@ export function LiveList({
         {unstarted || calm ? null : (
           <StateCounts
             counts={counted ? counts : null}
-            picked={view === 'console' ? null : shown}
+            picked={shown}
             onPickedChange={setShown}
-            readOnly={view === 'console'}
             tools={
               <>
                 {narrow || compact ? null : (
@@ -961,7 +960,7 @@ export function LiveList({
             <Heading level={2} className='sr-only'>
               Tasks
             </Heading>
-            {(view === 'console' ? allRows : rows).length === 0 ? (
+            {rows.length === 0 ? (
               <FrameSurface className='flex flex-col'>
                 <div className='flex flex-1 flex-col' data-board-part='list'>
                   {quiet ? (
@@ -996,7 +995,7 @@ export function LiveList({
                   />
                 ) : view === 'console' ? (
                   <ConsoleView
-                    rows={allRows.map(({ repository, task }) => ({
+                    rows={rows.map(({ repository, task }) => ({
                       repositoryId: repository.id,
                       repository: repositoryName(repository),
                       task
