@@ -74,18 +74,6 @@ Hierarchical, file-level precedence:
 
 Whichever file resolves first is used in full — there is no field-by-field merge across the two files.
 
-### Reading the settings
-
-<!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:export async function configListCommand( -->
-<!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:export async function configGetCommand( -->
-`vinaya config list` prints every setting by group with its value and source (`team`, `machine`, `own` or `default`); `--changed` keeps those whose value differs from the default. `vinaya config get <name>` explains one: its help, value, source and file, default, the copy of the team's file it is read from, whether the team locked it, and why an own value was not used. `--json` gives the same facts in the [JSON envelope](#json-output-envelope). Neither changes a file, and each stops on a broken settings file as other commands do.
-
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:function readLocally(folder: string, reason: string): Reading { -->
-When the default branch cannot be read, both say so, show this checkout's own value for each setting that is read there and mark it `not trusted`; whether a setting is locked then reads as unknown. An own value that chooses such a setting is not used, and one that only makes it more careful is.
-
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:function holdsCredential(path: readonly string[], value: unknown): boolean { -->
-A header value of `logs.headers`, `logs.readHeaders` or `logs.otlp.headers`, and a literal string in a check's `env`, print as `<redacted>`, also inside the whole `logs` or `checks` value. So do the query of `logs.url` and `logs.otlp.url`, whose user and password are left out.
-
 Today the schema carries one surface:
 
 ```json
@@ -270,6 +258,18 @@ Unlike `ci.setup` — which only ever executes inside a generated, reviewed CI w
 - **Printed audit trail.** Once trusted, `vinaya-tokens` still prints the exact interpreter/script to stderr immediately before every run, so nothing executes invisibly even after approval.
 
 This is a trust-then-verify design, not a blocking interactive prompt — the unattended-agent path this key exists for keeps working once a human has approved the script's content a single time. Editing only the script, never `vinaya.config.json`, requires that same fresh approval again — this is the specific gap two earlier, less rigid designs left open (security review, PR #303), and the reason the grammar above is fixed rather than an arbitrary shell string.
+
+### Reading the settings
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:export async function configListCommand( -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:export async function configGetCommand( -->
+`vinaya config list` prints every setting by group with its value and source (`team`, `machine`, `own` or `default`); `--changed` keeps those whose value differs from the default. `vinaya config get <name>` explains one: its help, value, source and file, default, the copy of the team's file it is read from, whether the team locked it, and why an own value was not used. `--json` gives the same facts in the [JSON envelope](#json-output-envelope). Neither changes a file, and each stops on a broken settings file as other commands do, without quoting a file that is not valid JSON.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:function readLocally(folder: string, reason: string): Reading { -->
+When the default branch cannot be read, both say so, show this checkout's own value for each setting that is read there and mark it `not trusted`; whether a setting is locked then reads as unknown. An own value that chooses such a setting is not used, and one that only makes it more careful is. The checkout's `hardSettings` locks nothing then.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:function holdsCredential(path: readonly string[], value: unknown): boolean { -->
+A header value of `logs.headers`, `logs.readHeaders` or `logs.otlp.headers`, and a literal string in a check's `env`, print as `<redacted>`, also inside the whole `logs` or `checks` value. So do the query of `logs.url` and `logs.otlp.url`, whose user and password are left out.
 
 ## Where the git hooks live
 

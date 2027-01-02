@@ -53,7 +53,7 @@ The five `reviewPolicy` entries accept only what `resolveReviewPolicy` accepts, 
 `vinaya config list` and `vinaya config get` read through `readVinayaSettings`, in the Vinaya process's `integration/config-command.ts`. It makes a trusted opening, with the default branch's fetch ended when it does not answer. The lock it reports is the lock list covering the setting's name or its group's. Values that may hold a credential are redacted before it returns them.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:const teamOnly = openTrustedSettingsText( -->
-When the default branch cannot be read, the `checkout` settings come from an untrusted opening. The others are read with this checkout's team file standing in for the default branch's copy, and are reported as not trusted. A value an own file chooses is left out there; one that tightens or removes counts.
+When the default branch cannot be read, the `checkout` settings come from an untrusted opening. The others are read with this checkout's team file standing in for the default branch's copy, and are reported as not trusted. A value an own file chooses is left out there; one that tightens or removes counts. The checkout's list of locks is shown but locks nothing, since the team's is unknown.
 
 ## The openings
 

@@ -404,7 +404,7 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       "It reads the checkout's files and the default branch's copy of `vinaya.config.json`, and changes nothing. When the default branch cannot be read it says so, shows this checkout's own values for the settings that are read there, and marks them `not trusted`.",
-      'A header value of the Log, a literal value in a check’s `env`, and the user, password and query of a Log address are printed as `<redacted>`, as text and as JSON.'
+      'A header value of the Log, a literal value in a check’s `env` and the query of a Log address are printed as `<redacted>`, as text and as JSON. The user and password of a Log address are left out.'
     ],
     status: 'shipped'
   },

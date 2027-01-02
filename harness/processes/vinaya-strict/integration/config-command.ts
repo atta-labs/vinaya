@@ -104,18 +104,23 @@ function readLocally(folder: string, reason: string): Reading {
   const checkout = openVinayaSettings({ folder })
   const teamFile = findTeamConfigFile(folder)
   const team = teamFile === null ? null : readFileSync(teamFile, 'utf-8')
+  const lockList = VINAYA_CATALOGUE.files.lockList as string
+  // The checkout's list of locks is not the team's, so the stand-in the own file is laid over carries none.
+  const unlocked = team === null ? null : JSON.stringify({ ...JSON.parse(team), [lockList]: undefined })
   const withOwn = openTrustedSettingsSync(VINAYA_CATALOGUE, {
     folder,
     fetchDefaultBranch: () => {
-      if (team === null) throw new Error('not found')
-      return Buffer.from(team, 'utf-8').toString('base64')
+      if (unlocked === null) throw new Error('not found')
+      return Buffer.from(unlocked, 'utf-8').toString('base64')
     }
   })
   const teamOnly = openTrustedSettingsText(VINAYA_CATALOGUE, { team, defaultBranch: team })
   const explain = (setting: Setting): Explanation => {
     if (setting.readFrom === 'checkout') return checkout.explain(setting.name)
     let held = withOwn.explain(setting.name)
-    if (held.source === 'own' && setting.ownFile.may === 'choose') {
+    if (setting.name === lockList) {
+      held = { ...teamOnly.explain(setting.name), ownNotUsed: held.ownNotUsed }
+    } else if (held.source === 'own' && setting.ownFile.may === 'choose') {
       held = { ...teamOnly.explain(setting.name), ownNotUsed: [LOCKS_UNREAD] }
     }
     return held.source === 'team' ? { ...held, file: teamFile } : held

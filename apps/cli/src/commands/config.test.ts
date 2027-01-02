@@ -177,6 +177,50 @@ describe('vinaya config', () => {
     expect(run.stdout).toContain('team, not trusted')
   })
 
+  test("applies an own stop, not an own choice or the checkout's locks, when the default branch is unread", () => {
+    const team = join(repo, 'vinaya.config.json')
+    const own = join(repo, 'vinaya.config.local.json')
+    writeFileSync(team, JSON.stringify({ ...TEAM, factoryMode: true, hardSettings: ['factoryMode'] }))
+    writeFileSync(own, JSON.stringify({ factoryMode: false, reviewPolicy: { maxRounds: 5 } }))
+    try {
+      const { settings } = json(['list'], { STAND_IN_UNREAD: '1' })
+      const byName = new Map(settings.map((setting) => [setting.name, setting]))
+      expect(byName.get('factoryMode')).toMatchObject({ value: false, source: 'own', ownNotUsed: [] })
+      expect(byName.get('reviewPolicy.maxRounds')).toMatchObject({ value: 3, source: 'team' })
+      expect(byName.get('reviewPolicy.maxRounds')?.ownNotUsed).toEqual([
+        "the team's list of locked settings is on the default branch, which could not be read"
+      ])
+      expect(byName.get('hardSettings')).toMatchObject({ value: ['factoryMode'], source: 'team', trusted: false })
+    } finally {
+      writeFileSync(team, JSON.stringify(TEAM))
+      writeFileSync(own, JSON.stringify(OWN))
+    }
+  })
+
+  test('refuses a broken settings file without quoting it', () => {
+    const broken = '{"logs":{"headers":{"Authorization": server-header-secret}}}'
+    const machine = join(root, 'home', '.vinaya', 'config.json')
+    mkdirSync(join(root, 'home', '.vinaya'), { recursive: true })
+    const files = [
+      { path: join(repo, 'vinaya.config.json'), restore: JSON.stringify(TEAM), says: '(invalid JSON)' },
+      { path: machine, restore: null, says: '(invalid JSON)' },
+      { path: join(repo, 'vinaya.config.local.json'), restore: JSON.stringify(OWN), says: '((root): invalid JSON)' }
+    ]
+    for (const { path, restore, says } of files) {
+      writeFileSync(path, broken)
+      try {
+        for (const args of [['list'], ['get', 'logs.headers', '--json']]) {
+          const run = config(args)
+          expect(run.status).toBe(1)
+          expect(run.stderr).toContain(`is not a valid Vinaya configuration ${says}`)
+        }
+      } finally {
+        if (restore === null) rmSync(path)
+        else writeFileSync(path, restore)
+      }
+    }
+  })
+
   test('refuses a name that is no setting, and an option it does not know', () => {
     const unknown = config(['get', 'nothing.here'])
     expect(unknown.status).toBe(2)
