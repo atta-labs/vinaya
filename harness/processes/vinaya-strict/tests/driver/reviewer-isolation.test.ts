@@ -1,6 +1,6 @@
 /**
- * `#561` — the isolation.md/loop.md-named
- * gap `dispatchReviewer` never closed before this task: two reviewers
+ * The isolation.md/loop.md-named
+ * gap `dispatchReviewer` once left open: two reviewers
  * dispatched the same round must read byte-identical content (O1), any test
  * run or write either performs must never touch that shared content or the
  * sibling role's own context (O2), and both the shared candidate and every

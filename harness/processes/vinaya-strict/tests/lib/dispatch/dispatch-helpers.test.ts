@@ -1,6 +1,6 @@
 /**
- * `dispatchRole`'s spawn/timeout/attribution behavior (task 3,
- * `vinaya-log-v1`, Issue #406) — exercised through the real `vinaya dispatch`
+ * `dispatchRole`'s spawn/timeout/attribution behavior — exercised through the real
+ * `vinaya dispatch`
  * CLI entry point (`execFileSync('bun', [INDEX, ...])`, same discipline as
  * `apps/cli/tests/commands/issue.test.ts`'s fake `gh`), never by importing
  * `dispatchRole` in-process: `harness/processes/vinaya-strict/integration/config/compose.ts`'s
@@ -420,7 +420,7 @@ describe('codexBoundaryFailureReason — round 6 review, MAJOR (Issue #676)', ()
 })
 
 /**
- * `recoverUsageFromDispatchTee` (O1, #608) — entirely deps-injected, so
+ * `recoverUsageFromDispatchTee` — entirely deps-injected, so
  * every case here is a fixture: a fake env, a fake set of launch-record
  * files, and fake tee bytes, never this machine's real `~/.vinaya/`.
  */

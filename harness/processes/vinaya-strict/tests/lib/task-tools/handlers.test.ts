@@ -53,11 +53,11 @@ const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboo
  * in a fresh `bun` subprocess with an isolated `HOME`, never in-process:
  * `runtimeDirForRepo` memoizes per repo for the life of a process
  * (`run-paths.ts`), so an in-process `HOME` swap would read a stale, cached
- * tree. It proves the split unattended-run-v1 task 8 (`#738`) introduced:
+ * tree. It proves this split:
  * `task_status` now LISTS an open, tranche-labeled task whose brief is not
  * frozen — as `not started` (O4) — while `task_escalation_read`'s own resolver
  * (`resolveIssueForRef`) STILL refuses it, since a planned task has no pause or
- * escalation to read. Task 10's start-side resolver (`resolveOpenTaskIssueForRef`)
+ * escalation to read. The start-side resolver (`resolveOpenTaskIssueForRef`)
  * must NOT leak into that escalation-reader path.
  */
 
@@ -137,7 +137,7 @@ describe('taskEscalationReadHandler', () => {
 })
 
 /**
- * Issue #660's own leak, guarded the same way every sibling subprocess
+ * A leaked runtime environment, guarded the same way every sibling subprocess
  * fixture in this directory guards it: a leaked `VINAYA_*` from a dispatched
  * session's environment survives a `HOME` override into the child, so it is
  * stripped before the child ever runs.

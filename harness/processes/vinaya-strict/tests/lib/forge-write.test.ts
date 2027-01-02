@@ -549,7 +549,7 @@ describe('the real (non-injected) rendered-brief-shape group also names its own 
 })
 
 // ---------------------------------------------------------------------------
-// Issue #849 (O1/O2/O3) — the plan-time write gate renders the brief exactly as
+// The plan-time write gate renders the brief exactly as
 // dispatch does, in EVERY repository (not only Vinaya's own) and at task CREATE
 // time. The fixture is an adopter repo with NO doctrine folder of its own — the
 // exact shape that installs Vinaya from the registry: it has the PACKAGED
@@ -723,7 +723,7 @@ describe('the plan-time gate renders as dispatch does — adopter with no doctri
 })
 
 // ---------------------------------------------------------------------------
-// O2 (Issue #588) — an unmerged `Depends-on` or an open `Conflicts-with` PR
+// An unmerged `Depends-on` or an open `Conflicts-with` PR
 // is a fact about the forge right now, not a defect in the Issue being
 // edited: the write gate's rendered-brief validation folds it in as
 // `severity: 'warning'` and does not refuse the edit for it alone.
@@ -743,7 +743,7 @@ describe('an unmerged Depends-on folds into the write gate as informational, nev
   const RATIONALE_WITH_OPEN_DEPENDENCY = [
     "## Task Issue — Planner's rationale",
     '',
-    // issue-657, O3 — the render now refuses when the Surface resolves to a
+    // The render refuses when the Surface resolves to a
     // tracked file but the Boundary names none of them; this fixture's own
     // a `## Surface` `in:` glob resolves to the fixture's own committed
     // `harness/processes/vinaya-strict/artifacts/templates/brief-template.md`, so the Boundary must name a
@@ -844,7 +844,7 @@ describe('an unmerged Depends-on folds into the write gate as informational, nev
     execFileSync('git', ['config', 'user.email', 'a@example.com'], { cwd: localDir })
     execFileSync('git', ['config', 'user.name', 'A'], { cwd: localDir })
 
-    // A fake `gh` answering Issue #999's own state — open, closed by no
+    // A fake `gh` answering the dependency Issue's own state — open, closed by no
     // merged pull request — the live "not merged yet" fact this fixture
     // means to exercise for real, never a stand-in string. It also answers
     // the two listings the pinned-file collision gate makes (this fixture's
@@ -1496,7 +1496,7 @@ exit 1
 })
 
 // ---------------------------------------------------------------------------
-// task driver-lifecycle-v1/5 — `runBodyChecks` excludes a `principalOwed`
+// `runBodyChecks` excludes a `principalOwed`
 // check's failure from the body-write refusal decision ONLY when every error
 // it reported is `pending: true`, matching `isRunFailed`'s
 // (`commands/check.ts`) own rule exactly. `refuse()` calls `process.exit(1)`
@@ -1941,7 +1941,7 @@ describe('readPinnedFileImporters — path-exact, not basename-exact', () => {
 })
 
 // ---------------------------------------------------------------------------
-// #854 — `upsertDeferredFindingsIssue`: one backlog Issue per pull request for
+// `upsertDeferredFindingsIssue`: one backlog Issue per pull request for
 // the findings a round set aside, found by a body marker naming the pull
 // request (never by title), idempotent on a republish (O2).
 // ---------------------------------------------------------------------------

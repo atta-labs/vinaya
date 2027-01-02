@@ -2,7 +2,7 @@
  * The one enumeration of CommonMark fence shapes, shared by every test that
  * asserts code-blindness.
  *
- * Four successive false-greens in PR #617 each shipped a fix whose tests
+ * Four successive false-greens each shipped a fix whose tests
  * covered only the axis just reported — double-backtick spans, then
  * tilde/run-length fences, then CRLF, then `maskCode` (which was never
  * hardened at all, because no finding had pointed at it while every finding

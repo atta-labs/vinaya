@@ -19,10 +19,9 @@ import {
  * `harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md`'s own test — the
  * target, provider-neutral Engine-backed developer-review workflow's
  * state/transition/terminal-outcome/node-contract completeness (O1, O2) and
- * provider-neutrality (O3). This is Task 2 of `developer-review-architecture-v1`
- * (Issue #975): it specifies the contract production execution must
+ * provider-neutrality (O3). It specifies the contract production execution must
  * satisfy; it builds no execution itself, so it holds no filesystem-surface
- * scan the way Task 1's loop-invariant test does — the model under test is
+ * scan the way the loop-invariant test does — the model under test is
  * entirely the fixture's own declared data.
  */
 

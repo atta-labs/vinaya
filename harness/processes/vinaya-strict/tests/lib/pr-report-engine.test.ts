@@ -407,7 +407,7 @@ describe('a Test-plan entry that really ran renders exactly as before (O2)', () 
 })
 
 // ---------------------------------------------------------------------------
-// #788 — a Test Plan naming `check --all` can never record it passing while
+// A Test Plan naming `check --all` can never record it passing while
 // `evidence-fresh` inside that Group C run grades the very VINAYA:EVIDENCE block
 // this same report is about to write. Group C leaves `evidence-fresh` out of
 // exactly those runs (O1), says so on one line (O2), and touches nothing else

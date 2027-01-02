@@ -154,7 +154,7 @@ describe('bindingOfPosted / unboundFields — publishRound’s manifest binding 
   })
 
   it('reports every unbound field at once, not just the first, when several drift together', () => {
-    // Base-only move (identical head) is now tolerated (#680, O1),
+    // Base-only move (identical head) is now tolerated,
     // so this test checks ruling ordinal drift alone
     const result = bindingOfPosted(
       posted({ baseSha: 'e'.repeat(40), rulingOrdinal: 0 }),

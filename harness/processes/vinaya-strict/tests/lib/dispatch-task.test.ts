@@ -239,9 +239,9 @@ describe('dispatchTask', () => {
       })
     )
     expect(result.posted).toBe(true)
-    // Live bug this regresses: task id 3 must never be used as the Issue
-    // number just because it's numerically a valid one — dispatching task 3
-    // once posted its brief on the unrelated, already-merged Issue #3.
+    // Live bug this regresses: a task id must never be used as the Issue
+    // number just because it's numerically a valid one — a dispatch once
+    // posted its brief on the unrelated, already-merged Issue of that number.
     expect(findCalls).toEqual([986])
     expect(postCalls).toEqual(['986'])
   })
@@ -367,7 +367,7 @@ describe('dispatchTask', () => {
             // The live bug this regresses: this throwing today, AFTER the
             // brief was already posted, left the task permanently
             // undispatchable — the "already dispatched" guard keys on the
-            // comment's mere existence, with no flag to override it (#465).
+            // comment's mere existence, with no flag to override it.
             throw new DispatchTaskError(
               "could not fetch Issue #427's body (`gh issue view`) to resolve its suggested agent-class: boom"
             )
@@ -428,7 +428,7 @@ describe('dispatchTask', () => {
 })
 
 /**
- * O1 (task-run-v1 task 1) — `prepareTask` is `dispatchTask` minus the
+ * `prepareTask` is `dispatchTask` minus the
  * developer-start half: its own deps type (`PrepareTaskDeps`) has no
  * `DispatchAgent`, no model, no `dispatchRole` field at all, so
  * there is structurally nothing here that could start a worker — the type
