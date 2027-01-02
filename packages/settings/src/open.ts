@@ -57,13 +57,20 @@ function readOwnFile(catalogue: Catalogue, folder: string): Own | null {
   return { ...found, raw }
 }
 
-/** Every file of this computer an opening reads. */
-export function readLocalFiles(catalogue: Catalogue, options: OpenOptions): Layers {
-  const machinePath = join(options.home ?? homedir(), '.vinaya', catalogue.files.machineFile)
+export const machineFilePath = (catalogue: Catalogue, home: string = homedir()): string =>
+  join(home, '.vinaya', catalogue.files.machineFile)
+
+/** The team's file and the machine-wide file, without the own file. */
+export function readSharedFiles(catalogue: Catalogue, options: OpenOptions): Layers {
   const checkout = readTeamFile(options.folder, catalogue)
   // The machine-wide file is always checked, and stands in only for a missing team's file.
-  const machineWide = readFileLayer(machinePath, catalogue)
-  return { checkout, machineWide, own: readOwnFile(catalogue, options.folder) }
+  const machineWide = readFileLayer(machineFilePath(catalogue, options.home), catalogue)
+  return { checkout, machineWide, own: null }
+}
+
+/** Every file of this computer an opening reads. */
+export function readLocalFiles(catalogue: Catalogue, options: OpenOptions): Layers {
+  return { ...readSharedFiles(catalogue, options), own: readOwnFile(catalogue, options.folder) }
 }
 
 /**

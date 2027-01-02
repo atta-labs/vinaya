@@ -56,7 +56,7 @@ function commonDirOnDisk(folder: string): string | null {
 }
 
 /** Only git's own "no such path" answer means untracked: a question left unanswered never lets the file in. */
-function isTrackedByGit(root: string, fileName: string): boolean {
+export function isTrackedByGit(root: string, fileName: string): boolean {
   try {
     execFileSync('git', ['ls-files', '--error-unmatch', '--', `:(top,icase)${fileName}`], {
       cwd: root,
@@ -66,6 +66,29 @@ function isTrackedByGit(root: string, fileName: string): boolean {
     return true
   } catch (err) {
     return (err as { status?: number }).status !== 1
+  }
+}
+
+/**
+ * The primary checkout's root, where an own file lies or would be created, or
+ * `null` when there is none or it cannot be found.
+ */
+export function ownFileRoot(folder: string): string | null {
+  try {
+    const common = gitPath(folder, '--git-common-dir') ?? commonDirOnDisk(folder)
+    return common !== null && basename(common) === '.git' ? dirname(common) : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether git ignores `fileName` at `root`; `null` when git cannot say. */
+export function isIgnoredByGit(root: string, fileName: string): boolean | null {
+  try {
+    execFileSync('git', ['check-ignore', '-q', '--', fileName], { cwd: root, stdio: 'ignore', timeout: GIT_TIMEOUT_MS })
+    return true
+  } catch (err) {
+    return (err as { status?: number }).status === 1 ? false : null
   }
 }
 
