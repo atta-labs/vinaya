@@ -253,7 +253,7 @@ it.each([
   ['done', 'ruling', 'done', 'not_proven', 'done', 'changes requested'],
   ['no_word', null, 'not_started', null, 'no word back', 'not started']
 ] as const)(
-  'shows advice glyphs after the reviewers for %s / %s / %s / %s',
+  'draws every asked question under its round for %s / %s / %s / %s',
   (a, answer, c, check, advisor, checker) => {
     const base = round(1, [
       { seat: 'developer', state: 'done' },
@@ -276,20 +276,23 @@ it.each([
         ])
       ])
     )
+    // both asked questions, in order; the check only where one ran
     expect([...out.matchAll(/data-mark="([\w-]+)"/g)].map((m) => m[1])).toEqual([
       'developer',
       'reviewer',
       'advisor',
-      'advice-check'
+      ...(c === 'not_started' ? [] : ['advice-check']),
+      'advisor',
+      ...(c === 'not_started' ? [] : ['advice-check'])
     ])
     expect(out).toContain(`aria-label="Advisor: ${advisor}"`)
     expect(out).toContain(`title="Advisor: ${advisor}"`)
-    expect(out).toContain(`aria-label="Advice check: ${checker}"`)
-    expect(out).toContain(`title="Advice check: ${checker}"`)
+    expect(out.includes(`aria-label="Advice check: ${checker}"`)).toBe(c !== 'not_started')
+    expect(out.includes(`title="Advice check: ${checker}"`)).toBe(c !== 'not_started')
   }
 )
 
-it('shows the latest asked question when a later pause did not ask the Advisor', () => {
+it('keeps earlier questions and leaves out a pause that did not ask the Advisor', () => {
   const base = round(1, [{ seat: 'developer', state: 'done' }])
   const entry = {
     asked: true,
@@ -317,9 +320,10 @@ it('shows the latest asked question when a later pause did not ask the Advisor',
       ])
     ])
   )
-  expect(out).toContain('aria-label="Advisor: needs a person"')
-  expect(out).toContain('aria-label="Advice check: not started"')
-  expect(out).not.toContain('aria-label="Advisor: no word back"')
+  expect(out.match(/data-advice-trail/g)).toHaveLength(2)
+  expect(out).toContain('Advisor gave no answer')
+  expect(out).toContain('Advisor left it to you')
+  expect(out).not.toContain('data-mark="advice-check"')
 })
 
 it('keeps the original round markup and station widths on older task views', () => {

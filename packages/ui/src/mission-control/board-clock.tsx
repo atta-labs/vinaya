@@ -9,6 +9,7 @@ import { seatTitle, type TaskView } from '@vinaya/mission-control'
 import { ACTIVITY_GLYPH_STATE_LABELS, ActivityGlyph, Button, FrameSurface, StatusMark, Text } from '../components'
 import { clockText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
 import { cn } from '../lib/utils'
+import { AdviceMark, askedAdvice } from './advice-trail'
 import {
   type ClockWindow,
   clockWindow,
@@ -101,116 +102,133 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
         : shown.length === 0
           ? 'Its rounds ended before this stretch'
           : null
+  // every box holds as many question lanes as the round with the most, so the seats' lanes stay level
+  const questions = Math.max(0, ...rounds.map((round) => askedAdvice(round).length))
   return (
-    <div className='relative min-h-30 min-w-0 self-stretch' data-cell='track'>
-      <span aria-hidden className={AXIS}>
-        {window.ticks.map((tick) => (
-          <span key={tick} className='absolute inset-y-0 w-px bg-border' style={{ left: at(window, tick) }} />
-        ))}
-      </span>
-      <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
-      {note ? (
-        <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
-          {note}
-        </Text>
-      ) : null}
-      <ul aria-label={`Rounds of task ${task.task}`} className={cn('m-0 list-none p-0', AXIS)}>
-        {shown.map(({ round, start, end }, place) => {
-          const status = roundStatus(task, round, round.n === latest)
-          const from = Math.max(start, window.from)
-          const box = boxOf(task, round, round.n === latest, status.word)
-          const live = isLive(task, round)
-          return (
-            <li
-              key={round.n}
-              className={cn(
-                'absolute inset-y-1 overflow-hidden rounded-md border px-1',
-                box.tint,
-                // still going: open towards now, with no edge and no corners on that side
-                live && 'rounded-r-none border-r-0 pr-0'
-              )}
-              style={places[place]}
-              title={`Round ${round.n}: ${status.word}`}
-              data-clock-round={round.n}
-              data-live={live ? '' : undefined}
-            >
-              {/* one line high: a word that does not fit wraps below it and is cut whole, never in half */}
-              <Text
-                as='span'
-                aria-hidden
-                size='xs'
-                weight='semibold'
-                tone='foreground'
-                className='absolute inset-x-1 top-1 flex h-4 flex-wrap gap-x-1 overflow-hidden'
-              >
-                <span>R{round.n}</span>
-                <span className='whitespace-nowrap font-normal'>{box.short}</span>
-              </Text>
-              <span className='sr-only'>
-                Round {round.n}: {status.word}
-              </span>
-              <span className={cn('h-full', LANES)}>
-                {lanesOf(round.seats).map(({ name, seat }) => {
-                  const turns = seat ? turnsOf(seat) : []
-                  return (
-                    <span key={name} className={cn('flex items-center', LANE)}>
-                      <span className='relative h-2 flex-1'>
-                        {seat
-                          ? turns.map((turn, index) => {
-                              const began = turn.startedAt
-                              const ended = turnReach(task, round, seat, index, now)
-                              const which = turns.length > 1 ? `, turn ${index + 1} of ${turns.length}` : ''
-                              const words = `${seatTitle(seat.seat)}${which}: ${ACTIVITY_GLYPH_STATE_LABELS[turn.state]}, ${clockText(began, task.timeZone)} to ${turn.endedAt === null ? (ended === null ? 'end unknown' : 'now') : clockText(turn.endedAt, task.timeZone)}`
-                              const left = began === null ? null : Math.max(began, from)
-                              const drawn = left !== null && ended !== null && ended > from && end > from
-                              // a start whose end nobody recorded is an open mark, never a bar
-                              const unended = ended === null && began !== null && began >= from && end > from
-                              return (
-                                <Fragment key={`${began}-${turn.endedAt}-${turn.state}`}>
-                                  <span className='sr-only'>{words}</span>
-                                  {drawn ? (
-                                    <span
-                                      aria-hidden
-                                      title={words}
-                                      className={cn(
-                                        'absolute inset-y-0 min-w-2 overflow-hidden rounded-full',
-                                        BAR_FILL[turn.state],
-                                        live && turn.endedAt === null && 'rounded-r-none'
-                                      )}
-                                      style={{
-                                        left: exactPercent((left - from) / (end - from)),
-                                        width: exactPercent(Math.max(0, Math.min(ended, end) - left) / (end - from))
-                                      }}
-                                    >
-                                      {animated && turn.state === 'working' ? (
-                                        <RunningLight seconds={LIGHT_SECONDS} />
+    <div className='flex min-w-0 flex-col self-stretch'>
+      <div className='relative flex min-w-0 flex-1 flex-col' data-cell='track'>
+        <span aria-hidden className={AXIS}>
+          {window.ticks.map((tick) => (
+            <span key={tick} className='absolute inset-y-0 w-px bg-border' style={{ left: at(window, tick) }} />
+          ))}
+        </span>
+        <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
+        <div className={cn('relative min-h-30 flex-1', questions > 0 && 'min-h-38')}>
+          {note ? (
+            <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
+              {note}
+            </Text>
+          ) : null}
+          <ul aria-label={`Rounds of task ${task.task}`} className={cn('m-0 list-none p-0', AXIS)}>
+            {shown.map(({ round, start, end }, place) => {
+              const status = roundStatus(task, round, round.n === latest)
+              const from = Math.max(start, window.from)
+              const box = boxOf(task, round, round.n === latest, status.word)
+              const live = isLive(task, round)
+              return (
+                <li
+                  key={round.n}
+                  className={cn(
+                    'absolute inset-y-1 overflow-hidden rounded-md border px-1',
+                    box.tint,
+                    // still going: open towards now, with no edge and no corners on that side
+                    live && 'rounded-r-none border-r-0 pr-0'
+                  )}
+                  style={places[place]}
+                  title={`Round ${round.n}: ${status.word}`}
+                  data-clock-round={round.n}
+                  data-live={live ? '' : undefined}
+                >
+                  {/* one line high: a word that does not fit wraps below it and is cut whole, never in half */}
+                  <Text
+                    as='span'
+                    aria-hidden
+                    size='xs'
+                    weight='semibold'
+                    tone='foreground'
+                    className='absolute inset-x-1 top-1 flex h-4 flex-wrap gap-x-1 overflow-hidden'
+                  >
+                    <span>R{round.n}</span>
+                    <span className='whitespace-nowrap font-normal'>{box.short}</span>
+                  </Text>
+                  <span className='sr-only'>
+                    Round {round.n}: {status.word}
+                  </span>
+                  <span className={cn('h-full', LANES)}>
+                    {lanesOf(round.seats).map(({ name, seat }) => {
+                      const turns = seat ? turnsOf(seat) : []
+                      return (
+                        <span key={name} className={cn('flex items-center', LANE)}>
+                          <span className='relative h-2 flex-1'>
+                            {seat
+                              ? turns.map((turn, index) => {
+                                  const began = turn.startedAt
+                                  const ended = turnReach(task, round, seat, index, now)
+                                  const which = turns.length > 1 ? `, turn ${index + 1} of ${turns.length}` : ''
+                                  const words = `${seatTitle(seat.seat)}${which}: ${ACTIVITY_GLYPH_STATE_LABELS[turn.state]}, ${clockText(began, task.timeZone)} to ${turn.endedAt === null ? (ended === null ? 'end unknown' : 'now') : clockText(turn.endedAt, task.timeZone)}`
+                                  const left = began === null ? null : Math.max(began, from)
+                                  const drawn = left !== null && ended !== null && ended > from && end > from
+                                  // a start whose end nobody recorded is an open mark, never a bar
+                                  const unended = ended === null && began !== null && began >= from && end > from
+                                  return (
+                                    <Fragment key={`${began}-${turn.endedAt}-${turn.state}`}>
+                                      <span className='sr-only'>{words}</span>
+                                      {drawn ? (
+                                        <span
+                                          aria-hidden
+                                          title={words}
+                                          className={cn(
+                                            'absolute inset-y-0 min-w-2 overflow-hidden rounded-full',
+                                            BAR_FILL[turn.state],
+                                            live && turn.endedAt === null && 'rounded-r-none'
+                                          )}
+                                          style={{
+                                            left: exactPercent((left - from) / (end - from)),
+                                            width: exactPercent(Math.max(0, Math.min(ended, end) - left) / (end - from))
+                                          }}
+                                        >
+                                          {animated && turn.state === 'working' ? (
+                                            <RunningLight seconds={LIGHT_SECONDS} />
+                                          ) : null}
+                                        </span>
                                       ) : null}
-                                    </span>
-                                  ) : null}
-                                  {unended ? (
-                                    <span
-                                      aria-hidden
-                                      title={words}
-                                      className='absolute inset-y-0 w-1.5 rounded-l-full border-y border-l border-foreground'
-                                      style={{
-                                        left: `min(${exactPercent((began - from) / (end - from))}, 100% - var(--spacing) * 1.5)`
-                                      }}
-                                      data-turn-end='unknown'
-                                    />
-                                  ) : null}
-                                </Fragment>
-                              )
-                            })
-                          : null}
-                      </span>
-                    </span>
-                  )
-                })}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
+                                      {unended ? (
+                                        <span
+                                          aria-hidden
+                                          title={words}
+                                          className='absolute inset-y-0 w-1.5 rounded-l-full border-y border-l border-foreground'
+                                          style={{
+                                            left: `min(${exactPercent((began - from) / (end - from))}, 100% - var(--spacing) * 1.5)`
+                                          }}
+                                          data-turn-end='unknown'
+                                        />
+                                      ) : null}
+                                    </Fragment>
+                                  )
+                                })
+                              : null}
+                          </span>
+                        </span>
+                      )
+                    })}
+                    {Array.from({ length: questions }, (_, index) => {
+                      const entry = askedAdvice(round)[index]
+                      return (
+                        <span
+                          key={`question-${index}`}
+                          className={cn('flex min-w-0 items-center overflow-hidden', LANE)}
+                        >
+                          {entry ? <AdviceMark advice={entry} animated={animated} timeZone={task.timeZone} /> : null}
+                        </span>
+                      )
+                    })}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      </div>
     </div>
   )
 }
@@ -266,6 +284,9 @@ function Now({ row, now, animated, onOpen }: { row: BoardRow; now: number; anima
           <span key={seat.seat} className={cn('flex items-center justify-center', LANE)}>
             <ActivityGlyph mark={seatMark(seat.seat)} state={seat.state} seat={seat.seat} animated={animated} />
           </span>
+        ))}
+        {Array.from({ length: Math.max(0, ...task.rounds.map((each) => askedAdvice(each).length)) }, (_, index) => (
+          <span key={`question-${index}`} aria-hidden className={LANE} />
         ))}
       </span>
       <div className='flex min-w-0 flex-1 flex-col gap-1'>
