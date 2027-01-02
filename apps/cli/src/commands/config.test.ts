@@ -4,7 +4,16 @@
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
@@ -341,6 +350,25 @@ describe('vinaya config set and unset', () => {
     }
     expect((await asked(configUnsetCommand, ['factoryMode', '--own'], false)).code).toBe(0)
     unchanged()
+  })
+
+  test('names the file a linked team file is written through to, before it asks', async () => {
+    const target = join(root, 'linked-team.json')
+    writeFileSync(target, team)
+    rmSync(teamFile())
+    symlinkSync(target, teamFile())
+    try {
+      writeFileSync(ownFile(), own)
+      const no = await asked(configSetCommand, ['reviewPolicy.maxRounds', '4'], false)
+      expect(no.out).toContain(`is a link: the file written is ${target}`)
+      expect(text(target)).toBe(team)
+      const run = config(['set', 'reviewPolicy.maxRounds', '4', '--yes', '--json'])
+      expect(JSON.parse(run.stdout).data.notices.join()).toContain(target)
+      expect(held(target).reviewPolicy.maxRounds).toBe(4)
+    } finally {
+      rmSync(teamFile())
+      reset()
+    }
   })
 
   test('redacts a credential standing on a line the difference shows', () => {

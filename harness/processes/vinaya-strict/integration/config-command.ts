@@ -3,7 +3,7 @@
  * values left out, with every value that may hold a credential already replaced. Reading only reads. A change is
  * planned here and written only when the plan's `apply` is called, in the working copy, with nothing committed.
  */
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import {
   applyChange,
@@ -263,6 +263,12 @@ async function defaultBranchCopy(): Promise<() => string> {
   }
 }
 
+/** A linked file is written through to what it points at, so the person is told which file that is. */
+function linkNotices(path: string): string[] {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return []
+  return [`${path} is a link: the file written is ${realpathSync(path)}`]
+}
+
 /** The change `request` asks for in the files of `folder`, or why it is refused. Writes nothing. */
 export async function planVinayaSettingChange(
   folder: string,
@@ -286,7 +292,7 @@ export async function planVinayaSettingChange(
     ok: true,
     path: plan.path,
     diff: redactDiff(plan.diff, plan.before, plan.after),
-    notices: plan.notices,
+    notices: [...linkNotices(plan.path), ...plan.notices],
     apply: () => {
       try {
         const applied = applyChange(plan)

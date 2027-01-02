@@ -24,6 +24,8 @@
       "council advise",
       "config list",
       "config get",
+      "config set",
+      "config unset",
       "lessons find",
       "lessons list",
       "lessons show",
