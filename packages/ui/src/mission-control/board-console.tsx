@@ -170,8 +170,8 @@ function Step({
   children: ReactNode
 }) {
   return (
-    <li className='relative flex min-w-0 flex-col items-center gap-1.5 text-center'>
-      {last ? null : <Wire done={done} className='absolute top-8 left-1/2 w-full' />}
+    <li className='relative flex min-w-0 flex-col items-start gap-1.5 pr-2'>
+      {last ? null : <Wire done={done} className='absolute top-8 left-0 w-full' />}
       {children}
       <Text as='span' size='sm' weight='semibold' tone='foreground'>
         {name}
@@ -216,7 +216,7 @@ function Stations({ task, now, animated }: { task: TaskView; now: number; animat
       />
     ))
   return (
-    <ol className='m-0 grid list-none grid-cols-4 gap-x-2 p-0'>
+    <ol className='m-0 grid list-none grid-cols-[repeat(4,minmax(0,10rem))] justify-start p-0'>
       <Step
         name='Developer'
         words={developer ? `${SEAT_WORDS[developer.state]}, ${durationText(spent)}` : 'not started'}
