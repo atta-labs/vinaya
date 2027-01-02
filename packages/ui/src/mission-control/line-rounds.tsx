@@ -292,7 +292,13 @@ export function LineEnd({ task }: { task: TaskView }) {
           className='-mr-2.5 mt-6.5 hidden self-stretch @min-[1100px]/board:block'
         />
         {budget ? (
-          <Text as='span' size='xs' tone='muted' className='mt-1.5 @min-[1100px]/board:text-center' data-rounds-left=''>
+          <Text
+            as='span'
+            size='xs'
+            tone='muted'
+            className='mt-1.5 @min-[1100px]/board:mr-2 @min-[1100px]/board:self-end @min-[1100px]/board:text-right'
+            data-rounds-left=''
+          >
             <span className='@min-[1100px]/board:hidden'>
               {task.rounds.length > 0
                 ? `${budget.of}${task.pr === null ? ', no pull request yet' : ','}`

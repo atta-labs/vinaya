@@ -40,7 +40,7 @@ import { WaitingNotice } from './waiting-notice'
 import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { type Detail, Details } from './task-panel'
 import { TaskTerminal } from './task-terminal'
-import { ADVICE_AGENTS, adviceDecision, adviceVerdict } from './task-words'
+import { adviceAgents, adviceDecision, adviceVerdict } from './task-words'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -209,8 +209,10 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
                           key={index}
                           className='gap-1'
                           rows={[
-                            ...ADVICE_AGENTS.map(({ role, title }): Detail => [title, adviceVerdict(entry[role])]),
-                            ["Person's decision", adviceDecision(entry)]
+                            ...adviceAgents(entry).map(
+                              ({ role, title }): Detail => [title, adviceVerdict(entry[role])]
+                            ),
+                            ...(entry.decision ? [["Person's decision", adviceDecision(entry)] as Detail] : [])
                           ]}
                         />
                       ))}

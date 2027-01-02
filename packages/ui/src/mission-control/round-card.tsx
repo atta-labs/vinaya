@@ -24,7 +24,7 @@ import {
 import { cn } from '../lib/utils'
 import { useMotion } from './motion'
 import { Details } from './task-panel'
-import { ADVICE_AGENTS, adviceDecision, adviceGlyphState, adviceVerdict, seatMark } from './task-words'
+import { adviceAgents, adviceDecision, adviceGlyphState, adviceVerdict, seatMark } from './task-words'
 import type { TerminalTurn } from './task-terminal'
 
 export function confidenceText(round: RoundView): string {
@@ -203,7 +203,7 @@ export function RoundCard({
           className='border-t border-border px-3.5 py-3'
           data-round-advice=''
         >
-          {ADVICE_AGENTS.map(({ role, title, mark }) => {
+          {adviceAgents(entry).map(({ role, title, mark }) => {
             const session = entry[role]
             return (
               <Flex key={role} direction='column' gap={1} data-advice-agent={role}>
@@ -226,12 +226,14 @@ export function RoundCard({
               </Flex>
             )
           })}
-          <Details
-            rows={[
-              ["Person's decision", adviceDecision(entry)],
-              ['Decided at', clockText(entry.decision?.at, timeZone)]
-            ]}
-          />
+          {entry.decision ? (
+            <Details
+              rows={[
+                ["Person's decision", adviceDecision(entry)],
+                ['Decided at', clockText(entry.decision.at, timeZone)]
+              ]}
+            />
+          ) : null}
         </Flex>
       ))}
     </FrameSurface>
