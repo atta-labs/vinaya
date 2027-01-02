@@ -7,9 +7,11 @@ needs fits the decided consumption boundary, who owns it, and what each
 provider adapter must supply. It judges fit and names gaps. It does not
 choose another packaging, runtime, orchestration framework or
 provider-specific core, changes no production behavior, and designs no fix
-for a gap it names. The governing contract is the Linear "Tech spec —
-Developer-review on Vinaya Engine", revision 17. The workflow it judges is the
-review-loop specification; the behaviors it traces to are
+for a gap it names. The governing contract is
+`harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md`, the
+authority for the Engine design; it carries forward revision 17 of the earlier
+"Tech spec — Developer-review on Vinaya Engine", named here as history. The
+workflow it judges is the review-loop specification; the behaviors it traces to are
 `harness/processes/vinaya-strict/loops/dev-review/dev-review-invariants.md`'s register; the
 confinement facts come from `harness/kernel/isolation/isolation.md`.
 

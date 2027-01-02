@@ -4,8 +4,11 @@ Status: draft
 
 Scope: the developer-review loop as it ships today
 (`harness/processes/vinaya-strict/loops/dev-review/loop.md`), as the behavioral
-oracle for the Engine described in the Linear "Tech spec —
-Developer-review on Vinaya Engine", revision 17, section 16. Every valid
+oracle for the Engine designed in
+`harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md`, the
+authority for that design. That file carries forward revision 17, section 16,
+of the earlier "Tech spec — Developer-review on Vinaya Engine", named here as
+history. Every valid
 guarantee must be preserved, and every demonstrated weakness must be replaced
 on purpose. This file says which behaviors are which. It changes no production
 behavior and designs no Engine state machine.
@@ -318,8 +321,11 @@ ruling can, and that ruling's status is then recorded on the entry.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"revision": 17, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:function staleReasonCitations(inv: Inventory): string[] { -->
-The register's normative design is revision 17 of the Engine specification,
-and the fixture's `normativeDesign` names it with the sections the register
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"authority": "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md", -->
+The authority for the register's normative design is
+`harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md`, and the
+fixture's `normativeDesign` names that file. It also keeps, as history, revision
+17 of the earlier Engine specification and the sections of it the register
 rests on. This file, `harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md` and
 `harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md` state the same
 revision, and the architecture test fails when any of the four disagrees.

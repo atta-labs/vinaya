@@ -3,7 +3,7 @@
   "normativeDesign": {
     "title": "Tech spec — Developer-review on Vinaya Engine",
     "revision": 17,
-    "url": "https://linear.app/attalabs/document/tech-spec-developer-review-on-atta-engine-95fb28028b78",
+    "authority": "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md",
     "sections": [
       "16",
       "16.1",
