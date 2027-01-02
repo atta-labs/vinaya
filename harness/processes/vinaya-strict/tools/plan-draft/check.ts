@@ -682,6 +682,8 @@ function gateDepsFor(
     // text the draft was built from, so an importer merged after publication is a warning. No
     // forge read is made for it. A task without an Issue is judged as a create.
     ...(task.issue === null ? {} : { liveBody: task.body }),
+    // The plan check grades every task as a create, so the draft says which ones are already published.
+    newTask: task.issue === null,
     computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, draft: { tasks } }),
     fetchPeers: async (scope, _subject, tracked, retry) => {
       const read = await (deps.readPeers ?? ((t, r) => fetchCollisionPeers(scope, null, t, r)))(tracked, retry)
