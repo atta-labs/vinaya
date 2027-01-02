@@ -220,7 +220,6 @@
         "dist/types/harness/kernel/adapters/code-host/github/strip-code.d.ts",
         "dist/types/harness/kernel/config/loader/config-loader.d.ts",
         "dist/types/harness/kernel/config/loader/config-provider.d.ts",
-        "dist/types/harness/kernel/config/loader/default-branch-copy.d.ts",
         "dist/types/harness/kernel/config/schema/config-schema.d.ts",
         "dist/types/harness/kernel/config/schema/mission-control-defaults.d.ts",
         "dist/types/harness/kernel/config/schema/process-config-section.d.ts",
