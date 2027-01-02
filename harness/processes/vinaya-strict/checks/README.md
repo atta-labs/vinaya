@@ -79,7 +79,7 @@ A variable outside this list is absent, even when the check reads it. `VINAYA_CO
 
 ## How to add a built-in check
 
-1. **Write `bin/check-<name>.ts`.** Start it with `#!/usr/bin/env bun` and commit it executable (`git update-index --chmod=+x`). Exit 0 or 1, report through `emitCheckError`, and write nothing else to standard error.
+1. **Write `bin/check-<name>.ts`.** Start it with `#!/usr/bin/env bun` and commit it executable (`git update-index --chmod=+x`). Exit 0 or 1, report through `emitCheckError`, and write nothing else to standard error. Read a setting through `../integration/config/read-settings.ts`, never from the settings file itself, and add a program that reads one to the list in `../tests/checks-settings.test.ts`.
 2. **Register it in `registry.ts`.** Add `[spec, ring]` to `REGISTRY` with `name`, `run: bin('check-<name>')`, `scope`, `timeoutMs` and an `env` entry for every variable it reads. Add `requiresOpenPr`, `ownWorkflow`, `validates`, `advisory` or `principalOwed` only where `contract.ts` says they apply. A check with `ownWorkflow` also needs a workflow that runs it by name.
 3. **Add its ring to `CLI_CHECK_RING`** in `gate-audience.ts`.
 4. **Give it a case** in `core-check-cases.ts`: `CORE_CHECK_CASES` for a check a hook runs, `PULL_REQUEST_CASES` for a pull request check, `ISSUE_CASES` for an Issue check. Then update `core-check-cases.test.ts`: it pins counts, and also the names of the advisory checks, of the pull request checks by workflow, in order, and of the Issue checks.
