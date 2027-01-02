@@ -11,7 +11,7 @@
  * Thin CLI/I/O shim, same discipline as `verify-docs.ts`/`verify-coherence.ts`:
  * resolves args, reads freshly-fetched forge/git state, and calls the pure
  * evaluators homed in the process's `tools/dispatch-gate.ts` (`checkDispatchReadiness`,
- * `classifyLeftover`, `captureBaseline`/`compareToBaseline`,
+ * `classifyLeftover`, `compareToBaseline`,
  * `parsePremiseBlock`/`checkPremises`). No check logic lives here.
  *
  * One implementation per fact — reuses `deriveTrancheFromForge`,
@@ -29,10 +29,8 @@
  *
  * Modes:
  *   (default)         Forge dispatch-readiness gate + leftover-branch
- *                      classification + a baseline capture (not taken with
- *                      `--existing-work`; informational —
- *                      the standing contract is "≤ captured baseline", never
- * "must be green").
+ *                      classification. Counts no findings: the count belongs
+ *                      to `--check-baseline`.
  *   --premise [file]   Re-assert every `Premise:` pin against the current
  *                      on-disk state. With a file argument, reads that body
  *                      file (a brief not yet dispatched). With none, resolves
@@ -49,7 +47,10 @@
  *   --check-baseline <file>  Compare current verify-docs/verify-coherence
  *                      finding counts against a previously captured baseline
  *                      file (JSON array of `BaselineEntry`). Fails if any
- *                      tool regressed past its baseline. A tool that could
+ *                      tool regressed past its baseline (the standing contract
+ *                      is "no worse than the baseline", never "must be
+ *                      green"). Prints the current counts, also against an
+ *                      empty file (`[]`). A tool that could
  *                      not run at all (crash, unparseable output) is never
  *                      compared as if it scored 0 — it fails the check
  *                      outright (fail-closed: no signal means no pass).
@@ -98,7 +99,7 @@ import { checkPremises, parsePremiseBlock } from '../../tools/task-contract/prem
 import { deriveSection7 } from '../../tools/task-contract/derive-section7'
 import { issueBranchName } from '../../tools/task-contract/task-branch-identity'
 import { resolveNewestFrozenBrief } from '../../tools/task-contract/brief-validation'
-import { type BaselineEntry, captureBaseline, compareToBaseline } from '../baseline-capture'
+import { type BaselineEntry, compareToBaseline } from '../baseline-capture'
 import { readTaskIssue, type TaskIssue, type TaskIssueRead } from '../../tools/task-issue-read'
 import {
   checkDispatchReadiness,
@@ -760,9 +761,9 @@ type FindingCount = {
   findingCount: number
   unavailable: boolean
   /**
-   * The child's first stderr line, when it wrote one. Carried so the callers
-   * that RENDER this baseline can show WHY a tool is unavailable, and can
-   * surface a diagnostic from a tool that otherwise succeeded.
+   * The child's first stderr line, when it wrote one. Carried so a caller can
+   * show WHY a tool is unavailable, and can surface a diagnostic from a tool
+   * that otherwise succeeded.
    *
    * Splitting the streams stopped stderr corrupting the parse; it also meant
    * nothing read stderr at all, so a `verify-coherence` diagnostic — an
@@ -773,7 +774,7 @@ type FindingCount = {
   diagnostic?: string
 }
 
-/** The child's first non-empty stderr line, or `undefined` — what the baseline shows an operator. */
+/** The child's first non-empty stderr line, or `undefined` — what an operator is shown. */
 function firstStderrLine(stderr: string): string | undefined {
   const line = stderr
     .split('\n')
@@ -1134,35 +1135,6 @@ function runCheckBaselineMode(baselineFile: string): void {
   process.exit(0)
 }
 
-/**
- * Counts the findings of the whole plan and of all documents and prints them,
- * for information only: no verdict reads them. The count lists the Issues of
- * every tranche, so a gate run with `--existing-work` neither counts nor
- * prints the heading.
- */
-function printFindingBaseline(): void {
-  if (EXISTING_WORK) return
-
-  const rawCounts = currentFindingCounts()
-  const nowIso = sh('git', ['log', '-1', '--format=%cI']) || new Date(0).toISOString()
-  const capturedBaseline = captureBaseline(
-    rawCounts.map(({ tool, findingCount }) => ({ tool, findingCount })),
-    nowIso
-  )
-
-  console.log('\nbaseline (informational — captured this run, not a committed file):')
-  for (const raw of rawCounts) {
-    const captured = capturedBaseline.find((b) => b.tool === raw.tool)
-    const capturedAt = captured?.capturedAt ?? nowIso
-    console.log(
-      raw.unavailable
-        ? `  ${raw.tool}: UNAVAILABLE (no usable finding count) at ${capturedAt}`
-        : `  ${raw.tool}: ${raw.findingCount} finding(s) at ${capturedAt}`
-    )
-    if (raw.diagnostic) console.log(`    ↳ ${raw.diagnostic}`)
-  }
-}
-
 async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
   const principalAllowlist = principalsOrExit('')
   // Still needed here: computeLeftover() below compares against the local
@@ -1254,8 +1226,6 @@ async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
     `\nleftover-detection: ${leftover.verdict}${EXISTING_WORK && leftover.verdict === 'stop' ? ' (expected: --existing-work, the caller resumes this work)' : ''}`
   )
   console.log(`  ${leftover.reason}`)
-
-  printFindingBaseline()
 
   // An archival fact that could not be read fails the gate as infrastructure.
   const gateReady = gateResult.ready && archival.infraFailure === null
@@ -1361,8 +1331,6 @@ async function runGateModeForIssue(issueNumber: number): Promise<void> {
   )
   console.log(`  ${leftover.reason}`)
 
-  printFindingBaseline()
-
   const overallReady =
     gateResult.ready && !leftoverBlocksDispatch(leftover.verdict, { existingWork: EXISTING_WORK }) && !ambiguousEdge
   console.log(`\nverify-dispatch: ${overallReady ? 'READY TO DISPATCH' : 'NOT READY'}`)
@@ -1378,7 +1346,7 @@ function resolvePriorTaskRaw(tranche: Tranche, taskId: string): Task | null {
 
 // ---- CLI entry point -----------------------------------------------------------
 
-/** `--existing-work`: the caller resumes this task's existing worktree (the review-loop driver), so commits already ahead of main are expected and never refuse dispatch, and the informational finding count is skipped. */
+/** `--existing-work`: the caller resumes this task's existing worktree (the review-loop driver), so commits already ahead of main are expected and never refuse dispatch. */
 const EXISTING_WORK = process.argv.includes('--existing-work')
 
 if (isEntryPoint(import.meta.url, 'verify-dispatch')) {
