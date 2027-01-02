@@ -230,8 +230,11 @@ function Picked({
             </div>
             <div className='flex min-w-0 flex-col gap-2'>
               <FrameSurface plain className={cn('px-3.5 py-3', ROW_EDGES[task.state])}>
-                <Text as='p' size='md' className='m-0'>
-                  <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+                {/* always two lines of sentence and one of sign, so nothing under it moves as the words change */}
+                <Text as='p' size='md' className='m-0 line-clamp-2 min-h-[2lh]' title={task.nowLine || undefined}>
+                  <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>
+                </Text>
+                <Text as='p' size='sm' className='m-0 truncate'>
                   <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
                 </Text>
               </FrameSurface>
