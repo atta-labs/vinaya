@@ -373,7 +373,6 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
     for (const needle of [
       "sh('git', ['ls-remote', '--heads', 'origin', branch])",
       "sh('git', ['fetch', 'origin', branch, '--quiet'])",
-      "sh('git', ['log', '-1', '--format=%cI'])",
       "'--json',\n      'number,headRefName,state,mergedAt',"
     ]) {
       expect(src).toContain(needle)
@@ -1023,15 +1022,23 @@ describe('backlog dependency reads (issue-1147)', () => {
 const ISSUE_RUN_REQUESTS = 1
 const TRANCHE_RUN_REQUESTS = 4
 
-describe('existing work skips the finding count', () => {
+describe('the gate run as a command', () => {
   const script = join(import.meta.dirname, 'verify-dispatch.ts')
 
   const NOT_FOUND = 'gh: Not Found (HTTP 404)'
 
   function runGate(
     args: string[],
-    over: { issue?: Record<string, unknown>; issueFailure?: string } = {}
-  ): { output: string; started: string; requests: string[] } {
+    over: {
+      issue?: Record<string, unknown>
+      issueFailure?: string
+      /** The tracker's labels and their Issue counts, for a repository with several plans. */
+      plans?: string[]
+      /** What the stand-in `bun` does for each counting program, in `sh`. */
+      tools?: { docs?: string; coherence?: string }
+      files?: Record<string, string>
+    } = {}
+  ): { output: string; status: number | null; started: string; requests: string[] } {
     const root = mkdtempSync(join(tmpdir(), 'verify-dispatch-gate-'))
     tempDirs.push(root)
     actualChildProcess.execFileSync('git', ['init', '--quiet', root])
@@ -1057,7 +1064,14 @@ describe('existing work skips the finding count', () => {
     writeFileSync(join(root, 'row.json'), JSON.stringify(row))
     const taskRead = over.issueFailure ? `echo '${over.issueFailure}' >&2; exit 1` : `cat '${join(root, 'row.json')}'`
     writeFileSync(join(root, 'issue.json'), JSON.stringify(issue))
-    writeFileSync(join(root, 'issues.json'), JSON.stringify([listed]))
+    writeFileSync(join(root, 'issues.json'), JSON.stringify([{ ...listed, body: row.body }]))
+    for (const [name, content] of Object.entries(over.files ?? {})) writeFileSync(join(root, name), content)
+    const plans = over.plans ?? []
+    const labels = plans.map((slug) => ({ name: `vinaya/tranche:${slug}` }))
+    writeFileSync(join(root, 'labels.json'), JSON.stringify(labels))
+    const counts = labels.map(({ name }) => ({ name, open: { totalCount: 1 }, all: { totalCount: 2 } }))
+    const page = { nodes: counts, pageInfo: { hasNextPage: false, endCursor: null } }
+    writeFileSync(join(root, 'counts.json'), JSON.stringify({ data: { repository: { labels: page } } }))
     const gh = [
       '#!/bin/sh',
       `echo "$1 $2" >> '${requests}'`,
@@ -1065,11 +1079,21 @@ describe('existing work skips the finding count', () => {
       `'api repos/acme/widgets/issues/7') ${taskRead} ;;`,
       `'issue view') cat '${join(root, 'issue.json')}' ;;`,
       `'api repos/acme/widgets/issues?'*) cat '${join(root, 'issues.json')}' ;;`,
+      `'api repos/acme/widgets/labels?'*) cat '${join(root, 'labels.json')}' ;;`,
+      `'api graphql') cat '${join(root, 'counts.json')}' ;;`,
       "*) echo '[]' ;;",
       'esac'
     ]
     writeFileSync(join(bin, 'gh'), `${gh.join('\n')}\n`, { mode: 0o755 })
-    const bun = ['#!/bin/sh', `echo "$@" >> '${log}'`, `echo '{"summary":{"failed":0}}'`]
+    const clean = `echo '{"summary":{"failed":0}}'`
+    const bun = [
+      '#!/bin/sh',
+      `echo "$@" >> '${log}'`,
+      'case "$1" in',
+      `*verify-docs*) ${over.tools?.docs ?? clean} ;;`,
+      `*) ${over.tools?.coherence ?? clean} ;;`,
+      'esac'
+    ]
     writeFileSync(join(bin, 'bun'), `${bun.join('\n')}\n`, { mode: 0o755 })
 
     const result = actualChildProcess.spawnSync(process.execPath, [script, ...args], {
@@ -1079,30 +1103,141 @@ describe('existing work skips the finding count', () => {
     })
     return {
       output: `${result.stdout}${result.stderr}`,
+      status: result.status,
       started: readFileSync(log, 'utf8'),
       requests: readFileSync(requests, 'utf8').split('\n').filter(Boolean)
     }
   }
-
-  const verdict = (output: string) => output.match(/^verify-dispatch: (READY TO DISPATCH|NOT READY)$/m)?.[0]
 
   const forms: Array<[string, string[]]> = [
     ["a tranche's task", ['gate-v1', '1']],
     ['a single Issue', ['--issue', '7']]
   ]
   for (const [form, args] of forms) {
-    it(`for ${form}, starts neither counting program and keeps the verdict line`, () => {
-      const counted = runGate(args)
-      const skipped = runGate([...args, '--existing-work'])
+    it(`for ${form}, the usual run and the run on existing work print the same and start no counting program`, () => {
+      const usual = runGate(args)
+      const resumed = runGate([...args, '--existing-work'])
 
-      expect(counted.started).toContain('verify-docs')
-      expect(counted.started).toContain('verify-coherence')
-      expect(skipped.started).toBe('')
-      expect(skipped.output).not.toContain('baseline')
-      expect(verdict(counted.output)).toBeDefined()
-      expect(verdict(skipped.output)).toBe(verdict(counted.output) as string)
+      expect([usual.started, resumed.started]).toEqual(['', ''])
+      expect(usual.output).toContain('verify-dispatch: NOT READY')
+      expect(resumed.output).toBe(usual.output)
+      expect(resumed.status).toBe(usual.status)
     })
   }
+
+  const rationale = [
+    'Boundary',
+    'Sizing',
+    'Project(s) + blast radius',
+    'Dependency rationale',
+    'Traps to avoid',
+    'Suggested agent-class',
+    'Stop-and-escalate',
+    'Docs to keep coherent'
+  ]
+    .map((field) => `**${field}** — text.`)
+    .join('\n')
+  const leftover = [
+    '',
+    'leftover-detection: clean',
+    '  No branch, no worktree, no commits ahead of main — safe to run Step 0 fresh.'
+  ]
+  const outcomes: Array<[string, string, number, string[]]> = [
+    ['a ready task', rationale, 0, ['dispatch-readiness: READY']],
+    [
+      'a refused task',
+      '',
+      1,
+      [
+        'dispatch-readiness: NOT READY',
+        '  ✗ dispatch-gate rationale: Issue #7 for task 1 (tranche gate-v1) fails the rationale gate (checkIssueRationale) — the Planner must complete the rationale (all eight fields for a tranche task; a single-fix Issue omits only Sizing, Project(s) + blast radius and Dependency rationale) before this task is dispatchable.'
+      ]
+    ]
+  ]
+  for (const [label, body, status, readiness] of outcomes) {
+    it(`the usual run of ${label} among several plans counts nothing and lists no other plan (O1)`, () => {
+      const run = runGate(['gate-v1', '1'], {
+        issue: { body: `${body}\n\n**Project:** widgets\n` },
+        plans: ['gate-v1', 'alpha-v1', 'beta-v1']
+      })
+
+      expect(run.started).toBe('')
+      const lists = run.requests.filter((request) => request.includes('/issues?'))
+      expect(lists.length).toBeGreaterThan(0)
+      expect(lists.filter((request) => !request.includes('tranche%3Agate-v1&'))).toEqual([])
+      // The plans of the repository were read, so the verdict had others to list.
+      expect(run.requests).toContain('api graphql')
+      expect(run.output).toBe(
+        [
+          '',
+          'verify-dispatch: gate-v1 task 1',
+          '',
+          ...readiness,
+          ...leftover,
+          '',
+          `verify-dispatch: ${status === 0 ? 'READY TO DISPATCH' : 'NOT READY'}`,
+          ''
+        ].join('\n')
+      )
+      expect(run.status).toBe(status)
+    })
+  }
+
+  const earlier = (findingCount: number) =>
+    JSON.stringify(
+      ['verify-docs-full', 'verify-coherence'].map((tool) => ({
+        tool,
+        findingCount,
+        capturedAt: '2026-01-01T00:00:00Z'
+      }))
+    )
+  const compare = (baseline: string, tools?: { docs?: string; coherence?: string }) =>
+    runGate(['gate-v1', '1', '--check-baseline', 'baseline.json'], {
+      files: { 'baseline.json': baseline },
+      ...(tools ? { tools } : {})
+    })
+  const startedBoth = (started: string) => {
+    expect(started).toContain('verify-docs')
+    expect(started).toContain('verify-coherence')
+  }
+
+  it('the comparison starts both counting programs and passes when no count grew (O2)', () => {
+    const run = compare(earlier(0))
+
+    startedBoth(run.started)
+    expect(run.output).toContain('verify-dispatch --check-baseline: within budget.')
+    expect(run.status).toBe(0)
+  })
+
+  it.each([
+    ['verify-docs', { docs: "echo '  ✗ one' >&2; exit 1" }],
+    ['verify-coherence', { coherence: `echo '{"summary":{"failed":1}}'; exit 1` }]
+  ])('the comparison fails when the count of %s grew (O2)', (_tool, tools) => {
+    const run = compare(earlier(0), tools)
+
+    startedBoth(run.started)
+    expect(run.output).toContain('regressed past their baseline')
+    expect(run.status).toBe(1)
+  })
+
+  it.each([
+    ['verify-docs', { docs: 'exit 1' }],
+    ['verify-coherence', { coherence: 'exit 1' }]
+  ])('the comparison fails when %s could not run (O2)', (tool, tools) => {
+    const run = compare(earlier(5), tools)
+
+    startedBoth(run.started)
+    expect(run.output).toContain(`${tool}${tool === 'verify-docs' ? '-full' : ''}: UNAVAILABLE`)
+    expect(run.status).toBe(1)
+  })
+
+  it('the comparison against an empty file prints the current counts (O2)', () => {
+    const run = compare('[]', { docs: "echo '  ✗ one' >&2; exit 1" })
+
+    expect(run.output).toContain('"current": 1')
+    expect(run.output).toContain('"current": 0')
+    expect(run.status).toBe(0)
+  })
 
   it('makes as many requests in one run as before the read moved to the tracker', () => {
     // Counted on the gate as it read the Issue with `gh issue view`.
@@ -1132,13 +1267,5 @@ describe('existing work skips the finding count', () => {
     for (const issue of [{ labels }, { labels, pull_request: {} }]) {
       expect(runGate(['--issue', '7', '--existing-work'], { issue }).output).toContain(refusal)
     }
-  })
-
-  it('without the option the count is printed', () => {
-    const { output } = runGate(['gate-v1', '1'])
-
-    expect(output).toContain('baseline (informational')
-    expect(output).toContain('verify-docs-full: 0 finding(s)')
-    expect(output).toContain('verify-coherence: 0 finding(s)')
   })
 })
