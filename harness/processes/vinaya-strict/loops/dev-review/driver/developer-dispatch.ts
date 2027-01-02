@@ -855,7 +855,7 @@ export const NO_SOURCE_REVISION = '(none — pre-task-4 frozen brief)'
  * (`extractSourceRevision`), never re-derived fresh from `git`: the loop
  * judges the developer's work against the facts the brief actually stated,
  * not a revision the tree has since moved past. `NO_SOURCE_REVISION` on a
- * pre-task-4 brief with no such line — every brief frozen from here on
+ * brief frozen before briefs carried that line — every brief frozen from here on
  * always carries one (`renderBrief`'s own missing-fact refusal), so this is
  * a migration window, not a permanent case.
  */
@@ -1276,7 +1276,7 @@ function ignoreWorktreesFolder(): void {
  *
  * Then creates the remote branch with a commit-free REF push —
  * `origin/main:refs/heads/<branch>`, `--no-verify` — never `git -C
- * <worktree> push -u origin HEAD` (Principal ruling 1): a freshly created
+ * <worktree> push -u origin HEAD`: a freshly created
  * worktree carries no `apps/cli/dist`, which the managed pre-push hook's own
  * dispatch-readiness/typecheck/test gate requires, so that push failed
  * outright on the Principal's own Mac. The ref push moves no commits (the

@@ -5231,7 +5231,7 @@ export async function dispatchRole(
   // when its own sandbox/network-proxy mechanism is unavailable, or this
   // task's own staged `CODEX_HOME` (credential, auth preflight, hooks
   // install) could not be established — named above as
-  // `codexUnattendedFailureReason`. This replaces the pre-task-4
+  // `codexUnattendedFailureReason`. This replaces the earlier
   // `resolveWorkerBoundaryLaunch`/boundary-unavailable refusal with the same
   // fail-closed shape, classified through the same `codexBoundaryFailureReason`
   // this repo's own Codex refusals have always used. The same pre-spawn
