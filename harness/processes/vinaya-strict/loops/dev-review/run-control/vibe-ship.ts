@@ -76,6 +76,7 @@ import {
   readVibeAutoMergeSetting,
   resolveTrustedPrincipals
 } from '@harness/workflow/integration/config/compose.js'
+import { readDefaultBranch } from '@harness/workflow/integration/config/read-settings.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
   COMMIT_TYPE_STYLE,
@@ -502,7 +503,10 @@ export async function readRequiredChecks(
 ): Promise<RequiredChecksState> {
   let required: RequiredCiPolicy | null
   try {
-    required = (reads.requiredCheck ?? (() => readTrustedRequiredCiPolicy(() => loadTrustAnchorConfigStrict())))()
+    required = (
+      reads.requiredCheck ??
+      (() => readTrustedRequiredCiPolicy(() => readDefaultBranch(loadTrustAnchorConfigStrict).settings))
+    )()
   } catch (error) {
     return { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
   }

@@ -29,7 +29,7 @@ import {
   commitLineMatches,
   correctedCommitMessage
 } from '../../tools/task-contract/brief-validation'
-import { loadConfig } from '../../integration/config/compose'
+import { checkoutSettings } from '../../integration/config/read-settings'
 
 function mergeInProgress(): boolean {
   try {
@@ -56,7 +56,10 @@ export function commitMsgCommand(args: string[]): void {
   const firstLine = readFileSync(messageFile, 'utf-8').split('\n', 1)[0] ?? ''
 
   // A project that declares its own format is judged by it alone.
-  const format = loadConfig()?.commits
+  const settings = checkoutSettings()
+  const pattern = settings.get('commits.pattern') as string | undefined
+  const template = settings.get('commits.template') as string | undefined
+  const format = pattern === undefined || template === undefined ? undefined : { pattern, template }
   if (format) {
     if (commitLineMatches(format, firstLine)) return
     process.stderr.write(
