@@ -316,7 +316,7 @@ function roundEndedEvent(
   state: LoopState,
   round: number,
   stats: RoundStats,
-  outcome: 'green' | 'changes_requested' | 'escalated'
+  outcome: RoundOutcome
 ): DevReviewLoopEventInput {
   return {
     ...loopEventEnvelope(state),
@@ -398,9 +398,10 @@ function buildRoundRecord(
  * below-threshold confidence sent the developer back — has no findings from any
  * source. Unlike `buildRoundRecord`, it records NO counts (an empty
  * `countsBySeverity`, the shape a marker-reconstructed round also carries), so
- * no severity column reads as a `0` a reader would take for a clean review. `outcome` is left
- * exactly as this round would otherwise carry — the `round_ended` log event is
- * unchanged — and `notReviewed` names why no reviewer saw it for the table's
+ * no severity column reads as a `0` a reader would take for a clean review. `outcome` is the
+ * caller's — `'stopped'` when a pause of the loop's own ended the round,
+ * `'changes_requested'` when a red gate or a low confidence sent the developer
+ * back — and `notReviewed` names why no reviewer saw it for the table's
  * outcome cell.
  */
 function buildUnreviewedRecord(
@@ -698,7 +699,7 @@ function assessGate(
     if (priorAskCount >= 1) {
       events.push(stopConditionMetEvent(state, obs.round, 'confidence'))
       events.push(pausedEvent(state, obs.round, 'principal_item', 'confidence'))
-      events.push(roundEndedEvent(state, obs.round, obs.stats, 'changes_requested'))
+      events.push(roundEndedEvent(state, obs.round, obs.stats, 'stopped'))
       const record = buildRoundRecord(obs.round, [], null, 'stopped')
       const preFinalize: LoopState = {
         ...state,
@@ -724,7 +725,7 @@ function assessGate(
     if (state.extraTurnUsed) {
       events.push(stopConditionMetEvent(state, obs.round, 'confidence'))
       events.push(pausedEvent(state, obs.round, 'principal_item', 'confidence'))
-      events.push(roundEndedEvent(state, obs.round, obs.stats, 'changes_requested'))
+      events.push(roundEndedEvent(state, obs.round, obs.stats, 'stopped'))
       const record = buildRoundRecord(obs.round, [], confidence, 'stopped')
       const preFinalize: LoopState = {
         ...state,
@@ -1275,7 +1276,7 @@ function assessMechanicalFailure(
     const events: DevReviewLoopEventInput[] = [
       stopConditionMetEvent(state, obs.round, 'repeat_failure'),
       pausedEvent(state, obs.round, 'principal_item', 'repeat_failure'),
-      roundEndedEvent(state, obs.round, obs.stats, 'changes_requested')
+      roundEndedEvent(state, obs.round, obs.stats, 'stopped')
     ]
     const record = buildUnreviewedRecord(obs.round, null, 'stopped', 'mechanical_failure')
     const preFinalize: LoopState = {
@@ -1388,7 +1389,7 @@ function timeBudgetPause(
   const events: DevReviewLoopEventInput[] = [
     stopConditionMetEvent(state, obs.round, 'time_budget'),
     pausedEvent(state, obs.round, 'principal_item', 'time_budget'),
-    roundEndedEvent(state, obs.round, obs.stats, 'changes_requested')
+    roundEndedEvent(state, obs.round, obs.stats, 'stopped')
   ]
   const record = buildUnreviewedRecord(obs.round, null, 'stopped', 'time_budget')
   const preFinalize: LoopState = {

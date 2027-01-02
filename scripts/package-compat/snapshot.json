@@ -873,7 +873,7 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
+            "DevReviewLoopEventSchema": ["sha256:18f53a39d48bb1b91a8c507714094f31b312b6734201097439ea63bd267b222c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:8b738b15abd6b183e3089c5401bc0706ab6f2be48a03099275be37faeb508a23"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -981,7 +981,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:bb6ca13e18ea9098db319d5919066916e29422cfbc3713a43abeb2b835d452c7"],
+            "LogEventSchema": ["sha256:14b24c1aeddf1db729f11fa9a58192ada42853dd724a55c78814c640a800fa02"],
             "LogHandle": ["sha256:989fc2ac2cdb09fe1ad8267583bc80ddb90614acb290df0f2492bb9e10b0dd32"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
@@ -1562,7 +1562,7 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
+            "DevReviewLoopEventSchema": ["sha256:18f53a39d48bb1b91a8c507714094f31b312b6734201097439ea63bd267b222c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:8b738b15abd6b183e3089c5401bc0706ab6f2be48a03099275be37faeb508a23"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -1620,7 +1620,7 @@
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:bb6ca13e18ea9098db319d5919066916e29422cfbc3713a43abeb2b835d452c7"],
+            "LogEventSchema": ["sha256:14b24c1aeddf1db729f11fa9a58192ada42853dd724a55c78814c640a800fa02"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
