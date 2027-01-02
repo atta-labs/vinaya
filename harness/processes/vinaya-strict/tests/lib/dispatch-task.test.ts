@@ -1583,6 +1583,95 @@ describe('validateIssueWriteGate (O2) — the real Issue write gate, exercised a
     expect(posted).toEqual([])
   })
 
+  describe('an existing task without a summary', () => {
+    const RETRY = 'vinaya task run 427'
+    // Every section a brief renders from, and no `## Summary`.
+    const liveBody = bodyWithWholeSuiteTestPlan
+      .replace('bun test\n', 'bun test harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts → 0 fail (O1)\n')
+      .replace('in: harness/processes/vinaya-strict', 'in: src')
+      .replace('## Surface', '## Documentation\n\nNone.\n\n## Surface')
+      .replace('**Boundary** — In: nothing real.', '**Boundary** — In: `src/a.ts`.')
+      .replace(
+        "## Task Issue — Planner's rationale",
+        "## Stop conditions\n\n- None.\n\n## Task Issue — Planner's rationale"
+      )
+    let restoreForge: () => void = () => {}
+    beforeEach(() => {
+      mkdirSync(join(cwd, 'src'))
+      mkdirSync(join(cwd, 'docs'))
+      writeFileSync(join(cwd, 'src', 'a.ts'), 'export const a = 1\n')
+      writeFileSync(join(cwd, 'docs', 'a.md'), '# A\n')
+      execFileSync('git', ['add', 'src', 'docs'], { cwd })
+      execFileSync('git', ['commit', '-q', '-m', 'source'], { cwd })
+      const restore = servePrincipalsConfig()
+      const bin = mkdtempSync(join(tmpdir(), 'vinaya-lists-gh-'))
+      const path = process.env.PATH ?? ''
+      writeFileSync(
+        join(bin, 'gh'),
+        [
+          '#!/bin/sh',
+          `if [ "$1 $2" = "repo view" ]; then echo 'test-owner/test-repo'; exit 0; fi`,
+          `if [ "$1 $2" = "pr list" ]; then echo '[]'; exit 0; fi`,
+          `case "$2" in repos/*/issues\\?*) echo '[]'; exit 0 ;; esac`,
+          `PATH='${path}' exec gh "$@"`,
+          ''
+        ].join('\n'),
+        { mode: 0o755 }
+      )
+      process.env.PATH = `${bin}:${path}`
+      restoreForge = () => {
+        process.env.PATH = path
+        rmSync(bin, { recursive: true, force: true })
+        restore()
+      }
+    })
+    afterEach(() => restoreForge())
+    const opsFor = (body: string, written: string[]) =>
+      ({
+        fetchIssueBody: async () => body,
+        fetchIssueLabels: async () => [],
+        writeBody: async (_issue: number, next: string) => {
+          written.push(next)
+        }
+      }) as unknown as ReturnType<typeof createDispatchTrackerOps>
+
+    it('freezes its brief through the real write gate', async () => {
+      const posted: string[] = []
+      await prepareIssueTask(
+        { issue: 427 },
+        {
+          resolveDispatchAuthorization: () => ({ authorized: true, login: 'principal' }),
+          assembleAndRenderBriefForIssue: async () => ({ ok: true as const, brief: BRIEF_TEXT, issue: 427 }),
+          runIssueWriteGate: () => runIssueWriteGate(427, RETRY, opsFor(liveBody, [])),
+          findExistingFrozenBrief: () => null,
+          readReviewRecord: () => ({ state: 'current' }),
+          widenSurface: async () => {
+            throw new Error('must not widen')
+          },
+          postMarkedComment: (_target: 'pr' | 'issue', _ref: string, _marker: string, text: string) => {
+            posted.push(text)
+            return 'https://example.com/brief'
+          }
+        }
+      )
+      expect(posted).toHaveLength(1)
+    })
+
+    it('has its Surface repaired with no summary finding', async () => {
+      const written: string[] = []
+      const { widenSurface } = createDispatchTrackerDeps(opsFor(liveBody, written))
+      await widenSurface(427, ['docs'], RETRY)
+      expect(written).toHaveLength(1)
+      const repair = await createRepairDeps(opsFor(liveBody, [])).collect(liveBody, [], 427, RETRY)
+      expect(repair.filter((e) => e.message.includes('issue-validation Summary'))).toEqual([])
+    })
+
+    it('is still refused a summary it is given that is not plain sentences', async () => {
+      const withList = `## Summary\n\n- one\n\n${liveBody}`
+      await expect(runIssueWriteGate(427, RETRY, opsFor(withList, []))).rejects.toThrow(/holds a list/)
+    })
+  })
+
   describe('a widening with an unreadable task list', () => {
     const REASON = 'error connecting to api.github.com'
     const RETRY = 'vinaya task run 427'

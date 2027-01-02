@@ -1954,7 +1954,7 @@ const ISSUE_CONTENT_RECOVERY = {
   knownIssueSections:
     'Delete the section named above from the Issue body, or rename it to a known section — content the Developer needs belongs in a rationale field, or in an in-repository source listed under `## Documentation`. Then re-run `{cmd}`.',
   issueSummary:
-    'Rewrite the `## Summary` section as plain sentences within the word limit, or delete the section — it is optional. Then re-run `{cmd}`.',
+    'Add one `## Summary` section, or rewrite the one there, as plain sentences of at most eighty words: what changes for the person who uses the product and why it matters. Then re-run `{cmd}`.',
   generatedArtifacts:
     'Add the named directory glob to `in:` and regenerate the named file with `vinaya upgrade`, then re-run `{cmd}`.',
   blastRadius:
@@ -2096,6 +2096,8 @@ export type IssueContentInput = {
   pinnedFileImporters: PinnedFileImporters[]
   /** The text of the Issue as it stands, for an edit: an importer it also leaves uncovered under a file it already pins is a warning, not a refusal. Absent ⇒ judged as a create. */
   liveBody?: string | null
+  /** The task is not published yet, so its `## Summary` is required. Absent ⇒ an existing task. */
+  newTask?: boolean
   /** Each Boundary-pinned file's covering checks (`readPinnedFileChecks`) — absent or empty ⇒ dormant. */
   pinnedFileChecks?: PinnedFileChecks[]
   /** Does the tracked tree already carry this literal token? (`tokenExistsInTree`) — separates a token this Issue introduces from one it merely quotes. */
@@ -2191,7 +2193,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkIssueRepairs(input.body), 'repairsLine'],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
-    [checkIssueSummary(input.body).errors, 'issueSummary'],
+    [checkIssueSummary(input.body, { newTask: input.newTask }).errors, 'issueSummary'],
     [checkRationaleNamesDocs(input.body, input.trackedFiles).errors, 'rationaleNamesDocs'],
     [checkDataSources(input.body, input.trackedFiles ?? []).errors, 'dataSources'],
     [checkSurfaceGlobsResolve(input.body, input.resolvesToFile).errors, 'surfaceGlobsResolve'],
@@ -3249,6 +3251,11 @@ export type TaskIssueValidationDeps = {
    * omitted, an edit reads it through `readLiveBody` and a create has none.
    */
   liveBody?: string | null
+  /**
+   * Whether the task is not published yet, which requires its `## Summary`; omitted, a create is a new
+   * task and everything else an existing one.
+   */
+  newTask?: boolean
   /** An edited Issue's live text, `null` when it cannot be read — no exemption then; defaults to the forge read. */
   readLiveBody?: (issueRef: string) => MaybePromise<string | null>
   /** The tasks of a plan not yet all published: a peer recorded here as a published Issue is named by its task number. */
@@ -3478,6 +3485,7 @@ export async function collectTaskIssueErrors(
       body,
       labels,
       liveBody,
+      newTask: deps.newTask ?? milestoneSource?.kind === 'create',
       sharedPackages: readSharedPackages(),
       projectPaths: readProjectPaths(),
       retryCommand,

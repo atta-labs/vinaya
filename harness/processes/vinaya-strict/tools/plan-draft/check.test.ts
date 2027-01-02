@@ -79,12 +79,21 @@ if (args[0] === 'repo' && args[1] === 'view') {
 const PINNED = ['src/a.ts', 'src/b.ts', 'src/c.ts']
 
 function taskBody(
-  o: { depends?: string; conflicts?: string; premise?: string; pins?: string[]; dataSources?: string | null } = {}
+  o: {
+    depends?: string
+    conflicts?: string
+    premise?: string
+    pins?: string[]
+    dataSources?: string | null
+    /** The whole summary block as written; `null` leaves the body without one. */
+    summary?: string | null
+  } = {}
 ): string {
   const pins = (o.pins ?? PINNED).map((p) => `\`${p}\``).join(', ')
   return [
     '**Project:** cli',
     '',
+    ...(o.summary === null ? [] : [o.summary ?? '## Summary\n\nThe draft is graded before you approve it.', '']),
     '## Objectives',
     '',
     'O1. The fixture is graded as part of its draft.',
@@ -206,6 +215,66 @@ describe('the draft check', () => {
   let before = ''
   let repo: string | undefined
   let github: string | undefined
+
+  const words = (n: number) => Array.from({ length: n }, () => 'word').join(' ')
+  const summaryFindings = (report: Awaited<ReturnType<typeof checkDraft>>) =>
+    report.tasks.map((t) => t.findings.filter((e) => e.message.startsWith('issue-validation Summary')))
+  const lightBody = (summary: string | null) =>
+    [
+      '**Project:** cli',
+      '',
+      ...(summary === null ? [] : [summary, '']),
+      '## Objectives',
+      '',
+      'O1. The fixture is graded as part of its draft.',
+      '',
+      '## Surface',
+      '',
+      'in: src',
+      'out: node_modules',
+      '',
+      '**Boundary** — The fixture. Pinned files: `src/a.ts`.'
+    ].join('\n')
+  const shapes = ['tranche', 'single', 'vibe'] as const
+  const shaped = (shape: (typeof shapes)[number], summary: string | null): PlanDraft => {
+    const draft = draftOf(revision, [{ summary }])
+    if (shape === 'tranche') return draft
+    const task = draft.tasks[0] as PlanDraft['tasks'][number]
+    const own = { ...task, title: 'Fix(fixture): Grade the draft' }
+    return {
+      ...draft,
+      singleIssue: true,
+      tasks: [shape === 'vibe' ? { ...own, body: lightBody(summary), labels: ['vinaya/vibe'] } : own]
+    }
+  }
+
+  for (const shape of shapes) {
+    it(`requires one plain summary of an unpublished ${shape} draft`, async () => {
+      const refused: Array<[string | null, string]> = [
+        [null, 'shows a reader none'],
+        ['## Summary', 'is empty'],
+        ['## Summary\n\nOne.\n\n## Summary\n\nTwo.', 'has 2 `## Summary` sections'],
+        ['<details>\n## Summary\n\nText.\n</details>', 'shows a reader none'],
+        [`## Summary\n\n${words(81)}`, 'has 81 words']
+      ]
+      for (const [summary, said] of refused) {
+        const report = await checkDraft(shaped(shape, summary), OFFLINE)
+        const found = summaryFindings(report)[0] ?? []
+        expect(found.map((e) => e.message).join('\n')).toContain(said)
+        expect(found[0]?.agent_recovery_prompt).toContain('Add one `## Summary` section, or rewrite')
+        expect(report.blocking).toBe(true)
+      }
+      const accepted = await checkDraft(shaped(shape, `## Summary\n\n${words(80)}`), OFFLINE)
+      expect(summaryFindings(accepted)).toEqual([[]])
+    }, 60000)
+  }
+
+  it('asks an imported published task for no summary, and the new task beside it for one', async () => {
+    const draft = draftOf(revision, [{ summary: null }, { summary: null, pins: ['src/d.ts'] }])
+    draft.tasks = draft.tasks.map((t) => (t.number === 1 ? { ...t, issue: 73 } : t))
+    const found = summaryFindings(await checkDraft(draft, OFFLINE))
+    expect(found.map((f) => f.length)).toEqual([0, 1])
+  }, 60000)
 
   it('refuses a label the repository lacks and suggests the prefixed name for each affected task', async () => {
     const draft = draftOf(revision, [{ pins: ['src/a.ts'] }, { pins: ['src/d.ts'] }, { pins: ['src/e.ts'] }])
