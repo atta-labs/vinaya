@@ -67,81 +67,76 @@ function TaskList({
   onPick: (key: string) => void
 }) {
   return (
-    <Frame className='flex min-h-full min-w-0 flex-col'>
-      <FrameSurface className='flex flex-1 min-w-0 flex-col gap-1 p-2'>
-        {TASK_STATE_NAMES.map((state) => {
-          const held = rows.filter((row) => row.task.state === state)
-          if (held.length === 0) return null
-          return (
-            <div key={state} role='group' aria-label={STATUS_TABLE.task[state].word} className='flex flex-col'>
-              <div className='flex items-center justify-between gap-2 px-3 pt-2 pb-1'>
-                <StatusMark kind='task' state={state} animated={false} />
-                <Text as='span' size='sm' weight='bold' tone='foreground'>
-                  {held.length}
-                </Text>
-              </div>
-              {held.map((row) => {
-                const on = keyOf(row) === picked
-                return (
-                  <Button
-                    key={keyOf(row)}
-                    variant='ghost'
-                    size='block'
-                    aria-pressed={on}
-                    data-task-row=''
-                    data-task={row.task.task}
-                    data-state={row.task.state}
-                    onClick={() => onPick(keyOf(row))}
-                    className={cn(
-                      'flex w-full flex-col items-stretch gap-1.5 whitespace-normal rounded-lg border border-transparent px-3 py-2 text-left -outline-offset-2',
-                      on && 'border-input bg-accent'
-                    )}
-                  >
-                    <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
-                      {taskSentence(row.task.title)}
-                    </Text>
-                    <span className='flex items-center gap-2'>
-                      <span className='flex gap-0.5'>
-                        {latestSeats(row.task).map((seat) => (
-                          <ActivityGlyph
-                            key={seat.seat}
-                            mark={seatMark(seat.seat)}
-                            state={seat.state}
-                            seat={seat.seat}
-                            animated={false}
-                          />
-                        ))}
-                      </span>
-                      <span className='flex-1' />
-                      <Text as='span' size='xs' family='mono' tone='muted'>
-                        #{row.task.task}
-                      </Text>
-                      <Text as='span' size='xs' family='mono' className={lastSignClass(row.task)}>
-                        {lastSignText(now, row.task)}
-                      </Text>
-                    </span>
-                  </Button>
-                )
-              })}
+    <Frame className='flex min-h-full min-w-0 flex-col gap-4 p-2'>
+      {TASK_STATE_NAMES.map((state) => {
+        const held = rows.filter((row) => row.task.state === state)
+        if (held.length === 0) return null
+        return (
+          <div key={state} role='group' aria-label={STATUS_TABLE.task[state].word} className='flex flex-col gap-2'>
+            <div className='flex items-center justify-between gap-2 px-3 pt-2 pb-1'>
+              <StatusMark kind='task' state={state} animated={false} />
+              <Text as='span' size='sm' weight='bold' tone='foreground'>
+                {held.length}
+              </Text>
             </div>
-          )
-        })}
-        {zeroStates.length > 0 ? (
-          <ul aria-label='States with no task' className='m-0 mt-1 list-none border-t border-border p-0 pt-2'>
-            {zeroStates.map((state) => (
-              <li key={state} className='flex items-center gap-2 px-3 py-1 text-muted-foreground'>
-                <TaskStateIcon state={state} animated={false} size='md' className='text-current' />
-                <Text as='span' size='sm' tone='muted' className='flex-1'>
-                  {STATUS_TABLE.task[state].word}
-                </Text>
-                <Text as='span' size='sm' tone='muted'>
-                  0
-                </Text>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </FrameSurface>
+            {held.map((row) => {
+              const on = keyOf(row) === picked
+              return (
+                <Button
+                  key={keyOf(row)}
+                  variant='item'
+                  size='block'
+                  aria-pressed={on}
+                  data-task-row=''
+                  data-task={row.task.task}
+                  data-state={row.task.state}
+                  onClick={() => onPick(keyOf(row))}
+                  className='flex w-full flex-col gap-1.5'
+                >
+                  <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
+                    {taskSentence(row.task.title)}
+                  </Text>
+                  <span className='flex items-center gap-2'>
+                    <span className='flex gap-0.5'>
+                      {latestSeats(row.task).map((seat) => (
+                        <ActivityGlyph
+                          key={seat.seat}
+                          mark={seatMark(seat.seat)}
+                          state={seat.state}
+                          seat={seat.seat}
+                          animated={false}
+                        />
+                      ))}
+                    </span>
+                    <span className='flex-1' />
+                    <Text as='span' size='xs' family='mono' tone='muted'>
+                      #{row.task.task}
+                    </Text>
+                    <Text as='span' size='xs' family='mono' className={lastSignClass(row.task)}>
+                      {lastSignText(now, row.task)}
+                    </Text>
+                  </span>
+                </Button>
+              )
+            })}
+          </div>
+        )
+      })}
+      {zeroStates.length > 0 ? (
+        <ul aria-label='States with no task' className='m-0 mt-1 list-none border-t border-border p-0 pt-2'>
+          {zeroStates.map((state) => (
+            <li key={state} className='flex items-center gap-2 px-3 py-1 text-muted-foreground'>
+              <TaskStateIcon state={state} animated={false} size='md' className='text-current' />
+              <Text as='span' size='sm' tone='muted' className='flex-1'>
+                {STATUS_TABLE.task[state].word}
+              </Text>
+              <Text as='span' size='sm' tone='muted'>
+                0
+              </Text>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </Frame>
   )
 }

@@ -22,6 +22,8 @@ const buttonVariants = cva(
         'link-underlined': 'text-primary underline underline-offset-4',
         // a sign beside words that opens more about them, in quiet ink
         quiet: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
+        // one of a list to pick from: a card of its own, and the picked one (`aria-pressed`) edged in the primary
+        item: 'border bg-card font-normal text-card-foreground hover:border-foreground/40 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:ring-1 aria-pressed:ring-primary',
         // a way to something that is running now: the soft success fill, in plain ink
         live: 'border border-success/40 bg-success/12 text-foreground hover:bg-success/20',
         // an outline button at regular weight, for quiet controls
@@ -49,7 +51,10 @@ const buttonVariants = cva(
       }
     },
     // no size gives an inline word a height, a padding or a type size of its own: this comes after the size's classes
-    compoundVariants: [{ variant: 'inline', class: 'h-auto p-0 has-[>svg]:px-0 text-[length:inherit]' }],
+    compoundVariants: [
+      { variant: 'inline', class: 'h-auto p-0 has-[>svg]:px-0 text-[length:inherit]' },
+      { variant: 'item', class: 'h-auto rounded-lg px-3 py-2.5' }
+    ],
     defaultVariants: {
       variant: 'default',
       size: 'default'
