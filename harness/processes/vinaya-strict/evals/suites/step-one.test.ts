@@ -94,18 +94,6 @@ const stamp = (input: { suite: StepOneRunSuite }) => ({
 
 describe('development-only step one', () => {
   it('charges a trial the increase between the before and after readings of one window only', () => {
-    const claude = (type: string, utilization: number) =>
-      JSON.stringify({
-        type: 'rate_limit_event',
-        rate_limit_info: { rateLimitType: type, utilization }
-      })
-    expect(
-      subscriptionQuotaOf('claude-code', [
-        claude('five_hour', 0.37),
-        claude('seven_day', 0.9),
-        claude('five_hour', 0.42)
-      ])
-    ).toBeCloseTo(0.05)
     const codex = (primary: number, secondary: number) =>
       JSON.stringify({
         msg: {
@@ -135,12 +123,35 @@ describe('development-only step one', () => {
         '{"rate_limits":{"primary":{"used_percent":1}}}'
       ])
     ).toBeNull()
-    expect(
-      subscriptionQuotaOf('claude-code', [
-        '{"rate_limit_info":{"utilization":0.37}}',
-        '{"rate_limit_info":{"utilization":0.42}}'
-      ])
-    ).toBeNull()
+  })
+
+  it('charges a Claude trial the share of the weekly window between its readings', () => {
+    const claude = (weekly: number, fiveHour = 0.5, resetsAt = 1900000000) =>
+      JSON.stringify({
+        type: 'rate_limit_event',
+        rate_limit_info: {
+          status: 'allowed',
+          rateLimitType: 'five_hour',
+          resetsAt: 1900000000,
+          unifiedWindows: {
+            five_hour: { utilization: fiveHour, resetsAt: 1900000000 },
+            seven_day: { utilization: weekly, resetsAt, status: 'allowed' }
+          }
+        },
+        session_id: 'example-session',
+        uuid: 'example-line'
+      })
+    const of = (...lines: string[]) => subscriptionQuotaOf('claude-code', lines)
+
+    expect(of(claude(0.34, 0.1), 'not JSON', claude(0.36, 0.9))).toBe(0.02)
+    expect(of(claude(0.34))).toBeNull()
+    expect(of()).toBeNull()
+    expect(of(claude(0.34), claude(0.33))).toBeNull()
+    expect(of(claude(0.34), claude(0.2), claude(0.4))).toBeNull()
+    expect(of(claude(0.34, 0.1), claude(0.34, 0.9))).toBeNull()
+    expect(of(claude(0.34), claude(0.36, 0.5, 1900600000))).toBeNull()
+    expect(trialUsage('claude-code', null, []).subscriptionQuota).toBeNull()
+    expect(trialUsage('claude-code', null, [claude(0.34), claude(0.35)]).subscriptionQuota).toBe(0.01)
   })
 
   it('keeps measured quota when another trial has no reading pair, and counts the unavailable trials', async () => {

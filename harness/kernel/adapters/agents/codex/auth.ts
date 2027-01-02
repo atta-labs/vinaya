@@ -25,8 +25,13 @@ export function operatorCodexAuthPath(
   return join(env.CODEX_HOME || join(home, '.codex'), 'auth.json')
 }
 
+/** The directory that login is in: what a Codex program that reads it is given as its `CODEX_HOME`. */
+export function codexLoginDirectory(env: Readonly<Record<string, string | undefined>>, home: string): string {
+  return dirname(operatorCodexAuthPath(env, home))
+}
+
 /**
- * Copies the operator's Codex subscription login into `codexHome`, the
+ * Copies the person's Codex subscription login into `codexHome`, the
  * generated directory an agent's CODEX_HOME names, as `auth.json` with mode
  * 0600. It is a copy, never a symlink, so nothing the agent writes reaches the
  * operator's own login. With no login to copy it throws, naming the path;

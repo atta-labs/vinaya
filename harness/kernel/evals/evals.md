@@ -1129,11 +1129,20 @@ mode the same fakes record every step.
 
 Subscription quota use is read per trial from the vendor's own rate-limit
 readings in that trial's stream, of one window only (Codex's primary window,
-Claude Code's five-hour window): the after reading minus the before reading.
-Equal readings consume zero. A trial without both readings, or whose window
-reset between them, has unavailable (`null`) quota, never inferred from other
-numbers; a suite-and-adapter run sums the measured trials and counts the
-unavailable ones in `quotaUnavailableTrials`.
+Claude Code's weekly window, `seven_day`): the after reading minus the before
+reading. The unit differs by adapter: a Codex figure is in percentage points,
+a Claude figure a share from 0 to 1. Claude Code's lines are read by the
+subscription-limit reader (`harness/kernel/adapters/agents/README.md`), and
+its weekly figure comes in whole points, so equal readings say only that less
+than one point was used: a Claude trial with equal readings is unavailable,
+while equal Codex readings consume zero. A trial with fewer than two readings,
+a fall between them or a reset of its window has unavailable (`null`) quota,
+never inferred from other numbers. The figure includes every other use of the
+same subscription during the trial. A suite-and-adapter run sums the measured
+trials and counts the unavailable ones in `quotaUnavailableTrials`.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/step-one.ts contains:'claude-code': 'seven_day' -->
+
 The executable entry point loads the pinned development corpora, stages
 each task through the harness isolation boundary, launches the production
 subscription adapter, and applies the suite's pinned grader — the generic
