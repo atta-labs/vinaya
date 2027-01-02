@@ -80,9 +80,14 @@ export function reportHeader(body: string): string {
   return at === -1 ? report : report.slice(0, at)
 }
 
+/** `body` with code and HTML comments blanked, every position kept: the markup the page renders. */
+export function renderedText(body: string): string {
+  return maskCode(body).replace(LAYOUT_COMMENT, blankedText)
+}
+
 /** Whether `body` renders a folded block. */
 export function hasAccordion(body: string): boolean {
-  return /<details\b/i.test(maskCode(body).replace(LAYOUT_COMMENT, blankedText))
+  return /<details\b/i.test(renderedText(body))
 }
 
 export type BriefSectionResult = { status: 'pass' | 'fail'; errors: string[] }

@@ -3597,3 +3597,49 @@ describe('the summary on an immediate publication', () => {
     expect(world.bodyWrites).toEqual([])
   })
 })
+
+describe('an Evidence refresh that cannot convert an earlier-layout body', () => {
+  const refusal = async (overrides: Record<string, unknown>) => {
+    const world = makeWorld({ pr: { number: 7 }, prBody: PR_BODY })
+    const deps = { ...fakeDeps(world), ...overrides }
+    const result = await createLiveDeveloperContext(
+      paramsFor(world, createLivePublicationState(BASE), deps)
+    ).refreshEvidence()
+    if (result.ok) throw new Error('the refresh was not refused')
+    return { error: result.error, world }
+  }
+
+  test('an unreadable task asks for the same call again, not for a new body', async () => {
+    const { error, world } = await refusal({
+      readLinkedTask: async () => {
+        throw new Error('the tracker refused')
+      }
+    })
+    expect(error).toMatchObject({
+      errorClass: 'dependency_unavailable',
+      check: 'linked-task',
+      effectState: 'not_started'
+    })
+    expect(world.bodyWrites).toEqual([])
+  })
+
+  test('a code host that does not answer the write is an outage to wait out', async () => {
+    const { error } = await refusal({
+      updatePrBody: async () => {
+        throw new Error('gh: Service Unavailable (HTTP 503)')
+      }
+    })
+    expect(error).toMatchObject({
+      errorClass: 'dependency_unavailable',
+      retryDisposition: 'after_reset',
+      check: 'pr-body'
+    })
+  })
+
+  test('a body the checks refuse is still a refusal of the body', async () => {
+    const { error } = await refusal({
+      validatePrBodyForCreate: async () => [{ check: 'body-shape', message: 'refused', group: 'other' }]
+    })
+    expect(error).toMatchObject({ errorClass: 'policy_refusal', check: 'pr-body' })
+  })
+})

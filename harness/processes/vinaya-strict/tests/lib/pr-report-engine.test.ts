@@ -909,8 +909,9 @@ exit 1
         }
       })
     )
-    fixtureGit(cwd, 'init', '-q', '-b', 'fix/clean-body')
+    fixtureGit(cwd, 'init', '-q', '-b', 'main')
     fixtureGit(cwd, 'commit', '-q', '--allow-empty', '-m', 'init')
+    fixtureGit(cwd, 'checkout', '-q', '-b', 'fix/clean-body')
     const originalCwd = process.cwd()
     const saved = { PATH: process.env.PATH, PR_BODY: process.env.PR_BODY, PR_NUMBER: process.env.PR_NUMBER }
     process.chdir(cwd)
@@ -922,6 +923,66 @@ exit 1
       ).rejects.toThrow('process.exit(1)')
       expect(readFileSync(writes, 'utf8')).toBe('')
       expect(readFileSync(store, 'utf8')).toBe(live)
+    } finally {
+      process.chdir(originalCwd)
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }, 30000)
+})
+
+describe('pr report --push converting a body whose Evidence is stale', () => {
+  it('sends one whole write, the summary and the new block together', async () => {
+    const cwd = tempCwd()
+    const store = join(cwd, 'live.md')
+    const writes = join(cwd, 'writes.log')
+    const live = ['## Evidence', '', '<!-- VINAYA:EVIDENCE:START -->', 'old', '<!-- VINAYA:EVIDENCE:END -->', ''].join(
+      '\n'
+    )
+    writeFileSync(store, live)
+    writeFileSync(writes, '')
+    writeFileSync(
+      join(cwd, 'gh'),
+      `#!/bin/sh
+if [ "$1 $2" = "pr view" ]; then
+  case "$*" in *title*) echo 'Fix: x' ;; *) cat '${store}' ;; esac
+  exit 0
+fi
+if [ "$1 $2" = "pr edit" ]; then
+  echo write >> '${writes}'
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--body-file" ]; then cp "$2" '${store}'; fi
+    shift
+  done
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 }
+    )
+    writeFileSync(
+      join(cwd, 'vinaya.config.json'),
+      JSON.stringify({ rings: { ring1_forgeWriteInterception: false, ring2_asyncAudits: false } })
+    )
+    fixtureGit(cwd, 'init', '-q', '-b', 'main')
+    fixtureGit(cwd, 'commit', '-q', '--allow-empty', '-m', 'init')
+    fixtureGit(cwd, 'checkout', '-q', '-b', 'fix/clean-body')
+    const originalCwd = process.cwd()
+    const saved = { PATH: process.env.PATH, PR_BODY: process.env.PR_BODY, PR_NUMBER: process.env.PR_NUMBER }
+    process.chdir(cwd)
+    process.env.PATH = `${cwd}:${saved.PATH ?? ''}`
+    delete process.env.PR_NUMBER
+    try {
+      await expect(
+        callNeverExiting(() => prReportCommand(['--push', '383'], { gateRunner: () => PASSING_GATES }))
+      ).rejects.toThrow('process.exit(0)')
+      expect(readFileSync(writes, 'utf8')).toBe('write\n')
+      const sent = readFileSync(store, 'utf8')
+      expect(sent.startsWith('This change covers x.\n\n# Details for the agents\n\n## Evidence'), sent).toBe(true)
+      expect(sent).toContain('Head:')
+      expect(sent).not.toContain('\nold\n')
     } finally {
       process.chdir(originalCwd)
       for (const [key, value] of Object.entries(saved)) {

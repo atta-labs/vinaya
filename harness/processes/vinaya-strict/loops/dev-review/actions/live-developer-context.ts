@@ -534,6 +534,45 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       return null
     }
   }
+  // Converts an earlier-layout body before an Evidence refresh. A task that cannot be read or a code host that does
+  // not answer leaves the body as it is to be tried again; only a body the checks refuse asks for a new one.
+  const convertForRefresh = async (
+    prNumber: number,
+    live: string
+  ): Promise<{ ok: false; error: ReturnType<typeof devToolError> } | null> => {
+    const failed = (
+      errorClass: 'dependency_unavailable' | 'policy_refusal',
+      effectState: 'not_started' | 'uncertain',
+      check: string,
+      error: unknown,
+      fix: string
+    ) => {
+      const reason = error instanceof Error ? error.message : String(error)
+      return isGitHubOutageText(reason)
+        ? forgeOutageRefusal(check, reason, effectState)
+        : { ok: false as const, error: devToolError(errorClass, 'same_attempt', effectState, check, reason, fix) }
+    }
+    const again = 'Call refresh_evidence again; the pull request body is converted first.'
+    let linked: LinkedTask
+    try {
+      linked = await readLinkedTask(() => d.readLinkedTask(task))
+    } catch (error) {
+      return failed('dependency_unavailable', 'not_started', 'linked-task', unreadableTaskReason(error), again)
+    }
+    let converted: string
+    try {
+      converted = await governedBody({ ...scope, d: { ...d, readLinkedTask: async () => linked } }, live)
+    } catch (error) {
+      const fix = 'Replace the body with update_pull_request_body, then call refresh_evidence again.'
+      return failed('policy_refusal', 'not_started', 'pr-body', error, fix)
+    }
+    try {
+      await d.updatePrBody({ prNumber, body: converted, repo })
+    } catch (error) {
+      return failed('dependency_unavailable', 'uncertain', 'pr-body', error, again)
+    }
+    return null
+  }
   // The Principal scope boundary check: `null` when the run was not continued by a non-scope ruling, or when every
   // changed path lies inside the frozen Surface; otherwise the refusal naming the first path outside it and the ruling.
   // A continuation or Surface that cannot be read refuses too — the guard never passes on a failed read.
@@ -1708,21 +1747,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         live = null
       }
       if (live !== null && isEarlierLayout(live)) {
-        try {
-          await d.updatePrBody({ prNumber, body: await governedBody(scope, live), repo })
-        } catch (error) {
-          return {
-            ok: false,
-            error: devToolError(
-              'policy_refusal',
-              'same_attempt',
-              'not_started',
-              'pr-body',
-              error instanceof Error ? error.message : String(error),
-              'Replace the body with update_pull_request_body, then call refresh_evidence again.'
-            )
-          }
-        }
+        const converted = await convertForRefresh(prNumber, live)
+        if (converted !== null) return converted
       }
       const result = await d.refreshPrEvidence({
         worktreePath: worktree,

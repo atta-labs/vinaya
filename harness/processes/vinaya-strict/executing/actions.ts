@@ -4234,7 +4234,12 @@ export async function writeLiveRecord(
   const base = isEarlierLayout(current)
     ? await completedForWrite(
         current,
-        () => (task.bound?.readLinkedTask ?? readTask)(task.issueNumber),
+        async () => {
+          if (task.bound?.readLinkedTask) return task.bound.readLinkedTask(task.issueNumber)
+          // The tracker answers a `null` body for an Issue with none, which is a read that succeeded.
+          const linked = await readTask(task.issueNumber)
+          return { title: linked.title, body: linked.body ?? '' }
+        },
         (completed, linked) => (task.bound?.validateLiveBody ?? liveBodyRefusal)(task, completed, linked)
       )
     : current

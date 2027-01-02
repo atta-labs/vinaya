@@ -9,6 +9,7 @@ import { summaryOf, withoutSummary } from '@harness/workflow/tools/task-contract
 import {
   DETAILS_HEADING,
   hasAccordion,
+  renderedText,
   splitPrBody,
   visibleText,
   withoutDetailsHeadings
@@ -25,6 +26,8 @@ const WORD_JOINER = '\u2060'
 const MARKUP = /[<&]/
 const OPENING_PUNCTUATION = /^[([{"']*/
 const CLOSING_PUNCTUATION = /[)\]}"'.,;:!?]*$/
+/** A bold report header label opening a summary line: written plain, so the summary is never read as report. */
+const HEADER_LABEL = /^\*\*(For|Project(?:\(s\))?|Tier)(?::\*\*|\*\*:)/i
 /** A line start Markdown reads as a heading, quote, table, list, rule, underline or link definition. */
 const STRUCTURE = /^(?:#|>|\||[-+*](?:\s|$)|=+\s*$|-{2,}\s*$|(?:[-_*]\s*){3,}$|\[[^\]]*\]:)/
 
@@ -36,7 +39,8 @@ const STRUCTURE = /^(?:#|>|\||[-+*](?:\s|$)|=+\s*$|-{2,}\s*$|(?:[-_*]\s*){3,}$|\
 function shownLine(line: string): string {
   const out: string[] = []
   // The author's own backticks go first: a span opened here must never pair with one of theirs.
-  for (const word of line.replace(/`|~{3,}/g, '').split(/\s+/)) {
+  // Backticks first: removing them can join tildes into a fence, which the second pass then takes out.
+  for (const word of line.replace(/`/g, '').replace(/~{3,}/g, '').split(/\s+/)) {
     if (word === '') continue
     if (!HAS_NUMBER.test(word) && !MARKUP.test(word)) {
       out.push(word)
@@ -50,7 +54,7 @@ function shownLine(line: string): string {
       code = `${out.pop()} ${code}`
     out.push(`${open}\`${code.replace(REFERENCE_NUMBER, `$1${WORD_JOINER}`)}\`${close}`)
   }
-  const shown = out.join(' ')
+  const shown = out.join(' ').replace(HEADER_LABEL, '$1:')
   return STRUCTURE.test(shown) ? `\\${shown}` : shown
 }
 
@@ -119,7 +123,8 @@ export function withoutDriverSummary(report: string): string {
 }
 
 /** What only a report holds: text above the heading that holds it is kept, never replaced as a summary. */
-const REPORT_CONTENT = /<!--|^[ \t]*##|^\*\*[^*\n]+:\*\*|^[ \t]*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?[ \t]+#\d/im
+const REPORT_CONTENT =
+  /<!--|^[ \t]*##|^\*\*(?:For|Project(?:\(s\))?|Tier)(?::\*\*|\*\*:)|^[ \t]*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?[ \t]+#\d/im
 
 /** The report of `body`: everything a reviewer is given, in either layout. */
 export function reportOf(body: string): string {
@@ -142,9 +147,10 @@ export type CompletedBody = { ok: true; body: string } | { ok: false; reason: st
  */
 export function completeBody(body: string, preamble: string): CompletedBody {
   const composed = composePrBody(body, preamble)
-  const visible = visibleText(composed)
+  // Only a block the page renders is dropped: an example inside code or a comment stays as written.
+  const rendered = renderedText(composed)
   const empty = [...composed.matchAll(/<details\b[^>]*>\s*<\/details\s*>[ \t]*\r?\n?/gi)].filter(
-    (m) => visible[m.index] === ' '
+    (m) => rendered[m.index] === '<'
   )
   const cleaned = empty.reduceRight((rest, m) => rest.slice(0, m.index) + rest.slice(m.index + m[0].length), composed)
   if (hasAccordion(cleaned))
