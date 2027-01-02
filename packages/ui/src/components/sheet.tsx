@@ -28,23 +28,42 @@ const sideClasses =
   'data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=right]:translate-x-[2.5rem] data-[side=right]:data-enter:translate-x-0 data-[side=right]:sm:max-w-sm ' +
   'data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=top]:translate-y-[-2.5rem] data-[side=top]:data-enter:translate-y-0'
 
+// A drawer of the screen's content: it stands under the top bar (3.5rem), which stays clear and unblurred, and slides in
+// from the right edge, whole and opaque. With reduced motion it fades where it stands.
+const contentClasses =
+  'data-[side=right]:top-14 data-[side=right]:h-auto data-[side=right]:translate-x-full data-[side=right]:data-enter:translate-x-0 ' +
+  'opacity-100 duration-250 data-enter:duration-350 ' +
+  'motion-reduce:opacity-0 motion-reduce:data-enter:opacity-100 motion-reduce:data-[side=right]:translate-x-0'
+
 type SheetContentProps = Omit<Ariakit.DialogProps, 'store'> & {
   side?: SheetSide
   showCloseButton?: boolean
+  /** `content`: a drawer from the right that stands under the page's top bar and slides in. */
+  within?: 'screen' | 'content'
 }
 
-function SheetContent({ className, children, side = 'right', showCloseButton = true, ...props }: SheetContentProps) {
+function SheetContent({
+  className,
+  children,
+  side = 'right',
+  showCloseButton = true,
+  within = 'screen',
+  ...props
+}: SheetContentProps) {
   return (
     <Ariakit.Dialog
       data-slot='sheet-content'
       data-side={side}
       unmountOnHide
-      backdrop={<div data-slot='sheet-overlay' className={overlayClasses} />}
+      data-within={within}
+      // Ariakit writes the backdrop's edges on the element, so the room left for the bar has to win over them
+      backdrop={<div data-slot='sheet-overlay' className={cn(overlayClasses, within === 'content' && 'top-14!')} />}
       className={cn(
         LAYER.popup,
         'fixed flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground outline-none',
         'opacity-0 transition-[opacity,translate] duration-200 ease-in data-enter:opacity-100 data-enter:duration-300 data-enter:ease-out motion-reduce:transition-opacity',
         sideClasses,
+        within === 'content' && contentClasses,
         className
       )}
       {...props}

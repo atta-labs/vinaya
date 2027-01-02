@@ -57,7 +57,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | The button that opens how the page looks, in a bar | `ThemeButton` as `NavigationMenuTrigger render={<ThemeButton />}`, its window a `NavigationMenuContent` | `themes`, `still` | `packages/ui/src/components/theme-button.tsx` |
 | Views of one thing in one place | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | `variant` on the list (`steps` for exactly three steps; `text` for many or long names: one line that scrolls); `change='swap'` when panels hold text, code or tables | `packages/ui/src/components/tabs.tsx` |
 | One thing shown larger, the page waiting | `Dialog`, `DialogContent`, `DialogTitle` | — (width by class) | `packages/ui/src/components/dialog.tsx` |
-| A panel from the edge of the screen | `Sheet`, `SheetContent`, `SheetTitle` | `side` | `packages/ui/src/components/sheet.tsx` |
+| A panel from the edge of the screen | `Sheet`, `SheetContent`, `SheetTitle` | `side`; `within='content'` for a drawer under the top bar that slides in from the right | `packages/ui/src/components/sheet.tsx` |
 | Actions behind a button. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. | `DropdownMenu`, `DropdownMenuContent`, `DropdownMenuRadioItem` | — | `packages/ui/src/components/dropdown-menu.tsx` |
 | One value or several from a list, kept readable | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` | `variant`, `chosen` on the trigger | `packages/ui/src/components/select.tsx` |
 | One line to type in | `Input` | — | `packages/ui/src/components/input.tsx` |

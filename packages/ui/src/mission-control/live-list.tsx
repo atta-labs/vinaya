@@ -1034,6 +1034,7 @@ export function LiveList({
       </KeepPlace>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent
+          within='content'
           showCloseButton={false}
           className='flex flex-col gap-0 bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-190'
         >
