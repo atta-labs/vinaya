@@ -26,4 +26,4 @@ Every migrated component has evidence that it behaves at least as well on the ne
 
 ## Where it is applied
 
-`apps/cli/specs/dev-review-evaluation-program.md` defines the required evaluation fields for each migrating component and the module-by-module migration gate. The decision is upheld by review today: no check yet refuses a component that moves without its evaluation.
+`harness/kernel/evals/dev-review-evaluation-program.md` defines the required evaluation fields for each migrating component and the module-by-module migration gate. The decision is upheld by review today: no check yet refuses a component that moves without its evaluation.
