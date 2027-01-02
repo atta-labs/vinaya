@@ -2,6 +2,15 @@
 
 The schema every process definition satisfies (`process.schema.json`): `id`, `version`, `roles`, and exactly one of `flow` or `flows` (Flow files by key, with an optional `default_flow`). Belongs to the "Any Process, One Harness" project.
 
+## What a process definition may say
+
+Sequence, yes: which step runs next, what fans out, where a decision sends the run. Predicates, never: what counts as clean, whether two things are still equal, when a loop has stopped making progress, which class of problem an escalation is. A definition that absorbs conditions becomes a programming language with no type checker, debugger or tests.
+
+A Flow step's decision names the step it examines, where each outcome routes, and a ceiling on revisions. The condition itself is code: the process registers it under the deciding step's id, and the runtime hands it to the executor.
+
+<!-- VINAYA:CLAIM: packages/vinaya-engine/src/flow/flow-schema.ts contains:export const StepDecisionSchema = z.object({ -->
+<!-- VINAYA:CLAIM: harness/kernel/loops/runtimes/engine/run-process.ts contains:decisionPredicates: { ...options.bindings.decisions }, -->
+
 ## What a process provides
 
 A process may also declare `provides`, naming everything else it supplies. Every value is a path inside the process folder:

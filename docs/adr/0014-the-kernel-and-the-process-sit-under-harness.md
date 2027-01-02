@@ -66,7 +66,9 @@ These rules decide where a file goes:
 
 - The kernel never names a process or a role.
 - A driver that imports the process's round assessment, chooses its reviewers or interprets its stops belongs to the process, whichever runtime runs it.
-- A tool's code lives by what it knows: generic code under the kernel's `tools/`, Vinaya-only code under the process's `tools/`.
+- A tool's code is placed first by what it knows: generic code on the kernel's side, Vinaya-only code on the process's. It is then placed at the lowest common folder of its callers: the `tools/` folder of that side when callers share nothing lower, a role's own `tools/` folder when only that role calls it.
+- Only a role the harness launches, one listed in `roles` in `process.yaml`, gets a grants file and an output schema. An interactive role gets doctrine alone, with neither; a `tools/` folder of its own is code, placed by the rule above.
+  <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/process.yaml contains:# The role folders the harness launches; each is declared by its folder name under provides.roles. -->
 - The check runner, its registry and its rings are the kernel's; which checks run is the process's.
 - Tracker and code-host adapters are the kernel's; how a task writes its dependency and conflict edges is the process's.
 - Tests that prove a kernel guarantee live under the kernel, tests of Vinaya policy live under the process, and a test that loads both is an integration test that lives with the process.
