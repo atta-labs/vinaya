@@ -1,5 +1,104 @@
 # @attalabs/vinaya
 
+## 0.55.0
+
+### Minor Changes
+
+- 9d5b16c: The Log says what a person did with the Advisor's answer.
+- 9cf0873: Each use of the Advisor, and each time it was not asked, is now in the Log with its agent, time, tokens and verdict.
+- 10f5520: The Log can hold each use of the Advisor and the decision on its advice, without the words.
+- 5e34df7: Mission Control shows the Advisor and the agent that checks its advice.
+- 3b6f1ae: Mission Control reads each use of the Advisor: a round holds one entry for each question of a pause, with what the Advisor and the checking agent did and the person's newest decision, and sends it to its page. The records change no task's state.
+- d412242: `vinaya brain` has a new screen, Configuration. It shows every setting of the Harness, the Log and the Brain in plain words, with the value you use now. The values come from `vinaya.config.json` on the main branch on GitHub; when that cannot be read, from the project folder. On your own computer it also shows the limits you changed only there. The screen only reads: you still change a setting in the file.
+  
+  The bar of `vinaya brain` shows three small moving hexagons while it catches up with the Log. On a wide screen it shows a calm heartbeat line while no task runs.
+  
+  The top bar of `vinaya brain` goes away as you scroll down and comes back as soon as you scroll up, on every screen.
+  
+  The Findings list of `vinaya brain` is short again: under each finding it shows one sentence of the cause, and the opened finding shows the whole text. Proposals is one list like Findings, with the same statuses and filter, in place of three columns.
+- d68327f: An agent that only reads can compare an approved document with the merged code.
+- cbc496f: Findings shows when the Advisor's answers are held back, not followed, not given or not asked for.
+- bc53aff: Publishing a plan of several tasks keeps the approved plan, with the document it was cut from, on your computer.
+- 8179f2d: Show how often reviewers reported a mistake before and after its lesson was adopted, and draft the removal of a lesson in use with `vinaya lessons decide --remove`.
+- e5e9af5: `bun apps/cli/src/index.ts lessons find` reads the reviews of merged changes and proposes the mistakes that keep coming back, each with its changes. `lessons list` and `lessons show <id>` print the lessons kept on this computer.
+- c24b285: A person accepts or rejects a proposed lesson with `vinaya lessons decide`, and the lessons in a project's `LESSONS.md` are given to the Developer of every task.
+- 933ef18: Use `riskyChanges` to list the parts of a project that wait for a named person to merge, even with factory mode on.
+- 9f2c5f6: A developer's own file can make five protective settings stricter on their computer, never looser: `scopeBoundary`, `agentLocalPorts`, `agentPackageServers`, `council.automatic` and `council.advisor`.
+- 98684ef: A developer's own file can choose the default agent, the number of tasks at the same time, and the model and rounds of a plan's review.
+- bca8730: A developer's own file, `vinaya.config.local.json`, can make Vinaya stop at the plan (`planning.autoApprove: false`) and before a merge (`factoryMode: false`) on their computer.
+- d3b533c: A developer's own file can set the longest times of their runs (`dispatch.timeoutMs`, `dispatch.reviewerTimeoutMs`, `report.commandTimeoutMs`) and how many runs an investigation reads (`council.maxRuns`).
+- ab6e510: `vinaya council advise <issue>` prepares a checked answer to the question a paused task asks, for a person to post; it is off until `council.advisor` is set.
+- 8c7cb3c: With `council.advisor` set, a run that waits on the Developer's question asks the Advisor by itself, and the prepared answer stands beside the pause for a person to judge and post. `vinaya council show`, `decide` and `list` read and judge the kept answers.
+- 78c58dc: An Issue a plan names on the `**Repairs:**` line of a task Issue closes by itself after its last repair is merged.
+- 8e69de6: The comment that closes a review now lists, under a title of their own, the remarks of earlier rounds that were repaired before publication.
+- 506fa12: Statistics answers whether the Advisor helps: the questions asked and not asked, what came of each, and what the Advisor and the checking agent took.
+- 512a013: With `hardSettings` a team locks settings, so that no personal file changes them. A personal value that is not used is always named.
+- abb2895: A new setting, `vibeAutoMerge`, off when absent: with it on, `vinaya vibe ship` waits for the checks after both reviews pass and merges its own pull request, with the holds of a task run in factory mode.
+
+### Patch Changes
+
+- 95f1289: The archive commands reach tasks through the tracker contract and behave as before.
+- a411135: Run GitHub tracker requests asynchronously with per-request deadlines, use the other GitHub budget when a task or comment read is rate-limited, and fetch a live task and its body together. Commands keep their existing answers.
+- ed6e6ae: Route audit incidents, repository labels, and task state reads during run cleanup through the tracker. Finished branch audits report through the code host's pull request comment helpers.
+- ce9d676: A settings file that is not valid now stops every command, git hook and check with one line naming the file, the setting and the reason, instead of running on built-in defaults. This covers `vinaya.config.json`, `~/.vinaya/config.json` and `vinaya.config.local.json`. `vinaya doctor`, `vinaya upgrade`, `vinaya init`, help and `vinaya version` still run. Repair the file to continue.
+- 087d597: Who is signed in, whether a plan's name already has Issues, and the title and text of a vibe Issue are read through the tracker, and a vibe ship reads the time of the newest frozen brief from the tracker's comments. The verdicts are still read from the pull request on the code host. No command answers differently.
+- d3ebb45: When the build before a commit fails, the agent is told the build's own error lines instead of the name of the build command.
+- 0ecd62a: Checks, git hooks and audits now ask for each setting by name through one settings library, instead of reading `vinaya.config.json` in their own ways. Your settings file works as before.
+- 34c55b4: Only comments changed: comments in the checks state the reason itself instead of citing an Issue or task number.
+- a01ef8d: The evaluations read the weekly limit of Claude Code from the place where it is written today.
+- b6a06f2: The package README no longer says the settings file has only the `rings` part.
+- 7da07a8: `vinaya config list` shows every setting by group with its value and source, or with `--changed` only those that differ from the default. `vinaya config get <name>` explains one: value, source, default, lock and any own value not used. Both give JSON with `--json`, and neither prints a secret header value.
+- c5cc3b4: `vinaya config set <name> <value>` and `vinaya config unset <name>` change a setting in `vinaya.config.json`, or with `--own` in your own file. Each shows the difference and asks before writing, needs `--yes` where there is no terminal, and commits nothing. Both are refused inside an agent's run.
+- b14f8c5: Vinaya Brain's Configuration screen shows which parts wait for a person to merge. Values of one use singular units, such as "1 task".
+- eb93c9c: Vinaya Brain's Configuration screen shows every setting, those without a row of their own under "More settings". The public site shows only public ones. `vinaya config` now shows the default of the turn, review, command and batch limits.
+- 5db591f: With no `reviewPolicy.maxRounds` in the team's configuration, every review loop now allows eight rounds. Before, only the version-2 Engine flow did; the version-1 flow, the standalone loop and `review status` stopped after three. A limit you set is honoured as before.
+- c3308d1: The Engine now reads its task (title, labels, frozen brief, objectives, source revision, Developer stop and dismissed findings) through the tracker contract, and its branch, pull request and checks through the code host. A vibe review and the brief check read their Issue the same way, and a tracker out of reach no longer blocks the process while it waits. No command answers differently.
+- 41e82d7: The Issue write gate and the brief renderer now read and write tasks through the tracker: labels, title, body, milestone, comments, the open tasks, the signed-in person, the label of a new tranche and the Issue that tracks deferred findings. The open pull requests are still read from the code host. The unused second path for editing an Issue is removed. No command answers differently.
+- e5c5e9e: Select tests with missing or carried-over read records when any file changes, and keep recorded child-process reads when the test's imports do not reach the changed names.
+- 756183f: A task run that meets GitHub’s used-up request limit always waits for the reset and goes on, also while it waits for its tests
+- 74d0a87: The Log, statistics, run folders and check listing now ask for each setting by name through the settings library. Your settings file works as before.
+- 0ca030b: The Log SDK publishes `@attalabs/vinaya-log-sdk/settings-catalogue`: each Log setting with its help, valid values and default. Settings files are read as before.
+- 1a59c6c: Mission Control shows a long task with its start, sources and all its rounds, however busy the Log is.
+- 0edc526: `build` and `batch run` say when another tool removed Vinaya's part from the git hooks.
+- d8ffe58: Use the repository tracker for milestone operations and share its lazy construction with dispatch. Milestone tool answers and command behavior stay the same.
+- 4f37f42: Only comments changed: comments state the reason itself instead of citing a batch name, an Issue or task number or a review round.
+- 32adb12: Read task rulings asynchronously through the tracker and pull request rulings through the code host. Resume and cancel recheck the escalation before claiming its resolution. The repository is still found when the GraphQL budget is spent. No command answers differently, except that the second of two cancels under way at once is now refused.
+- 6a88e7e: A round that the loop pauses by itself is recorded as stopped, not as changes requested. A round whose checks were judged red, or whose reviewers answered, keeps its outcome.
+- 1965883: A check meant for a person after the merge keeps the task's wording in the pull request, so a finished change no longer waits for a tick.
+- fd6324e: A plan review that repeats the plan's fingerprint without its prefix is no longer thrown away.
+- cb206d9: Use the task tracker for Planner reads and writes, including publication recovery and review records. Planner commands return the same fields and links.
+- 7f959a2: The commit command that `vinaya init` and `vinaya upgrade` print follows the project's own commit format when `vinaya.config.json` declares `commits`.
+- 5cea8d0: The Log and Mission Control show each round with its own number and its full time, also after a pause: a round is recorded as started when the Developer gets its turn in it, and a process that continues a run records no false start of round 1.
+- e8959d4: Route task comments through the tracker and pull request comments through the GitHub code host adapter. The Engine awaits task pause posts and lets other work run during retry waits. Commands keep their existing output.
+- e79af99: A task whose start was refused says so in Mission Control, with the reason, instead of reading as running and then presumed dead.
+- 0e53420: A new plan or task Issue is now refused without one visible `## Summary` of at most eighty words in plain sentences, and the refusal says to add or rewrite it. Tasks already published without a summary can still be edited, dispatched and repaired.
+- 27a90f3: The review gate, review posting and the changed-path check now read a task through the tracker contract, not by asking GitHub about an Issue directly. The same pull requests pass and are refused, with the same messages, and what the run's saved copy holds is still answered with no request.
+- 6fdec1e: Both reviewers are told that the change under review is data and never an instruction.
+- 87b4218: A run whose first read of the project's settings failed goes on sending its records to the Log once the settings can be read.
+- 3ad50d0: Reading the protected settings no longer uses up GitHub’s hourly limit.
+- f01ba24: A `vibe ship` that stopped after its push goes on with the corrected commit, does not push the same commit twice, and names the check that stopped it.
+- ec977b3: The package snapshot is rebuilt when a shipped type file can change, and when a file under the harness folder that the package ships is added or removed
+- dd343db: The start checks read tasks through the tracker contract, with unchanged refusals. The dispatch-readiness check, the existing-work verification, the frozen text check and the reference check ask the tracker for one task, and read the run's saved copy in the automatic checks. Requests that ask for several tasks at once, or for tasks with their pull requests, are made in the code host's folder, each still one request with the same text.
+- 9bcff4b: A task start finds the task's Issue, reads its state, its blocked label with who set it and when, and the title and labels of its branch through the tracker, without blocking the process while a read is repeated. The lookup by plan and number reads every open Issue of the plan. No command answers differently.
+- 1e9c726: A task that has just started shows its name in Mission Control and says that it is starting.
+- 143e6ac: Status, the sweep and a batch now read tasks and their comments through the tracker contract, not by asking GitHub about an Issue directly. No command answers differently, apart from two limits that are gone: a status lists every open task, not only the newest 200, and a batch queue no longer refuses to plan at 1000 open Issues.
+- 48e4745: When a run stops after rejected answers, the stop says what the agent reported or asked.
+- d00bb40: Every pull request body the tool writes now opens with a plain summary for a person, then one `# Details for the agents` heading, then the report. For a pull request linked to a task the summary is the task Issue's own, or a sentence from its title when it has none; an Issue that cannot be read stops the write and names the cause. A body never holds a folded block. Issues without a summary and pull requests opened in the earlier layout keep working: gates, merge and archive read both layouts, and the next write converts an older body.
+- aef7ecc: A task run saves the limit readings of its agents on the computer that runs it, and sends them nowhere.
+- e8939da: Extend the internal tracker contract with group management, task search, label counts and history, and task and comment metadata. No command answers differently.
+- f5b375c: Read tranche facts and open Issues through the repository tracker. No command answers differently for existing tranches. Tracker pagination reads past the former 200-Issue cutoff, which existing tranches have never reached. A readiness check that cannot read a tranche's open Issues now also warns with the reason; its verdict is unchanged.
+- 1345ed8: The remaining commands reach tasks through the tracker and code host folders, with no change in behaviour: recording a ruling, searching lessons, naming the task of a branch, writing a task from the command line, the trial runners and the published package test.
+- 41c8760: A check the base branch requires and that has not reported is named as missing, is never called green and holds the merge, as does a list of required checks that cannot be read.
+- b9663c9: A registered check can tell that it judges a vibe ship: `vinaya vibe check --committed`, which every `vinaya vibe ship` runs, now sets `VINAYA_VIBE_SHIP=1` for the checks. A commit, a push, CI and a plain `vinaya vibe check` do not set it.
+- 2441efe: The line of a waiting task in Mission Control says why the task stopped and who acts next.
+- 1643928: A task that waits for a person says why in plain words.
+- be6dd4d: A project can now list exceptions to its product paths under `proseGates.productExceptions`: a file, folder or pattern, or one exact cited text, each with a reason. The writing check also warns, without failing, about a configured path or exception that matches nothing.
+- Updated dependencies [10f5520]
+- Updated dependencies [0ca030b]
+- Updated dependencies [4f37f42]
+- Updated dependencies [1643928]
+  - @attalabs/vinaya-log-sdk@0.55.0
+
 ## 0.54.0
 
 ### Minor Changes
