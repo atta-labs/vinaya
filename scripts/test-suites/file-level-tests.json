@@ -49,6 +49,7 @@
     "scripts/test-suites/local-run.test.ts": "runs gh repo view against the real GitHub CLI"
   },
   "review-round": {
+    "harness/processes/vinaya-strict/tests/checks-settings.test.ts": "holds checks, hooks and audits to reading settings through the library",
     "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts": "holds the loop scenarios and architecture invariants to the sources they name",
     "harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.test.ts": "holds the capability matrix, the module registry and the agent entry files to their contract",
     "apps/cli/tests/ci-shards.test.ts": "holds the CI test places to the test files of the command line",

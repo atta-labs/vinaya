@@ -17,7 +17,16 @@ function runsWithBrokenSettings(command: string, args: readonly string[]): boole
 /** Stops every other command on a broken settings file, before it does anything. */
 export function assertCommandSettings(command: string, args: readonly string[]): void {
   if (runsWithBrokenSettings(command, args)) return
-  ;(require('./config/compose.js') as ComposeModule).assertSettingsValid()
+  const compose = require('./config/compose.js') as ComposeModule
+  if (command !== 'config') {
+    compose.assertSettingsValid()
+    return
+  }
+  // `config` prints no header value, and a parser's words quote the file around the fault.
+  const broken = compose.findBrokenSettings()[0]
+  if (!broken) return
+  const detail = broken.detail.replace(/invalid JSON(?::| —).*$/s, 'invalid JSON')
+  throw new Error(compose.brokenSettingsMessage({ path: broken.path, detail }))
 }
 
 let servicesInstalled = false
@@ -126,6 +135,11 @@ export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
   const { formatVibeCheck, runVibeCheck: run } = await import('./vibe-check.js')
   const report = await run(input)
   return { ok: report.ok, text: formatVibeCheck(report) }
+}
+/** What `vinaya config` shows: every setting as it counts in `folder`, redacted. The catalogue loads here. */
+export async function readSettings(folder: string) {
+  const { readVinayaSettings } = await import('./config-command.js')
+  return readVinayaSettings(folder)
 }
 export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')

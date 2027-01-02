@@ -207,3 +207,24 @@ the log, and the job summary displays report lines as literal text.
   reported as well.
 - Exit `2` means there were no misses, but a failed step or a missing read
   record prevented a measurement.
+
+## A red night
+
+<!-- VINAYA:CLAIM: scripts/ci/nightly-report.ts contains:export const REPORT_LABEL = 'nightly-check-red' -->
+<!-- VINAYA:CLAIM: scripts/ci/nightly-report.ts contains:jobs.filter((job) => job.conclusion !== 'success') -->
+A red night of the selection safety check (`selection-safety.yml`) or the test
+independence check (`test-independence.yml`) shows up as an open Issue labelled
+`nightly-check-red`, one per check. The last job of each workflow runs
+`scripts/ci/nightly-report.ts` after all the others, for the default branch only,
+whether the run was scheduled or started by hand. A night is red when any job did
+not succeed, a cancelled, timed-out or skipped job included. The first red night
+opens the Issue with the date, the failed jobs, the report lines found in their
+logs and the link to the run; each later red night adds a comment with the same.
+A night on which every job succeeded adds one comment saying so, only once until
+the next red night, and writes nothing when no Issue is open.
+
+Closing the Issue is a person's act: whoever has dealt with what it reports
+closes it, and the next red night opens a new one. The reporter finds its Issue
+by the label, its own authorship and a hidden marker line naming the check, so
+keep the label and that line when editing it. A report job that fails turns the run red
+and leaves the check jobs' own results as they were.

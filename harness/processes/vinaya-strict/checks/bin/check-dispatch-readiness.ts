@@ -87,7 +87,7 @@ import { resolveDuplicateTasks } from '../../tools/task-contract/forge/list-task
 import { resolvePriorTrancheArchival } from '../../tools/prior-tranche-archival'
 import { createForgeSource } from '../../tools/sources/forge-adapter.js'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
-import { resolveTrustedPrincipals } from '../../integration/config/compose'
+import { trustedPrincipals } from '../../integration/config/read-settings'
 import {
   exitOnIncompleteForgeSnapshot,
   ForgeSnapshotIssueNotFoundError,
@@ -283,7 +283,7 @@ async function fetchIssueJson(issueNumber: number): Promise<TaskIssueRead> {
  */
 function resolveGatePrincipals(): string[] | null {
   try {
-    return resolveTrustedPrincipals()
+    return trustedPrincipals()
   } catch (err) {
     warnOnUnreadPrincipals(CHECK_NAME, err)
     return null

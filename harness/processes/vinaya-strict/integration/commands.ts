@@ -395,6 +395,30 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'config list',
+    needs: ['forge'],
+    description: 'List every setting by group with its value and where it comes from',
+    flags: [
+      { flag: '--changed', description: 'Only the settings whose value differs from the default' },
+      { flag: '--json', description: 'Enveloped JSON output (schema: 1)' }
+    ],
+    details: [
+      "It reads the checkout's files and the default branch's copy of `vinaya.config.json`, and changes nothing. When the default branch cannot be read it says so, shows this checkout's own values for the settings that are read there, and marks them `not trusted`.",
+      'A header value of the Log, a literal value in a check’s `env` and the query of a Log address are printed as `<redacted>`, as text and as JSON. The user and password of a Log address are left out.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'config get',
+    needs: ['forge'],
+    description: 'Explain one setting: its value, source, default, lock and any own value that was not used',
+    flags: [{ flag: '--json', description: 'Enveloped JSON output (schema: 1)' }],
+    details: [
+      'Run `vinaya config get <name>` with a name `vinaya config list` prints. It reads and redacts as `config list` does.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'doctor',
     needs: ['forge'],
     description: 'Diagnose hook, workflow, and config health — report only, never mutates',

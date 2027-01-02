@@ -58,7 +58,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/round-assess.ts",
-        "sha256": "21e98dc58cb1c8f2d5fa0bcfa535c74eaebf97da2d3b24c2304af38f93e63ce2"
+        "sha256": "573bb6034c17dc3696bcfe5d17c57aa4b1a349889e030d0da9bb9e74218b900d"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/security-scan-command.ts",
@@ -102,7 +102,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts",
-        "sha256": "552bcd73ed4d5005ede6f8ad2a3039a84f54b4e8f00225559a93bb13ae45f3ae"
+        "sha256": "ec074e007f18416ed25c26bba06709a2603263acce96d663cddee1e9fdb05b2d"
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/fakes.ts",
@@ -118,7 +118,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/types.ts",
-        "sha256": "08325852ec526f77d57bb6d46ae4021e792fb096e106cbd52f95bbffd65f3082"
+        "sha256": "39afbba3b9a239163a898388721bdc7f75e0739241ace553fe4368fc67257c73"
       }
     ]
   },

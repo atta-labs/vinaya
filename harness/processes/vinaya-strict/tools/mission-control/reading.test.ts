@@ -24,6 +24,8 @@ import {
   terminalTestCount
 } from './picture'
 import { createRecordFollow } from '../follow-records'
+import { writtenPauseCodes } from '@harness/kernel/log/fixtures/pause-codes'
+import { pauseWords, reasonWaitsOn } from '@harness/kernel/log/client/narration'
 import type { TerminalLine } from '../record-lines'
 import { rulingCommand } from '../task-contract/ruling-ordinal'
 import * as reading from './reading'
@@ -116,6 +118,111 @@ describe('the record reading — why a task that asks a person waits', () => {
       ask(unheard.log, kind)
       expect((await read(unheard.runId)).reason).toBe(sentence)
     }
+  })
+})
+
+describe('the record reading — the line of a waiting task', () => {
+  type Order = 'end after the pause' | 'end before the pause'
+  const ORDERS: Order[] = ['end after the pause', 'end before the pause']
+
+  /** A run as the loop records a decided pause: the stop for a person, the pause and the end of its round. */
+  async function pausedRun(code: string, order: Order, asked: boolean): Promise<TaskPicture> {
+    const { runId, log } = startRun(950)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
+    const end = () => log.round.ended({ outcome: 'changes_requested' })
+    if (order === 'end before the pause') end()
+    log.run.paused({ round: 1, why: code })
+    if (asked) log.person.asked({ kind: 'authority', key: 'q', why: 'escalation', startTime: T0 })
+    if (order === 'end after the pause') end()
+    return only(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)))
+  }
+
+  for (const asked of [true, false]) {
+    const which = asked ? 'with' : 'without'
+
+    for (const order of ORDERS) {
+      it(`gives the reason, the ${order}, ${which} a question`, async () => {
+        const task = await pausedRun('developer_turn_needs_ruling', order, asked)
+        expect(task.state).toBe('needs_you')
+        expect(task.nowLine).toBe('The loop paused for a person: the Developer needs a ruling.')
+      })
+    }
+
+    it(`holds the words of every pause code the loop writes, ${which} a question`, async () => {
+      for (const code of writtenPauseCodes()) {
+        const task = await pausedRun(code, 'end after the pause', asked)
+        const words = pauseWords(code) as string
+        expect({ code, holds: task.nowLine.toLowerCase().includes(words.toLowerCase()) }).toEqual({ code, holds: true })
+        expect(task.nowLine).not.toContain('Round 1 ended')
+        if (code.includes('_')) expect(task.nowLine).not.toContain(code)
+      }
+    })
+  }
+
+  // The state each newly worded code had while it had no words: none of them moves a task.
+  for (const code of [
+    'developer_refusal_cap',
+    'developer_blocked_recovery',
+    'developer_forge_outage',
+    'developer_rate_limited',
+    'halt'
+  ]) {
+    it(`leaves ${code} in the state of a code that is not known, ${ORDERS.length} orders`, async () => {
+      for (const order of ORDERS) {
+        for (const asked of [true, false]) {
+          const unknown = await pausedRun('a_reason_no_table_knows', order, asked)
+          const task = await pausedRun(code, order, asked)
+          expect(task.state).toBe(unknown.state)
+          expect(task.whoActs).toBe(unknown.whoActs)
+        }
+      }
+    })
+  }
+
+  it('says a person acts on refused work, and claims no one for a halt', async () => {
+    const refused = await pausedRun('developer_refusal_cap', 'end after the pause', false)
+    expect(refused).toMatchObject({
+      state: 'needs_a_look',
+      nowLine: "The loop paused for a person: the Developer's work was refused too many times."
+    })
+    const halted = await pausedRun('halt', 'end after the pause', false)
+    expect(reasonWaitsOn('halt')).toBeNull()
+    expect(halted).toMatchObject({ state: 'needs_a_look', nowLine: 'The loop paused: the pause names no reason.' })
+    const asked = await pausedRun('halt', 'end after the pause', true)
+    expect(asked).toMatchObject({
+      state: 'needs_you',
+      nowLine: 'The loop paused for a person: the pause names no reason.'
+    })
+  })
+
+  it('keeps the reason after the driver that paused has left', async () => {
+    const { runId, log } = startRun(951)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_refusal_cap' })
+    log.round.ended({ outcome: 'changes_requested' })
+    log.run.exited({ kind: 'paused', code: 0 })
+    expect(only(await readRun(runId)).nowLine).toContain('refused too many times')
+  })
+
+  it.each([
+    ['signal', 'The driver was stopped by a signal.'],
+    ['error', 'The driver exited with an error.']
+  ] as const)('does not say the loop goes on by itself once the driver left on %s', async (kind, line) => {
+    const { runId, log } = startRun(953)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'ruling_posted' })
+    log.round.ended({ outcome: 'changes_requested' })
+    log.run.exited({ kind, code: 1 })
+    expect(only(await readRun(runId))).toMatchObject({ state: 'needs_a_look', nowLine: line })
+  })
+
+  it('tells a round recorded as stopped as stopped in the story', async () => {
+    const { runId, log } = startRun(952)
+    log.round.started({ number: 1 })
+    log.round.ended({ outcome: 'stopped' })
+    const task = only(await readRun(runId))
+    expect(task.feed.at(-1)?.text).toContain('stopped before it was complete')
   })
 })
 
@@ -2572,7 +2679,7 @@ describe('the record reading — usage limit with a reset', () => {
 const RETRIED = [
   ['infrastructure', 'forge-timeout', 'the connection to GitHub failed'],
   ['developer_forge_outage', 'forge-unreadable', 'GitHub could not be read'],
-  ['developer_blocked_recovery', 'unknown', 'a step could not be carried out and the cause is not known'],
+  ['developer_blocked_recovery', 'unknown', 'the Developer reported a blocker, and the run checked that it is real'],
   ['developer_turn_no_adapter', 'agent-launch-failed', 'the agent failed to start or to finish']
 ] as const
 
@@ -2864,8 +2971,15 @@ describe('the record reading — the end of a vibe review', () => {
     nowLine: `${sentence[0]?.toUpperCase()}${sentence.slice(1)}.`
   })
 
-  const CHANGE = stopped('a reviewer asked for a change', SESSION, null)
-  const OPEN = stopped('a question from a reviewer is open')
+  const saying = (shape: ReturnType<typeof stopped>, next: string) => ({
+    ...shape,
+    nowLine: `${shape.nowLine} ${next}`
+  })
+  const CHANGE = saying(
+    stopped('a reviewer asked for a change', SESSION, null),
+    'The session that made the change acts next.'
+  )
+  const OPEN = saying(stopped('a question from a reviewer is open'), 'A person decides.')
   const WITHOUT = stopped('the review ended without both approvals')
 
   it.each([

@@ -23,6 +23,7 @@ import {
 } from './clock-window'
 import { RunningLight } from './running-light'
 import {
+  clockRound,
   lastSignClass,
   lastSignText,
   nowClass,
@@ -297,8 +298,7 @@ function Now({ row, now, animated, onOpen }: { row: BoardRow; now: number; anima
           {lastSignText(now, task)}
         </Text>
         <Text as='span' size='xs' tone='muted'>
-          Round {round?.n ?? 0} of {task.roundLimit ?? UNKNOWN},{' '}
-          {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
+          {clockRound(task)}, {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
         </Text>
         {task.state === 'needs_you' ? (
           <Button

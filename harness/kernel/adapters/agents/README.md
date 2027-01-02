@@ -2,6 +2,23 @@
 
 Adapters for coding agents. Belongs to the "Any Process, One Harness" project.
 
+## Subscription limits
+
+`subscription-limits.ts` gives the limits of a subscription as one kind of reading for both agents. It reads and returns; it saves nothing.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/subscription-limits.ts contains:export function readClaudeLimitLine( -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/subscription-limits.ts contains:send({ id: 2, method: 'account/rateLimits/read' }) -->
+- **Claude Code** (`readClaudeLimitLine`): from one `rate_limit_event` line of its stream, every window (`fastWeeklyPace` as one more), each part of the week, and the line's own time (`written_at`), or Vinaya's clock when the line has none; `takenAtFrom` says which.
+- **Codex** (`readCodexLimits`): the installed program is asked through `codex app-server` with `initialize` and `account/rateLimits/read`. No prompt is sent and no turn of a model starts. Codex reads the person's own login; Vinaya only names its directory and passes on no API key. The program is ended after the answer, or after 19 seconds without one.
+
+A reading holds windows (name, percentage from 0 to 100, reset time in seconds since 1970, status), parts of the week, and the time it was taken. A Codex window is named by its length: `five_hour`, `seven_day`, else its minutes. Codex gives no status and no parts of the week.
+
+**Never kept:** an identifier of an account, a session, a line or a part of the week, and a credit balance. A part of the week and a Codex subscription carry a label instead, an HMAC of the identifier under a key the caller gives (a secret of this computer): the same identifier and key give the same label, and the label does not give the identifier back. Of a field the reader does not know it keeps the name and the type of the value, and the value only when that is a number or a boolean; not even then for a name that speaks of an id, account, session, balance or credit. A name that is no plain word is replaced by its label.
+
+**Neither source is a published format.** A missing, changed or broken line or answer gives no reading and one of the fixed sentences of `LIMIT_REASONS`, which never holds text from either agent. No reading is ever a zero or an earlier figure in place of a missing one.
+
+**A Claude Code reading does not say which subscription it belongs to**: the line names none, so its `subscription` is `null`.
+
 ## The capability contract
 
 A role's `grants.yaml` declares what the role may do. It never names a vendor's tools; each adapter maps the declaration to its own built-ins. The schema is `RoleContract` in `manifest.ts`:

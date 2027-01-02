@@ -319,13 +319,13 @@ export type Decision =
     }
 
 /**
- * The journal's own outcome vocabulary — wider than `round_ended`'s
- * schema-constrained `green | changes_requested | escalated`: a round whose
- * processing triggered one of the assessment exits (max_rounds, confidence,
- * reappearance) records `'stopped'` here, even though the log
- * event for that same round still reports `changes_requested` (the schema
- * has no fifth value) — the journal, not the per-event log line, is where
- * the loop's own verdict on that round belongs.
+ * How a round ended, in the journal's `RoundRecord` and in the `round_ended`
+ * log event. `'stopped'` is a round the loop paused for a reason of its own:
+ * no check and no reviewer decided it. A round whose checks were judged red,
+ * or whose reviewers answered, keeps their outcome also when that leads to a
+ * pause; there the journal record can read `'stopped'` (the round cap, a
+ * reappearing or repeated finding, a repeated red gate) while the event keeps
+ * the judged outcome.
  */
 export type RoundOutcome = 'green' | 'changes_requested' | 'escalated' | 'stopped'
 
@@ -347,9 +347,8 @@ export type RoundOutcome = 'green' | 'changes_requested' | 'escalated' | 'stoppe
  *   - `'time_budget'` — the task's wall-clock budget ran out before this
  *     round reached review, so reviewers were never dispatched for it.
  *
- * `outcome` stays whatever the round would otherwise carry (both reasons are
- * `changes_requested` today), so the `round_ended` log event a reader parses is
- * unaffected — only the `RoundRecord` the journal carries changes.
+ * The reason is carried on the `RoundRecord` alone; the `round_ended` log event
+ * names only the outcome.
  */
 export type NotReviewedReason = 'checks_red' | 'low_confidence' | 'mechanical_failure' | 'time_budget'
 

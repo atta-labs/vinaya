@@ -47,7 +47,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { CHANGESET_RELEASE_BRANCH, isChangesetsReleasePr } from '../../tools/review-gate'
-import { loadTrustAnchorConfig, resolveReleaseActor } from '../../integration/config/compose'
+import { readDefaultBranch } from '../../integration/config/read-settings'
 import {
   exitOnIncompleteForgeSnapshot,
   snapshotPullRequest
@@ -80,13 +80,14 @@ function isExemptChangesetsReleasePr(prNumberStr: string | undefined): boolean {
   if (!Number.isFinite(prNumber)) return false
   const pr = fetchPr(prNumber)
   if (!pr || pr.headRefName !== CHANGESET_RELEASE_BRANCH) return false
-  // Only reached once the branch already matches — `resolveReleaseActor`
+  // Only reached once the branch already matches — reading `releaseActor`
   // triggers a SECOND network round-trip (the trust-anchor `vinaya.config.json`
   // fetch), which must not run on every ordinary PR just because it is one
   // of `isChangesetsReleasePr`'s three arguments. Found live in code review:
   // JS evaluates function arguments eagerly, so inlining it there
   // paid that fetch unconditionally, regardless of branch.
-  return isChangesetsReleasePr(pr.headRefName, pr.author?.login ?? null, resolveReleaseActor(loadTrustAnchorConfig()))
+  const releaseActor = readDefaultBranch().settings.get('releaseActor') as string
+  return isChangesetsReleasePr(pr.headRefName, pr.author?.login ?? null, releaseActor)
 }
 
 function main(): void {

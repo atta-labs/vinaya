@@ -1,6 +1,6 @@
 # The settings library
 
-`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's own readers, described in [README.md](README.md), do not use it yet.
+`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's checks, git hooks and audits read through it ([below](#checks-git-hooks-and-audits)), and so does `vinaya config`; the readers described in [README.md](README.md) do not use it.
 
 ## The catalogue
 
@@ -46,6 +46,36 @@ A group may be a setting itself, beside the settings inside it, as `logs` is. It
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/catalogue.ts contains:schema: z.number().int().min(least), -->
 The five `reviewPolicy` entries accept only what `resolveReviewPolicy` accepts, so a value it would refuse stops the whole opening. The openings apply no rule that joins two keys, such as `prePush.roundTests` needing `prePush.readyTests`. They do not require the keys of a group, such as `securityScan.command`, or refuse an unknown key. The configuration's schema keeps those rules. A time or capacity that the running code supplies itself, such as `dispatch.timeoutMs`, has no default in its entry.
+
+## Checks, git hooks and audits
+
+The Vinaya process's checks, git hooks and audits ask for each setting by its name, through the openings of `integration/config/read-settings.ts`. None of them opens or parses the settings file itself, apart from two kernel helpers they call, which read it as written: `computeVerificationContext` hashes its `prePush` group to decide whether a test result can be reused, and `installedHookDir` reads `managed` to find the hook folder. `scripts/ci/base-guard.ts` and `scripts/ci/config-probe.ts` stay as they are. The generated-output proof still parses the copy of the file that git holds at a ref.
+
+<!-- VINAYA:CLAIM: harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts contains:const config = json('vinaya.config.json') -->
+<!-- VINAYA:CLAIM: harness/kernel/gates/local-gate-control.ts contains:export function installedHookDir(repoRoot: string): HookDir { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutSettings(): UntrustedSettings { -->
+- **A setting of the checkout** comes from `checkoutSettings`. The configuration's composition first refuses a broken file in one line, with the rules that join settings, and a check writes that line as one check error. A caller that words its own refusal takes `checkedCheckoutSettings`. A locked setting's bad value in a person's own file stops nothing: only then is the default branch asked for the locks.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function teamFileSettings(): UntrustedSettings { -->
+- `teamFileSettings` reads the team's file alone, as the documentation gate does: with none, every default.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:const settings = openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutCopyAt(folder: string): CheckoutCopy | null { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function plannerExtraDomains(folder: string): string[] { -->
+- **The checkout's copy of a protected setting.** Some gates grade by the checkout's `gateCutovers`, and some scripts by its `principals`. `checkoutGateCutovers` and `checkoutCopyAt` give them that copy. `checkoutCopyAt` reads the file of one folder, never one above it nor the machine-wide one; the scripts' `principals` and the extra collision domains of a forge write come through it. The copy answers only those names and is not a `Settings`, so no caller that decides a merge can take it.
+- **The planner's extra collision domains** come from `plannerExtraDomains`, which takes the list as written: a bad value elsewhere in the file does not remove them.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function readDefaultBranch( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function trustedPrincipals( -->
+- **A setting of the default branch** comes from `readDefaultBranch`, or `trustedPrincipals` for `principals`. Each keeps what its caller does when the read fails: a fallback to the defaults, a refusal, or, for `principals`, no answer at all.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:if (group !== 'reviewPolicy') return setting -->
+These openings accept for a `reviewPolicy` setting what the configuration's schema accepts. A value only the review refuses stops the review, never a check that does not read it.
+
+## Listing and explaining
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:export async function readVinayaSettings( -->
+`vinaya config list` and `vinaya config get` read through `readVinayaSettings`, in the Vinaya process's `integration/config-command.ts`. It makes a trusted opening, with the default branch's fetch ended when it does not answer. The lock it reports is the lock list covering the setting's name or its group's. Values that may hold a credential are redacted before it returns them.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:const teamOnly = openTrustedSettingsText( -->
+When the default branch cannot be read, the `checkout` settings come from an untrusted opening. The others are read with this checkout's team file standing in for the default branch's copy, and are reported as not trusted. A value an own file chooses is left out there; one that tightens or removes counts. The checkout's list of locks is shown but locks nothing, since the team's is unknown.
 
 ## The openings
 
