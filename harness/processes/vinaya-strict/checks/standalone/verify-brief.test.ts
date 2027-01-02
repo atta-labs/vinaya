@@ -12,7 +12,7 @@ import { FROZEN_BRIEF_MARKER } from '../../tools/legacy-markers'
  * covered in `src/brief-validation.test.ts` — this file only asserts routing.
  *
  * Live failure being regressed: a standalone fix brief on `fix/brain-tranche-href`
- * shipped with no §7 documentation-update list and CI stayed green, because the
+ * shipped with no documentation-update list and CI stayed green, because the
  * branch-only bypass exempted every non-`task/*` branch before any section check
  * ran.
  */
@@ -67,7 +67,7 @@ git worktree add .worktrees/fix/x -b fix/x origin/main
 covered by a stop condition, choose the most reasonable option.
 `
 
-/** The exact live failure shape: a real brief whose §7 documentation-update list is absent. */
+/** The exact live failure shape: a real brief whose documentation-update list is absent. */
 const FIX_BRIEF_NO_DOC_LIST = FIX_BRIEF.replace(/## Documentation-update list[\s\S]*?(?=## Stop conditions)/, '')
 
 /** An ordinary non-task PR body — the exemption the bypass exists to protect. */
@@ -243,7 +243,7 @@ describe('verify-brief — grades the dispatched Issue comment, not PR_BODY, on 
   it('grades the frozen brief Issue comment body instead of PR_BODY when the two disagree', () => {
     const commentBody = `<!-- ${FROZEN_BRIEF_MARKER.old}:v1 -->\nBrief hash: abc123\n${TASK_BRIEF_CLOSING_12}`
     const path = fakeGhWithComments(commentBody)
-    // PR_BODY carries only `Closes #12` — nothing else. If verify-brief
+    // PR_BODY carries only the `Closes` line — nothing else. If verify-brief
     // graded PR_BODY directly (the old behavior) this would fail on every
     // missing section; it must grade the Issue comment instead and pass.
     const { code, output } = runCli([], { BRANCH: 'task/iter/12', PR_BODY: 'Closes #12\n', PATH: path })

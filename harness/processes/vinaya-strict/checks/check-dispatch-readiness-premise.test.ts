@@ -295,7 +295,7 @@ describe('check-dispatch-readiness: <tranche> <n> argument path (issue-661, O2)'
  * import) against real files on disk, proving the containment holds for
  * every escape a `Premise:` pin's `path` (parsed by the frozen, unmodified
  * `parsePremiseBlock` grammar, which imposes none itself) could otherwise
- * carry: an absolute path, a `..`-traversal path, and — round `3`, the
+ * carry: an absolute path, a `..`-traversal path, and the
  * escape `containedAbs` alone cannot see — a symlink whose textual path is
  * inside the root but whose target resolves outside it. `PREMISE_FILE` is an
  * adopter-wired env var that can point at PR-author-controlled content on
@@ -393,7 +393,7 @@ describe('checkPremiseReassertion — containment on the per-pin fileReader', ()
     }
   })
 
-  // Security re-review, round `3`: a symlink whose PATH is lexically inside
+  // A security finding: a symlink whose PATH is lexically inside
   // the containment root but whose TARGET resolves outside it — `containedAbs`
   // alone is a pure `node:path` computation with no filesystem access, so it
   // cannot see this; `readFileSync` follows the symlink transparently. Live

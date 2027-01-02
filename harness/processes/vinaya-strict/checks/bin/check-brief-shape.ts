@@ -266,7 +266,7 @@ async function main(): Promise<void> {
 
   // The resolved gate cutovers from the working-tree config — an absent
   // `gateCutovers` key resolves every field to `null` (no cutover: the gates
-  // apply from Issue/PR 1); this repo restates its own historical values.
+  // apply from the first Issue and PR); this repo restates its own historical values.
   // Read from `loadConfig`, not the trust anchor, for the reason in
   // `resolveGateCutovers`'s own doc comment.
   const gateCutovers = checkoutGateCutovers()
@@ -321,7 +321,7 @@ async function main(): Promise<void> {
   // `verify-brief.ts` (no PR number, authoring time) has no such exemption —
   // grandfathering is a CI rollout concern, not a grammar relaxation. The
   // cutovers come from `gateCutovers` (an absent key → all `null` → nothing
-  // grandfathered, every finding blocks from PR 1). A missing/unparseable
+  // grandfathered, every finding blocks from the first PR). A missing/unparseable
   // PR_NUMBER parses to `null`, which `partitionBriefErrorsByRollout` treats as
   // NOT grandfathered (fail-closed).
   const parsedPrNumber = Number.parseInt(process.env.PR_NUMBER ?? '', 10)

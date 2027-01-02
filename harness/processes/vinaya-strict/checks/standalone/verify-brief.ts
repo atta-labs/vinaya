@@ -21,7 +21,7 @@
  * bump) carries no brief and must not be forced to grow one — that is what the
  * bypass protects. But the branch name was the wrong proxy for it: a standalone
  * `fix/*` brief is a brief, and under the old branch-only rule it bypassed every
- * section check (a fix brief shipped with no §7 doc-update list and nothing
+ * section check (a fix brief shipped with no doc-update list and nothing
  * caught it). So `verify-brief` validates when the branch is `task/<tranche>/<n>`
  * **or** the body is brief-shaped (`isBriefShaped`), and bypasses only when
  * neither holds. `Closes #N` stays a task-branch-only requirement — see
@@ -226,7 +226,7 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
  * The Issue's `## Objectives` list `checkObjectivesCopy`/`checkObjectivesCoverage`
  * compare the brief's own section against — read live from the forge on a
  * task branch (`Closes #N`'s Issue), or the body's own section on a
- * standalone brief with no Issue to compare against (Traps: "the body's own
+ * standalone brief with no Issue to compare against ("the body's own
  * section when there is no Closes" is the one branch-dependent rule
  * here).
  *

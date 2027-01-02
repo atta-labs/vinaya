@@ -648,7 +648,7 @@ async function main(): Promise<void> {
     })
   }
   // An absent `gateCutovers.objectivesSinceIssue` resolves to `null` (no
-  // cutover — R1 grades every open Issue's `## Objectives` from Issue 1);
+  // cutover — R1 grades every open Issue's `## Objectives` from the first one);
   // this repo restates its own historical value so its pre-gate stock stays
   // green.
   const { objectivesSinceIssue } = checkoutGateCutovers()

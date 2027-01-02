@@ -14,7 +14,7 @@
  * `classifyLeftover`, `captureBaseline`/`compareToBaseline`,
  * `parsePremiseBlock`/`checkPremises`). No check logic lives here.
  *
- * One implementation per fact (§11 constraint) — reuses `deriveTrancheFromForge`,
+ * One implementation per fact — reuses `deriveTrancheFromForge`,
  * `hasProvenance`, `taskRefFromBranch`, `checkIssueRationale`, and
  * `fetchProvenance` (imported from `verify-coherence.ts`, where it is already
  * exported — not re-implemented here).
@@ -53,7 +53,7 @@
  *                      not run at all (crash, unparseable output) is never
  *                      compared as if it scored 0 — it fails the check
  *                      outright (fail-closed: no signal means no pass).
- *   --surfaces <globs>  Mechanically derive the §7 doc-update-list floor
+ *   --surfaces <globs>  Mechanically derive the doc-update-list floor
  * For a comma-separated list of intended surface
  *                      globs, by matching them against
  *                      `.vinaya/doc-owners`. Prints every fired

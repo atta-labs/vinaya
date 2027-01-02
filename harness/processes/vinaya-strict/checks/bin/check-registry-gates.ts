@@ -305,7 +305,7 @@ async function main(): Promise<void> {
     existsFn: existsSync
   })
 
-  // G1 and G2 (both re-graded blocking together) and
+  // G1 and G2 (both once report-only) and
   // G3/G4/G5/G6: blocking.
   emitResult(g1, true)
   emitResult(g2, true)
