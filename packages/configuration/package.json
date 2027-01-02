@@ -10,7 +10,8 @@
     "./reading": "./src/reading.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --isolate --timeout=60000"
   },
   "dependencies": {
     "@attalabs/harness": "workspace:*",
