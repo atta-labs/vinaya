@@ -22,12 +22,12 @@
  *      invariant); the only way two checks can behave differently is to be
  *      two different executables.
  *   2. `harness/processes/vinaya-strict/integration/artifacts.ts` (the `vinaya init` hook/
- *      workflow generator) is out of this task's surface — its generated
+ *      workflow generator) is left as it is — its generated
  *      pre-push hook body is `npx --no-install @attalabs/vinaya check --all`
  *      unconditionally, with no mode flag or env differentiation between a
  *      push-time and a PR-time invocation. Since `--all` runs every entry of
  *      the RESOLVED set (`coreCheckRegistry()` after config override/
- *      additive resolution, minus `ownWorkflow` entries), adding THIS check
+ *      additive resolution, minus `ownWorkflow` entries), registering THIS check
  *      as a new core entry makes it reachable from that unmodified hook body
  *      automatically — no `artifacts.ts` edit required. Two post-flip
  *      caveats on "every entry", both adopter-controlled: a config entry
@@ -36,8 +36,7 @@
  *      also the first place `OVERRIDE_DOCS` is honored anywhere in this
  *      CLI's check surface — `check-doc-coverage.ts` (the existing,
  *      PR-blocking entry) never calls `overrideActive` at all, a real,
- *      pre-existing gap versus `verify-docs.ts --pr`, left unchanged here
- *      (out of surface — see the PR body's Part 4 note).
+ *      gap versus `verify-docs.ts --pr`, left unchanged here.
  *
  * Pre-commit supplements the committed branch diff with staged paths only
  * when both hook markers are present; pre-push and CI use committed paths.

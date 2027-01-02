@@ -15,7 +15,7 @@ import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
  * Constructs a REAL commit via git plumbing (`hash-object` / `write-tree` /
  * `commit-tree`, isolated to a throwaway index via `GIT_INDEX_FILE` — never
  * touches this worktree's real index or working tree) containing a brand
- * new, synthetic tranche file with a task referencing Issue `#999999` —
+ * new, synthetic tranche file with a task referencing an Issue number
  * chosen specifically because it cannot possibly exist in the real forge.
  * If `loadTrancheFiles` read this task from anywhere OTHER than the
  * constructed commit's own content (e.g. fell through to a forge

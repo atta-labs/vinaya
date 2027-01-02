@@ -106,9 +106,9 @@ function toPosix(p: string): string {
  * absolute. `DOCTRINE_ROOT` (`resolveDoctrineRoot()`'s default) is an
  * absolute filesystem path — the sibling `check-reader-resolvable-prose.ts`
  * collects and reports directly off it, which leaks the developer's own
- * local checkout path into every finding's `file` field (review finding on
- * this check's own first PR; the sibling carries the identical bug and is
- * out of this PR's surface to fix — reader-resolvable-prose.ts is read as a
+ * local checkout path into every finding's `file` field (a review finding;
+ * the sibling carried the identical bug and was
+ * left alone here — reader-resolvable-prose.ts is read as a
  * model, never modified). This bin resolves `DOCTRINE_ROOT`/`READER_FACING_PREFIX`
  * to an absolute path ONLY for the `fs` walk, then immediately relativizes
  * every collected path — and the ships/reader-facing prefixes themselves —
@@ -150,7 +150,7 @@ function main(): void {
   // discovery time — `isValidCitedFilePath` is re-checked here too, at the
   // actual point of disk access, so this loop stays safe even for a
   // `citedQuotes` array built by some future caller that skipped that
-  // discovery step (security finding, this check's own PR round 2: an
+  // discovery step (a security finding: an
   // unvalidated `citedFile` turns this check into a file-content oracle).
   const citedFileContents = new Map<string, string>()
   for (const quote of citedQuotes) {

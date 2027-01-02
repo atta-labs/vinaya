@@ -10,7 +10,7 @@
  * check logic lives here.
  *
  * Refusal reasons print to stderr byte-identical to the inline messages the
- * hook printed before task 32, so a refused push reads exactly as before.
+ * hook once printed inline, so a refused push reads exactly as before.
  * A NEW failure mode exists post-cutover that didn't exist when this read a
  * local file: forge/network unreachability. Treated fail-closed (refuse),
  * matching `verify-dispatch.ts`'s precedent for hard dispatch/push gates —

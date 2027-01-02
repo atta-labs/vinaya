@@ -32,12 +32,12 @@
  *                      classification + a baseline capture (not taken with
  *                      `--existing-work`; informational —
  *                      the standing contract is "≤ captured baseline", never
- * "must be green"/live-fire #2).
+ * "must be green").
  *   --premise [file]   Re-assert every `Premise:` pin against the current
  *                      on-disk state. With a file argument, reads that body
  *                      file (a brief not yet dispatched). With none, resolves
  *                      the task Issue's frozen `vinaya:brief:v1` comment
- *                      instead (plan-brief-v1 task 2, #427) and re-asserts
+ *                      instead and re-asserts
  *                      the premises it carries. A failed premise is a stop
  *                      condition, not a silent re-guess (contracts/brief-developer.md).
  *   --simulate <file>  Dry-run the exit gates BEFORE work starts: verify-brief
@@ -212,7 +212,7 @@ export async function checkBareEdgeQualification(
   // The forge fetch (`tranchesAttachedToMilestone`) and the qualification
   // check both live in one try: a live Milestone can hold far more Issues
   // than `requireTrancheQualifiedEdges` itself ever anticipated (found live
-  // against this repo's own Milestone #15, 80+ Issues — `tranchesAttachedToMilestone`
+  // against one of this repo's own Milestones, 80+ Issues — `tranchesAttachedToMilestone`
   // now fetches labels only, paginated, through the buffered async `gh`
   // client, so a Milestone this large never overruns the process buffer). An
   // `AmbiguousBareEdgeError` is this predicate's own, expected finding; any
@@ -277,7 +277,7 @@ type BacklogPrRead = { nodes?: PrListEntry[]; closedByPullRequestsReferences?: {
 
 /**
  * One batched GraphQL read resolving each bare backlog Issue number
- * (issue-586, O2) to its OWN pull request — read for THAT Issue directly,
+ * to its OWN pull request — read for THAT Issue directly,
  * never out of a window of the newest pull requests, so a dependency merged
  * at any time is found: the pull request(s) on the `task/issue-<n>` branch
  * (`issueBranchName`, `tools/task-contract/task-branch-identity.ts`), else the pull request(s) the
@@ -360,7 +360,7 @@ async function readTrancheFromOrigin(trancheSlug: string, repo: RepoRef): Promis
   }
 }
 
-/** `#NNN` or a prose cell containing `#NNN` (e.g. cross-tranche "other-iter #264"). */
+/** `#NNN` or a prose cell containing `#NNN` (e.g. cross-tranche "other-iter #NNN"). */
 function directIssueNumFromEdge(edge: string): number | null {
   const m = edge.match(/#(\d+)/)
   return m ? Number(m[1]) : null
@@ -404,8 +404,7 @@ export type IssueStateFetcher = (numbers: number[], repo: RepoRef) => Map<number
  * `gh api graphql` aliasing `issue(number: N)` per number (the same
  * one-HTTP-round-trip aliasing discipline the forge-state modules'
  * `fetchTaskIssueRefs` already uses), through the `gh` CLI this file already
- * shells out to everywhere else rather than a new octokit import — that
- * package is out of this task's surface.
+ * shells out to everywhere else rather than a new octokit import.
  */
 export function fetchIssueStatesBatch(numbers: number[], repo: RepoRef): Map<number, 'OPEN' | 'CLOSED'> {
   const result = new Map<number, 'OPEN' | 'CLOSED'>()
@@ -448,8 +447,8 @@ export async function resolveDependsOn(
   // `fetchIssueStates` call instead of one `gh` process per edge — this is
   // the resolver that actually made one forge process per edge;
   // `resolveConflictsWith` below never called `gh` for these cases at all,
-  // see the PR body's Decisions. `neededBacklog` is the direct-`#NNN`
-  // subset only (issue-586, O2) — a same-tranche/sibling edge already has
+  // `neededBacklog` is the direct-`#NNN`
+  // subset only — a same-tranche/sibling edge already has
   // its own branch-PR map and never needs this second fetch.
   const siblingByEdge = new Map<string, SiblingTranche | null>()
   const needed = new Set<number>()
@@ -513,10 +512,10 @@ export async function resolveDependsOn(
     const directIssue = directIssueNumFromEdge(edge)
     if (directIssue !== null) {
       // A bare Issue number's own pull request (its branch or closing
-      // pull request) is the authority when one exists (issue-586, O2, trap: never
+      // pull request) is the authority when one exists (never
       // treat a closed-without-merge Issue as a merged dependency) — the
       // Issue's own closed/open state is only the fallback for a number
-      // with no known PR at all, unchanged from before this task.
+      // with no known PR at all.
       const backlogPr = backlogPrs.get(directIssue)
       if (backlogFailed.has(directIssue) || (!backlogPr && !issueStates.has(directIssue))) {
         facts.push({ id: edge, issue: directIssue, merged: false, readFailed: true })
@@ -545,7 +544,7 @@ export async function resolveDependsOn(
     // Genuinely unresolvable: neither a same-tranche task id, anything
     // containing a `#NNN` reference, nor a slug-qualified edge whose slug
     // AND task both resolve on the forge. Still blocks (conservative
-    // default), but flagged distinctly from "not merged yet" (#196) —
+    // default), but flagged distinctly from "not merged yet" —
     // dispatch-gate.ts reads `resolved: false` to report UNRESOLVABLE
     // rather than misattributing the failure to the forge.
     facts.push({ id: edge, issue: null, merged: false, resolved: false })
@@ -659,7 +658,7 @@ function computeLeftover(trancheSlug: string, taskId: string) {
   )
 }
 
-/** `task/issue-<n>` (task-run-v1 task 15, O1) — same leftover classification, keyed to the backlog Issue's own branch/worktree instead of a tranche+task-id pair. */
+/** `task/issue-<n>` — same leftover classification, keyed to the backlog Issue's own branch/worktree instead of a tranche+task-id pair. */
 function computeLeftoverForIssue(issueNumber: number) {
   const branch = `task/issue-${issueNumber}`
   return computeLeftoverForBranch(branch, join(REPO_ROOT, '.worktrees', branch))
@@ -679,8 +678,8 @@ type CaptureResult = { stdout: string; stderr: string; exitCode: number; ranAtAl
  * regardless of exit code instead of throwing it away. Array-form
  * `spawnSync` — no shell, so no `2>&1` redirect is available.
  *
- * The two streams are kept APART, and that separation is the whole point
- * (#173). They used to be concatenated, on the stated premise that "neither
+ * The two streams are kept APART, and that separation is the whole point.
+ * They used to be concatenated, on the stated premise that "neither
  * writes to stderr on its clean `--json` path". That premise was false:
  * `verify-coherence` probes the retired tranche-file directory and its `completed/` subdirectory
  * off the base ref, and the forge-native cutover deleted those directories —
@@ -730,7 +729,7 @@ function coherenceFailedCount(stdout: string): number | 'forge-unavailable' | nu
   //
   // Before the streams were split, an outage happened to fail closed: the run
   // also printed to stderr, the concatenated parse threw, and the tool read as
-  // unavailable. That was an accident, and removing it (#173) left this case
+  // unavailable. That was an accident, and removing it left this case
   // uncovered — the deliberate guard below only catches unparseable or
   // wrong-shaped stdout. Treating an outage as unavailable restores the
   // property on purpose, and matches `--check-baseline`'s own stated doctrine:
@@ -768,8 +767,8 @@ type FindingCount = {
    * Splitting the streams stopped stderr corrupting the parse; it also meant
    * nothing read stderr at all, so a `verify-coherence` diagnostic — an
    * unresolvable ref, say — was captured here and dropped on the floor. A
-   * diagnostic that reaches no operator is not a diagnostic (review finding,
-   * PR #179).
+   * diagnostic that reaches no operator is not a diagnostic (a review
+   * finding).
    */
   diagnostic?: string
 }
@@ -821,7 +820,7 @@ export function currentFindingCounts(repoRoot = REPO_ROOT): FindingCount[] {
   // verify-coherence is PARSED, so it reads stdout ALONE. `--json` writes the
   // document to stdout; anything on stderr is a subprocess's diagnostic noise
   // and is not part of the payload. Including it is what made a healthy run
-  // report UNAVAILABLE (#173).
+  // report UNAVAILABLE.
   const coherence = captureStreams('bun', [siblingTool('verify-coherence'), '--json'], repoRoot)
   const coherenceRead = coherence.ranAtAll ? coherenceFailedCount(coherence.stdout) : null
   const coherenceFailed = typeof coherenceRead === 'number' ? coherenceRead : null
@@ -895,12 +894,12 @@ function principalsOrExit(mode: string): string[] {
 /**
  * Resolves the newest principal-authored frozen brief's content out of an
  * Issue's raw `gh issue view --json comments` payload — via
- * `resolveNewestFrozenBrief` (task 4, Issue #483, O3), the same single
+ * `resolveNewestFrozenBrief`, the same single
  * resolver `check-brief-shape.ts`/`fetchFrozenBrief` use, rather than a
  * v1-only marker match. Pure and exported so `--premise`'s Issue-derived
  * mode is unit-testable without spawning `gh` or the forge — the exact gap
- * that let a v1-only match ship here silently (security review, PR #503
- * round 2, BLOCKER: after `--supersede`, this refused every dispatch of the
+ * that let a v1-only match ship here silently (a security review found that
+ * after `--supersede`, this refused every dispatch of the
  * corrected task at Step 0). `principalAllowlist` is the caller's resolved
  * Principal list — no built-in fallback.
  */
@@ -1267,15 +1266,14 @@ async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
 }
 
 /**
- * `--issue <n>` gate mode (task-run-v1 task 15, O1) — same dispatch-readiness
+ * `--issue <n>` gate mode — same dispatch-readiness
  * derivation as `runGateMode`, sourced from a backlog Issue directly instead
  * of a tranche topology row: no tranche, no Milestone, `dependsOn`/
  * `conflictsWith` parsed straight off the Issue's own "Dependency rationale"
- * field (`parseRationaleDeps`) and optional per O2. `resolveDependsOn`/
+ * field (`parseRationaleDeps`) and optional. `resolveDependsOn`/
  * `resolveConflictsWith` are reused unchanged against an empty synthetic
  * tranche (no same-tranche sibling ids to match against a backlog Issue —
- * every edge resolves through their `#NNN`/slug-qualified paths instead,
- * exactly as O2 requires).
+ * every edge resolves through their `#NNN`/slug-qualified paths instead).
  *
  * Narrower than `runGateMode` in one respect, documented rather than
  * silently matched: no prior-task/prior-tranche-archival predicate (neither
@@ -1386,7 +1384,7 @@ const EXISTING_WORK = process.argv.includes('--existing-work')
 if (isEntryPoint(import.meta.url, 'verify-dispatch')) {
   const argv = process.argv.slice(2)
 
-  // `--issue <n>` (task-run-v1 task 15, O1) — a backlog Issue with no
+  // `--issue <n>` — a backlog Issue with no
   // tranche. Mutually exclusive with the `<tranche> <n>` positional form;
   // takes only the default gate mode (see `runGateModeForIssue`'s own doc
   // comment for the documented narrowing versus the tranche path's other

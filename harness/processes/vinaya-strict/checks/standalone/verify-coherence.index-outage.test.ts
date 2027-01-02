@@ -15,7 +15,7 @@ import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
  * which both checks read as "no active tranche has any drift" and report
  * clean. The pre-refactor code could not do this: L4/L5 called
  * `listActiveTrancheSlugs` synchronously and uncaught, so an index failure
- * killed the run. Catching it (the fix for round-2 finding 2) removed the
+ * killed the run. Catching it (the fix for a review finding) removed the
  * crash and, on the branch where a topology file keeps `files` non-empty,
  * replaced it with a vacuous green — a gate reporting pass over checks that
  * never ran, which is the one failure class this oracle exists to prevent.

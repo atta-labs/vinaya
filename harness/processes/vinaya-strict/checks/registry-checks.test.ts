@@ -117,7 +117,7 @@ describe('checkG2', () => {
     expect(result.findings).toHaveLength(0)
   })
 
-  // O14 — twin-form recognition: the same mechanism ships as two physical
+  // Twin-form recognition: the same mechanism ships as two physical
   // files (a checks/standalone form and an apps/cli check-bin
   // CLI-registered form), and a row names only one. The candidate's own
   // claimed check name(s) overlapping some OTHER row's claimed name(s) is
@@ -225,7 +225,7 @@ describe('checkG4', () => {
   /**
    * Vacuity demonstration: `enforcement.md`'s own body carries
    * zero forge citations today — G4's real scan surface, not a synthetic
-   * proxy string, is empty by policy (task 3 stripped citations from
+   * proxy string, is empty by policy (citations were stripped from
    * the retired doctrine root as doctrine). That leaves an open question the two tests
    * above cannot answer on their own: does the check merely happen to be
    * quiet right now, or would it actually fire if the real file carried a

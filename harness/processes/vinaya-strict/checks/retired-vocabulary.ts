@@ -6,7 +6,7 @@
  * the non-citation members of its `RETIRED_IN_PRODUCT` array (both target
  * the same retired-mechanism concern; the split between the two vitest
  * arrays there is organic history, not a semantic boundary) — the file this
- * module was extracted from names the incident: five review rounds each
+ * module was extracted from names the incident: repeated reviews each
  * declared the decision-log claim swept, and each time it resurfaced a few
  * lines from where the previous pass fixed it. A rule enforced by attention,
  * not a gate.

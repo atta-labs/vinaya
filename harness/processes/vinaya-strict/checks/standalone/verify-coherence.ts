@@ -173,7 +173,7 @@ function checkM1M2M3(): CheckResult[] {
 
 // ---------- forge I/O helpers -------------------------------------------------
 // `fetchProvenance` and `fetchOpenIssuesByLabel` moved to the Brain's forge lib
-// (task 28, #372 bundled finding) so the Brain's server components can share the
+// so the Brain's server components can share the
 // single implementation without this CLI's top-level `process.chdir` side
 // effect. Re-exported here so existing importers (verify-coherence.test.ts)
 // keep working unchanged.
@@ -189,7 +189,7 @@ function isTrancheFile(name: string): boolean {
 }
 
 /**
- * PR context for item 5: when set, tranche files THIS PR's own diff touches are read
+ * PR context for plan-PR scoping: when set, tranche files THIS PR's own diff touches are read
  * from the PR's head ref (its own proposed content, e.g. a plan PR adding a
  * topology row); every other tranche file — the "repo state" side of
  * every coherence comparison — is read from a freshly-fetched
@@ -217,7 +217,7 @@ function gitFetchMainQuiet(): void {
 
 /**
  * Both git readers below spawn `git` with an **argv array**, never a shell
- * string (security pass, MEDIUM 2). `ref` and `relPath` are interpolated into
+ * string (a security finding). `ref` and `relPath` are interpolated into
  * the `<ref>:<path>` operand git itself parses, and one of those paths is
  * assembled from a Milestone title — a value any account with write access to
  * the repo can choose. Through a shell string, a title like
@@ -229,8 +229,8 @@ function gitFetchMainQuiet(): void {
  * this file and `git`.
  */
 /**
- * An ABSENT path is the expected answer from both probes below, not an error
- * (#173): the forge-native cutover deleted every file in the retired tranche-file directory and
+ * An ABSENT path is the expected answer from both probes below, not an error:
+ * the forge-native cutover deleted every file in the retired tranche-file directory and
  * `no-disk-state.ts` now actively forbids re-adding one, so they miss on every
  * healthy run and `git` says so on stderr. Both callers already degrade
  * correctly via their `catch`; what the noise cost was a caller downstream,
@@ -418,7 +418,7 @@ export type TrancheSweep = {
 /**
  * Merges the file-parsed topology table onto a forge-derived tranche.
  *
- * `id`/`issue` come from the forge — the golden comparison (Issue #437)
+ * `id`/`issue` come from the forge — the golden comparison
  * confirmed these two fields match the file-parsed topology table exactly for
  * every task that HAS a forge Issue. `dependsOn`/`conflictsWith` are read from
  * the topology table itself (`parseTranche`) and merged in, NOT forge-derived
@@ -426,7 +426,7 @@ export type TrancheSweep = {
  * grandfathered Issues predates the "Dependency rationale" grammar and carries
  * no forge-parseable dependency data at all, and
  * `parse-rationale-deps.ts`'s cross-tranche-qualified-ref handling has its
- * own real gaps independent of that (fixed one instance on Issue #388, but
+ * own real gaps independent of that (one instance is fixed, but
  * others may remain). Backfilling/auditing the rest is its own follow-up
  * task, not a blocker for this cutover.
  *
@@ -564,7 +564,7 @@ export async function loadTrancheSweep(
         milestones.facts.has(onlySlug)
         ? [{ slug: onlySlug, archived: false }]
         : []
-      : // Unscoped (#515): once no tranche carries a topology file at all, the
+      : // Unscoped: once no tranche carries a topology file at all, the
         // directory listing finds nothing and every repo-wide check (A1-A3,
         // T1-T3, D1, L1-L4) would silently see zero tranches.
         [
@@ -681,7 +681,7 @@ export type RunCoherenceChecksOptions = {
    * own diff touches a tranche topology file — the only PR kind that can
    * cause or cure a T2 gap. Defaults to `false` (info-only, never blocking)
    * for every other context: task-PR CI, local dev, `--json` audit mode,
-   * daily-drift — matching the brief's "surfaced never blocking" rule.
+   * daily-drift — matching the "surfaced never blocking" rule.
    */
   isPlanPr?: boolean
 }
@@ -915,7 +915,7 @@ export async function runCoherenceChecks(
   // (file location), so this never flags a tranche whose file predates
   // the Milestone birth rule but has no live Milestone yet.
   //
-  // Restricted to LEGACY slugs only (vinaya-milestone-model-v1 task 1):
+  // Restricted to LEGACY slugs only:
   // `sweep.milestones.active` now also carries label-only active tranches,
   // for which the exact-title-match invariant L4 evaluates is meaningless (a
   // Milestone shared by several tranches will never be titled any one of
@@ -1004,15 +1004,14 @@ export async function runCoherenceChecks(
       })
     }
 
-    // L5 — forge-native completeness coherence (Issue #481, drift class #2):
+    // L5 — forge-native completeness coherence:
     // an active tranche whose every task Issue is closed. Forge-native
     // analogue of file-based L1 for post-cutover tranches that have no
     // topology file. Uses the FULL `milestoneActiveSlugs` (legacy AND
     // label-only), unlike L4 above — L5 reads per-task Issue state, not
     // Milestone attachment, so it applies uniformly regardless of whether a
-    // tranche has a legacy Milestone. Authoritative as of
-    // vinaya-milestone-model-v1 task 1 (`checkL5` now returns `status: 'fail'`
-    // on any finding) — a `fail` here blocks CI the same as A1/A2/A3/M1/M3.
+    // tranche has a legacy Milestone. Authoritative: `checkL5` returns
+    // `status: 'fail'` on any finding — a `fail` here blocks CI the same as A1/A2/A3/M1/M3.
     results.push(checkL5(milestoneActiveSlugs, entriesBySlug))
   }
 
@@ -1141,7 +1140,7 @@ if (isEntryPoint(import.meta.url, 'verify-coherence')) {
   const jsonOnly = args.includes('--json')
   const humanOnly = args.includes('--human')
 
-  // PR context for item 5/T2-relocation — set only by the
+  // PR context for plan-PR scoping and the T2 relocation — set only by the
   // coherence-gate CI job (forge-lifecycle.yml). Absent everywhere else
   // (local dev, daily-drift, manual --json audit runs): every tranche
   // file reads from origin/main and T2 stays info-only (never blocking).

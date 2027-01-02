@@ -9,8 +9,8 @@ import { recoveryPromptFor as dispatchPrompt } from './bin/check-dispatch-readin
  * nonsense for that failure — and a nonsense-but-authoritative instruction is
  * precisely what drove two Developer agents to commit with `--no-verify`.
  *
- * Both `recoveryPromptFor`s now switch on a closed class/code value (Issue
- * #355), never on parsing the failure's human message text: `checkD1`
+ * Both `recoveryPromptFor`s switch on a closed class/code value,
+ * never on parsing the failure's human message text: `checkD1`
  * distinguishes `dispatched-on-unmet-deps` from `d1-self-dependency` at the
  * point it pushes the failure, and `checkDispatchReadiness` tags
  * `internal-self-dependency` apart from `depends-on-not-merged` the same

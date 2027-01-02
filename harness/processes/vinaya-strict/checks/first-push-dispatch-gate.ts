@@ -32,7 +32,7 @@ export type DispatchReadinessFact = 'READY' | 'NOT_READY' | 'UNKNOWN'
 export type FirstPushDispatchGateInput = {
   /** The branch being pushed. */
   branch: string
-  /** Whether a PR already exists for this branch — the hook's existing C5/ detection, reused, never re-derived here. */
+  /** Whether a PR already exists for this branch — the hook's existing C5 detection, reused, never re-derived here. */
   prExists: boolean
   /** verify-dispatch's classified result. Irrelevant (never read) when the branch is not a task branch or a PR already exists. */
   readiness: DispatchReadinessFact

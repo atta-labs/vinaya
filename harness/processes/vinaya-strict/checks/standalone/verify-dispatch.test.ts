@@ -15,7 +15,7 @@ import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
  * Both tools exit non-zero exactly when findings exist, so the baseline
  * silently reported 0 in the one case it was supposed to catch. This mocks
  * `node:child_process`'s `spawnSync` (the array-form, no-shell primitive
- * `captureStreams` uses since `tranche-rename-v1` task 2) to exercise
+ * `captureStreams` uses) to exercise
  * every observable outcome without needing the real tools to be in a
  * specific state.
  */
@@ -200,7 +200,7 @@ describe('currentFindingCounts', () => {
   })
 
   /**
-   * atta-labs/vinaya#173. `captureStreams` used to concatenate stdout and
+   * `captureStreams` used to concatenate stdout and
    * stderr before parsing, on the stated premise that neither tool writes to
    * stderr on its clean `--json` path. `verify-coherence` does: it probes
    * the retired tranche-file directory off the base ref, the forge-native cutover deleted
@@ -226,7 +226,7 @@ describe('currentFindingCounts', () => {
     })
 
     // The noise is both non-fatal AND surfaced — dropping it on the floor is
-    // the defect PR #179 found in the first cut of this fix.
+    // the defect a review found in the first cut of this fix.
     expect(currentFindingCounts()).toEqual([
       { tool: 'verify-docs-full', findingCount: 0, unavailable: false },
       {
@@ -365,7 +365,7 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
     expect(shBody).not.toBeNull()
     expect(shBody?.[0]).toContain("stdio: ['ignore', 'pipe', 'ignore']")
     expect(shBody?.[0]).toContain("return ''")
-    // Array-form execFileSync — no shell, no injection surface (task 2, #671).
+    // Array-form execFileSync — no shell, no injection surface.
     expect(shBody?.[0]).toContain('execFileSync(cmd, args,')
   })
 
@@ -387,7 +387,7 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
     // invocations only — defined once, called exactly twice.
     const occurrences = src.split('captureStreams(').length - 1
     expect(occurrences).toBe(3)
-    // #173: the two streams must stay apart. A concatenation here is what made
+    // The two streams must stay apart. A concatenation here is what made
     // one `fatal:` line from a healthy `verify-coherence` read as UNAVAILABLE.
     expect(src).not.toContain("(result.stdout ?? '') + (result.stderr ?? '')")
     // The coherence payload is PARSED, so the PARSE must read stdout alone.
@@ -397,7 +397,7 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
     // Deliberately NOT `not.toContain('coherence.stderr')`. That was the first
     // shape of this guard and it was too blunt: the property is "stderr never
     // reaches the parse", not "stderr is never read". Stated as the former, it
-    // forbade the diagnostic that PR #179 added — a `verify-coherence` stderr
+    // forbade the diagnostic that a review asked for — a `verify-coherence` stderr
     // line an operator needs to see — and so pinned a real gap in place.
     // The parse is guarded by the assertion above; these forbid the two ways
     // stderr could get back INTO it.
@@ -420,9 +420,9 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
  * `gh` call in the file (`ghIssueView`, `fetchTrancheBranchPrs`) had the
  * identical gap. This is a structural, source-scanning test (not a live `gh`
  * mock) because live `gh` is unmockable cheaply — same style as the `(d)`
- * suite above and task 21's `sh()`/`shJson()` call-site assertions.
+ * suite above and the `sh()`/`shJson()` call-site assertions.
  *
- * Updated for the array-form `execFileSync` conversion (task 2, #671): the
+ * With the array-form `execFileSync` calls, the
  * repo target is now the array element right after `'-R'`, not a template
  * segment inside a single command string.
  */
@@ -440,11 +440,11 @@ describe('(e) every gh invocation carries an explicit repo target (Part 1, task 
     // Fails loud if the gh calls this test targets ever get refactored away
     // from sh()/shJson() (e.g. to execFileSync directly) without updating this scan.
     // 4, not 3: `runPremiseModeFromIssue`'s `gh issue view --json comments`
-    // call (plan-brief-v1 task 2, #427) is the fourth. 5, not 4:
+    // call is the fourth. 5, not 4:
     // `fetchIssueStatesBatch` — one `gh api graphql` call, still carrying an
     // explicit repo target even though the query's own `$owner`/`$repo`
     // variables make it redundant — is the fifth. 6, not 5:
-    // `fetchBacklogIssuePrsBatch`'s own `gh pr list` call (issue-586, O2) is
+    // `fetchBacklogIssuePrsBatch`'s own `gh pr list` call is
     // the sixth. Back to 5: the open-Issues read of the prior-tranche archival
     // resolution moved to the forge-state modules, which read through the
     // async Issue list.
@@ -467,7 +467,7 @@ describe('(e) every gh invocation carries an explicit repo target (Part 1, task 
 })
 
 /**
- * PR #179 review: splitting the streams stopped stderr corrupting the parse,
+ * A review finding: splitting the streams stopped stderr corrupting the parse,
  * and in doing so meant nothing read stderr at all — so a `verify-coherence`
  * diagnostic (an unresolvable ref, say) was captured by the caller and dropped.
  * A diagnostic that reaches no operator is not a diagnostic.
@@ -844,7 +844,7 @@ describe('checkBareEdgeQualification', () => {
     expect(result).toContain('`372`')
   })
 
-  // issue-657, O1 — a hash-prefixed edge id is a forge Issue number, never
+  // A hash-prefixed edge id is a forge Issue number, never
   // ambiguous, whatever the Milestone holds.
   it('never flags a hash-prefixed conflictsWith id, even in a multi-tranche Milestone', async () => {
     mockMilestone9Issues([
@@ -858,7 +858,7 @@ describe('checkBareEdgeQualification', () => {
 
 // Source-scan (this file's own established convention for pinning
 // verify-dispatch.ts's control flow — see "(d) sh()/shJson() other call
-// sites are untouched" above): both gate modes fold the O3 check into their
+// sites are untouched" above): both gate modes fold that check into their
 // printed blockers and their exit-code readiness, not just call it and
 // discard the result.
 describe('O3 wiring reaches both gate modes, not just checkBareEdgeQualification itself', () => {

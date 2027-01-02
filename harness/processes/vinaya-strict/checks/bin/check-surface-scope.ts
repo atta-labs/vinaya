@@ -23,7 +23,7 @@
  * hooks skip this check and CI, which passes the body, runs it.
  *
  * Dormant, never blocking, for exactly ONE reason: the branch is not a task
- * branch at all (`taskBranchTopologyFields` returns `null`) — O7 binds a
+ * branch at all (`taskBranchTopologyFields` returns `null`) — the rule binds a
  * "task-branch PR", so a non-task branch (a `changeset-release/*` bot PR, a
  * one-off `chore/*` branch) is categorically outside this check's scope,
  * the same posture `check-branch-topology.ts`'s identical `!fields` guard
@@ -38,8 +38,7 @@
  * (two real branches predating this gate, neither a task branch),
  * and deciding otherwise is the same
  * cutover-by-number call `BRIEF_SECTIONS_SINCE_ISSUE` already is — the
- * Principal's to make, not this task's. See the PR body/comments for the
- * report.
+ * Principal's to make, not a Developer's.
  *
  * Every OTHER resolution failure now REFUSES by name instead of passing
  * silently, per that same ruling: the repo/forge/Issue-number lookup
@@ -225,7 +224,7 @@ async function main(): Promise<void> {
   const ref = parseTaskBranchIdentity(branch)
   if (!ref) process.exit(0)
 
-  // O2: a backlog Issue's `<n>` IS the Issue — no
+  // A backlog Issue's `<n>` IS the Issue — no
   // tranche topology lookup needed to find which Issue's `## Surface`
   // applies.
   if (ref.kind === 'issue') {

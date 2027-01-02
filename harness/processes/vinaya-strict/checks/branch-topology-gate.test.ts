@@ -8,7 +8,7 @@ import { parseTranche } from '../tools/task-contract/parse-tranche'
 
 /**
  * Parity oracle: the EXACT grep invocation `.husky/pre-push` ran before
- * task 32 — `grep -qE "^\|[[:space:]]*${id}[[:space:]]*\|" "$topo"`.
+ * the pure evaluator replaced it — `grep -qE "^\|[[:space:]]*${id}[[:space:]]*\|" "$topo"`.
  * Each parity case below runs the real grep against a fixture file and
  * asserts the pure evaluator reaches the same verdict.
  */
@@ -124,7 +124,7 @@ describe('checkBranchTopology refusal messages are byte-identical to the old hoo
 
 describe('known theoretical divergences — synthetic-only, characterized so drift is visible', () => {
   // Neither shape occurs in any real tranche file (all live + completed
-  // files were swept at task-32 time — see PR #for-399's evidence). Where
+  // files were swept when the evaluator replaced the grep). Where
   // the two disagree on synthetic input, parseTranche's reading is the
   // authoritative one (only the `## Tasks` table defines rows).
 

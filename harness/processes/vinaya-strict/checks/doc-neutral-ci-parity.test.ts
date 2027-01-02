@@ -7,7 +7,7 @@ import { programFile } from '../tools/programs.js'
 
 /**
  * `Doc-neutral:` must clear a fired binding in the BLOCKING check, not only in
- * `verify-docs.ts` (#122). `evaluateC5` verifies the declaration by reading the
+ * `verify-docs.ts`. `evaluateC5` verifies the declaration by reading the
  * matched file's diff, so a caller that passes no `getDiff` can only ever emit
  * `doc-neutral-unverified` — which is what `check-doc-coverage` did, while
  * `verify-docs` (run at PR open via `open-pr.ts`) accepted the same body.

@@ -6,7 +6,7 @@ import { checkBranchTopology } from './branch-topology-gate'
 import { LEGACY_TRANCHES_DIR } from '../tools/legacy-paths'
 import { describe, expect, it } from 'bun:test'
 
-// Task `vinaya-adopter-portability-v1` 2 (Issue #232): `check-branch-topology.ts`
+// `check-branch-topology.ts`
 // used to construct `topoPath` as the literal path of a retired per-tranche topology file
 // — never read from disk by anything (`checkBranchTopology`, above, only
 // splices `topoPath` into its own human-readable messages; the real topology

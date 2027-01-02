@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import type { Task, Tranche } from '../../tools/task-contract/types'
 
 /**
- * Regression coverage for #196 — the Issue's failure table, one test per row,
+ * Regression coverage for dependency-edge resolution — the Issue's failure table, one test per row,
  * plus the two new unresolvable-edge cases the message split (dispatch-gate.ts)
  * needs. `resolveDependsOn`/`resolveConflictsWith` are `verify-dispatch.ts`'s
  * own resolver; a fake `resolveSibling` is injected so the slug-qualified
@@ -13,7 +13,7 @@ import type { Task, Tranche } from '../../tools/task-contract/types'
  */
 
 const execFileSyncMock = mock()
-// `fetchBacklogIssuePrsBatch` (issue-586, O2 round 2 self-fix) shells out
+// `fetchBacklogIssuePrsBatch` shells out
 // through the ASYNC, larger-buffer `execFile` (`promisify.custom`), not the
 // sync `execFileSync` every other call in this suite uses — a real `gh pr
 // list --json …,body --limit 300` on this repo is several MB, well past
@@ -60,7 +60,7 @@ beforeEach(() => {
     }
     // `resolveDependsOn`'s own batched fetcher (`fetchIssueStatesBatch`) —
     // one `gh api graphql` call regardless of how many numbers the
-    // query aliases; every row below that resolves a direct `#192` edge
+    // query aliases; every row below that resolves a direct `#NNN` edge
     // resolves through this, not a per-edge `gh issue view`.
     if (cmd === 'gh' && args[0] === 'api' && args[1] === 'graphql') {
       return JSON.stringify({ data: { repository: { i_192: { state: 'CLOSED' } } } })
@@ -68,11 +68,11 @@ beforeEach(() => {
     throw new Error(`unmocked execFileSync: ${cmd} ${args?.join(' ')}`)
   })
   execFileAsyncMock.mockReset()
-  // `resolveDependsOn`'s OTHER batched fetcher (`fetchBacklogIssuePrsBatch`,
-  // issue-586 O2) — every direct-edge row also probes for the Issue's own
+  // `resolveDependsOn`'s OTHER batched fetcher (`fetchBacklogIssuePrsBatch`)
+  // — every direct-edge row also probes for the Issue's own
   // `task/issue-<n>` pull request. No PR by default, so every row above
   // that never opts into a fixture below falls back to the Issue-state
-  // check exactly as before this task.
+  // check alone.
   execFileAsyncMock.mockImplementation((_bin: string, args: string[]) => {
     if (args[0] === 'api' && args[1] === 'graphql') {
       return Promise.resolve({ stdout: JSON.stringify({ data: { repository: {} } }), stderr: '' })

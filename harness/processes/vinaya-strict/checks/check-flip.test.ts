@@ -5,7 +5,7 @@ installVinayaCheckRegistry()
  * `--plan` is a preview of that same decision rather than a parallel
  * description of it. Every test here is behavioural — it asserts what RAN,
  * never that the config parsed. (`rings` validated and rendered for releases
- * while executing nothing; the whole point of this task is that `checks`
+ * while executing nothing; these tests exist so that `checks`
  * does not repeat that.)
  */
 import { programCommandLine } from '../tools/programs.js'

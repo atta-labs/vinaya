@@ -6,7 +6,7 @@
  * discipline: this is the thin I/O shim; the pure evaluators live in
  * `tools/registry-parse.ts` / `checks/registry-checks.ts`).
  *
- * Rollout policy: G1 and G2 (both re-graded blocking in this same wave)
+ * Rollout policy: G1 and G2 (both re-graded blocking together)
  * and G3/G4/G5 are blocking: the process exits non-zero if any of them
  * returns `'fail'`.
  *
@@ -77,8 +77,8 @@ function existsFn(path: string): boolean {
  * `.husky/*` (excluding the `_` internal dir), `.claude/hooks/*.sh`,
  * `harness/processes/vinaya-strict/checks/standalone/*.ts`, and `harness/processes/vinaya-strict/checks/bin/*.ts` (each
  * excluding `*.test.ts` — tests aren't hooks/CLIs that enforcement.md would
- * ever register; including them would flood G2 with noise the brief's own
- * dig never contemplated). The fourth location (Issue #307) is where most
+ * ever register; including them would flood G2 with noise).
+ * The fourth location is where most
  * core check bins actually live — the classifier (`registry-scaffold.ts`)
  * can only place a stub for a candidate reaching it from here.
  */
@@ -88,12 +88,11 @@ function globCandidateFiles(): string[] {
   // Neither `.husky/` nor `.claude/hooks/` exists in this repo today
   // (enforcement.md's own G2 row notes this) — guarded the same way as the
   // `.claude/hooks` glob just below, so a repo carrying neither directory
-  // (the live case here) doesn't crash before G1–G5 ever run. Pre-existing
-  // gap, not introduced by this task: unguarded, this call threw ENOENT on
+  // (the live case here) doesn't crash before G1–G5 ever run. Unguarded,
+  // this call threw ENOENT on
   // a totally clean `origin/main` checkout, which made
   // `bun harness/processes/vinaya-strict/checks/standalone/verify-registry.ts` unable to establish even
-  // a baseline pass — fixed here since it blocks this task's own pre-flight
-  // and the live `--scaffold` run below.
+  // a baseline pass — and it blocked the live `--scaffold` run below.
   const huskyDir = join(REPO_ROOT, '.husky')
   if (existsSync(huskyDir)) {
     for (const name of readdirSync(huskyDir)) {
@@ -209,7 +208,7 @@ function ghReachable(): boolean {
 
 /**
  * `repoFlag` (`<owner>/<repo>`) is always resolved and passed explicitly —
- * every call carries `-R <owner>/<repo>` unconditionally (task 23/#360: an
+ * every call carries `-R <owner>/<repo>` unconditionally (an
  * untargeted `gh` call from a worktree checkout silently mis-scopes or
  * returns nothing). Callers only construct this after confirming both
  * `resolveRepo()` and `ghReachable()` succeeded (see `main`'s severity:infra

@@ -16,8 +16,7 @@
  *     construction — ring 0, no registry lookup needed.
  * Anything else (a bin with no registry entry — `internal`, `NON_GATE_BINS`,
  * or simply undeclared) gets NO stub: ring is genuinely underivable there,
- * and guessing is exactly what this task's Stop-and-escalate condition
- * forbids. It stays a plain G2 finding, same as today.
+ * and guessing is forbidden. It stays a plain G2 finding, same as today.
  *
  * Never touches an existing row: stubs are computed only for candidates
  * whose path is absent from every parsed row's `implementation` — the

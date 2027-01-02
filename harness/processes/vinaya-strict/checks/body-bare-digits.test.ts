@@ -119,7 +119,7 @@ describe('body-bare-digits — must NOT fail: the masking pipeline', () => {
   })
 })
 
-// ---------- task-run-v1, O2: `O<n>.` objective markers are structure, not prose, only under `## Objectives` ----------
+// ---------- `O<n>.` objective markers are structure, not prose, only under `## Objectives` ----------
 
 describe('body-bare-digits — O<n>. objective markers under ## Objectives (task-run-v1, O2)', () => {
   it('a well-formed Objectives section: every O<n>. prefix is exempt', () => {
@@ -252,7 +252,7 @@ describe('body-bare-digits — must fail: narrative quantitative claims', () => 
   })
 })
 
-// ---------- historical bypasses — every distinct shape found across all 5 security review rounds and the 3 proactive self-audit fixes on this same task, each now closed by the one collapsed rule instead of a shape-specific patch ----------
+// ---------- historical bypasses — every distinct shape found by security reviews and proactive self-audits, each now closed by the one collapsed rule instead of a shape-specific patch ----------
 
 /**
  * Before this redesign, each of these was a real, empirically-confirmed
@@ -343,7 +343,7 @@ describe('body-bare-digits — historical bypasses, all closed by the collapsed 
 
 describe('body-bare-digits — masking-boundary integrity (normalization runs before masking, not after)', () => {
   it('a zero-width character embedded inside an VINAYA:* anchor tag does not defeat anchor recognition', () => {
-    // Round 4 finding 2 originally hid a vocabulary word from a noun check;
+    // A zero-width character once hid a vocabulary word from a noun check;
     // that classifier is gone, but the same character could just as easily
     // corrupt the literal anchor-tag text `blankAnchoredRegions` matches
     // against — this is the surviving, still-real reason `ZERO_WIDTH`
@@ -567,7 +567,7 @@ describe('body-bare-digits — round 8: an anchor placed in its own canonical se
     }
   )
 
-  // Self-discovered proactive audit (not yet reported by any review round):
+  // Self-discovered proactive audit (not yet reported by any review):
   // a signature merely being PRESENT inside the anchor is not the same as
   // the content BEING just that value — real signature + a smuggled claim
   // in the same pair used to blank the whole span, hiding the claim too.
@@ -618,7 +618,7 @@ describe('body-bare-digits — round 8: an anchor placed in its own canonical se
     for (const body of bodies) expect(checkBareDigits(body).violations).toEqual([])
   })
 
-  // Round 10, Principal's final direction: PREMISE/TEST-PLAN get ZERO
+  // The Principal's final direction: PREMISE/TEST-PLAN get ZERO
   // exemption at all — the identical mechanical treatment For: already
   // has. Bounding them per line (the same way CLOSES/TIER/PROJECT/
   // EVIDENCE are bounded above) was tried once and reverted (real corpus
@@ -787,7 +787,7 @@ describe('body-bare-digits — mutation proof (brief §8 Test Plan item 3)', () 
     const body = 'See `#135` for the original report, filed on `2026-08-18`.'
     expect(checkBareDigits(body).violations).toEqual([])
     // Reproduces exactly what body-bare-digits would do if masking were
-    // deleted (the § Part 3 mutation this proves against): every
+    // deleted (the mutation this proves against): every
     // digit-bearing token counts, with no code-span/block/anchor carve-out
     // at all.
     const naiveHits = body.match(/\S*\d\S*/g) ?? []
@@ -865,11 +865,11 @@ describe('body-bare-digits — <details> block masking', () => {
   })
 })
 
-// ---------- check bin ships executable — round 1's own MINOR, open since the very first push ----------
-// Widened (task 5, #378 review round) from a single named file to every file in the
-// directory: the original guard caught check-body-bare-digits.ts's own missing exec
+// ---------- check bin ships executable ----------
+// Every file in the directory, not a single named one: a guard naming only
+// check-body-bare-digits.ts caught that file's own missing exec
 // bit but would have stayed silent had a DIFFERENT bin shipped the same way — which
-// is exactly what happened to check-pr-body-frozen.ts (mode 100644, this same PR).
+// is exactly what happened to check-pr-body-frozen.ts (mode 100644).
 
 describe('body-bare-digits — check bin file mode', () => {
   it('every file in harness/processes/vinaya-strict/checks/bin/ carries an executable bit — the exact class of bug that caused red CI in round 1 of this PR', () => {
@@ -889,10 +889,9 @@ describe('body-bare-digits — check bin file mode', () => {
   it('the executable-bit assertion tolerates umask `002` group-write, and still fails a non-executable mode (real filesystem fixture, isolated in a subprocess so the umask change cannot leak into a concurrent test)', () => {
     // `process.umask()` is global to the whole process, and Bun can run
     // other test files concurrently in the same process — mutating it here
-    // directly would be exactly the leak the brief's stop condition warns
-    // against. A subprocess's umask is its own; the parent's is never
+    // directly would be exactly the leak to avoid. A subprocess's umask is its own; the parent's is never
     // touched, so there is nothing to restore. Spawned via the shared
-    // `harness/kernel/conformance/unit/process-fixture.ts` helper (Issue #660, O3): this
+    // `harness/kernel/conformance/unit/process-fixture.ts` helper: this
     // process's own `VINAYA_*` env is stripped before the child inherits
     // anything, and the child is bounded by an explicit kill-on-timeout
     // budget rather than a bare framework timeout with no diagnostic.
@@ -917,10 +916,10 @@ describe('body-bare-digits — check bin file mode', () => {
       const result = spawnSyncBudgeted(process.execPath, [probe], { encoding: 'utf8', env: stripVinayaEnv() })
       const { execMode, nonExecMode } = JSON.parse(result.stdout) as { execMode: number; nonExecMode: number }
 
-      // Reproduces the real symptom (Issue #684's Origin): a requested 0o777
+      // Reproduces the real symptom: a requested 0o777
       // under umask `002` lands as 0o775, not 0o755.
       expect(execMode).toBe(0o775)
-      // The Part 1 assertion accepts it...
+      // The exec-bit assertion accepts it...
       expect(execMode & 0o111).not.toBe(0)
       // ...and still refuses a mode with no executable bit at all.
       expect(nonExecMode & 0o111).toBe(0)

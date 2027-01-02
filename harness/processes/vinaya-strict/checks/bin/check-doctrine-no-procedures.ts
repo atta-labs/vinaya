@@ -2,11 +2,11 @@
 
 /**
  * Core check: doctrine-no-procedures. Thin adapter over `@attalabs/process-vinaya`'s
- * `checkDoctrineNoProcedures` — task 9's rule that
+ * `checkDoctrineNoProcedures` — the rule that
  * doctrine describes no command sequence, made a check. Unlike its sibling
- * `doctrine-portability` (baseline mode, warning-only — task 234's corpus
- * had 200+ pre-existing findings), this is a fresh rule with an expected-zero
- * corpus after this task's own Part 3 sweep-and-fix, so it blocks: a finding
+ * `doctrine-portability` (baseline mode, warning-only — its corpus
+ * had 200+ pre-existing findings), this rule has an expected-zero
+ * corpus, swept and fixed when it was added, so it blocks: a finding
  * is `severity: error`, exit 1.
  *
  * **No `REPO_ROOT`/`process.chdir()`, same reasoning as its siblings.** Paths

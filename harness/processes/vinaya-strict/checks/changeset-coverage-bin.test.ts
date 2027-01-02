@@ -8,11 +8,11 @@ import type { CheckError } from '@harness/kernel/gates/checks/contract'
 // Bin-level tests for check-changeset-coverage.ts's own I/O wiring — the
 // pure predicate (changeset-coverage-logic.ts) has its own dedicated test
 // file; this one exercises the git/fs glue the predicate can't see:
-// resolveChangedFiles()'s null-vs-[] distinction (security review, PR #306
-// MEDIUM — the pre-fix bin collapsed both into the same silent pass, the
-// exact fail-open class PR #290 already documented as a real incident) and
+// resolveChangedFiles()'s null-vs-[] distinction (a security review found
+// that the bin collapsed both into the same silent pass, a
+// fail-open class that had already caused a real incident) and
 // the release-branch exemption resolving from git alone, never a
-// caller-supplied BRANCH env var (PR #306 LOW).
+// caller-supplied BRANCH env var.
 
 const BIN = join(import.meta.dir, 'bin', 'check-changeset-coverage.ts')
 

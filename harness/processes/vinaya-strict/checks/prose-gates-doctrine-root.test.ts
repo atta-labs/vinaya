@@ -7,7 +7,7 @@ import { DOCTRINE_REPO_PATHS } from '../tools/doctrine/doctrine-map'
 import { LEGACY_DOCTRINE_ROOT } from '../tools/legacy-paths'
 import { programCommandLine, programFile } from '../tools/programs.js'
 
-// Task `vinaya-adopter-portability-v1` 2 (Issue #232): `reader-resolvable-prose`
+// `reader-resolvable-prose`
 // and `retired-vocabulary` both defaulted an unconfigured `proseGates.doctrineRoot`
 // to the bare literal retired doctrine-root name, resolved relative to the caller's cwd —
 // permanently empty for every `vinaya init` adopter, none of whom ever gets a
@@ -148,16 +148,16 @@ describe('reader-resolvable-prose/retired-vocabulary doctrineRoot default — ta
 // one would leave the other untested for diff-scoped filtering specifically.
 //
 // A relative `proseGates.doctrineRoot`, invoked from a SUBDIRECTORY, was
-// also tried here and deliberately dropped: it does not exercise this PR's
-// fix at all. `collect(DOCTRINE_ROOT)` — unchanged by this PR, pre-existing —
+// also tried here and deliberately dropped: it does not exercise the
+// diff-scoping fix at all. `collect(DOCTRINE_ROOT)` — unchanged by that fix, pre-existing —
 // calls plain `readdirSync(DOCTRINE_ROOT)` on the raw config string with no
 // anchoring whatsoever, so a relative `doctrineRoot` finds nothing from a
 // subdirectory regardless of `repoRoot()`-anchored comparison; the sweep
-// itself is empty before comparison ever runs. This PR's `repoRoot()`
+// itself is empty before comparison ever runs. The `repoRoot()`
 // anchoring closes the gap on the COMPARISON side only, which is what it
 // set out to fix — the collection side is a separate, pre-existing defect,
 // out of scope here the same way `check-doc-coverage.ts`'s own fail-open
-// class was flagged out of scope for this PR by the code-reviewer pass.
+// class is.
 for (const check of [
   {
     name: 'retired-vocabulary',
@@ -180,7 +180,7 @@ for (const check of [
   },
   {
     name: 'reader-resolvable-prose',
-    /** `#123`-shaped — a real, deterministic `FORGE_NUMBER_PATTERN` hit (`checkUnresolvableReferences`), not a guessed heuristic. */
+    /** Shaped like a forge number — a real, deterministic `FORGE_NUMBER_PATTERN` hit (`checkUnresolvableReferences`), not a guessed heuristic. */
     mention: 'See #123 for the historical rationale.\n',
     findingContains: ['reader-resolvable-prose', 'a forge number']
   }
@@ -301,7 +301,7 @@ for (const check of [
   })
 }
 
-// Issue #314: `resolveDoctrineRoot()`'s own default resolves relative to
+// `resolveDoctrineRoot()`'s own default resolves relative to
 // wherever ITS OWN calling module physically sits on disk — the right anchor
 // for `vinaya doctrine`'s "my own package" lookup, but the wrong one for a
 // check sweeping the repo actually under check. Whether that default finds a
@@ -433,7 +433,7 @@ describe('doctrine-root checkout-location independence (Issue #314)', () => {
     })
   }
 
-  // The exact historical trigger (Issue #314's own measured incident):
+  // The exact historical trigger, as measured:
   // `resolveDoctrineRoot()`'s internal fallback candidate is gated on whether
   // the resolved package path contains a literal `node_modules` segment —
   // reader-resolvable-prose's own scanner carries no equivalent path
@@ -468,7 +468,7 @@ describe('doctrine-root checkout-location independence (Issue #314)', () => {
   })
 })
 
-// Issue #314's second acceptance criterion: where the doctrine root
+// Where the doctrine root
 // genuinely cannot be resolved (no local retired doctrine root, and no bundled copy
 // findable relative to the check's own install either), the check must
 // report that as its own distinct outcome — never silently as a clean,
@@ -551,7 +551,7 @@ describe('doctrine root genuinely unresolvable (Issue #314)', () => {
 // Regression: an explicit `proseGates.doctrineRoot` must still win outright
 // over both the `repoRoot()`-anchored candidate and `resolveDoctrineRoot()`'s
 // fallback, for BOTH checks. The reader-resolvable-prose half of this is
-// already covered above (task `vinaya-adopter-portability-v1` 2); this adds
+// already covered above; this adds
 // the retired-vocabulary half, which that earlier suite never exercised.
 describe('explicit proseGates.doctrineRoot still wins — retired-vocabulary (Issue #314 regression)', () => {
   it('a configured doctrineRoot is read even when a real repo-root doctrine also exists', () => {
@@ -595,7 +595,7 @@ describe('explicit proseGates.doctrineRoot still wins — retired-vocabulary (Is
   })
 })
 
-// Issue #435: reader-resolvable-prose is report-only for every class except
+// reader-resolvable-prose is report-only for every class except
 // one — a tranche-slug citation under `PRODUCT_SLUG_SCOPE` (product code,
 // e.g. `apps/cli/src`). That one class is blocking: this run's own exit code
 // reflects it. No `BASE_SHA` is set, same as the checkout-location suite

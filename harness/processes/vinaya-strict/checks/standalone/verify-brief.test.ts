@@ -132,7 +132,7 @@ const TASK_BRIEF_CLOSING_500 = FIX_BRIEF.replace(
 /**
  * A fake `gh` on PATH that names the repository and answers the tracker's comment read with exactly one
  * comment with `commentBody`, authored by `CONFIGURED_PRINCIPAL` —
- * `resolveNewestFrozenBrief` (task 4, Issue #483, O3) requires a
+ * `resolveNewestFrozenBrief` requires a
  * principal-authored comment, unlike the old raw marker-match this replaced.
  */
 function fakeGhWithComments(commentBody: string): string {
@@ -155,7 +155,7 @@ function fakeGhWithComments(commentBody: string): string {
   return `${dir}:${process.env.PATH}`
 }
 
-/** A complete task-branch brief closing Issue #12 — below `OBJECTIVES_SINCE_ISSUE` (404), so the Objectives fetch never fires and these tests exercise only `resolveGradedBody`'s own `gh` call. */
+/** A complete task-branch brief closing an Issue below `OBJECTIVES_SINCE_ISSUE`, so the Objectives fetch never fires and these tests exercise only `resolveGradedBody`'s own `gh` call. */
 const TASK_BRIEF_CLOSING_12 = FIX_BRIEF.replace(
   'git worktree add .worktrees/fix/x -b fix/x origin/main',
   'git worktree add .worktrees/task/iter/12 -b task/iter/12 origin/main'
@@ -195,7 +195,7 @@ describe('verify-brief — brief-shaped bodies are validated on any branch', () 
 
 describe('verify-brief — Objectives quick lane on a non-task branch (dev-review-loop-v1 task 1)', () => {
   it('does not force `## Objectives` onto a standalone brief that never had one', () => {
-    // Regression guard: FIX_BRIEF predates this task and carries no
+    // Regression guard: FIX_BRIEF carries no
     // `## Objectives` section — it must keep passing exactly as before.
     const { code } = runCli([], { BRANCH: 'fix/x', PR_BODY: FIX_BRIEF })
     expect(code).toBe(0)
@@ -285,7 +285,7 @@ describe('verify-brief --body-file (authoring-time gate)', () => {
   })
 
   it('infers the branch from the brief Step 0 when no BRANCH is set', () => {
-    // Discriminating case (PR #631 review MINOR): asserting only that the fix
+    // Discriminating case: asserting only that the fix
     // brief exits 0 proves nothing — an inference that silently returned '' also
     // exits 0 (empty branch → no bypass → validated with `requireClosesN: false`
     // → passes). A brief whose Step 0 declares a TASK branch and carries no

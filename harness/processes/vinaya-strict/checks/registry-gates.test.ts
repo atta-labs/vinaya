@@ -14,12 +14,12 @@ import { buildInitOps } from '../integration/artifacts.js'
 import { COMMENT_MARKER_PREFIX } from '../tools/legacy-markers.js'
 import { HOOK_DIRS, initHookPaths } from '@harness/kernel/gates/ring0-hooks/init-hook-paths.js'
 
-// Task `vinaya-adopter-portability-v1` 2 (Issue #232): before this fix, an
+// Before this fix, an
 // absent doctrine `enforcement.md` made `check-registry-gates.ts` exit 0 with
 // ZERO findings — a vacuous pass, byte-indistinguishable from a real pass
 // that inspected a real doctrine tree. Reproduced on a fresh
-// `npm i @attalabs/vinaya@0.19.2 && vinaya init --yes` fixture (this task's
-// PR body carries the exact transcript): `registry-gates: pass`, having
+// `npm i @attalabs/vinaya@0.19.2 && vinaya init --yes` fixture:
+// `registry-gates: pass`, having
 // examined zero files. This suite proves the fix: the check now announces
 // its own dormancy as a visible warning finding instead of a silent exit.
 
@@ -86,9 +86,9 @@ describe('registry-gates — task vinaya-adopter-portability-v1 2 (Issue #232)',
 })
 
 describe('registry-gates — brief-author retirement (plan-brief-v1 4, Issue #429)', () => {
-  // Task 3 (Issue #428) tolerated `brief-developer.md`/`planner-brief.md`
-  // naming `brief-author` as producer/consumer until task 4 deleted/renamed
-  // them. Task 4 has landed: `roles/brief-author.md` is gone, and no
+  // `brief-developer.md`/`planner-brief.md` were once tolerated naming
+  // `brief-author` as producer/consumer, until the role was deleted:
+  // `roles/brief-author.md` is gone, and no
   // contract names `brief-author` as producer or consumer any more.
   it('no contract names brief-author as producer or consumer', () => {
     const contractsDir = join(

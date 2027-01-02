@@ -5,7 +5,7 @@
  * (which enforces the same rule over a commit's staged diff, at commit time).
  * A second, independent definition of this rule is exactly what let the two
  * enforcement points drift apart; this file is the fix for that shape, not
- * just for this task's own check.
+ * just for one check.
  */
 
 /**

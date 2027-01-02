@@ -100,8 +100,8 @@ describe('evaluateA2ByIssue — keyed by Issue number', () => {
     mergedAt: '2026-08-01T00:00:00Z',
     closedByActor: null
   })
-  // Issue 101 was dropped (not planned) and Issue 102 re-used task number 3; both
-  // read the shared task branch's merged pull request.
+  // The first fixture Issue was dropped (not planned) and the second re-used its
+  // task number; both read the shared task branch's merged pull request.
   const entries = buildIssueEntries(
     't',
     false,
@@ -217,8 +217,8 @@ describe('fetchProvenance — Part 2: null-closer fallback', () => {
   })
 
   it('does not false-positive on a cross-referenced PR carrying provenance for a DIFFERENT issue', async () => {
-    // Mirrors live data: PR #193 mentions #170 in passing but its own
-    // provenance block targets #171; PR #321 mentions #168 but targets #282.
+    // Mirrors live data: a pull request can mention one Issue in passing while
+    // its own provenance block targets another.
     closedEventFixtures[170] = [null]
     crossRefFixtures[170] = [{ number: 193, body: 'references #170', comments: [PROVENANCE_FOR(171)] }]
 
@@ -249,14 +249,14 @@ describe('fetchProvenance — Part 2: null-closer fallback', () => {
  * Regression coverage for a review finding:
  * `--json` mode's stdout must be pure, parseable JSON — nothing
  * else (a stray `console.log`/`console.warn`, or noise leaking from a
- * shelled-out command like the item-5 `git fetch origin main`) may write to
+ * shelled-out command like the `git fetch origin main`) may write to
  * it, because the `coherence-gate` CI job captures stdout+stderr combined
  * into one file and feeds it straight to `jq`. Spawns the real CLI as a
  * subprocess (not the in-process `runCoherenceChecks`) so this actually
  * exercises the same stdio path CI does, including the real `git fetch`
  * this file's `loadTrancheFiles` now performs.
  *
- * On the budget below (#52). It is deliberately NOT tuned to the current
+ * On the budget below. It is deliberately NOT tuned to the current
  * runtime. This test's assertion is JSON purity; the clock is only here to
  * stop a hung forge call from hanging CI, so the right budget is one no
  * healthy run can reach — anything tighter makes machine load, not the code

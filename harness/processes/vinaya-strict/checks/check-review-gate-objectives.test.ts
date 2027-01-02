@@ -13,7 +13,7 @@ import { resolveFrozenPauseBoundRuling } from '../loops/dev-review/review-gate-i
  * `vinaya.config.json` sets no `reviewPolicy` (the `gh` stub below serves one
  * carrying only `principals`) — it falls back to `DEFAULT_REVIEW_POLICY`. Every comment fixture here that expects `pass`
  * now needs this line too: `isBoundToPolicy` no longer grandfathers a
- * missing `Policy digest:` line (`#478` round 4, security MEDIUM).
+ * missing `Policy digest:` line (a security finding).
  */
 const DEFAULT_POLICY_DIGEST = policyDigest(DEFAULT_REVIEW_POLICY)
 
@@ -85,8 +85,7 @@ describe('resolveFrozenPauseBoundRuling — repeated newest-round attempts', () 
 })
 
 /**
- * `check-review-gate`'s `resolveObjectivesVersion` (dev-review-loop-v1 task 2,
- * `#412`, O3) mirrors `verify-brief.ts`'s Issue-then-body resolution and
+ * `check-review-gate`'s `resolveObjectivesVersion` mirrors `verify-brief.ts`'s Issue-then-body resolution and
  * fails closed (`severity:infra`) on a real Issue-fetch error. These spin up
  * a real throwaway repo with a self-referential `origin` (same trick
  * `check-review-gate-true-head.test.ts` uses, since `resolveTrueHeadSha`
@@ -469,7 +468,7 @@ process.exit(1)
       headRefName: 'work',
       headRefOid: sha,
       baseRefName: 'main',
-      // Closes #1 is pre-cutover, but the body ALSO carries its own
+      // The fixture's Issue is pre-cutover, but the body ALSO carries its own
       // Objectives section — `review post` never considers the body for a
       // pre-cutover Issue (it skips immediately), so this gate must not
       // either, or a verdict `review post` rendered with no version line at
@@ -478,8 +477,8 @@ process.exit(1)
     }
 
     // The Objectives cutover now comes from the trust-anchor `gateCutovers`
-    // key. Configure this repo's own historical value (404) via the trust
-    // anchor so #1 is genuinely pre-cutover and the binding is skipped — the
+    // key. Configure this repo's own historical value via the trust
+    // anchor so the fixture's Issue is genuinely pre-cutover and the binding is skipped — the
     // behaviour this test asserts. `GITHUB_REPOSITORY` lets the trust-anchor
     // read resolve the repo identity so the stubbed `contents` call is reached.
     const trustAnchorConfigB64 = Buffer.from(
@@ -524,7 +523,7 @@ process.exit(1)
     expect(exitCode).toBe(0)
   })
 
-  /** A pull request closing Issue 500 whose two clean verdicts carry `version`. */
+  /** A pull request closing the fixture's Issue whose two clean verdicts carry `version`. */
   function approved(sha: string, version: string | null) {
     const verdict = (label: string) => ({
       body: `VERDICT: ${label}\n\nJudged head: ${sha}\n\n${version ? `Objectives version: ${version}\n\n` : ''}Policy digest: ${DEFAULT_POLICY_DIGEST}\n\nJudged base: ${sha}\n\nManifest version: 2\n\nPause-bound ruling: (none)`,
@@ -547,7 +546,7 @@ process.exit(1)
       .split('\n')
       .map((line) => JSON.parse(line) as string[])
 
-  /** The requests that name Issue 500, by any route. */
+  /** The requests that name the fixture's Issue, by any route. */
   const taskRequests = (log: string): string[] =>
     calls(log)
       .filter((args) => args.some((arg) => /issues\/500\b/.test(arg)) || args[0] === 'issue')

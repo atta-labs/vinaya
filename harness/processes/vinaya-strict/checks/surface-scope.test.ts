@@ -53,7 +53,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 const BIN_PATH = join(import.meta.dir, 'bin', 'check-surface-scope.ts')
 
 /**
- * A `gh` answering the tracker's requests about Issue 541: its row, carrying `body`, or the failure `fail` names.
+ * A `gh` answering the tracker's requests about the fixture's Issue: its row, carrying `body`, or the failure `fail` names.
  * Every request is recorded in `calls.log` beside it.
  */
 function writeFakeGh(dir: string, body: string, options: { fail?: string; pullRequest?: boolean } = {}): void {
@@ -113,7 +113,7 @@ describe('surface-scope (O7) — the pure predicate', () => {
   })
 })
 
-/** A git repository on `task/issue-541` with one commit changing `files`, and a fake `gh` returning `surface` as the Issue body. */
+/** A git repository on the fixture's `task/issue-<n>` branch with one commit changing `files`, and a fake `gh` returning `surface` as the Issue body. */
 function issueBranchFixture(files: string[], surface: string): { root: string; binDir: string } {
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const root = join(tmpdir(), `vinaya-surface-scope-rec-${id}`)
@@ -481,7 +481,7 @@ describe('surface-scope check-bin — a backlog Issue branch (task/issue-<n>) re
       const line = result.stderr.toString().trim()
       const error = JSON.parse(line)
       expect(error.check).toBe('surface-scope')
-      // Names Issue #541 — the branch's OWN number — never a topology-
+      // Names the branch's OWN Issue number — never a topology-
       // resolved one (there is no topology involved at all on this path).
       expect(error.message).toContain("Issue #541's `## Surface` `out:` glob")
       expect(error.message).toContain('packages/forge-state/out-of-scope.ts')

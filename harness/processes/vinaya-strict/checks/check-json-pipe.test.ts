@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnBudgetedAsync, spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 /**
- * Regression for the pipe-vs-file stdout-flush defect (Issue #127):
+ * Regression for the pipe-vs-file stdout-flush defect:
  * `check.ts` wrote its `--json` payload with `process.stdout.write` and then
  * called `process.exit()` on the next line. On a PIPE, Node's stdout is
  * asynchronous, so `process.exit()` tears the process down before the
@@ -67,8 +67,8 @@ function writeFixtureRepo(): string {
 beforeAll(() => {
   buildRoot = mkdtempSync(join(tmpdir(), 'vinaya-check-json-build-'))
   // Always rebuild rather than trusting a possibly-stale dist/ from a prior
-  // session — a stale bundle would silently test the WRONG code. Issue
-  // #660, O3 — bounded by an explicit budget that throws with the child's
+  // session — a stale bundle would silently test the WRONG code.
+  // Bounded by an explicit budget that throws with the child's
   // own captured stdout/stderr on expiry, rather than a bare timeout.
   const build = spawnSyncBudgeted(
     'bun',

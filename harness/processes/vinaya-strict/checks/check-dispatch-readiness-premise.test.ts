@@ -12,15 +12,15 @@ import { reassertPremiseFile } from '../tools/premise-reassert-logic'
 import { containedAbs } from '@harness/kernel/gates/ops'
 
 /**
- * Bin-level regression for the `PREMISE_FILE` wiring (task 10, #59). The
+ * Bin-level regression for the `PREMISE_FILE` wiring. The
  * bin's forge-dependent path (a real task branch) needs a live `gh`/network
  * round-trip that isn't hermetic to spawn in CI — `reassertPremiseFile`'s own
  * unit tests (`premise-reassert-logic.test.ts`) cover the pass/fail/missing-
  * file/no-pins decision logic directly. What this file proves instead: on a
  * non-task branch, with no `<tranche> <n>` argument either (`main` matches
  * neither), the check still exits `0` whether or not `PREMISE_FILE` is set —
- * `PREMISE_FILE` itself stays inert either way (issue-661, O2, did not
- * change that) — but now names the branch and says nothing was evaluated,
+ * `PREMISE_FILE` itself stays inert either way — and names the branch and
+ * says nothing was evaluated,
  * rather than the silent, unqualified pass this bypass used to print.
  */
 const REPO_ROOT = join(import.meta.dir, '../../../..')

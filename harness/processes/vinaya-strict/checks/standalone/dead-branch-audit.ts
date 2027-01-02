@@ -7,7 +7,7 @@
  * plus that PR's resolution timestamp and the branch's current tip commit
  * date, and calls the pure `findDeadBranchPushes` (`gates/ring2-audits/audit.ts`).
  *
- * Extends task 23's `daily-drift` job (`.github/workflows/archivist.yml`) —
+ * Extends the `daily-drift` job (`.github/workflows/archivist.yml`) —
  * never-red discipline: this script always exits 0; the job step also wraps
  * it in `continue-on-error: true`. A violation is flagged via the
  * `vinaya/dead-branch-push` label plus one idempotent tracking comment on the
