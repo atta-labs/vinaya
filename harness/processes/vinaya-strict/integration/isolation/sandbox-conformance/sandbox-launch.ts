@@ -204,7 +204,7 @@ function request(
   }
 }
 
-/** A throwaway runtime directory in the home directory, holding task 1's source store with a manifest and a receipts file in it. */
+/** A throwaway runtime directory in the home directory, holding one task's source store with a manifest and a receipts file in it. */
 function controllerSourceStore(): { runtimeDir: string; store: string } {
   const runtimeDir = realpathSync(mkdtempSync(join(homedir(), '.vinaya-conformance-runtime-')))
   const store = sourceStoreDir(runtimeDir, 1)
@@ -345,7 +345,7 @@ function codexSession(): SandboxSession {
   const sandboxMode = resolution.configToml.match(/^sandbox_mode = ("[^"]+")$/m)?.[1]
   if (sandboxMode === undefined) throw new Error('the staged Codex config names no sandbox_mode')
   const gitCommonDir = resolveGitCommonDir(worktreeDir)
-  // Round 5 Principal ruling: `bun install` writes its package cache under
+  // A Principal ruling: `bun install` writes its package cache under
   // the operator's real home (`resolveBunInstallCacheDir`), the same gap a
   // real Codex dispatch already closes (`dispatch.ts`'s own
   // `codexBunCacheDir`) — this harness rebuilds its own writable-roots list
@@ -356,10 +356,10 @@ function codexSession(): SandboxSession {
     [scratchDir, bunCacheDir, ...(gitCommonDir ? [gitCommonDir] : [])],
     true
   )
-  // Round 5 Principal ruling: TMPDIR/TMP/TEMP now come from the SAME
+  // A Principal ruling: TMPDIR/TMP/TEMP come from the SAME
   // `codexSpawnEnvExtras` a real Codex dispatch builds its own spawn env
   // from, rather than this harness's own hand-rolled `TMPDIR` alone (which
-  // never set `TMP`/`TEMP`, a real drift this task closes).
+  // never set `TMP`/`TEMP`, a real drift).
   const envExtras = codexSpawnEnvExtras('codex', staged.codexHome, scratchDir).attribution
   return {
     agent: 'codex',

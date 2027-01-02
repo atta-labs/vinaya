@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { changedLineRanges, resolveAddedFiles, resolveChangedFiles } from '@harness/kernel/connectors/git/diff-evidence'
 import { coreCheckRegistry } from '@harness/workflow/checks/registry'
 
-// Code review, PR #290:
+// Code review findings this file covers:
 //   BLOCKER — resolveChangedFiles() fell open on a shallow-clone/orphan-
 //     history diff failure: `git diff base...HEAD` throws when `base` and
 //     `HEAD` share no merge base, and the pre-fix version caught that throw

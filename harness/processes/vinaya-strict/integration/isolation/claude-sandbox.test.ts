@@ -26,7 +26,7 @@ function tempDir(prefix: string): string {
 }
 
 /**
- * Principal ruling 1, failure 2: a REAL git repo with a REAL linked
+ * A REAL git repo with a REAL linked
  * worktree (`git worktree add`) — a plain temp directory never exercises
  * `resolveGitCommonDir`'s own `git -C <dir> rev-parse --git-common-dir`,
  * since that call fails outright on a non-worktree and contributes nothing.

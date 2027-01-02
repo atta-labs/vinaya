@@ -4,7 +4,7 @@ import { runsUnderAll } from '@harness/kernel/gates/checks/registry'
 
 /**
  * `check --all` must not evaluate a check that a dedicated workflow already
- * reports. Measured on atta-labs/vinaya#21: `vinaya-review.yml` reported
+ * reports. Measured on a real pull request: `vinaya-review.yml` reported
  * success at 02:32Z off the 02:31Z approval, while the `--all` copy inside
  * `vinaya-checks.yml` still reported the 02:29Z failure — same PR, same
  * verdict, two answers, because only the dedicated workflow is re-run when a

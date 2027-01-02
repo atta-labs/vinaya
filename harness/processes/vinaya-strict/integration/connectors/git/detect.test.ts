@@ -223,7 +223,7 @@ describe('branchProtectionConfigured', () => {
   })
 })
 
-// #397 round 2 (F1): `.vinaya/hooks` is `upgrade`'s own tracked-hooks value
+// `.vinaya/hooks` is `upgrade`'s own tracked-hooks value
 // (`TRACKED_HOOK_DIR`) — `init` must not refuse a repo that already carries
 // it as `core.hooksPath`, or a repo `upgrade` has already migrated could
 // never re-run `init`. Never covered by a real git repo before this test:
