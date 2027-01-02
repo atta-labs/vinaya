@@ -3,6 +3,7 @@ import type { SendBackCause } from '@attalabs/vinaya-log-sdk/contract'
 import { MAX_SEND_BACK_TESTS, type SendBackTest } from '@attalabs/vinaya-log-sdk/catalogue'
 import { failedRoundTest, recordedForgeCi, returnedVerdicts, type SendBackKind, STATE_STEPS } from './actions'
 import { takeHandoffCause } from './pause-cause'
+import { restatedRoundStarts } from '../loops/dev-review/driver/round-assess'
 import type { WordsToKeep } from './run-words'
 import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
 import type { LogEventInput, LogProducers, RecordedSteps, RunEndContext } from '@harness/kernel/log/client/translate'
@@ -351,6 +352,11 @@ export function createVinayaLogProducers(
     now?: () => number
     /** The head the local checks judged, for their event. */
     head?: () => string | null
+    /**
+     * Whether a resumed leg's restated round start is recorded on the run's Log handle. Only for a runner that cannot
+     * record a start at the Developer's turn; otherwise the restated event is narrated and starts no round.
+     */
+    restatedStartsRecorded?: boolean
     /** Keeps the words of a return on this machine, beside its `sent_back` event; absent, none are kept. */
     keepWords?: (words: WordsToKeep) => void
   }
@@ -466,6 +472,11 @@ export function createVinayaLogProducers(
     const state = recordedLoopState(steps)
     if (state === null) return events
     const baseHead = state.pending?.stats.baseHead ?? config.baseHead?.() ?? null
+    const restated =
+      baseHead === null
+        ? null
+        : loop({ event: 'round_started', round: state.pending?.round ?? round, base_head: baseHead })
+    if (restated !== null && config.restatedStartsRecorded !== true) restatedRoundStarts.add(restated)
     return [
       loop({
         event: 'loop_started',
@@ -476,9 +487,7 @@ export function createVinayaLogProducers(
         ...taskStartFields(state.config),
         policy: { max_rounds: state.config.maxRounds, reviewers: state.config.reviewers, models: state.config.models }
       }),
-      ...(baseHead === null
-        ? []
-        : [loop({ event: 'round_started', round: state.pending?.round ?? round, base_head: baseHead })]),
+      ...(restated === null ? [] : [restated]),
       ...events
     ]
   }
