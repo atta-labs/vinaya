@@ -1,5 +1,5 @@
 # Starts a preview of the site for a pull request whose changed files call for one, by
-# pushing a commit of its own to `preview/<number>`, the only branches besides `main` that
+# pushing a commit of its own to `preview/<number>`, the only branches besides `site` that
 # Vercel builds (`apps/vinaya-portal/vercel.json`). The program is `scripts/ci/site-preview.ts`.
 #
 # This job holds write rights, so it runs the default branch's file and code only:

@@ -14,6 +14,9 @@
 import { spawnSync } from 'node:child_process'
 import { resolveTracker } from '../../harness/kernel/adapters/tracker/resolve-tracker.js'
 import type { Task, Tracker } from '../../harness/kernel/adapters/tracker/tracker.js'
+import { codeBlock } from './code-block.js'
+
+export { codeBlock }
 
 export const REPORT_LABEL = 'nightly-check-red'
 /** The login the workflow's automatic token writes as; only its Issues and comments are the reporter's own. */
@@ -56,16 +59,6 @@ export function reportLinesOf(log: string): string[] {
     if (line !== '') kept.push(line)
   }
   return kept
-}
-
-/** Outside text as a code block no content of it can end, cut to `limit` characters. */
-export function codeBlock(text: string, limit: number): string {
-  const cut = text.length > limit ? `${text.slice(0, limit)}\n[cut: ${text.length - limit} more characters]` : text
-  // A hidden marker quoted by a log must not read as the reporter's own.
-  const inert = cut.replaceAll('<!--', '<! --')
-  const longest = Math.max(2, ...(inert.match(/`+/g) ?? []).map((run) => run.length))
-  const fence = '`'.repeat(longest + 1)
-  return `${fence}text\n${inert}\n${fence}`
 }
 
 function redReport(input: {
