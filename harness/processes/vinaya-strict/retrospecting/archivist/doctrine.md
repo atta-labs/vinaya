@@ -61,7 +61,7 @@ This is your only hard precondition, and it is forge-derived: you query the PR's
 
 ## Automation status
 
-Items 1 (Issue close) and 8 (provenance block) below now run **automatically,
+Items 1 (Issue close) and 6 (provenance block) below now run **automatically,
 post-merge**, via `.github/workflows/vinaya-archivist.yml::post-merge`
 (`bun harness/processes/vinaya-strict/retrospecting/bin/archive.ts`) — triggered by the merge event
 itself, not by a dispatched Archivist turn. The job resolves the merged PR
@@ -88,12 +88,12 @@ merge, so a repeated run closes what a failed one left open and writes nothing t
 an Issue already closed. A failed read or close ends the job as failed, after the
 task itself is closed out.
 
-Items 2–7 remain judgment work the automated job does **not** perform:
+Items 2–5 remain judgment work the automated job does **not** perform:
 docs coherence with what actually merged, recording any surfaced
 non-derivable fact as an ordinary open Issue (see item 3 below),
 `docs-index.md`, and the token ledger still require a dispatched Archivist
 turn (agent or human). Where the automated job can't assemble a
-required field for items 1/8 (e.g. no `Tier:` field, no code-review verdict
+required field for items 1/6 (e.g. no `Tier:` field, no code-review verdict
 comment), it surfaces a DANGLING marker in the posted comment rather than
 guessing — a dispatched Archivist turn still investigates those.
 
@@ -130,7 +130,7 @@ Fields (omit any whose source fact is genuinely absent; never invent one):
 - Issue:        #N  (closed by merge)
 - Tier:         0|1|3
 - Brief:        frozen on the task Issue's `vinaya:brief:v1` comment
-- Project(s):   <from the brief's Project: field, resolved via projects.md>
+- Project(s):   <the PR body's `Project:` line, as written; `.vinaya/projects.md` registers the names, where a repository has one>
 - Model/agent:  <from the brief's `For:` line — Vinaya forbids commit-trailer attribution, so this is the source>
 - Code review:  APPROVE | REQUEST CHANGES→resolved   (PR review by <reviewer>)
 - Security:     PASS | FAIL→resolved                 (PR review by <reviewer>)
@@ -184,4 +184,4 @@ You are the last step of the flow (`process.md`) — the close-out that sits und
 
 ## Turn-end: record the ledger rows for every role that turned on this task
 
-You are the **sole writer** of a tranche's token ledger (`tranche-model.md` §12) for a task branch — no other role appends its own row. **In practice there is usually no such file:** it is deleted for every active tranche and CI blocks creating a new one (item 6 above), so for those tasks the figures live outside the tree — a dispatched role's `usage` events in the Vinaya log, and the reviewing roles' `Tokens: …` verdict lines on the forge — and are re-derived on read. Do not create the file to have somewhere to write. Only when a legacy file survives do you append to it; then append one row per role-turn you collected in item 7 above (`Phase | Role | Agent/Model | Tokens in | Tokens out | Cost | Date`), then append your own turn's row last (`Phase: <task-id>: archive`, `Role: Archivist`). When you run as automation on a host that exposes your session's own usage to you, you are **self-metering** — a role that can read its own figures directly — for your own row: collect them by that host's mechanism and fill your numeric cells with the exact values (that is `vinaya-tokens --phase "<task-id>: archive" --role Archivist`, run against your own session; another host is satisfied by its own means — and if this specific command is unreachable on a self-metering host, read the transcript/log yourself rather than writing `—`, since `—` is sanctioned only when the host itself has no usage figure to expose, not when one adapter for reading it is missing). When your host exposes nothing, you are **operator-metered** — the host offers no usage figure to the agent — and you leave those cells `—`, the same rule every other role follows (`tranche-model.md` §12). Every row you record for another role carries whatever that role reported — `—` where the report itself had no numeric figure; you never estimate, and you never fill in another role's cell yourself. Drift cron: as part of the close-out checks, flag any merged task in this tranche that has **no Developer row** for `<task-id>: develop` (the role obligation was missed), and any inline `## Token ledger` section that violates the append-only rule (an existing row was edited rather than a new one appended). The ledger is append-only.
+You are the **sole writer** of a tranche's token ledger (`tranche-model.md` §12) for a task branch — no other role appends its own row. **In practice there is usually no such file:** it is deleted for every active tranche and CI blocks creating a new one (item 5 above), so for those tasks the figures live outside the tree — a dispatched role's `usage` events in the Vinaya log, and the reviewing roles' `Tokens: …` verdict lines on the forge — and are re-derived on read. Do not create the file to have somewhere to write. Only when a legacy file survives do you append to it; then append one row per role-turn you collected in item 5 above (`Phase | Role | Agent/Model | Tokens in | Tokens out | Cost | Date`), then append your own turn's row last (`Phase: <task-id>: archive`, `Role: Archivist`). When you run as automation on a host that exposes your session's own usage to you, you are **self-metering** — a role that can read its own figures directly — for your own row: collect them by that host's mechanism and fill your numeric cells with the exact values (that is `vinaya-tokens --phase "<task-id>: archive" --role Archivist`, run against your own session; another host is satisfied by its own means — and if this specific command is unreachable on a self-metering host, read the transcript/log yourself rather than writing `—`, since `—` is sanctioned only when the host itself has no usage figure to expose, not when one adapter for reading it is missing). When your host exposes nothing, you are **operator-metered** — the host offers no usage figure to the agent — and you leave those cells `—`, the same rule every other role follows (`tranche-model.md` §12). Every row you record for another role carries whatever that role reported — `—` where the report itself had no numeric figure; you never estimate, and you never fill in another role's cell yourself. Drift cron: as part of the close-out checks, flag any merged task in this tranche that has **no Developer row** for `<task-id>: develop` (the role obligation was missed), and any inline `## Token ledger` section that violates the append-only rule (an existing row was edited rather than a new one appended). The ledger is append-only.
