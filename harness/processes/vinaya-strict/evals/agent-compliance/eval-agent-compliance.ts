@@ -45,7 +45,9 @@
 
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { ghRunnerIn } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { checkBriefSections, isTaskBranch } from '../../tools/task-contract/brief-validation'
 import { checkIssueRationale } from '../../tools/task-contract/issue-validation'
 import { checkPremises, parsePremiseBlock, type PremiseAssertion } from '../../tools/task-contract/premise-check'
@@ -331,9 +333,16 @@ function fetchPrDetail(repoFlag: string, number: number): PrDetailRaw {
   ])
 }
 
-function fetchIssueBody(repoFlag: string, issueNumber: number): string | null {
+/** A past task's body, or `null` when it cannot be read, which leaves the rationale gate out for that pull request. */
+export async function fetchIssueBody(repoFlag: string, issueNumber: number): Promise<string | null> {
   try {
-    return ghJson<{ body: string }>(['issue', 'view', String(issueNumber), '-R', repoFlag, '--json', 'body']).body
+    const tracker = resolveTracker(repoFlag, {
+      runner: ghRunnerIn({ env: process.env }),
+      env: {},
+      timeoutMs: GH_TIMEOUT_MS
+    })
+    const task = await tracker.getTask(String(issueNumber))
+    return task === null ? null : (task.body ?? '')
   } catch {
     return null
   }
@@ -472,7 +481,7 @@ export async function main(): Promise<void> {
     try {
       const raw = fetchPrDetail(repoFlag, item.number)
       const facts = toPrFacts(raw)
-      const issueBody = facts.issueNumber !== null ? fetchIssueBody(repoFlag, facts.issueNumber) : null
+      const issueBody = facts.issueNumber !== null ? await fetchIssueBody(repoFlag, facts.issueNumber) : null
       const premiseFileReader =
         facts.mergeCommitOid !== null && commitAvailableLocally(facts.mergeCommitOid)
           ? makeFileReaderAt(facts.mergeCommitOid)

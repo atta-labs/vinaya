@@ -2,6 +2,11 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  type AsyncForgeRunner,
+  type ForgeComment,
+  readIssueCommentsAsync
+} from '@harness/kernel/adapters/code-host/github/forge-read'
 import { type EffectReconciler, markedCommentBody, sha256Hex } from '@harness/kernel/effects/effects'
 
 /** Posts the marked body and returns the URL printed by GitHub. */
@@ -55,6 +60,23 @@ export function readPullRequestComments(
     throw new Error('expected an array of pull request comments')
   }
   return comments
+}
+
+/** One pull request's comments, with any further `fields` asked in the same request, as JSON. A failed request throws. */
+export function viewPullRequestWithComments(ref: string, fields: readonly 'state'[] = []): string {
+  return execFileSync('gh', ['pr', 'view', ref, '--json', ['comments', ...fields].join(',')], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+}
+
+/** Every comment of one pull request, page by page under the read ceiling. A failed read throws. */
+export function readPullRequestConversation(
+  repository: string,
+  pullRequest: number,
+  runner: AsyncForgeRunner
+): Promise<ForgeComment[]> {
+  return readIssueCommentsAsync(pullRequest, `PR ${pullRequest}`, runner, { repository }, (rest) => rest())
 }
 
 function repoArgs(repository: string | undefined): string[] {

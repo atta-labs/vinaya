@@ -104,6 +104,22 @@ export async function queryClosingPullRequestStates(num: number, repo: Repo): Pr
   return stdout
 }
 
+/** One Issue's comments and the pull requests that close it, as JSON, in one request. A failed request throws. */
+export function viewTaskCommentsWithClosingPullRequests(ref: string): string {
+  return execFileSync('gh', ['issue', 'view', ref, '--json', 'comments,closedByPullRequestsReferences'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+}
+
+/** One Issue's comments and its address, as JSON. A failed request throws. */
+export function viewTaskCommentsWithAddress(ref: string): string {
+  return execFileSync('gh', ['issue', 'view', ref, '--json', 'comments,url'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+}
+
 /** One Issue's state, close reason, title, labels and closing pull requests, in one request. */
 export async function viewIssueWithClosingPullRequests(num: number, repo: Repo): Promise<string> {
   const { stdout } = await execFileAsync(

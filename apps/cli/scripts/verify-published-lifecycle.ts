@@ -65,6 +65,9 @@ import { runsUnderAll } from '@harness/kernel/gates/checks/registry'
 // write.
 import { LOCAL_CONFIG_FILENAME, VinayaConfigSchema } from '@harness/workflow/integration/config/compose.js'
 import { resolveHookDir } from '@harness/kernel/connectors/git/detect.js'
+import { removeLabel, removeTask } from '@harness/kernel/adapters/tracker/github-issues/task-commands'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Group } from '@harness/kernel/adapters/tracker/tracker'
 import { proveInstalledBrain } from './verify-brain-install'
 
 // `..` from `apps/cli/scripts/` is the package root — the same derivation
@@ -1143,7 +1146,7 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
  * stop condition: a stray OPEN Milestone left behind on a failure path would
  * be worse than the coverage gap this closes. The Milestone in particular is
  * asserted closed twice: once from the command's own stdout, once from an
- * independent `gh api` re-read — proof the write actually reached the forge,
+ * independent re-read — proof the write actually reached the forge,
  * not merely that the command printed a success-shaped line.
  */
 export async function exerciseArchiveTranche(bin: string, runCommand: typeof run = run): Promise<Outcome> {
@@ -1161,94 +1164,68 @@ export async function exerciseArchiveTranche(bin: string, runCommand: typeof run
   git(scratchDir, ['init', '-q', '-b', 'main'])
   git(scratchDir, ['remote', 'add', 'origin', `https://github.com/${hostRepo}.git`])
 
+  // Every `gh` call carries the environment of whoever runs the script: this is no trial with a login of its own.
+  const gh = (args: string[]): RunResult => runCommand('gh', args, scratchDir, process.env)
+  const tracker = resolveTracker(hostRepo, {
+    env: {},
+    runner: (args) => {
+      const ran = gh(args)
+      if (ran.status !== 0) {
+        const said = ran.stderr.trim() || ran.stdout.trim()
+        throw Object.assign(new Error(`gh ${args.join(' ')} failed: ${said}`), {
+          stderr: ran.stderr,
+          stdout: ran.stdout
+        })
+      }
+      return ran.stdout
+    }
+  })
+
   let issueNumber: number | null = null
-  let milestoneNumber: number | null = null
+  let milestone: Group | null = null
   try {
-    const labelRun = runCommand(
-      'gh',
-      [
-        'label',
-        'create',
-        label,
-        '-R',
-        hostRepo,
-        '--color',
-        'ededed',
-        '--description',
-        'Scratch — verify-published-lifecycle archive-tranche exercise; deleted by the same run.'
-      ],
-      scratchDir
-    )
-    if (labelRun.status !== 0)
-      throw new Error(`\`gh label create\` failed: ${labelRun.stderr.trim() || labelRun.stdout.trim()}`)
+    await tracker.ensureLabel({
+      name: label,
+      color: 'ededed',
+      description: 'Scratch — verify-published-lifecycle archive-tranche exercise; deleted by the same run.'
+    })
+    milestone = await tracker.createGroup({ title: slug })
+    const created = await tracker.createTask({
+      title: `Scratch — ${slug}`,
+      body: "Scratch Issue created and closed by verify-published-lifecycle.ts's archive-tranche exercise — deleted by the same run. Safe to ignore if seen outside one.",
+      labels: [label]
+    })
+    issueNumber = Number(created.ref)
+    await tracker.updateTask(created.ref, { state: 'closed' })
 
-    const milestoneRun = runCommand('gh', ['api', `repos/${hostRepo}/milestones`, '-f', `title=${slug}`], scratchDir)
-    if (milestoneRun.status !== 0)
-      throw new Error(
-        `\`gh api .../milestones\` (create) failed: ${milestoneRun.stderr.trim() || milestoneRun.stdout.trim()}`
-      )
-    milestoneNumber = (JSON.parse(milestoneRun.stdout) as { number: number }).number
-
-    const issueRun = runCommand(
-      'gh',
-      [
-        'issue',
-        'create',
-        '-R',
-        hostRepo,
-        '--title',
-        `Scratch — ${slug}`,
-        '--body',
-        "Scratch Issue created and closed by verify-published-lifecycle.ts's archive-tranche exercise — deleted by the same run. Safe to ignore if seen outside one.",
-        '--label',
-        label
-      ],
-      scratchDir
-    )
-    const issueMatch = issueRun.stdout.match(/\/issues\/(\d+)/)
-    if (issueRun.status !== 0 || !issueMatch)
-      throw new Error(`\`gh issue create\` failed: ${issueRun.stderr.trim() || issueRun.stdout.trim()}`)
-    issueNumber = Number(issueMatch[1])
-
-    const closeRun = runCommand('gh', ['issue', 'close', String(issueNumber), '-R', hostRepo], scratchDir)
-    if (closeRun.status !== 0)
-      throw new Error(`\`gh issue close\` failed: ${closeRun.stderr.trim() || closeRun.stdout.trim()}`)
-
-    // `gh issue list --label` reads GitHub's search index, not the issue
-    // record directly — it can lag a few seconds behind a create that just
-    // happened, and `runArchiveTranche` calls exactly this query. Observed
-    // directly while building this exercise: an immediate run reported
-    // "no tranche found" against an Issue that demonstrably carried the
-    // label (confirmed via `gh issue view`) a moment later. Poll the same
-    // query this command itself runs until it catches up, rather than let
-    // that lag read as a regression in `archive tranche`.
+    // GitHub's list by label can lag a few seconds behind a create that just
+    // happened, and `runArchiveTranche` asks exactly that. Observed directly
+    // while building this exercise: an immediate run reported "no tranche
+    // found" against an Issue that demonstrably carried the label a moment
+    // later. Poll the same list until it catches up, rather than let that lag
+    // read as a regression in `archive tranche`. A list that cannot be read
+    // ends the wait: the command under test then says what it finds.
     for (let attempt = 0; attempt < 5; attempt++) {
-      const indexed = runCommand(
-        'gh',
-        ['issue', 'list', '-R', hostRepo, '--state', 'all', '--label', label, '--json', 'number', '--limit', '200'],
-        scratchDir
-      )
-      if (indexed.stdout.trim() !== '[]') break
+      const indexed = await tracker.listTasks({ labels: [label], state: 'all', limit: 200 }).catch(() => null)
+      if (indexed === null || indexed.length > 0) break
       await new Promise((resolve) => setTimeout(resolve, 2000))
     }
 
     const r = runCommand(programBin(bin, 'vinaya-archive'), ['tranche', slug, '--yes'], scratchDir)
-    const claimsClosed = new RegExp(`closed \\(Milestone #${milestoneNumber}\\)`).test(r.stdout)
+    const claimsClosed = new RegExp(`closed \\(Milestone #${milestone.ref}\\)`).test(r.stdout)
 
-    const reread = runCommand('gh', ['api', `repos/${hostRepo}/milestones/${milestoneNumber}`], scratchDir)
-    let closedForReal = false
-    try {
-      closedForReal = reread.status === 0 && (JSON.parse(reread.stdout) as { state: string }).state === 'closed'
-    } catch {
-      closedForReal = false
-    }
+    // A read that fails confirms nothing.
+    const closedForReal = await tracker.getGroup(milestone.ref).then(
+      (read) => read?.state === 'closed',
+      () => false
+    )
 
     const ok = r.status === 0 && claimsClosed && closedForReal
     return {
       status: ok ? 'pass' : 'fail',
       detail: ok
-        ? `exit ${r.status}, real Milestone #${milestoneNumber} created then closed via \`archive tranche ${slug} --yes\` against ${hostRepo}, confirmed closed via an independent \`gh api\` re-read`
-        : `exit ${r.status}, stdout claims closed: ${claimsClosed}, gh api confirms closed: ${closedForReal} — ${(r.stdout.trim() || r.stderr.trim()).slice(0, 200)}`
+        ? `exit ${r.status}, real Milestone #${milestone.ref} created then closed via \`archive tranche ${slug} --yes\` against ${hostRepo}, confirmed closed via an independent re-read`
+        : `exit ${r.status}, stdout claims closed: ${claimsClosed}, the re-read confirms closed: ${closedForReal} — ${(r.stdout.trim() || r.stderr.trim()).slice(0, 200)}`
     }
   } catch (err) {
     return {
@@ -1256,11 +1233,10 @@ export async function exerciseArchiveTranche(bin: string, runCommand: typeof run
       detail: `archive-tranche exercise did not complete: ${err instanceof Error ? err.message : String(err)}`
     }
   } finally {
-    if (milestoneNumber !== null)
-      runCommand('gh', ['api', '-X', 'DELETE', `repos/${hostRepo}/milestones/${milestoneNumber}`], scratchDir)
-    if (issueNumber !== null)
-      runCommand('gh', ['issue', 'delete', String(issueNumber), '-R', hostRepo, '--yes'], scratchDir)
-    runCommand('gh', ['label', 'delete', label, '-R', hostRepo, '--yes'], scratchDir)
+    // A removal that fails stops none of the others.
+    if (milestone !== null) await tracker.deleteGroup(milestone.ref).catch(() => {})
+    if (issueNumber !== null) removeTask(hostRepo, String(issueNumber), gh)
+    removeLabel(hostRepo, label, gh)
     rmSync(scratchDir, { recursive: true, force: true })
   }
 }

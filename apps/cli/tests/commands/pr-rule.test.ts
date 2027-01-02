@@ -71,7 +71,7 @@ function stubGh(
   commentUrl: string,
   login = 'daniboomerang',
   principals: string[] | null = ['daniboomerang'],
-  hooks: { callsLog?: string; beforePost?: string } = {}
+  hooks: { callsLog?: string; beforePost?: string; failView?: boolean } = {}
 ): { path: Record<string, string>; commentsLogPath: string } {
   const dir = tempDir('pr-rule-stub-')
   const commentsJsonPath = join(dir, 'comments.json')
@@ -97,6 +97,7 @@ if [ "$1" = "api" ] && [ "$2" = "user" ]; then
   exit 0
 fi
 if [ "$2" = "view" ]; then
+  ${hooks.failView ? 'echo "gh: connection reset" >&2; exit 1' : ':'}
   cat "${commentsJsonPath}"
   exit 0
 fi
@@ -148,6 +149,23 @@ describe('vinaya pr rule', () => {
     const r = runCli(['pr', 'rule', '1', '--kind', 'continue'], repo, {})
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('--file')
+  })
+
+  it.each(['pr', 'task'])('refuses and posts nothing when the read of the comments is rejected (%s rule)', (target) => {
+    const repo = tempDir('pr-rule-repo-')
+    const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n')
+    const { path, commentsLogPath } = stubGh(
+      { comments: [] },
+      'https://github.com/acme/widget/pull/1#issuecomment-1',
+      'daniboomerang',
+      ['daniboomerang'],
+      { failView: true }
+    )
+
+    const r = runCli([target, 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(target === 'pr' ? '`gh pr view`' : '`gh issue view`')
+    expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
   })
 
   it('refuses a file whose first line is a plain VERDICT — nothing posted', () => {

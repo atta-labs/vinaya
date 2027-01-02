@@ -32,6 +32,15 @@ A request that asks for several tasks at once, or for tasks with their pull requ
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/task-state-queries.ts contains:export async function queryClosingPullRequestStates( -->
 `queryIssueStates` asks for the state of several Issues, and `queryBacklogPullRequests` for the pull requests of several. For one dependency edge, `viewIssueWithClosingPullRequests` gets the state, close reason and closing pull requests together, and `queryClosingPullRequestStates` whether one of them is open on the default branch.
 
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/task-state-queries.ts contains:export function viewTaskCommentsWithClosingPullRequests( -->
+`viewTaskCommentsWithClosingPullRequests` asks for one Issue's comments and its closing pull requests together, for a ruling on the task.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/pull-request-comments.ts contains:export function readPullRequestConversation( -->
+`readPullRequestConversation` reads every comment of one pull request, page by page.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/branch-task-queries.ts contains:export function queryBranchTaskNumber( -->
+`branch-task-queries.ts` holds the two requests that name the task of a checked-out branch, each run in the branch's directory and killed at its deadline.
+
 ## Reading one task
 
 The read of one task goes through the tracker; `task-read.ts` holds what it needs from GitHub beside that. The single-task read answers "Not Found" both for a task that does not exist and for a repository the token cannot see, so after such an answer one request lists one task of the repository: a list means the task is missing, anything else is a failed read carrying `gh`'s own error. A task that is found, and a read from the run's saved copy, send nothing more.

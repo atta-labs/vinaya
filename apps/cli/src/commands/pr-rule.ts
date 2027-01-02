@@ -1,5 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { viewPullRequestWithComments } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import {
+  viewTaskCommentsWithAddress,
+  viewTaskCommentsWithClosingPullRequests
+} from '@harness/kernel/adapters/code-host/github/task-state-queries'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
@@ -100,13 +104,9 @@ function refuseIfAuthoredMarker(body: string, filePath: string, target: RulingTa
 
 /** The comments' texts, and for an Issue the address `gh` read them at: the ruling is posted to that repository. */
 function fetchCommentBodies(target: RulingTarget, ref: string): { bodies: string[]; url?: string } {
-  const fields = target === 'issue' ? 'comments,url' : 'comments'
   let out: string
   try {
-    out = execFileSync('gh', [target, 'view', ref, '--json', fields], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    out = target === 'issue' ? viewTaskCommentsWithAddress(ref) : viewPullRequestWithComments(ref)
   } catch (err) {
     refuse([
       makeCheckError(
@@ -138,15 +138,14 @@ function isPauseComment(body: string | undefined): boolean {
   return [LOOP_PAUSED_MARKER.current, LOOP_PAUSED_MARKER.old].some((m) => first.trimStart().startsWith(`<!-- ${m}:`))
 }
 
-function ghJson(args: string[], what: string, retry: string): Record<string, unknown> {
+function readJson(read: () => string, command: string, what: string, retry: string): Record<string, unknown> {
   try {
-    const out = execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-    return JSON.parse(out) as Record<string, unknown>
+    return JSON.parse(read()) as Record<string, unknown>
   } catch (err) {
     refuse([
       makeCheckError(
         'forge-fetch',
-        `Could not read ${what} (\`gh ${args.slice(0, 2).join(' ')}\`): ${err instanceof Error ? err.message : String(err)}`,
+        `Could not read ${what} (\`${command}\`): ${err instanceof Error ? err.message : String(err)}`,
         `The pause's place is unknown, so the ruling is not posted. Retry: check \`gh auth status\` and network, then re-run \`${retry}\`.`
       )
     ])
@@ -179,8 +178,9 @@ function newestPauseTime(comments: TimedComment[] | undefined, what: string, ret
  */
 function refuseIfPauseIsOnPullRequest(issue: string): void {
   const retry = RETRY.issue
-  const view = ghJson(
-    ['issue', 'view', issue, '--json', 'comments,closedByPullRequestsReferences'],
+  const view = readJson(
+    () => viewTaskCommentsWithClosingPullRequests(issue),
+    'gh issue view',
     `Issue ${issue}'s comments and pull requests`,
     retry
   )
@@ -189,8 +189,9 @@ function refuseIfPauseIsOnPullRequest(issue: string): void {
   const issueNewest = newestPauseTime(view.comments as TimedComment[] | undefined, `Issue ${issue}`, retry)
   let holder: { number: number; at: number } | null = null
   for (const ref of refs) {
-    const pr = ghJson(
-      ['pr', 'view', String(ref.number), '--json', 'comments,state'],
+    const pr = readJson(
+      () => viewPullRequestWithComments(String(ref.number), ['state']),
+      'gh pr view',
       `PR ${ref.number}'s comments`,
       retry
     )

@@ -10,6 +10,10 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import {
+  queryBranchTaskNumber,
+  queryBranchTasksByLabel
+} from '@harness/kernel/adapters/code-host/github/branch-task-queries'
 import { resolveTaskIssueRef } from '../../tools/task-contract/forge/list-tasks'
 import { LOG_CONTEXT_LOOKUP_DEADLINE_MS } from '@harness/kernel/log/log-sink.js'
 
@@ -71,40 +75,23 @@ async function issueForTrancheTask(
   tranche: string,
   taskId: string,
   cwd: string,
-  repo: string | null
+  repo: string | null,
+  deadlineMs: number
 ): Promise<number | null> {
   let stdout: string
   try {
-    ;({ stdout } = await execFileAsync(
-      'gh',
-      [
-        'issue',
-        'list',
-        '--state',
-        'all',
-        '--label',
-        `vinaya/tranche:${tranche}`,
-        '--json',
-        'number,title,labels',
-        '--limit',
-        String(TRANCHE_ISSUE_LIST_LIMIT),
-        // From the already-resolved repository, never the directory's remote
-        // — the same reason `confirmBacklogIssue` passes it.
-        ...(repo === null ? [] : ['--repo', repo])
-      ],
-      {
-        cwd,
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-        // The child dies WITH the deadline, not just the promise the caller
-        // is waiting on: `withDeadline` answers `null` at the call site, but
-        // a hanging, proxied or unauthenticated `gh` left running holds the
-        // event loop open and delays this process's own exit long past it —
-        // on the pre-push-hook path, the very path this feature exists for.
-        timeout: LOG_CONTEXT_LOOKUP_DEADLINE_MS,
-        killSignal: 'SIGKILL'
-      }
-    ))
+    // From the already-resolved repository, never the directory's remote — the
+    // same reason `confirmBacklogIssue` passes it. The child dies WITH the
+    // deadline, not just the promise the caller is waiting on: `withDeadline`
+    // answers `null` at the call site, but a hanging, proxied or
+    // unauthenticated `gh` left running holds the event loop open and delays
+    // this process's own exit long past it — on the pre-push-hook path, the
+    // very path this feature exists for.
+    stdout = await queryBranchTasksByLabel(`vinaya/tranche:${tranche}`, TRANCHE_ISSUE_LIST_LIMIT, {
+      cwd,
+      repo,
+      timeoutMs: deadlineMs
+    })
   } catch {
     return null
   }
@@ -151,19 +138,15 @@ async function issueForTrancheTask(
  */
 type BacklogConfirmation = 'confirmed' | 'denied' | 'unknown'
 
-async function confirmBacklogIssue(issue: number, cwd: string, repo: string | null): Promise<BacklogConfirmation> {
+async function confirmBacklogIssue(
+  issue: number,
+  cwd: string,
+  repo: string | null,
+  deadlineMs: number
+): Promise<BacklogConfirmation> {
   let stdout: string
   try {
-    ;({ stdout } = await execFileAsync(
-      'gh',
-      ['issue', 'view', String(issue), '--json', 'number', ...(repo === null ? [] : ['--repo', repo])],
-      {
-        cwd,
-        encoding: 'utf8',
-        timeout: LOG_CONTEXT_LOOKUP_DEADLINE_MS,
-        killSignal: 'SIGKILL'
-      }
-    ))
+    stdout = await queryBranchTaskNumber(issue, { cwd, repo, timeoutMs: deadlineMs })
   } catch (err) {
     // `gh` exits non-zero for both "no such Issue" and "I could not ask" —
     // only its own message tells them apart, and only the first is a denial.
@@ -195,11 +178,16 @@ async function confirmBacklogIssue(issue: number, cwd: string, repo: string | nu
  * none. Async throughout (`execFileAsync`, never `execFileSync`) — the same
  * no-synchronous-spawn rule the sink's shared context already holds
  * (`tests/lib/log-sink-no-sync-spawn.test.ts`).
+ *
+ * `deadlineMs` bounds each child and defaults to the sink's own deadline; a
+ * test of what is asked and answered passes a longer one, so a loaded machine
+ * does not turn its answer into `null`.
  */
 export async function resolveBranchIssue(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
-  repo: string | null = null
+  repo: string | null = null,
+  deadlineMs: number = LOG_CONTEXT_LOOKUP_DEADLINE_MS
 ): Promise<number | null> {
   let branch: string
   try {
@@ -208,7 +196,7 @@ export async function resolveBranchIssue(
         encoding: 'utf8',
         // Same rule as the `gh` read below: the child dies with the
         // deadline rather than outliving the answer.
-        timeout: LOG_CONTEXT_LOOKUP_DEADLINE_MS,
+        timeout: deadlineMs,
         killSignal: 'SIGKILL'
       })
     ).stdout.trim()
@@ -230,7 +218,7 @@ export async function resolveBranchIssue(
   const named = branch === 'HEAD' ? (env.GITHUB_HEAD_REF ?? '') : branch
   const ref = taskRefFromBranch(named)
   if (ref === null) return null
-  if (ref.kind === 'tranche') return await issueForTrancheTask(ref.tranche, ref.taskId, cwd, repo)
+  if (ref.kind === 'tranche') return await issueForTrancheTask(ref.tranche, ref.taskId, cwd, repo, deadlineMs)
   // `'unknown'` keeps the branch's own number: see `confirmBacklogIssue`.
-  return (await confirmBacklogIssue(ref.issue, cwd, repo)) === 'denied' ? null : ref.issue
+  return (await confirmBacklogIssue(ref.issue, cwd, repo, deadlineMs)) === 'denied' ? null : ref.issue
 }

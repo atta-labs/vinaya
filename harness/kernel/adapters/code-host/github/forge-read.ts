@@ -92,15 +92,18 @@ export const ghRunner: ForgeRunner = (args, maxBuffer) =>
 export type AsyncForgeRunner = (args: string[], maxBuffer: number, signal?: AbortSignal) => string | Promise<string>
 
 /** Run gh for a selected checkout and host, with optional cancellation of the whole read. */
-export function ghRunnerIn(options: { cwd?: string; host?: string; signal?: AbortSignal } = {}): AsyncForgeRunner {
+export function ghRunnerIn(
+  options: { cwd?: string; host?: string; signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {}
+): AsyncForgeRunner {
   return (args, maxBuffer, requestSignal) =>
     new Promise<string>((resolve, reject) => {
-      const { cwd, host, signal } = options
+      const { cwd, host, signal, env } = options
       const child = execFile(
         'gh',
         host === undefined ? args : [...args, '--hostname', host],
         {
           cwd,
+          ...(env ? { env } : {}),
           encoding: 'utf8',
           killSignal: 'SIGKILL',
           maxBuffer,

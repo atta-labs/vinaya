@@ -89,6 +89,9 @@ import { isSelfResumingPauseDetail, isUsageLimitPauseDetail } from '../loops/dev
 import { resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
 import { briefHash } from '../tools/task-contract/review-input-manifest'
 import { COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../tools/legacy-markers'
+import { ghRunnerIn } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Task, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { spawn, spawnSync } from 'node:child_process'
@@ -318,6 +321,9 @@ export interface ForgePullRequest {
   comments: ForgeComment[]
 }
 
+/** What a forge call answers: a value, or the promise of one where it goes through the tracker. */
+type Answer<T> = T | Promise<T>
+
 /** Every forge read and write the runner makes; each call names the repository it acts on. */
 export interface WholeLoopForge {
   /** `gh repo view <repo> --json nameWithOwner,visibility,viewerPermission`; `null` when the login cannot see it. */
@@ -325,23 +331,23 @@ export interface WholeLoopForge {
   /** The forge login the runner acts as. */
   login(): string
   /** The numbers of the repository's open Issues and open pull requests. */
-  openItems(repo: string): { issues: number[]; pullRequests: number[] }
+  openItems(repo: string): Answer<{ issues: number[]; pullRequests: number[] }>
   /** Whether the repository holds this commit. */
   commitExists(repo: string, commit: string): boolean
   /** Force-updates the repository's `main` to the commit. */
   moveMain(repo: string, commit: string): void
-  createIssue(repo: string, title: string, body: string): number
+  createIssue(repo: string, title: string, body: string): Answer<number>
   /** The Issue's title, body and labels as the forge returns them. */
-  issueText(repo: string, issue: number): IssueText
-  createIssueComment(repo: string, issue: number, body: string): void
+  issueText(repo: string, issue: number): Answer<IssueText>
+  createIssueComment(repo: string, issue: number, body: string): Answer<void>
   /** Fast-forwards the repository's `main` to a commit the clone holds. */
   pushMain(repo: string, clone: string, commit: string): void
-  issueComments(repo: string, issue: number): ForgeComment[]
+  issueComments(repo: string, issue: number): Answer<ForgeComment[]>
   /** The newest pull request whose head is the branch, or `null` when none was opened. */
   pullRequestFor(repo: string, branch: string): ForgePullRequest | null
   /** Both closes throw when the forge does not confirm them. */
   closePullRequest(repo: string, pullRequest: number): void
-  closeIssue(repo: string, issue: number): void
+  closeIssue(repo: string, issue: number): Answer<void>
   /** Opens a pull request from `branch` into `main` and returns its address. */
   createPullRequest(repo: string, branch: string, title: string, body: string): string
   /** Whether GitHub Actions is enabled on the repository. */
@@ -1005,13 +1011,13 @@ export function evalTrialRecord(issue: IssueText): string {
 }
 
 /** Posts the eval-trial record on the trial Issue, for the text the forge now returns. */
-export function postEvalTrialRecord(
+export async function postEvalTrialRecord(
   deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>,
   repo: string,
   issue: number
-): void {
+): Promise<void> {
   requireSandbox(deps, repo)
-  deps.forge.createIssueComment(repo, issue, evalTrialRecord(deps.forge.issueText(repo, issue)))
+  await deps.forge.createIssueComment(repo, issue, evalTrialRecord(await deps.forge.issueText(repo, issue)))
 }
 
 /** Opens the start-only run's pull request, on the sandbox alone. */
@@ -1580,7 +1586,7 @@ export function requireNamedSandbox(deps: Pick<WholeLoopPorts, 'freezeRecordSand
 }
 
 /** Refuses a sandbox the login cannot read or administer, one that is not private, and one with anything still open. */
-export function requireIdleSandbox(deps: Pick<WholeLoopPorts, 'forge'>, sandbox: string): void {
+export async function requireIdleSandbox(deps: Pick<WholeLoopPorts, 'forge'>, sandbox: string): Promise<void> {
   const repository = deps.forge.repository(sandbox)
   if (repository === null || repository.nameWithOwner.toLowerCase() !== sandbox.toLowerCase()) {
     refuse('sandbox_unreadable', `the forge login cannot read ${sandbox}`)
@@ -1594,7 +1600,7 @@ export function requireIdleSandbox(deps: Pick<WholeLoopPorts, 'forge'>, sandbox:
   if (repository.viewerPermission.toUpperCase() !== ADMIN_PERMISSION) {
     refuse('no_admin_login', `the forge login holds ${repository.viewerPermission || 'no'} permission on ${sandbox}`)
   }
-  const open = deps.forge.openItems(sandbox)
+  const open = await deps.forge.openItems(sandbox)
   if (open.issues.length > 0 || open.pullRequests.length > 0) {
     refuse(
       'open_trial',
@@ -1646,7 +1652,7 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
     )
   }
 
-  requireIdleSandbox(deps, sandbox)
+  await requireIdleSandbox(deps, sandbox)
   if (!deps.forge.commitExists(sandbox, c.baseRevision)) {
     refuse('base_commit_missing', `${sandbox} does not hold the base commit ${c.baseRevision}`)
   }
@@ -1787,8 +1793,9 @@ async function awaitRun(
     await Promise.race([handle.exited, deps.sleep(pollMs)])
     if (code !== null) return { kind: 'exited', code }
     const pullRequest = deps.forge.pullRequestFor(watch.sandbox, watch.branch)
+    const issueComments = await deps.forge.issueComments(watch.sandbox, watch.issue)
     const paused =
-      rulingPauseOf([...deps.forge.issueComments(watch.sandbox, watch.issue), ...(pullRequest?.comments ?? [])]) ??
+      rulingPauseOf([...issueComments, ...(pullRequest?.comments ?? [])]) ??
       heldPauseOf(watch.runtimeDirectory, watch.issue)
     if (paused !== null) {
       await handle.stop()
@@ -1851,24 +1858,35 @@ export function attemptCleanUp(deps: Pick<WholeLoopPorts, 'log'>, what: string, 
   }
 }
 
+/** `attemptCleanUp` for a step that answers later; it returns once the step has ended. */
+async function attemptLaterCleanUp(deps: Pick<WholeLoopPorts, 'log'>, what: string, run: () => unknown): Promise<void> {
+  try {
+    await run()
+  } catch (error) {
+    attemptCleanUp(deps, what, () => {
+      throw error
+    })
+  }
+}
+
 /**
  * Closes every Issue and pull request still open in the sandbox, and no other
  * repository's. The sandbox held none when the trial started, so each one came
  * from it. A read or close that fails is logged and the rest still close; the
  * next trial refuses a sandbox that still holds one.
  */
-export function closeSandboxItems(
+export async function closeSandboxItems(
   deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox' | 'log'>,
   repo: string
-): void {
+): Promise<void> {
   requireSandbox(deps, repo)
-  attemptCleanUp(deps, `closing what is open in ${repo}`, () => {
-    const open = deps.forge.openItems(repo)
+  await attemptLaterCleanUp(deps, `closing what is open in ${repo}`, async () => {
+    const open = await deps.forge.openItems(repo)
     for (const number of open.pullRequests) {
       attemptCleanUp(deps, `closing pull request ${number}`, () => deps.forge.closePullRequest(repo, number))
     }
     for (const number of open.issues) {
-      attemptCleanUp(deps, `closing Issue ${number}`, () => deps.forge.closeIssue(repo, number))
+      await attemptLaterCleanUp(deps, `closing Issue ${number}`, () => deps.forge.closeIssue(repo, number))
     }
   })
 }
@@ -1919,7 +1937,7 @@ async function withOpenTrial<T>(
       return { ok: true, value: await openTrial(options, deps, prepared, trialRoot, body, opened) }
     } finally {
       try {
-        closeSandboxItems(deps, options.sandbox)
+        await closeSandboxItems(deps, options.sandbox)
       } finally {
         setSandboxActions(deps, options.sandbox, false)
       }
@@ -1986,7 +2004,7 @@ async function openTrial<T>(
 
   // The product's title rule: the loop checks the Issue's title when it writes the pull request's body.
   const title = `Test(evals): Whole-loop trial ${c.id} attempt ${options.attempt}`
-  const issue = deps.forge.createIssue(sandbox, title, issueBody)
+  const issue = await deps.forge.createIssue(sandbox, title, issueBody)
   const branch = issueBranchName(issue)
   const trial: OpenTrial = {
     trialRoot,
@@ -2000,7 +2018,7 @@ async function openTrial<T>(
   }
   try {
     opened?.(trial)
-    postEvalTrialRecord(deps, sandbox, issue)
+    await postEvalTrialRecord(deps, sandbox, issue)
     // A single-branch clone records no pushed branch and refuses it as an upstream. Name this one branch, never a
     // pattern: the sandbox's other branches can hold commits outside the base commit's history. No fetch here, since
     // the branch exists on the sandbox only after the run's first push.
@@ -2014,7 +2032,7 @@ async function openTrial<T>(
         deps.forge.closePullRequest(sandbox, open.number)
       )
     }
-    attemptCleanUp(deps, `closing Issue ${issue}`, () => deps.forge.closeIssue(sandbox, issue))
+    await attemptLaterCleanUp(deps, `closing Issue ${issue}`, () => deps.forge.closeIssue(sandbox, issue))
   }
 }
 
@@ -2043,7 +2061,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   try {
     leftOut = await testsThisMachineCannotPass(options, deps, c)
     // The check takes long enough for another trial to have opened in the sandbox, so it is read again.
-    requireIdleSandbox(deps, sandbox)
+    await requireIdleSandbox(deps, sandbox)
   } catch (error) {
     if (error instanceof Refused) return { ok: false, refusal: error.refusal }
     throw error
@@ -2098,7 +2116,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
 
     const pullRequest = await settledPullRequest(deps, sandbox, branch, options.checksSettleMs ?? 1_800_000, pollMs)
     trial.pullRequest = pullRequest
-    const issueComments = deps.forge.issueComments(sandbox, issue)
+    const issueComments = await deps.forge.issueComments(sandbox, issue)
     const record = await buildTrialRecord({
       input,
       clone,
@@ -2755,6 +2773,35 @@ export function ghJson<T>(args: readonly string[]): T {
 
 const PULL_REQUEST_FIELDS = 'number,state,headRefOid,statusCheckRollup,reviews,body,comments'
 
+/** The bound on one request a trial makes of the tracker. */
+const TRACKER_TIMEOUT_MS = 120_000
+
+/**
+ * The tracker of the repository a trial is given, its `gh` run with the environment named, which holds the trial's
+ * login. Every read is live: no snapshot a CI run saved answers one.
+ */
+export function trialTracker(repository: string, env: NodeJS.ProcessEnv): Tracker {
+  return resolveTracker(repository, { runner: ghRunnerIn({ env }), env: {}, timeoutMs: TRACKER_TIMEOUT_MS })
+}
+
+/** One tracker call of the trial, whose failure says what the trial was doing. */
+async function onTracker<T>(repo: string, what: string, call: (tracker: Tracker) => Promise<T>): Promise<T> {
+  try {
+    return await call(trialTracker(repo, process.env))
+  } catch (error) {
+    throw new Error(`${what} failed: ${(error instanceof Error ? error.message : String(error)).slice(-500)}`, {
+      cause: error
+    })
+  }
+}
+
+/** The task, or a throw: a trial reads only tasks it opened, so one that is not there is a failed read. */
+async function foundTask(tracker: Tracker, issue: number): Promise<Task> {
+  const task = await tracker.getTask(String(issue))
+  if (task === null) throw new Error(`there is no Issue #${issue}`)
+  return task
+}
+
 /** The forge through `gh`, every call naming the repository with `--repo` or its API path. */
 export const GH_FORGE: WholeLoopForge = {
   repository(repo) {
@@ -2762,19 +2809,10 @@ export const GH_FORGE: WholeLoopForge = {
     return run.status === 0 ? JSON.parse(run.stdout) : null
   },
   login: () => ghJson<{ login: string }>(['api', 'user']).login,
-  openItems(repo) {
-    const issues = ghJson<{ number: number }[]>([
-      'issue',
-      'list',
-      '--repo',
-      repo,
-      '--state',
-      'open',
-      '--json',
-      'number',
-      '--limit',
-      '100'
-    ])
+  async openItems(repo) {
+    const issues = await onTracker(repo, `listing the open Issues of ${repo}`, (tracker) =>
+      tracker.listTasks({ state: 'open', omitBody: true, limit: 100 })
+    )
     const prs = ghJson<{ number: number }[]>([
       'pr',
       'list',
@@ -2787,7 +2825,7 @@ export const GH_FORGE: WholeLoopForge = {
       '--limit',
       '100'
     ])
-    return { issues: issues.map((i) => i.number), pullRequests: prs.map((p) => p.number) }
+    return { issues: issues.map((i) => Number(i.ref)), pullRequests: prs.map((p) => p.number) }
   },
   commitExists: (repo, commit) => gh(['api', `repos/${repo}/commits/${commit}`, '--jq', '.sha']).status === 0,
   moveMain(repo, commit) {
@@ -2803,44 +2841,26 @@ export const GH_FORGE: WholeLoopForge = {
     ])
     if (run.status !== 0) throw new Error(`moving ${repo} main to ${commit} failed: ${run.stderr.trim().slice(-500)}`)
   },
-  createIssue(repo, title, body) {
-    const dir = mkdtempSync(join(stepOneWorkRoot(), 'whole-loop-issue-'))
-    try {
-      const file = join(dir, 'body.md')
-      writeFileSync(file, body)
-      const run = gh(['issue', 'create', '--repo', repo, '--title', title, '--body-file', file])
-      const number = /\/issues\/(\d+)\s*$/.exec(run.stdout.trim())?.[1]
-      if (run.status !== 0 || number === undefined)
-        throw new Error(`opening the trial Issue failed: ${run.stderr.trim()}`)
-      return Number(number)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+  createIssue: async (repo, title, body) =>
+    Number((await onTracker(repo, 'opening the trial Issue', (tracker) => tracker.createTask({ title, body }))).ref),
+  async issueText(repo, issue) {
+    const task = await onTracker(repo, `reading Issue ${issue}`, (tracker) => foundTask(tracker, issue))
+    return { title: task.title, body: task.body ?? '', labels: task.labels }
   },
-  issueText(repo, issue) {
-    const found = ghJson<{ title: string; body: string; labels: { name: string }[] }>([
-      'issue',
-      'view',
-      String(issue),
-      '--repo',
-      repo,
-      '--json',
-      'title,body,labels'
-    ])
-    return { title: found.title, body: found.body, labels: found.labels.map((label) => label.name) }
-  },
-  createIssueComment(repo, issue, body) {
-    const run = gh(['issue', 'comment', String(issue), '--repo', repo, '--body', body])
-    if (run.status !== 0) throw new Error(`commenting on the trial Issue failed: ${run.stderr.trim().slice(-500)}`)
+  async createIssueComment(repo, issue, body) {
+    await onTracker(repo, 'commenting on the trial Issue', (tracker) => tracker.postComment(String(issue), body))
   },
   pushMain(repo, clone, commit) {
     const run = sandboxGit(clone, ['push', '--quiet', sandboxRemoteUrl(repo), `${commit}:refs/heads/main`])
     if (run.status !== 0)
       throw new Error(`pushing the setup commit to ${repo} failed: ${run.stderr.trim().slice(-500)}`)
   },
-  issueComments: (repo, issue) =>
-    ghJson<{ comments: ForgeComment[] }>(['issue', 'view', String(issue), '--repo', repo, '--json', 'comments'])
-      .comments,
+  async issueComments(repo, issue) {
+    const comments = await onTracker(repo, `reading the comments of Issue ${issue}`, (tracker) =>
+      tracker.listComments(String(issue))
+    )
+    return comments.map(({ body, url, author }) => ({ body, url, author: author === null ? null : { login: author } }))
+  },
   pullRequestFor(repo, branch) {
     const run = gh(['pr', 'view', branch, '--repo', repo, '--json', PULL_REQUEST_FIELDS])
     return run.status === 0 ? (JSON.parse(run.stdout) as ForgePullRequest) : null
@@ -2849,9 +2869,12 @@ export const GH_FORGE: WholeLoopForge = {
     const run = gh(['pr', 'close', String(pullRequest), '--repo', repo])
     if (run.status !== 0) throw new Error(`gh pr close failed: ${run.stderr.trim().slice(-500)}`)
   },
-  closeIssue(repo, issue) {
-    const run = gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
-    if (run.status !== 0) throw new Error(`gh issue close failed: ${run.stderr.trim().slice(-500)}`)
+  async closeIssue(repo, issue) {
+    await onTracker(repo, `closing Issue ${issue}`, async (tracker) => {
+      // One already closed keeps the reason it closed with.
+      if ((await foundTask(tracker, issue)).state === 'closed') return
+      await tracker.updateTask(String(issue), { state: 'closed', closeReason: 'not_planned' })
+    })
   },
   createPullRequest(repo, branch, title, body) {
     const argv = ['pr', 'create', '--repo', repo, '--head', branch, '--base', 'main', '--title', title]

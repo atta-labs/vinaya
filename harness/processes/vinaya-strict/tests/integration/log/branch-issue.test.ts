@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
-import { taskRefFromBranch } from '@harness/workflow/integration/log/branch-issue.js'
+import { resolveBranchIssue, taskRefFromBranch } from '@harness/workflow/integration/log/branch-issue.js'
 
 const BRANCH_ISSUE_MODULE = join(import.meta.dir, '..', '..', '..', 'integration', 'log', 'branch-issue.ts')
 const LOG_SINK_FACTORY_MODULE = join(import.meta.dir, '..', '..', '..', 'integration', 'log', 'log-sink-factory.ts')
@@ -326,4 +326,69 @@ describe('log-sink — the branch read outlives nothing (O1)', () => {
     // on a `git` nobody needs any more.
     expect(elapsed).toBeLessThan(20_000)
   }, 40_000)
+})
+
+describe('log-sink — the task of a tranche branch', () => {
+  /** A checkout on `task/demo-v1/<task>`, read with a stand-in `gh` whose script is `answer`, in a process of its own. */
+  function ask(task: string, answer: string): { issue: number | null; calls: string[] } {
+    const scratch = mkdtempSync(join(tmpdir(), 'vinaya-branch-tranche-'))
+    const repoDir = join(scratch, 'repo')
+    const binDir = join(scratch, 'bin')
+    mkdirSync(repoDir)
+    mkdirSync(binDir)
+    for (const args of [
+      ['init', '--initial-branch=main'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'init'],
+      ['checkout', '-b', `task/demo-v1/${task}`]
+    ]) {
+      const r = spawnSync('git', ['-C', repoDir, ...args], { encoding: 'utf8' })
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`)
+    }
+    const calls = join(scratch, 'calls')
+    writeFileSync(join(binDir, 'gh'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(calls)}\n${answer}\n`, { mode: 0o755 })
+    const probe = join(scratch, 'probe.ts')
+    writeFileSync(
+      probe,
+      `import { resolveBranchIssue } from ${JSON.stringify(BRANCH_ISSUE_MODULE)}\n` +
+        "console.log(JSON.stringify(await resolveBranchIssue(process.argv[2] as string, {}, 'acme/widget', 30_000)))\n"
+    )
+    const run = spawnSyncBudgeted(
+      'bun',
+      [probe, repoDir],
+      { cwd: tmpdir(), encoding: 'utf8', env: { ...stripVinayaEnv(), PATH: `${binDir}:${process.env.PATH ?? ''}` } },
+      60_000,
+      'tranche-branch probe'
+    )
+    if (run.status !== 0) throw new Error(`probe failed: ${run.stderr}`)
+    return {
+      issue: JSON.parse(String(run.stdout).trim()),
+      calls: readFileSync(calls, 'utf8').trim().split('\n')
+    }
+  }
+
+  const tasks = JSON.stringify([
+    { number: 41, title: '[demo-v1] 1 — Fix: one', labels: [{ name: 'vinaya/tranche:demo-v1' }] }
+  ])
+  const listed = `echo '${tasks}'`
+
+  it('names the task the branch has, from one list of the tranche', () => {
+    expect(ask('1', listed)).toEqual({
+      issue: 41,
+      calls: [
+        'issue list --state all --label vinaya/tranche:demo-v1 --json number,title,labels --limit 200 --repo acme/widget'
+      ]
+    })
+  })
+
+  it('names none for a branch whose task does not exist', () => {
+    expect(ask('2', listed).issue).toBeNull()
+  })
+
+  it('names none when the list cannot be read', () => {
+    expect(ask('1', 'echo "gh: authentication required" >&2\nexit 4').issue).toBeNull()
+  })
+
+  it('answers null for a directory that is no checkout', async () => {
+    expect(await resolveBranchIssue(mkdtempSync(join(tmpdir(), 'vinaya-no-checkout-')), {})).toBeNull()
+  })
 })

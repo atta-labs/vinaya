@@ -16,7 +16,9 @@ import { configProvider } from '@harness/kernel/config/loader/config-provider.js
 import { repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { ghApiGetAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
-import { ghRunner, readIssueCommentsAsync, timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { type AsyncForgeRunner, ghRunner, timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { readPullRequestConversation } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
 import { extractClosesReferences } from '../checks/coherence-checks'
 import { resolveTrustedPrincipals } from './config/compose'
@@ -583,8 +585,15 @@ export async function runLessons(subcommand: string, args: readonly string[], de
   }
 }
 
+/** A task's comments through the tracker. A failed read throws, so it is never a task with no comments. */
+export function liveTaskComments(repository: string, runner?: AsyncForgeRunner): ChangeStartReads['issueComments'] {
+  const tracker = resolveTracker(repository, { timeoutMs: READ_TIMEOUT_MS, ...(runner ? { runner } : {}) })
+  return async (issue) =>
+    (await tracker.listComments(String(issue))).map(({ author, body, createdAt }) => ({ author, body, createdAt }))
+}
+
 /** The reads of GitHub a search makes, through `gh` in the current repository. */
-function liveLessonsForge(repository: string): LessonsForge {
+export function liveLessonsForge(repository: string, runner: AsyncForgeRunner = readTaskEvidence): LessonsForge {
   return {
     principals: () =>
       resolveTrustedPrincipals(() =>
@@ -593,16 +602,11 @@ function liveLessonsForge(repository: string): LessonsForge {
     // One page at a time: the shared list reader would read every closed pull request.
     closedPage: (page) =>
       ghApiGetAsync(`repos/${repository}/pulls?state=closed&sort=created&direction=desc&per_page=100&page=${page}`),
-    comments: async (pullRequest) => {
-      const comments = await readIssueCommentsAsync(
-        pullRequest,
-        `PR ${pullRequest}`,
-        readTaskEvidence,
-        { repository },
-        (rest) => rest()
-      )
-      return comments.map((comment) => ({ body: comment.body, author: comment.author?.login ?? null }))
-    }
+    comments: async (pullRequest) =>
+      (await readPullRequestConversation(repository, pullRequest, runner)).map((comment) => ({
+        body: comment.body,
+        author: comment.author?.login ?? null
+      }))
   }
 }
 
@@ -632,7 +636,8 @@ const CLOSED_TASK_QUERY = `query($owner: String!, $repo: String!, $pull: Int!) {
   }
 }`
 
-const readTaskEvidence = timedGhRunner(10_000)
+const READ_TIMEOUT_MS = 10_000
+const readTaskEvidence = timedGhRunner(READ_TIMEOUT_MS)
 
 type ClosingIssues = {
   pageInfo: { hasNextPage: boolean }
@@ -884,13 +889,7 @@ async function readMergedAdoptionTask(
   )
     return null
 
-  const comments = await readIssueCommentsAsync(
-    pr.number,
-    `PR ${pr.number}`,
-    readTaskEvidence,
-    { repository },
-    (rest) => rest()
-  )
+  const comments = await readPullRequestConversation(repository, pr.number, readTaskEvidence)
   const paths = replacementCheckPaths(
     lessonId,
     { sha: pr.merge_commit_sha, date: pr.merged_at },
@@ -975,16 +974,7 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
                   () => [...forge.principals()]
                 )
               ),
-            issueComments: async (issue) =>
-              (
-                await readIssueCommentsAsync(issue, `Issue ${issue}`, readTaskEvidence, { repository }, (rest) =>
-                  rest()
-                )
-              ).map(({ author, body, createdAt }) => ({
-                author: author?.login ?? null,
-                body,
-                ...(createdAt ? { createdAt } : {})
-              }))
+            issueComments: liveTaskComments(repository)
           }
         }),
     gitUserName,
