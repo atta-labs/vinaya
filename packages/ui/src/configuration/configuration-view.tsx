@@ -1,9 +1,21 @@
 'use client'
 
 import { BAR_HEIGHT, BAR_SLIDE, BAR_HIDES } from '../brain/bar-away'
-import { Badge, Button, Heading, Sheet, SheetContent, SheetTitle, Text, ReadingBar, CodeWindow } from '../components'
+import {
+  Badge,
+  Button,
+  Heading,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  Text,
+  ReadingBar,
+  CodeWindow,
+  ToggleGroup,
+  ToggleGroupItem
+} from '../components'
 import { cn } from '../lib/utils'
-import { Braces, Eye, Info, Menu } from 'lucide-react'
+import { Braces, Eye, Info, List, Menu } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigurationAnswer } from '@vinaya/configuration'
 import type { ConfigurationPart, SettingSection } from '@vinaya/configuration'
@@ -53,19 +65,24 @@ function linesOf(file: Readonly<Record<string, unknown>>, ids: readonly string[]
   return out
 }
 
-/** Switches a page between its list and its lines of the file. */
-function JsonToggle({ on, onChange }: { on: boolean; onChange: () => void }) {
+/** A page as its list or as its lines of the file: both signs side by side, the one in use filled. */
+function ViewSwitch({ value, onChange }: { value: 'list' | 'json'; onChange: (value: string) => void }) {
   return (
-    <Button
-      variant='ghost'
-      size='icon'
-      aria-pressed={on}
-      aria-label='Show as JSON'
-      onClick={onChange}
-      className='text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground max-lg:size-11'
+    <ToggleGroup
+      type='single'
+      variant='outline'
+      size='sm'
+      aria-label='Show this page as'
+      value={value}
+      onValueChange={onChange}
     >
-      <Braces aria-hidden />
-    </Button>
+      <ToggleGroupItem value='list' aria-label='List' title='List' className='px-2'>
+        <List aria-hidden />
+      </ToggleGroupItem>
+      <ToggleGroupItem value='json' aria-label='JSON' title='JSON' className='px-2'>
+        <Braces aria-hidden />
+      </ToggleGroupItem>
+    </ToggleGroup>
   )
 }
 
@@ -169,14 +186,29 @@ export function ConfigurationView({
       setTimeout(go, 350)
     }
     return (
-      <PartsNav
-        at={part.id}
-        // the whole file is no section's page
-        section={json === 'file' ? '' : section.id}
-        marks={marks}
-        onPart={(id) => after(() => onOpen(id))}
-        onSection={(id, to) => after(() => onOpen(id, to))}
-      />
+      <>
+        <div className='px-2 pt-2'>
+          <Button
+            variant='ghost'
+            size='sm'
+            aria-current={json === 'file' ? 'page' : undefined}
+            aria-label='The whole vinaya.config.json'
+            onClick={() => after(() => onJson('file'))}
+            className='w-full justify-start font-mono text-muted-foreground aria-[current=page]:bg-ring/10 aria-[current=page]:text-ring-ink'
+          >
+            <Braces aria-hidden />
+            vinaya.config.json
+          </Button>
+        </div>
+        <PartsNav
+          // the whole file is a page of its own: no part and no section is marked beside it
+          at={json === 'file' ? null : part.id}
+          section={json === 'file' ? '' : section.id}
+          marks={marks}
+          onPart={(id) => after(() => onOpen(id))}
+          onSection={(id, to) => after(() => onOpen(id, to))}
+        />
+      </>
     )
   }
   return (
@@ -195,17 +227,6 @@ export function ConfigurationView({
                 Configuration
               </Text>
             </div>
-            <Button
-              variant='ghost'
-              size='xs'
-              aria-pressed={json === 'file'}
-              aria-label='Show the whole vinaya.config.json'
-              onClick={() => onJson(json === 'file' ? null : 'file')}
-              className='-ml-2 font-mono text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground'
-            >
-              <Braces aria-hidden />
-              vinaya.config.json
-            </Button>
           </div>
           {parts()}
         </div>
@@ -243,7 +264,7 @@ export function ConfigurationView({
                 title={section.title}
                 line='The lines of the file that this page reads.'
                 file={linesOf(answer.file ?? {}, ids)}
-                toggle={<JsonToggle on onChange={() => onJson(null)} />}
+                toggle={<ViewSwitch value='json' onChange={(next) => onJson(next === 'json' ? 'page' : null)} />}
               />
             ) : (
               <>
@@ -280,7 +301,7 @@ export function ConfigurationView({
                           </span>
                         )}
                         <span className='ml-auto flex items-center gap-2'>
-                          <JsonToggle on={false} onChange={() => onJson('page')} />
+                          <ViewSwitch value='list' onChange={(next) => onJson(next === 'json' ? 'page' : null)} />
                           <span className='hidden md:flex'>
                             <ReadOnlySign />
                           </span>

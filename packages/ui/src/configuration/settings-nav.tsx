@@ -27,7 +27,7 @@ export function PartsNav({
   marks,
   className
 }: {
-  at: ConfigurationPart['id']
+  at: ConfigurationPart['id'] | null
   section: string
   onPart: (part: string) => void
   onSection: (part: string, section: string) => void

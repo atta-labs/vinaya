@@ -191,6 +191,26 @@ test('the list at the left names every part and section, and marks the page that
   expect(list.querySelector('[aria-current="location"]')!.textContent).toBe('Reviews')
 })
 
+test('the whole file is a page of its own, marked alone in the list', async () => {
+  await show(answer({ file: { factoryMode: true } }), 'json=file')
+  const current = [...container.querySelectorAll('[aria-current]')].map((each) => each.getAttribute('aria-label'))
+  expect(current).toEqual(['The whole vinaya.config.json'])
+  expect(container.querySelector('[data-slot="file-view"]')!.textContent).toContain('"factoryMode": true')
+})
+
+test('a page offers its list and its JSON side by side, the list first', async () => {
+  const on = () => container.querySelector('[role="radio"][aria-checked="true"]')!.getAttribute('aria-label')
+  await show(answer(), page('limits'))
+  expect([...container.querySelectorAll('[role="radio"]')].map((each) => each.getAttribute('aria-label'))).toEqual([
+    'List',
+    'JSON'
+  ])
+  expect(on()).toBe('List')
+  await show(answer(), `${page('limits')}&json=page`)
+  expect(on()).toBe('JSON')
+  expect(container.querySelector('[data-setting]')).toBeNull()
+})
+
 test('an address that names no section opens the part at its first', async () => {
   await show(answer(), 'part=log')
   expect(container.querySelector('h1')!.textContent).toBe(CONFIGURATION_PARTS[1]!.sections[0]!.title)
