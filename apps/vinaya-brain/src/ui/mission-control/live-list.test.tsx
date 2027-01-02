@@ -2009,6 +2009,13 @@ describe('a task nothing has run yet', () => {
     }
   })
 
+  it('reads a refused task and a sparse one as before', async () => {
+    for (const over of [{ state: 'needs_a_look' as const, nowLine: 'The start was refused.' }, {}]) {
+      const { panel, page, drawer } = await drawn(task(7, { model: null, ...over }))
+      for (const text of [panel, page, drawer]) expect(text).toContain('No rounds recorded.')
+    }
+  })
+
   it('reads a task that worked and has no rounds as before', async () => {
     const worked = task(6, { startedAt: NOW - MIN, nowLine: 'Running.' })
     const { panel, page, drawer } = await drawn(worked)

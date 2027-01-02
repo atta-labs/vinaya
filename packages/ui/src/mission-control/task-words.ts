@@ -155,20 +155,11 @@ export function taskSentence(title: string | null, task: number): string {
 }
 
 /**
- * Whether nothing has run the task yet, as while it starts or after its start failed: no run, round, agent or pull
- * request is recorded. Its page and panel then show its now line where the rounds stand, and no fact still unknown.
+ * Whether nothing has run the task yet, as the server says: it is starting, or its start failed. Its page and panel then
+ * show its now line where the rounds stand, and no fact still unknown. A task that only lacks facts is not one.
  */
 export function notBegun(task: TaskView): boolean {
-  return (
-    task.rounds.length === 0 &&
-    task.startedAt == null &&
-    task.ran == null &&
-    task.pr === null &&
-    task.model === null &&
-    Object.keys(task.tokens).length === 0 &&
-    // The server clock's own silence warnings are the only lines such a task can have.
-    task.story.every((entry) => entry.kind === 'waiting' && !entry.personNeeded)
-  )
+  return task.start !== undefined
 }
 
 /** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */

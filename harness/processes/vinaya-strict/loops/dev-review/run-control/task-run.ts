@@ -193,16 +193,16 @@ export type EngineTaskResult = {
 }
 export type RunTaskOutcome = EngineTaskResult
 
-/**
- * Injection seam for `harness/processes/vinaya-strict/tests/lib/task-run.test.ts` — same convention
- * `dispatch-task.ts`'s own `DispatchTaskDeps`/`PrepareTaskDeps` already use.
- */
 /** A developer's branch, alone or with the task's title. */
 export type DeveloperBranch = string | { branch: string; title?: string | undefined }
 
 const branchAndTitle = (read: DeveloperBranch): { branch: string; title?: string | undefined } =>
   typeof read === 'string' ? { branch: read } : read
 
+/**
+ * Injection seam for `harness/processes/vinaya-strict/tests/lib/task-run.test.ts` — same convention
+ * `dispatch-task.ts`'s own `DispatchTaskDeps`/`PrepareTaskDeps` already use.
+ */
 export type RunTaskDeps = {
   /** The pause of this computer, read before the task is prepared. */
   hostPause?: () => HostPause | null

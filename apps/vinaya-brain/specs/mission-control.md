@@ -37,7 +37,7 @@ The story carries the Log's narration, one line for each record of the Advisor i
 
 ## Starting
 
-A task known only from a start that went on is running, and its line says that it is starting and that its first round begins soon. It is presumed dead after the same silence as any task. While nothing has run a task (starting, or its start failed), its page, its drawer and the picked task of the Console show its now-line where the rounds stand, and leave out every fact not known yet. A task that has worked and has no rounds reads "No rounds recorded."
+A task known only from a start that went on is running, and its line says that it is starting and that its first round begins soon. It is presumed dead after the same silence as any task. While nothing has run a task (starting, or its start failed), its page, its drawer and the picked task of the Console show its now-line where the rounds stand, and leave out every fact not known yet. Every other task with no rounds, one whose start was refused included, reads "No rounds recorded."
 
 A driver that left stays shown by how it left while the same process still records as it ends; it is not presumed dead with no exit recorded.
 

@@ -29,7 +29,7 @@ A start that is refused before its run exists writes one record, `vinaya.command
 
 - **A task the picture holds nothing else of** needs a look from that record, however long it is silent: it is never running and never presumed dead. The Principal acts, with no command and no last decision, since the record does not say what starts the task again. Its reason and now line say that the start was refused, with the words of the kind; a kind with no words reads as `other`. Of two refusals the newer one gives the reason.
 - **A task held only for an agent session's records** comes on the board as refused.
-- **A task known only from a failed start** is refused over it; one that is still starting keeps its row.
+- **A task known only from a failed start** reads as refused once a later start is refused. One that is still starting keeps its row.
 - **Any other task** keeps its row as it was: its state, line, last sign and wait. The record adds its terminal line alone. A task held for its end or for late records stays held, and one that left the board stays off it. What the picture holds of the task decides this, never the kind of the refusal. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:function reduceRefusedStart( -->
 - **The trace of the refusal is no run.** It joins neither the task's runs nor `loops`, so the record the refused command writes of its own end, which names no task, belongs to none. A trace already held as a run of the task stays one.
 - **The next record of the task** that is not a refused start, a start that went on included, clears the refusal and the wait it opened, which counts in no total.
