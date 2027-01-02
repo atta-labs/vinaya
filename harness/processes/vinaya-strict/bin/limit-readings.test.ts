@@ -373,9 +373,7 @@ describe('where the readings are (O4)', () => {
     )
     const keys = await Promise.all(
       Array.from({ length: 4 }, () =>
-        new Response(
-          Bun.spawn([process.execPath, script], { cwd: resolve(import.meta.dir, '../../../..') }).stdout
-        ).text()
+        new Response(Bun.spawn([process.execPath, script], { cwd: repositoryRoot() }).stdout).text()
       )
     )
     expect(keys[0]).toMatch(/^[0-9a-f]{64}$/)
@@ -405,7 +403,8 @@ describe('the options of a live run (O2)', () => {
 // --- the Engine itself ---------------------------------------------------------
 
 const loaded = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
-const repoRoot = resolve(import.meta.dir, '../../../..')
+// A function, not a constant: this file lists only the temporary folders it makes, never the repository's.
+const repositoryRoot = (): string => resolve(import.meta.dir, '../../../..')
 
 const review = (role: string) =>
   JSON.stringify({
@@ -480,7 +479,7 @@ function engineRun(agent: 'claude' | 'codex', extraLines: string[] = []) {
   const options: EngineRunOptions = {
     args: { task: 7, agent, dryRun: false },
     process: loaded,
-    repoRoot,
+    repoRoot: repositoryRoot(),
     runtimeDir,
     loopId: 'loop-under-test',
     taskInput: {
