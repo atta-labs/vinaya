@@ -1,25 +1,30 @@
 import { describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { ReadRecord } from '@attalabs/test-selection'
+import { type InventoryView, readTestInventory } from '../test-suites/inventory-check.ts'
 import type { RunResult } from '../test-suites/schedule.ts'
 import {
   assertRunnerReports,
   type ChangeResult,
   exitStatus,
+  groupsFor,
   judgeMisses,
   junitSuiteOf,
   logLine,
   measureChange,
+  type MeasureSources,
   missEvidence,
   mutationTexts,
   reportLines,
   run,
+  stoppingFile,
   summaryBlock,
   type TreeName,
   unmeasuredChange,
+  untrustedRunners,
   vitestFailureTexts
 } from './safety-check.ts'
 
@@ -130,6 +135,8 @@ describe('unmeasuredChange', () => {
   })
 })
 
+// A runner without a report blocks the measurement on the unmutated head. On the mutated tree it no longer does: its
+// tests are run alone (`measureChange` below). `assertRunnerReports` is the rule of the head.
 describe('runner reports', () => {
   const group = 'bun-suite'
   const test = 'a.test.ts'
@@ -258,7 +265,8 @@ describe('reportLines', () => {
     total: 340,
     unmeasured: null,
     misses: [],
-    notMisses: []
+    notMisses: [],
+    unbroken: []
   }
 
   it('reports the selected count against the suite size for every change', () => {
@@ -381,4 +389,230 @@ it('reports failed commit enumeration at the CLI and exits with the unmeasured s
   } finally {
     rmSync(emptyRepo, { recursive: true, force: true })
   }
+})
+
+describe('runner names', () => {
+  it('gives every runner of this repository’s whole suite a name of its own', () => {
+    const root = join(import.meta.dir, '..', '..')
+    const groups = groupsFor(root, readTestInventory(root).head)
+    expect(groups.length).toBeGreaterThan(0)
+    expect(new Set(groups.map((g) => g.id)).size).toBe(groups.length)
+  })
+
+  const problem = (code: 'missing' | 'duplicate' | 'configuration-mismatch', group: string, path = group) => ({
+    problems: [{ code, group, path, detail: 'why' }]
+  })
+
+  it('refuses a run with a report for a runner nobody scheduled, or two under one name', () => {
+    const scheduled = new Set(['shared/s@default'])
+    expect(() => untrustedRunners(problem('configuration-mismatch', 'other'), scheduled)).toThrow('other: why')
+    expect(() => untrustedRunners(problem('duplicate', 'shared/s@default'), scheduled)).toThrow('did not complete')
+    expect([...untrustedRunners(problem('missing', 'shared/s@default', 'a.test.ts'), scheduled).keys()]).toEqual([
+      'shared/s@default'
+    ])
+  })
+
+  it('reads the stopping file from a thrown text, never from a quoted source line or an unbroken file', () => {
+    const output = [
+      '3 | if (true as boolean) throw "mutate-changes: src/quoted.ts:1 f";',
+      'error: mutate-changes: src/a.ts:4 Foo.<anonymous>',
+      'mutate-changes: src/elsewhere.ts:2 g'
+    ].join('\n')
+    expect(stoppingFile(output, ['src/quoted.ts', 'src/a.ts'])).toBe('src/a.ts')
+    expect(stoppingFile(output, ['src/b.ts'])).toBeNull()
+  })
+})
+
+// A small repository with real Bun runners: one commit that adds the sources and their tests, then the change to
+// measure. The mutation, install and build steps are the real ones; only the selection and the inventory are given.
+const OWNER = '@attalabs/harness'
+
+/** A test of `src/<name>.ts` that calls its function; `whenBroken` is what it does when the call throws. */
+const testOf = (name: string, whenBroken = 'throw error') => `
+import { expect, it } from 'bun:test'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+import { ${name} } from '../src/${name}.ts'
+
+it('${name}', () => {
+  appendFileSync(process.env.SAFETY_FIXTURE_LOG as string, '${name}\\n')
+  try {
+    expect(${name}()).toBeGreaterThan(0)
+  } catch (error) {
+    ${whenBroken}
+  }
+})
+`
+
+const DIE = "process.kill(process.pid, 'SIGKILL')"
+/** Leaves no report the first time it meets the broken code, then passes. */
+const DIE_ONCE = `const marker = process.env.SAFETY_FIXTURE_LOG + '.once'
+    if (!existsSync(marker)) {
+      writeFileSync(marker, '')
+      ${DIE}
+    }`
+
+const source = (name: string, value: number) => `export function ${name}() {\n  return ${value}\n}\n`
+
+type Fixture = {
+  /** The test of each source, by source name; every source is changed by the measured commit. */
+  tests: Record<string, string>
+  selected?: string[]
+  /** Sources the build calls, so that broken code of theirs stops it. */
+  built?: string[]
+  /** The build fails by itself at the measured commit. */
+  buildFails?: boolean
+}
+
+async function measureFixture(fixture: Fixture) {
+  const dir = mkdtempSync(join(tmpdir(), 'safety-fixture-'))
+  const log = join(dir, 'runs.log')
+  const repo = join(dir, 'repo')
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  const git = (...args: string[]) =>
+    run(repo, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args])
+  const before = process.env.SAFETY_FIXTURE_LOG
+  process.env.SAFETY_FIXTURE_LOG = log
+  try {
+    const names = Object.keys(fixture.tests)
+    mkdirSync(repo)
+    git('init', '-q')
+    write('package.json', '{ "name": "fixture", "private": true, "workspaces": ["apps/*"] }\n')
+    write('apps/cli/package.json', '{ "name": "cli", "version": "1.0.0", "scripts": { "build": "bun build.ts" } }\n')
+    const built = fixture.built ?? []
+    write(
+      'apps/cli/build.ts',
+      built.map((n) => `import { ${n} } from '../../src/${n}.ts'\n`).join('') + built.map((n) => `${n}()\n`).join('')
+    )
+    write(
+      'scripts/ci/mutate-changes.ts',
+      `import { mutateChanges, parseArgs } from ${JSON.stringify(join(import.meta.dir, 'mutate-changes.ts'))}
+const options = parseArgs(process.argv.slice(2))
+process.stdout.write(JSON.stringify(mutateChanges(options as NonNullable<typeof options>)))
+`
+    )
+    for (const name of names) {
+      write(`src/${name}.ts`, source(name, 1))
+      write(`tests/${name}.test.ts`, fixture.tests[name] as string)
+    }
+    run(repo, 'bun', ['install'])
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    for (const name of names) write(`src/${name}.ts`, source(name, 2))
+    if (fixture.buildFails) write('apps/cli/build.ts', "throw new Error('the build is broken')\n")
+    git('add', '-A')
+    git('commit', '-qm', 'change')
+
+    // Each test is a shard's: two of them stand in two parts of the schedule under the same runner name.
+    const suite = {
+      owner: OWNER,
+      kind: 'workspace',
+      runner: 'bun',
+      cwd: '.',
+      preload: null,
+      environment: {}
+    }
+    const view = {
+      suites: [{ ...suite, id: 'fixture' }],
+      tests: names.map((name) => ({ ...suite, suite: 'fixture', id: `tests/${name}.test.ts` }))
+    } as unknown as InventoryView
+    const sources: MeasureSources = {
+      select: () => ({
+        selected: new Set((fixture.selected ?? []).map((name) => `tests/${name}.test.ts`)),
+        tests: view.tests,
+        record: { tests: {} } as unknown as ReadRecord,
+        recordNote: ''
+      }),
+      inventory: () => view
+    }
+    const result = await measureChange(repo, 'HEAD', sources)
+    const runs = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []
+    return { result, runs: (name: string) => runs.filter((r) => r === name).length }
+  } finally {
+    if (before === undefined) delete process.env.SAFETY_FIXTURE_LOG
+    else process.env.SAFETY_FIXTURE_LOG = before
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const missed = (result: ChangeResult) => result.misses.map((m) => m.test)
+
+describe('measureChange on a small repository', () => {
+  it('accepts two parts with the same runner name and names only the tests of the failing one', async () => {
+    const { result } = await measureFixture({
+      tests: { one: testOf('one'), two: testOf('two', '') }
+    })
+    expect(result.unmeasured).toBeNull()
+    expect(missed(result)).toEqual(['tests/one.test.ts'])
+    expect(result.misses[0]?.evidence).toContain('src/one.ts:2 one')
+    expect(result.notMisses).toEqual([])
+  })
+
+  it('counts a test as a miss when its runner again leaves no report alone and it passes on the head', async () => {
+    const { result } = await measureFixture({ tests: { one: testOf('one', DIE) } })
+    expect(result.unmeasured).toBeNull()
+    expect(missed(result)).toEqual(['tests/one.test.ts'])
+    expect(exitStatus([result])).toBe(1)
+  })
+
+  it('does not count a test whose runner left no report once and that passes alone', async () => {
+    const { result, runs } = await measureFixture({ tests: { one: testOf('one', DIE_ONCE) } })
+    expect(result.unmeasured).toBeNull()
+    expect(result.misses).toEqual([])
+    expect(result.notMisses).toEqual([{ test: 'tests/one.test.ts', verdict: 'not-reproduced' }])
+    expect(runs('one')).toBe(2)
+  })
+
+  it('starts no further run for a runner whose tests were all selected', async () => {
+    const { result, runs } = await measureFixture({ tests: { one: testOf('one', DIE) }, selected: ['one'] })
+    expect(result.unmeasured).toBeNull()
+    expect(result.misses).toEqual([])
+    expect(runs('one')).toBe(1)
+  })
+
+  it('leaves the change unmeasured when a runner on the unbroken tree leaves no report', async () => {
+    // The test dies on every tree.
+    const dies = testOf('one', DIE).replace('toBeGreaterThan(0)', 'toBeGreaterThan(100)')
+    const { result } = await measureFixture({ tests: { one: dies } })
+    expect(result.unmeasured?.kind).toBe('failed-step')
+    expect(result.unmeasured?.reason).toContain('test runners did not complete measurement')
+    expect(exitStatus([result])).toBe(2)
+  })
+
+  it('leaves a file unbroken when the build runs its broken code, and measures the rest', async () => {
+    const { result } = await measureFixture({ tests: { one: testOf('one'), two: testOf('two') }, built: ['one'] })
+    expect(result.unmeasured).toBeNull()
+    expect(result.unbroken).toEqual(['src/one.ts'])
+    expect(missed(result)).toEqual(['tests/two.test.ts'])
+    expect(reportLines(result)[0]).toContain('left unbroken, the build runs their broken code: src/one.ts')
+  })
+
+  it('names the unbroken file on the line of a clean change', async () => {
+    const { result } = await measureFixture({
+      tests: { one: testOf('one'), two: testOf('two') },
+      built: ['one'],
+      selected: ['two']
+    })
+    expect(reportLines(result)[0]).toStartWith('ok ')
+    expect(reportLines(result)[0]).toContain('src/one.ts')
+  })
+
+  it('has nothing to break when every broken file stops the build', async () => {
+    const { result, runs } = await measureFixture({ tests: { one: testOf('one') }, built: ['one'] })
+    expect(result.unmeasured?.kind).toBe('no-mutation')
+    expect(result.unmeasured?.reason).toContain('nothing to break: the build runs the broken code')
+    expect(reportLines(result)[0]).toContain('src/one.ts')
+    expect(exitStatus([result])).toBe(0)
+    expect(runs('one')).toBe(0)
+  })
+
+  it('leaves the change unmeasured when the build fails for another reason', async () => {
+    const { result } = await measureFixture({ tests: { one: testOf('one') }, buildFails: true })
+    expect(result.unmeasured?.kind).toBe('failed-step')
+    expect(result.unmeasured?.reason).toContain('the build is broken')
+    expect(result.unbroken).toEqual([])
+    expect(exitStatus([result])).toBe(2)
+  })
 })
