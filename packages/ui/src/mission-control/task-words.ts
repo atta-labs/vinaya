@@ -23,10 +23,11 @@ export const ADVICE_AGENTS = [
   { role: 'checker', title: 'Advice check', mark: 'advice-check' }
 ] as const
 
-/** The sessions to draw. The check runs only for a proposed answer, so one that never ran is not drawn as unknown. */
+/** The sessions to draw. One that never ran is not drawn as unknown; the check runs only for a proposed answer. */
 export function adviceAgents({ advisor, checker }: AdviceView) {
+  const ran = advisor.state !== 'not_started' || advisor.startedAt != null || advisor.outcome != null
   const checked = advisor.outcome === 'ruling' || checker.startedAt != null || checker.outcome != null
-  return checked ? ADVICE_AGENTS : ADVICE_AGENTS.slice(0, 1)
+  return ADVICE_AGENTS.filter(({ role }) => (role === 'advisor' ? ran : checked))
 }
 
 const ADVICE_VERDICTS = {
