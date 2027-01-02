@@ -90,8 +90,11 @@ export function RoundCard({
   picture = false,
   wide = false,
   statesConfidence = true,
+  plain = false,
   className
 }: {
+  /** No material on the card, where its container wears it. */
+  plain?: boolean
   round: RoundView
   /** The round's length so far (`roundLasted`); `null` when there is none to give. */
   lasted: number | null
@@ -109,7 +112,7 @@ export function RoundCard({
 }) {
   const { paused } = useMotion()
   return (
-    <FrameSurface className={cn('flex flex-col overflow-hidden', className)}>
+    <FrameSurface plain={plain} className={cn('flex flex-col overflow-hidden', className)}>
       <div className='flex flex-col gap-0.5 border-b border-border px-3.5 py-3'>
         <div className='flex items-center justify-between gap-2.5'>
           <Heading level={3} plain={picture} size='lg' weight='semibold' tone='foreground' className='m-0'>
@@ -126,7 +129,7 @@ export function RoundCard({
       </div>
       <div
         className={cn(
-          wide && '@min-[900px]/picked:grid @min-[900px]/picked:auto-cols-fr @min-[900px]/picked:grid-flow-col'
+          wide && '@min-[1060px]/picked:grid @min-[1060px]/picked:auto-cols-fr @min-[1060px]/picked:grid-flow-col'
         )}
       >
         {round.seats.map((turn) => {
@@ -180,7 +183,7 @@ export function RoundCard({
                 'min-w-0 border-border px-1.5 py-1',
                 'border-b last:border-b-0',
                 wide &&
-                  '@min-[900px]/picked:border-r @min-[900px]/picked:border-b-0 @min-[900px]/picked:last:border-r-0'
+                  '@min-[1060px]/picked:border-r @min-[1060px]/picked:border-b-0 @min-[1060px]/picked:last:border-r-0'
               )}
               data-seat-row={seat}
             >
