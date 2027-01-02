@@ -33,7 +33,7 @@ A group may be a setting itself, beside the settings inside it, as `logs` is. It
 
 <!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:const checkout = <T>(facts: Facts<T>) => entry<T, 'checkout'>('checkout', facts) -->
 <!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:entry<T | boolean | undefined, 'default-branch'>('default-branch', { -->
-`council.automatic` and `council.advisor` are read from the default branch. Every other entry is `checkout`, the `logs` keys and `runtimeDir` among them. Today's readers also read the default branch for a run with nobody at it, and the entry's `unattended` records the rule: a destination, its headers and `runtimeDir` count only as both copies give them, the OpenTelemetry address and its headers come from the default branch, and the keep and send times take their defaults. No opening applies it, so that stays the caller's.
+`council.automatic` and `council.advisor` are read from the default branch. Every other entry is `checkout`, the `logs` keys and `runtimeDir` among them. Today's readers also read the default branch for a run with nobody at it, and the entry's `unattended` records the rule. A `logs.folder`, `logs.url` or `runtimeDir` the checkout gives counts only when the default branch gives the same; when the checkout names no destination, the default branch's applies, while a `runtimeDir` it does not name stays unset. `logs: false` in either copy turns recording off. The server's headers, and the OpenTelemetry address and its headers, come from the default branch. The keep and send times take their defaults. `logs.readHeaders` has no such rule; it is sent only to the `logs.url` of the same configuration. No opening applies any of this, so it stays the caller's.
 
 ## The openings
 

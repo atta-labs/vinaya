@@ -201,7 +201,7 @@ describe('the library answers each kernel and Log setting as today’s reader do
     expect(resolveTrustAnchorLogsDestination(edited, anchored)).toBeNull()
   })
 
-  test('the machine-wide file may not register a check or set the runtime folder', () => {
+  test('the machine-wide file may not register a check, a CI command or the runtime folder', () => {
     const at = place({ team: {} })
     rmSync(join(at.folder, files.teamFile))
     mkdirSync(join(at.home, '.vinaya'), { recursive: true })
@@ -209,14 +209,15 @@ describe('the library answers each kernel and Log setting as today’s reader do
     const opened = openTrustedSettingsSync(catalogue, { ...at, env: {}, fetchDefaultBranch: () => base64({}) })
     expect(opened.get('checks')).toBeUndefined()
     expect(opened.get('runtimeDir')).toBeUndefined()
+    expect(opened.get('ci.setup')).toBeUndefined()
     expect(opened.get('logs.url')).toBe(full.logs.url)
   })
 })
 
 test('each entry records what a caller with nobody at it must do', () => {
   const ruled = (rule: string) => settings.filter((setting) => setting.unattended === rule).map(({ name }) => name)
-  expect(ruled('both-copies')).toEqual(['runtimeDir', 'logs.folder', 'logs.url', 'logs.headers', 'logs'])
-  expect(ruled('default-branch')).toEqual(['logs.otlp.url', 'logs.otlp.headers'])
+  expect(ruled('both-copies')).toEqual(['runtimeDir', 'logs.folder', 'logs.url', 'logs'])
+  expect(ruled('default-branch')).toEqual(['logs.otlp.url', 'logs.otlp.headers', 'logs.headers'])
   expect(ruled('default')).toEqual(['logs.keepDays', 'logs.keepUnsentDays', 'logs.sendSeconds'])
 })
 

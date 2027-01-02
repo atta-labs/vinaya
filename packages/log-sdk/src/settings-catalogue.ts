@@ -18,8 +18,9 @@ export type LogSetting<T> = {
   /** The team's file in the checkout. */
   readFrom: 'checkout'
   /**
-   * What a caller running with nobody at it must do beyond that: honour the value only as the checkout and the
-   * default branch both give it, take the default branch's, or take the default. Absent, no such rule.
+   * What a caller running with nobody at it must do beyond that. `both-copies`: a value the checkout gives counts
+   * only when the default branch gives the same. `default-branch`: take the default branch's. `default`: take the
+   * default. Absent, no such rule.
    */
   unattended?: 'both-copies' | 'default-branch' | 'default'
   machineFile: 'may-set'
@@ -110,11 +111,12 @@ const headers = entry(
   headersSchema.optional(),
   undefined,
   false,
-  'both-copies'
+  'default-branch'
 )
+// These hold a credential: a caller sends them only to the `logs.url` of the same file they were read from.
 const readHeaders = entry(
   'logs.readHeaders',
-  'The headers a read of the server carries.',
+  'The headers a read of the server carries, sent only to the logs.url of the same configuration.',
   headersSchema.optional(),
   undefined,
   false

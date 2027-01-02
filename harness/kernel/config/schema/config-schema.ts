@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { MISSION_CONTROL_DEFAULT_MINUTES } from './mission-control-defaults.js'
+
+export { MISSION_CONTROL_DEFAULT_MINUTES }
 
 // The kernel's configuration keys: the ones that name no process — checks and
 // their environment declarations, enforcement rings, the managed-file
@@ -312,9 +315,6 @@ const minutes = (name: string) =>
     .number({ invalid_type_error: `${name}: must be a number of minutes` })
     .min(1, { message: `${name}: must be at least 1` })
     .optional()
-
-/** The minutes `missionControl` means when it names none. */
-export const MISSION_CONTROL_DEFAULT_MINUTES = { quiet: 5, presumedDead: 10 } as const
 
 /** `missionControl`: when a silent run is shown quiet, and when it is presumed dead. */
 function missionControlSchema() {

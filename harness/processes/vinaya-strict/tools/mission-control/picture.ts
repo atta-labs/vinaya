@@ -10,6 +10,7 @@
 
 import { EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { MISSION_CONTROL_DEFAULT_MINUTES } from '@harness/kernel/config/schema/mission-control-defaults'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
 import {
   type RecordMemory,
@@ -79,9 +80,9 @@ export const PULL_REQUEST_STATES = ['in_review', 'approved', 'merged', 'closed']
 export type PullRequestState = (typeof PULL_REQUEST_STATES)[number]
 
 /** A loop silent this long is shown with its amber warning while it still reads as running: one heartbeat interval. */
-export const AMBER_AFTER_MS = 5 * 60_000
+export const AMBER_AFTER_MS = MISSION_CONTROL_DEFAULT_MINUTES.quiet * 60_000
 /** A loop silent this long, with no exit recorded, is presumed dead: two heartbeat intervals. */
-export const PRESUMED_DEAD_AFTER_MS = 10 * 60_000
+export const PRESUMED_DEAD_AFTER_MS = MISSION_CONTROL_DEFAULT_MINUTES.presumedDead * 60_000
 
 /** Counts of a set of findings by how the review policy treated them, and by reported severity. Never a finding's text. */
 export type FindingCounts = {

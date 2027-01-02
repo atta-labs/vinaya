@@ -63,7 +63,9 @@ export const CI_SETUP_SETTING = checkout<string | undefined>({
   help: 'A command the generated check workflows run first.',
   group: 'Install',
   schema: fixed.ci.unwrap().shape.setup,
-  default: undefined
+  default: undefined,
+  // A command written into the repository's workflows: only its own file may give it.
+  machineFile: 'ignored'
 })
 
 export const LOG_PUBLISH_SETTING = checkout<undefined>({
