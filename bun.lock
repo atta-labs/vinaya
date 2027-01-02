@@ -160,6 +160,7 @@
         "@attalabs/test-selection": "workspace:*",
         "@attalabs/vinaya-engine": "workspace:*",
         "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@octokit/graphql": "^8.1.1",
         "gray-matter": "^4.0.3",
         "yaml": "2.9.0",
         "zod": "3.25.76",
@@ -257,6 +258,19 @@
         "@vinaya/mission-control": "workspace:*",
       },
       "devDependencies": {
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+    },
+    "packages/settings": {
+      "name": "@attalabs/vinaya-settings",
+      "version": "0.0.0",
+      "dependencies": {
+        "jsonc-parser": "3.3.1",
+        "zod": "3.25.76",
+      },
+      "devDependencies": {
+        "@atta/typescript-config": "workspace:*",
         "@types/bun": "latest",
         "typescript": "^5.7.0",
       },
@@ -391,6 +405,8 @@
     "@attalabs/vinaya-engine": ["@attalabs/vinaya-engine@workspace:packages/vinaya-engine"],
 
     "@attalabs/vinaya-log-sdk": ["@attalabs/vinaya-log-sdk@workspace:packages/log-sdk"],
+
+    "@attalabs/vinaya-settings": ["@attalabs/vinaya-settings@workspace:packages/settings"],
 
     "@biomejs/biome": ["@biomejs/biome@2.5.8", "", { "optionalDependencies": { "@biomejs/cli-darwin-arm64": "2.5.8", "@biomejs/cli-darwin-x64": "2.5.8", "@biomejs/cli-linux-arm64": "2.5.8", "@biomejs/cli-linux-arm64-musl": "2.5.8", "@biomejs/cli-linux-x64": "2.5.8", "@biomejs/cli-linux-x64-musl": "2.5.8", "@biomejs/cli-win32-arm64": "2.5.8", "@biomejs/cli-win32-x64": "2.5.8" }, "bin": { "biome": "bin/biome" } }, "sha512-aeAeeJB9fSDc7Gq+2GqpQxA0qBj6gj1k2R6L1cYqGePKP/baIq1WX8y6B+D+nRsO5ViQL22K/8IwbqERW0q1nw=="],
 
@@ -1526,6 +1542,8 @@
 
     "@attalabs/vinaya-log-sdk/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
+    "@attalabs/vinaya-settings/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
+
     "@img/sharp-freebsd-wasm32/@img/sharp-wasm32": ["@img/sharp-wasm32@0.35.5", "", { "dependencies": { "@emnapi/runtime": "^1.11.3" } }, "sha512-Ptsga1su4tQx+LLF1ECS9U6nz5kmrXKo6XVbtR48Ke3ZRxxgaWBu7IDtEe1quo8hiupwm6WFqxVlXaSf7IINGQ=="],
 
     "@img/sharp-webcontainers-wasm32/@img/sharp-wasm32": ["@img/sharp-wasm32@0.35.5", "", { "dependencies": { "@emnapi/runtime": "^1.11.3" } }, "sha512-Ptsga1su4tQx+LLF1ECS9U6nz5kmrXKo6XVbtR48Ke3ZRxxgaWBu7IDtEe1quo8hiupwm6WFqxVlXaSf7IINGQ=="],
@@ -1595,6 +1613,8 @@
     "@attalabs/vinaya-engine/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
     "@attalabs/vinaya-log-sdk/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+
+    "@attalabs/vinaya-settings/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
     "@attalabs/vinaya/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
@@ -1711,6 +1731,8 @@
     "@attalabs/vinaya-engine/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
     "@attalabs/vinaya-log-sdk/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
+
+    "@attalabs/vinaya-settings/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
     "@attalabs/vinaya/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 

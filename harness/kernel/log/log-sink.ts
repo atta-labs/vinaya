@@ -41,7 +41,8 @@ import {
   type OtlpAddressDecision,
   resolveLocalCopySettings
 } from './local-copy-writer.js'
-import { configProvider, type ProvidedConfig } from '../config/loader/config-provider.js'
+import { InvalidConfigError } from '../config/loader/config-loader.js'
+import { configProvider, type ProvidedConfig, readConfigIfValid } from '../config/loader/config-provider.js'
 import {
   type LogsDestination,
   resolveLogsHeaderValues,
@@ -49,6 +50,7 @@ import {
   resolveTrustAnchorLogsDestination
 } from '../config/schema/config-schema.js'
 import {
+  defaultRuntimeDir,
   isInsideRepo,
   isUnattendedProcess,
   RUNTIME_DIR_ENV_KEY,
@@ -647,12 +649,25 @@ export function resetTrustAnchorConfigMemo(): void {
   defaultBranchSettingsByRepo.clear()
 }
 
+/**
+ * The runtime folder log records are kept under. With a broken settings file the folder it names cannot be read, so
+ * records go to the repository's default one and are kept there, never dropped.
+ */
+async function logRuntimeDir(repo: RepoRef | null): Promise<string> {
+  try {
+    return await runtimeDirForRepoAsync(repo)
+  } catch (error) {
+    if (error instanceof InvalidConfigError) return defaultRuntimeDir(repo)
+    throw error
+  }
+}
+
 async function defaultResolveLogDestination(
   repo: RepoRef | null,
   env: NodeJS.ProcessEnv,
   folderOnly = false
 ): Promise<ResolvedLogDestination> {
-  const localConfig = configProvider().loadConfig()
+  const localConfig = readConfigIfValid()
   // THIS process's own classification, never the event env's: `dispatchRole`
   // hands its sink a synthetic env carrying the CHILD's `VINAYA_ROLE` for
   // attribution, and reading trust from that would treat an attended parent
@@ -668,7 +683,7 @@ async function defaultResolveLogDestination(
     trustAnchorConfig: unattended ? await processTrustAnchor(repoRoot) : null,
     unattended,
     env,
-    defaultFolder: join(await runtimeDirForRepoAsync(repo), 'logs'),
+    defaultFolder: join(await logRuntimeDir(repo), 'logs'),
     repoRoot
   })
   return withoutRealServerInTests(destination)
@@ -693,7 +708,7 @@ async function defaultResolveLogDestination(
  * before the decision.
  */
 export function unresolvedLogDestination(env: NodeJS.ProcessEnv): ResolvedLogDestination {
-  const loaded = configProvider().loadConfig()
+  const loaded = readConfigIfValid()
   if (loaded?.logs === false) return { kind: 'none', reason: 'logs: false disables Log recording' }
   if (hostFromEnv(env) === 'ci') {
     return {
@@ -741,11 +756,11 @@ export async function resolveUnattendedLogDestination(
   const repo = resolved && isSafeRepoSegment(resolved.owner) && isSafeRepoSegment(resolved.repo) ? resolved : null
   const repoRoot = repoRootSync()
   return resolveLogDestinationFrom({
-    localConfig: configProvider().loadConfig(),
+    localConfig: readConfigIfValid(),
     trustAnchorConfig: await processTrustAnchor(repoRoot),
     unattended: true,
     env,
-    defaultFolder: join(await runtimeDirForRepoAsync(repo), 'logs'),
+    defaultFolder: join(await logRuntimeDir(repo), 'logs'),
     repoRoot
   })
 }
@@ -765,7 +780,7 @@ export async function resolveUnattendedServerSetting(): Promise<{
   url: string
   headers?: Record<string, string>
 } | null> {
-  const local = resolveLogsSetting(configProvider().loadConfig())
+  const local = resolveLogsSetting(readConfigIfValid())
   const anchor = await processTrustAnchor(repoRootSync())
   const effective = local ? resolveTrustAnchorLogsDestination(local, anchor) : resolveLogsSetting(anchor)
   return effective && 'url' in effective ? { url: effective.url, headers: effective.headers } : null
@@ -1212,7 +1227,7 @@ function requireBranchIssueResolver(resolver: unknown, builder: string): void {
  */
 function defaultDeps(): Omit<LogSinkDeps, 'resolveBranchIssue' | 'resolveHeadSha'> {
   return {
-    readConfig: () => configProvider().loadConfig(),
+    readConfig: () => readConfigIfValid(),
     outboxRoot: () => join(configProvider().homeDir, 'outbox'),
     home: () => homedir(),
     hostname: () => osHostname(),

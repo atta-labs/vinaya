@@ -75,7 +75,7 @@ const recordOf = (tests: Record<string, RecordedTest>, schemaVersion: 1 | 2 = 2,
   schemaVersion,
   commit: 'base',
   platform,
-  tests
+  tests: { [SECOND]: { reads: [SECOND], listed: [] }, ...tests }
 })
 
 type Selected = { plan: SelectionPlan; tests: string[] }
@@ -409,6 +409,30 @@ describe('the file-level lists and the record version', () => {
 describe('the safe rule composes with the name narrowing', () => {
   const IMPORTS_USED = "import { used } from '../src/lib.ts'\nused()\n"
   const files = { [TEST]: IMPORTS_USED, [SECOND]: '// reads the library\n' }
+
+  it('keeps a recorded read of a changed name that only a child process may use', () => {
+    const base = { ...BASE, ...files }
+    const head = { ...base, [LIB]: LIB_BODY_CHANGED }
+    for (const fallback of [undefined, 'truncated-path'] as const) {
+      const plan = selectTests({
+        repo: memoryRepository({ base, head }),
+        base: 'base',
+        head: 'head',
+        inventory: {
+          head: inventoryViewOf('head', head, DECLARATIONS),
+          base: inventoryViewOf('base', base, DECLARATIONS)
+        },
+        policy: { depth: 'transitive' },
+        records: {
+          record: recordOf({ [TEST]: { ...goodEntry(), childOpens: [LIB], fallback } }),
+          platform: 'linux'
+        }
+      })
+      expect(plan.required.map(({ test }) => test)).toEqual([TEST])
+      expect(plan.required[0]?.reasons).toContainEqual(expect.objectContaining({ kind: 'recorded-read', via: LIB }))
+      expect(plan.records.leftOut).toEqual([])
+    }
+  })
 
   it('leaves out, with its own reason, a test the changed exported names never reach', () => {
     const base = { ...BASE, ...files }

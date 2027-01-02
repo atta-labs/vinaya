@@ -2611,14 +2611,16 @@ function selectChange(input: SelectTestsInput): ChangePlan {
   // ── Recorded reads: for a test with a valid record, the record decides.
   const allTests = headView.tests.map((t) => t.id).sort()
   const decided = new Map<string, RecordIndex>()
-  // The tests left to static selection whose entry (outdated, incomplete or from an earlier commit) can still say what
-  // they read: what it says only ever adds them to the selection.
+  // Entries that cannot decide their tests can still say what they read. Those reads only add to the selection.
   const additive = new Map<string, RecordIndex>()
   const recordFallbacks = new Map<string, RecordFallbackScope>()
+  const firstChange = changes[0]
   const leaveToStatic = (test: string, id: string, reason: string) => {
     const scope = recordFallbacks.get(id) ?? { id, reason, tests: [] }
     recordFallbacks.set(id, scope)
     scope.tests.push(test)
+    if (firstChange && (id === 'no-record' || id === 'record-earlier'))
+      addReason(test, { kind: 'conservative-fallback', detail: reason, via: firstChange.path, revision: 'head' })
   }
   const records = input.records ?? null
   const onRecordPlatform = records !== null && records.platform === records.record.platform
@@ -2885,8 +2887,8 @@ function selectChange(input: SelectTestsInput): ChangePlan {
       view?.edges.some((edge) => edgeCovers(edge, path) && edge.readers.includes(test))
     )
   /**
-   * The rule by which an exact read of a modified file does not select the test, from the change and the test's imports
-   * alone: a declared settled change, or changed names its imports never reach.
+   * The rule by which an exact read of a modified file does not select the test: a declared settled change, or
+   * changed names its imports never reach in a file no recorded child opened.
    */
   const sourceRule = (
     test: string,
@@ -2896,7 +2898,9 @@ function selectChange(input: SelectTestsInput): ChangePlan {
     const settled = settledOf(path)
     if (settled && !settled.readers.has(test) && !readsBytes(test, path) && !keptAtFileLevel(test, index))
       return { rule: settled.rule, detail: settled.detail }
-    if (narrowable(test, path))
+    const { childOpens } = index.test
+    const childOpened = records?.record.schemaVersion === 2 && childOpens?.includes(path)
+    if (!childOpened && narrowable(test, path))
       return {
         rule: 'unreached-names',
         detail: `only exported names the test's imports never reach changed in ${path}`
@@ -2968,8 +2972,8 @@ function selectChange(input: SelectTestsInput): ChangePlan {
     }
   }
   // An entry that cannot decide its test still adds it, on top of its static reasons and never instead of them. Only
-  // the exceptions that rest on the changed file and the test's imports apply: those that rest on what happened during
-  // the recorded run do not, since that run's inputs are not the base's.
+  // declared settled change and unreached-names exceptions apply. Opens can keep the test through the latter, but
+  // facts from this run cannot justify leaving it out by manifest dependency lists or unentered bodies.
   for (const change of pathChanges) {
     for (const [test, index] of additive) {
       const reach = recordReach(index, change)

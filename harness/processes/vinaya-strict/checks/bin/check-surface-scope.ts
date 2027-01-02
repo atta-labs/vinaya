@@ -136,7 +136,8 @@ async function loadBaseVerifier(baseRef: string): Promise<{
 }
 import { parseTaskBranchIdentity } from '../../tools/task-contract/task-branch-identity'
 import { createForgeSource } from '../../tools/sources/forge-adapter.js'
-import { exitOnIncompleteForgeSnapshot, snapshotIssue } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
+import { exitOnIncompleteForgeSnapshot } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
+import { readGateTaskBody } from '../../loops/dev-review/gate-task-read'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 
 const CHECK_NAME = 'surface-scope'
@@ -184,16 +185,10 @@ function resolveRepo(): { owner: string; repo: string } | null {
   return null
 }
 
-/** The task Issue's body — from the run's forge snapshot in CI, else `gh issue view`; `null` when it cannot be read. */
-function fetchIssueBody(issue: number): string | null {
+/** The task's description — from the run's forge snapshot in CI, else the tracker; `null` when it cannot be read. */
+async function fetchIssueBody(issue: number): Promise<string | null> {
   try {
-    const fromSnapshot = snapshotIssue(issue)
-    if (fromSnapshot !== null) return fromSnapshot.body
-    const out = execFileSync('gh', ['issue', 'view', String(issue), '--json', 'body'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    return (JSON.parse(out) as { body: string }).body
+    return await readGateTaskBody(issue)
   } catch {
     return null
   }
@@ -272,7 +267,7 @@ async function main(): Promise<void> {
 
 /** Once `issue` is known (either resolved from a tranche's topology, or the branch's own backlog-Issue number), the rest of the check is identical. */
 async function checkAgainstIssue(issue: number): Promise<void> {
-  const body = fetchIssueBody(issue)
+  const body = await fetchIssueBody(issue)
   if (body === null) {
     refuse(
       `could not fetch Issue #${issue}'s body via \`gh issue view\` — cannot read its \`## Surface\` section.`,

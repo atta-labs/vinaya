@@ -19,7 +19,7 @@ import {
   taskRefFromBranch,
   type MergedPrFacts
 } from '../../tools/archive-task'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 
 import { formatTokensLine } from '../../tools/pr-report/tokens/report-tokens'
 import { retrospectiveLines, retrospectiveOf, type Retrospective, type RetrospectiveLog } from '../retrospective'
@@ -29,6 +29,9 @@ import { hasObjectivesHeading } from '../../tools/task-contract/objectives'
 import { isPrincipal } from '../../tools/task-contract/waiver-label'
 import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue'
+import { listMilestoneItems } from '@harness/kernel/adapters/code-host/github/milestone-pull-requests'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Group, GroupUpdate, Task, Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { REGION_PREFIXES } from '../../tools/legacy-markers'
 import {
   resolveMeteringCapability,
@@ -58,6 +61,8 @@ function ring2AsyncAuditsDisabled(): boolean {
 
 export type ArchiveDeps = {
   detectRepo: () => Promise<RepoInfo | null>
+  /** Every read and write of a task, a label or a group goes through the tracker this returns. */
+  tracker: (repository: string) => Tracker
   /** Injected so the Archivist token-row decision (`renderArchiveTokensLine`) is testable without touching real transcripts/env — same seam `doctor.ts`'s `DoctorDeps` already uses for the identical probe. */
   meteringCapability: () => MeteringCapability
   /**
@@ -86,6 +91,26 @@ export type ArchiveDeps = {
   recorder: () => Pick<RunRecorder, 'handle' | 'drain'>
   /** The pause before a refused Milestone close is asked again. Injected so no test waits. */
   wait: (ms: number) => Promise<void>
+}
+
+/**
+ * The tracker of one repository. `gh` gets the environment as it is now, as `sh` gives it, and no CI snapshot is
+ * read: the archive acts on what the code host holds at this moment, never on what a check step captured.
+ */
+export function archiveTracker(repository: string): Tracker {
+  return resolveTracker(repository, {
+    env: {},
+    runner: (args, maxBuffer, signal) =>
+      new Promise((resolve, reject) => {
+        const child = execFile(
+          'gh',
+          args,
+          { encoding: 'utf8', env: process.env, killSignal: 'SIGKILL', maxBuffer, signal },
+          (err, stdout, stderr) => (err ? reject(Object.assign(err, { stdout, stderr })) : resolve(stdout))
+        )
+        child.stdin?.end()
+      })
+  })
 }
 
 /**
@@ -130,6 +155,7 @@ function realDeps(): ArchiveDeps {
   return {
     collectLog: collectLogSummaries,
     detectRepo: detectGitRepo,
+    tracker: archiveTracker,
     meteringCapability: () => resolveMeteringCapability(meteringRealDeps()),
     trancheLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle,
     principalAllowlist: () => resolveTrustedPrincipals(),
@@ -220,8 +246,8 @@ function sh(args: string[], input?: string, maxBuffer?: number): string {
   }).trim()
 }
 
-function shJson<T>(args: string[], maxBuffer?: number): T {
-  return JSON.parse(sh(args, undefined, maxBuffer)) as T
+function shJson<T>(args: string[]): T {
+  return JSON.parse(sh(args)) as T
 }
 
 type AssociatedPr = { number: number }
@@ -320,100 +346,70 @@ function parseMergeSha(args: string[]): string | null {
  * the provenance block reports as DANGLING — a missing brief link never costs
  * the provenance post or the Issue close.
  */
-function readBriefCommentUrl(issue: number, repoFlag: string, principals: string[]): string | null {
+async function readBriefCommentUrl(tracker: Tracker, issue: number, principals: string[]): Promise<string | null> {
   try {
-    const { comments } = shJson<{
-      comments: { body: string; url: string; author?: { login?: string } | null }[]
-    }>(['gh', 'issue', 'view', String(issue), '-R', repoFlag, '--json', 'comments'])
-    const candidates = comments.map((c) => ({ body: c.body, url: c.url, author: c.author?.login ?? null }))
-    return resolveNewestFrozenBrief(candidates, principals)?.url ?? null
+    return resolveNewestFrozenBrief(await tracker.listComments(String(issue)), principals)?.url ?? null
   } catch {
     return null
   }
 }
 
-/** An Issue as the code host's REST API gives it, on its own and inside a timeline event. */
-type ForgeIssue = {
-  number: number
-  state: string
-  state_reason?: string | null
-  body: string | null
-  user: { login?: string } | null
-  labels: Array<string | { name?: string }>
-  pull_request?: unknown
-  repository_url?: string
-}
-
-type TimelineEvent = { event?: string; source?: { issue?: ForgeIssue } }
-
-/** Each timeline event carries a whole Issue, so one page is far larger than the child-process default buffer. */
-const TIMELINE_MAX_BUFFER = 256 * 1024 * 1024
-
 /** A tranche label, or a `**Tier:**` header line with a `## Objectives` section. */
-function isTaskIssue(issue: ForgeIssue): boolean {
-  if (issue.labels.some((l) => trancheSlugOf((typeof l === 'string' ? l : l.name) ?? '') !== null)) return true
-  const body = issue.body ?? ''
+function isTaskIssue(task: Task): boolean {
+  if (task.labels.some((label) => trancheSlugOf(label) !== null)) return true
+  const body = task.body ?? ''
   return /^[ \t]*(?:\*\*)?Tier[ \t]*(?:\*\*)?[ \t]*:/im.test(headerRegion(maskCode(body))) && hasObjectivesHeading(body)
 }
 
 /** A task Issue a configured Principal wrote — the only kind whose `**Repairs:**` line counts. */
-function isPrincipalTaskIssue(issue: ForgeIssue, principals: string[]): boolean {
-  return !issue.pull_request && isPrincipal(issue.user?.login ?? null, principals) && isTaskIssue(issue)
-}
-
-function readForgeIssue(repoFlag: string, number: number): ForgeIssue {
-  const issue = shJson<ForgeIssue>(['gh', 'api', `repos/${repoFlag}/issues/${number}`])
-  if (typeof issue?.state !== 'string' || !Array.isArray(issue.labels)) {
-    throw new Error(`Issue #${number} was not read: the answer is no Issue.`)
-  }
-  return issue
+function isPrincipalTaskIssue(task: Task, principals: string[]): boolean {
+  return isPrincipal(task.author ?? null, principals) && isTaskIssue(task)
 }
 
 /**
- * The task Issues of this repository that name `report` on their `**Repairs:**`
- * line, found through the report's timeline, page by page: a mention leaves a
- * `cross-referenced` event that carries the mentioning Issue whole. The code
- * host's search lags behind a merge, so it is not used.
+ * Pull requests share their numbers with tasks, and the tracker has no task for one. Throws when the number names no
+ * pull request either, so a missing number is never taken for one.
  */
-function fetchRepairTasks(repoFlag: string, report: number, principals: string[]): ForgeIssue[] {
-  const own = `/repos/${repoFlag}`.toLowerCase()
-  const tasks = new Map<number, ForgeIssue>()
-  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
-    const batch = shJson<TimelineEvent[]>(
-      ['gh', 'api', `repos/${repoFlag}/issues/${report}/timeline?per_page=${ISSUES_PER_PAGE}&page=${page}`],
-      TIMELINE_MAX_BUFFER
-    )
-    if (!Array.isArray(batch)) throw new Error(`the timeline of Issue #${report} was not read: the answer is no list.`)
-    for (const { event, source } of batch) {
-      const issue = event === 'cross-referenced' ? source?.issue : undefined
-      if (!issue?.repository_url?.toLowerCase().endsWith(own)) continue
-      if (!isPrincipalTaskIssue(issue, principals)) continue
-      if (readRepairsLine(issue.body ?? '').numbers.includes(report)) tasks.set(issue.number, issue)
-    }
-    if (batch.length < ISSUES_PER_PAGE) return [...tasks.values()]
-  }
-  throw new Error(`the timeline of Issue #${report} did not end within ${ISSUES_MAX_PAGES} pages.`)
+function readPullRequest<T>(repoFlag: string, number: number, fields: string): T {
+  return shJson<T>(['gh', 'pr', 'view', String(number), '-R', repoFlag, '--json', fields])
+}
+
+/** The task Issues that name `report` on their `**Repairs:**` line, found among the tasks that mention it. */
+async function fetchRepairTasks(tracker: Tracker, report: number, principals: string[]): Promise<Task[]> {
+  const mentions = await tracker.listMentions(String(report))
+  return mentions.filter(
+    (task) => isPrincipalTaskIssue(task, principals) && readRepairsLine(task.body ?? '').numbers.includes(report)
+  )
 }
 
 /**
  * Closes one reported Issue when every task Issue naming it is done; `merged`
  * counts as done whatever its state. Returns what happened to it, for the job's log.
  */
-function closeRepairedReport(repoFlag: string, report: number, merged: number, principals: string[]): string {
-  const target = readForgeIssue(repoFlag, report)
-  if (target.pull_request) return 'is a pull request — left alone.'
+async function closeRepairedReport(
+  tracker: Tracker,
+  repoFlag: string,
+  report: number,
+  merged: number,
+  principals: string[]
+): Promise<string> {
+  const target = await tracker.getTask(String(report))
+  if (target === null) {
+    readPullRequest(repoFlag, report, 'number')
+    return 'is a pull request — left alone.'
+  }
   if (isTaskIssue(target)) return 'is a task Issue — left alone.'
   if (target.state === 'closed') return 'is already closed — nothing changed.'
 
-  const waiting = fetchRepairTasks(repoFlag, report, principals)
-    .filter((t) => t.number !== merged && !(t.state === 'closed' && t.state_reason === 'completed'))
+  const waiting = (await fetchRepairTasks(tracker, report, principals))
+    .filter((t) => t.ref !== String(merged) && !(t.state === 'closed' && t.closeReason === 'completed'))
     .map((t) => {
-      if (t.state !== 'closed') return `task Issue #${t.number} is open`
-      return `task Issue #${t.number} was closed as ${(t.state_reason ?? 'unstated').replace('_', ' ')}`
+      if (t.state !== 'closed') return `task Issue #${t.ref} is open`
+      return `task Issue #${t.ref} was closed as ${(t.closeReason ?? t.otherCloseReason ?? 'unstated').replace('_', ' ')}`
     })
   if (waiting.length > 0) return `left open — ${waiting.join('; ')}.`
 
-  sh(['gh', 'issue', 'close', String(report), '-R', repoFlag, '--reason', 'completed'])
+  await tracker.updateTask(String(report), { state: 'closed', closeReason: 'completed' })
   return 'closed as completed — every task Issue that names it is done.'
 }
 
@@ -423,7 +419,12 @@ function closeRepairedReport(repoFlag: string, report: number, merged: number, p
  * text a Developer writes. Returns the exit code: a failed read or close of
  * one report still lets the others be looked at, and ends the job as failed.
  */
-function closeRepairedReports(repoFlag: string, merged: number | null, deps: ArchiveDeps): number {
+async function closeRepairedReports(
+  tracker: Tracker,
+  repoFlag: string,
+  merged: number | null,
+  deps: ArchiveDeps
+): Promise<number> {
   if (merged === null) return 0
   const failed = (what: string, err: unknown) =>
     console.error(`[vinaya-archive] FAILED — ${what}: ${err instanceof Error ? err.message : String(err)}`)
@@ -431,14 +432,15 @@ function closeRepairedReports(repoFlag: string, merged: number | null, deps: Arc
   let principals: string[]
   let reports: number[]
   try {
-    const task = readForgeIssue(repoFlag, merged)
-    const line = readRepairsLine(task.body ?? '')
+    const task = await tracker.getTask(String(merged))
+    const body = task === null ? readPullRequest<{ body: string | null }>(repoFlag, merged, 'body').body : task.body
+    const line = readRepairsLine(body ?? '')
     if (line.error !== null) {
       process.stdout.write(`[vinaya-archive] Issue #${merged}: ${line.error} No reported Issue is closed from it.\n`)
     }
     if (line.numbers.length === 0) return 0
     principals = deps.principalAllowlist()
-    if (!isPrincipalTaskIssue(task, principals)) {
+    if (task === null || !isPrincipalTaskIssue(task, principals)) {
       process.stdout.write(
         `[vinaya-archive] Issue #${merged} is no task Issue a configured Principal wrote — its \`**Repairs:**\` line is ignored.\n`
       )
@@ -453,7 +455,7 @@ function closeRepairedReports(repoFlag: string, merged: number | null, deps: Arc
   let exit = 0
   for (const report of reports) {
     try {
-      const outcome = closeRepairedReport(repoFlag, report, merged, principals)
+      const outcome = await closeRepairedReport(tracker, repoFlag, report, merged, principals)
       process.stdout.write(`[vinaya-archive] reported Issue #${report} ${outcome}\n`)
     } catch (err) {
       failed(`reported Issue #${report} was not looked after`, err)
@@ -461,6 +463,21 @@ function closeRepairedReports(repoFlag: string, merged: number | null, deps: Arc
     }
   }
   return exit
+}
+
+/**
+ * Closes the merged task's Issue with no stated reason and reads it again, answering the state it is then in. One
+ * already closed is not written, so the reason it was closed with stands. A number the tracker has no task for is
+ * read as a pull request and never closed.
+ */
+async function closeMergedTask(tracker: Tracker, repoFlag: string, issue: number): Promise<string> {
+  const ref = String(issue)
+  const before = await tracker.getTask(ref)
+  if (before === null) return readPullRequest<{ state: string }>(repoFlag, issue, 'state').state
+  if (before.state !== 'closed') await tracker.updateTask(ref, { state: 'closed' })
+  const after = await tracker.getTask(ref)
+  if (after === null) throw new Error(`Issue #${issue} was not read: the tracker has no such task.`)
+  return after.state.toUpperCase()
 }
 
 export async function runArchive(args: string[], deps: ArchiveDeps): Promise<number> {
@@ -479,6 +496,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
     return 1
   }
   const repoFlag = `${repo.owner}/${repo.repo}`
+  const tracker = deps.tracker(repoFlag)
 
   const mergeSha = parseMergeSha(args) ?? sh(['git', 'rev-parse', 'HEAD'])
 
@@ -509,16 +527,10 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
   let issueLabels: string[] = []
   if (ref === null) {
     if (candidateIssue !== null) {
-      issueLabels = shJson<{ labels: { name: string }[] }>([
-        'gh',
-        'issue',
-        'view',
-        String(candidateIssue),
-        '-R',
-        repoFlag,
-        '--json',
-        'labels'
-      ]).labels.map((l) => l.name)
+      const task = await tracker.getTask(String(candidateIssue))
+      issueLabels =
+        task?.labels ??
+        readPullRequest<{ labels: { name: string }[] }>(repoFlag, candidateIssue, 'labels').labels.map((l) => l.name)
     }
   }
 
@@ -549,7 +561,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
   if (hasProvenance(comments)) {
     process.stdout.write(`[vinaya-archive] provenance already present on PR #${pr.number} — skip (idempotent).\n`)
     // A run that failed after posting the record left the reports open; only this step repairs that.
-    return closeRepairedReports(repoFlag, mergedIssue, deps)
+    return closeRepairedReports(tracker, repoFlag, mergedIssue, deps)
   }
 
   // Frozen-brief resolution is a trust decision: resolve the Principal list
@@ -566,7 +578,8 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
     throw err
   }
 
-  const briefCommentUrl = candidateIssue === null ? null : readBriefCommentUrl(candidateIssue, repoFlag, principals)
+  const briefCommentUrl =
+    candidateIssue === null ? null : await readBriefCommentUrl(tracker, candidateIssue, principals)
 
   const facts: MergedPrFacts = {
     number: pr.number,
@@ -602,17 +615,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
 
   if (issue !== null) {
     process.stdout.write(`[vinaya-archive] closing Issue #${issue}...\n`)
-    sh(['gh', 'issue', 'close', String(issue), '-R', repoFlag])
-    const state = shJson<{ state: string }>([
-      'gh',
-      'issue',
-      'view',
-      String(issue),
-      '-R',
-      repoFlag,
-      '--json',
-      'state'
-    ]).state
+    const state = await closeMergedTask(tracker, repoFlag, issue)
     if (state !== 'CLOSED') {
       console.error(`[vinaya-archive] FAILED — Issue #${issue} did not confirm CLOSED (state: ${state}).`)
       return 1
@@ -622,7 +625,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
     process.stdout.write('[vinaya-archive] no Issue to close — Closes #N absent from PR body.\n')
   }
 
-  const reports = closeRepairedReports(repoFlag, mergedIssue, deps)
+  const reports = await closeRepairedReports(tracker, repoFlag, mergedIssue, deps)
   if (reports !== 0) return reports
 
   process.stdout.write('[vinaya-archive] PASS.\n')
@@ -646,98 +649,38 @@ export async function archiveCommand(args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 type Milestone = { number: number; title: string; description: string | null; state?: 'open' | 'closed' }
+
+/** The tracker's group as the Milestone this file names by its number. */
+function toMilestone({ ref, title, description, state }: Group): Milestone {
+  return { number: Number(ref), title, description, state }
+}
 type TaskMilestoneRef = { number: number; title: string }
 type LabeledIssueRef = { number: number; title: string; state: 'OPEN' | 'CLOSED'; milestone: TaskMilestoneRef | null }
 type TaskPrForRetrospective = { number: number; issue: number | null }
 
-/** GitHub's own page-size ceiling — the size every page of the walk below requests. */
-const ISSUES_PER_PAGE = 100
-
-/** Page-count ceiling — reaching it means either a tranche far larger than this model expects, or an endpoint ignoring `page=` and returning a full page forever; both must surface as an error rather than loop forever. */
-const ISSUES_MAX_PAGES = 100
-
 /**
- * Every Issue carrying `label`, across as many pages as it takes — never a
- * single capped `--limit` read. A tranche is not itself an Issue and is
- * never deleted, so its Issue count only grows over its life; a fixed cap
- * silently drops the tail once a tranche's task count crosses it, and
- * `trancheArchivalStatus` below would then judge "complete" from a partial
- * Issue set, having never seen the still-open tasks past the cut line.
- *
- * REST (`gh api .../issues`), not `gh issue list --label` (the GraphQL-backed
- * command the archival check used before): the REST endpoint's own `page=`
- * parameter is what lets this walk explicitly to exhaustion rather than
- * trusting a single `--limit` value to be large enough. The endpoint also
- * returns pull requests carrying the label, so each page is filtered to
- * genuine Issues (no `pull_request` field) before counting.
+ * Every task Issue carrying `label`, open and closed. The tracker pages to the
+ * end and leaves pull requests out, and a failed page fails the read: a tranche
+ * is never judged complete from part of its Issues.
  */
-export function fetchTrancheIssuesByLabel(repoFlag: string, label: string): LabeledIssueRef[] {
-  const out: LabeledIssueRef[] = []
-  const params = new URLSearchParams({ labels: label, state: 'all', per_page: String(ISSUES_PER_PAGE) })
-  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
-    params.set('page', String(page))
-    const batch = shJson<
-      Array<{
-        number: number
-        title: string
-        state: string
-        pull_request?: unknown
-        milestone: { number: number; title: string } | null
-      }>
-    >(['gh', 'api', `repos/${repoFlag}/issues?${params.toString()}`])
-    for (const issue of batch) {
-      if ('pull_request' in issue) continue
-      out.push({
-        number: issue.number,
-        title: issue.title,
-        state: issue.state.toUpperCase() as 'OPEN' | 'CLOSED',
-        milestone: issue.milestone ? { number: issue.milestone.number, title: issue.milestone.title } : null
-      })
-    }
-    if (batch.length < ISSUES_PER_PAGE) return out
-  }
-  throw new Error(
-    `fetchTrancheIssuesByLabel: "${label}" did not terminate within ${ISSUES_MAX_PAGES} pages (${ISSUES_MAX_PAGES * ISSUES_PER_PAGE} items) — refusing to keep walking.`
-  )
+export async function fetchTrancheIssuesByLabel(tracker: Tracker, label: string): Promise<LabeledIssueRef[]> {
+  const tasks = await tracker.listTasks({ labels: [label], state: 'all', omitBody: true })
+  return tasks.map((task) => ({
+    number: Number(task.ref),
+    title: task.title,
+    state: task.state === 'open' ? 'OPEN' : 'CLOSED',
+    milestone:
+      task.groupRef === undefined || task.group === null ? null : { number: Number(task.groupRef), title: task.group }
+  }))
 }
 
-/**
- * Every Issue in a Milestone's `state`, across as many pages as it takes —
- * never a single capped `--limit` read. `gh issue list` exposes no page
- * cursor flag, so this walks to exhaustion the way that CLI allows: each
- * round re-requests the same query with a `--limit` grown by one page's
- * worth of Issues, and a returned batch shorter than the `--limit` just
- * asked for means the Milestone had no more Issues left to return.
- * `--json state` keeps every request's payload to one small field per
- * Issue, so even the largest re-fetch this loop reaches stays far under
- * the child-process output buffer a full-body Milestone read can overrun.
- */
-export function fetchMilestoneIssueStates(
-  repoFlag: string,
+/** The state of every task Issue in a Milestone, without bodies, so a large Milestone stays small to hold. */
+export async function fetchMilestoneIssueStates(
+  tracker: Tracker,
   milestoneNumber: number
-): Array<{ state: 'OPEN' | 'CLOSED' }> {
-  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
-    const limit = page * ISSUES_PER_PAGE
-    const batch = shJson<Array<{ state: 'OPEN' | 'CLOSED' }>>([
-      'gh',
-      'issue',
-      'list',
-      '-R',
-      repoFlag,
-      '--milestone',
-      String(milestoneNumber),
-      '--state',
-      'all',
-      '--json',
-      'state',
-      '--limit',
-      String(limit)
-    ])
-    if (batch.length < limit) return batch
-  }
-  throw new Error(
-    `fetchMilestoneIssueStates: milestone #${milestoneNumber} did not terminate within ${ISSUES_MAX_PAGES} pages (${ISSUES_MAX_PAGES * ISSUES_PER_PAGE} items) — refusing to keep walking.`
-  )
+): Promise<Array<{ state: 'OPEN' | 'CLOSED' }>> {
+  const tasks = await tracker.listTasks({ groupRef: String(milestoneNumber), state: 'all', omitBody: true })
+  return tasks.map((task) => ({ state: task.state === 'open' ? 'OPEN' : 'CLOSED' }))
 }
 
 /**
@@ -826,23 +769,16 @@ export function isArchivedMilestone(milestone: Pick<Milestone, 'state' | 'descri
   return milestone.state === 'closed' && hasRetrospectiveSection(milestone.description ?? '', slug)
 }
 
-/**
- * Every Milestone the repository holds, in any state, across as many pages as
- * it takes — the same explicit page walk `fetchTrancheIssuesByLabel` uses, for
- * the same reason: a fixed cap silently drops the tail.
- */
-function fetchAllMilestones(repoFlag: string): Milestone[] {
-  const out: Milestone[] = []
-  const params = new URLSearchParams({ state: 'all', per_page: String(ISSUES_PER_PAGE) })
-  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
-    params.set('page', String(page))
-    const batch = shJson<Milestone[]>(['gh', 'api', `repos/${repoFlag}/milestones?${params.toString()}`])
-    out.push(...batch)
-    if (batch.length < ISSUES_PER_PAGE) return out
-  }
-  throw new Error(
-    `fetchAllMilestones: ${repoFlag} did not terminate within ${ISSUES_MAX_PAGES} pages (${ISSUES_MAX_PAGES * ISSUES_PER_PAGE} items) — refusing to keep walking.`
-  )
+/** Every Milestone the repository holds, in any state. */
+async function fetchAllMilestones(tracker: Tracker): Promise<Milestone[]> {
+  return (await tracker.listGroups()).map(toMilestone)
+}
+
+/** One Milestone by number. One the tracker does not have is a failed read here, never an empty Milestone. */
+async function readMilestone(tracker: Tracker, number: number): Promise<Milestone> {
+  const group = await tracker.getGroup(String(number))
+  if (group === null) throw new Error(`Milestone #${number} was not read: the tracker has no such milestone.`)
+  return toMilestone(group)
 }
 
 /**
@@ -851,26 +787,16 @@ function fetchAllMilestones(repoFlag: string): Milestone[] {
  * it first is what keeps a second run, or a run that died after creating it,
  * from creating a duplicate.
  */
-export function findMilestoneByTitle(repoFlag: string, title: string): Milestone | null {
-  return fetchAllMilestones(repoFlag).find((m) => m.title === title) ?? null
+export async function findMilestoneByTitle(tracker: Tracker, title: string): Promise<Milestone | null> {
+  return (await fetchAllMilestones(tracker)).find((m) => m.title === title) ?? null
 }
 
 /** Every tranche slug the repository has a `vinaya/tranche:<slug>` label for. */
-export function fetchTrancheSlugs(repoFlag: string): string[] {
-  const out: string[] = []
-  const params = new URLSearchParams({ per_page: String(ISSUES_PER_PAGE) })
-  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
-    params.set('page', String(page))
-    const batch = shJson<Array<{ name: string }>>(['gh', 'api', `repos/${repoFlag}/labels?${params.toString()}`])
-    for (const { name } of batch) {
-      const slug = trancheSlugOf(name)
-      if (slug !== null && slug.length > 0) out.push(slug)
-    }
-    if (batch.length < ISSUES_PER_PAGE) return out
-  }
-  throw new Error(
-    `fetchTrancheSlugs: ${repoFlag} did not terminate within ${ISSUES_MAX_PAGES} pages (${ISSUES_MAX_PAGES * ISSUES_PER_PAGE} items) — refusing to keep walking.`
-  )
+export async function fetchTrancheSlugs(tracker: Tracker): Promise<string[]> {
+  return (await tracker.listLabels()).flatMap(({ name }) => {
+    const slug = trancheSlugOf(name)
+    return slug !== null && slug.length > 0 ? [slug] : []
+  })
 }
 
 function parseTrancheArgs(args: string[]): { slug: string | null; yes: boolean; print: boolean } {
@@ -958,8 +884,9 @@ export async function runArchiveTranche(args: string[], deps: ArchiveDeps): Prom
     return 1
   }
   const repoFlag = `${repo.owner}/${repo.repo}`
+  const tracker = deps.tracker(repoFlag)
 
-  const issues = fetchTrancheIssuesByLabel(repoFlag, trancheLabel(slug))
+  const issues = await fetchTrancheIssuesByLabel(tracker, trancheLabel(slug))
   const status = trancheArchivalStatus(issues)
   if (status.kind === 'no-tranche') {
     console.error(`Error: no tranche found for '${slug}' in ${repoFlag} — no Issues carry ${trancheLabel(slug)}.`)
@@ -984,7 +911,8 @@ export async function runArchiveTranche(args: string[], deps: ArchiveDeps): Prom
     return 1
   }
 
-  return (await archiveCompleteTranche({ owner: repo.owner, repo: repo.repo, repoFlag }, slug, issues, yes, deps)).exit
+  const ctx = { owner: repo.owner, repo: repo.repo, repoFlag, tracker }
+  return (await archiveCompleteTranche(ctx, slug, issues, yes, deps)).exit
 }
 
 type ArchiveOutcome = { exit: number; changed: boolean }
@@ -1020,51 +948,44 @@ function holdsNoOwnDescription(description: string, slug: string): boolean {
   )
 }
 
-/** The number of every Issue and pull request a Milestone holds, in any state. */
-function fetchMilestoneMembers(repoFlag: string, milestoneNumber: number): number[] {
-  const out: number[] = []
-  const params = new URLSearchParams({
-    milestone: String(milestoneNumber),
-    state: 'all',
-    per_page: String(ISSUES_PER_PAGE)
-  })
-  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
-    params.set('page', String(page))
-    const batch = shJson<number[]>([
-      'gh',
-      'api',
-      `repos/${repoFlag}/issues?${params.toString()}`,
-      '--jq',
-      '[.[].number]'
-    ])
-    out.push(...batch)
-    if (batch.length < ISSUES_PER_PAGE) return out
-  }
-  throw new Error(
-    `fetchMilestoneMembers: milestone #${milestoneNumber} did not terminate within ${ISSUES_MAX_PAGES} pages — refusing to keep walking.`
+/**
+ * The number of every Issue and pull request a Milestone holds, in any state. The tracker's lists leave pull requests
+ * out, and a Milestone holding one must not be emptied, so the code host is asked for the whole content. An answer
+ * that is no list is a failed read.
+ */
+async function fetchMilestoneMembers(repoFlag: string, milestoneNumber: number): Promise<number[]> {
+  const fields = '[.[] | {number, state, title, pull_request: (.pull_request != null)}]'
+  const list = await listMilestoneItems(repoFlag, String(milestoneNumber), async (args) =>
+    sh(['gh', ...args, '--jq', fields], undefined, MEMBERS_MAX_BUFFER)
   )
+  if (list.status !== 'ok') throw new Error(`the content of Milestone #${milestoneNumber} was not read.`)
+  return list.items.map((item) => item.number)
 }
 
+const MEMBERS_MAX_BUFFER = 16 * 1024 * 1024
+
 /**
- * Puts an Issue on a Milestone. The code host can answer with an error although
- * it wrote the change, so a refused write is judged by reading the Issue again:
- * it is sent once more when the Issue does not carry the Milestone, and only a
- * second failure is thrown.
+ * Puts an Issue on a Milestone, named by number so that one of two with the same
+ * title is meant. The code host can answer with an error although it wrote the
+ * change, so a refused write is judged by reading the Issue again: it is sent
+ * once more when the Issue does not carry the Milestone, and only a second
+ * failure is thrown.
  */
-function attachIssue(repoFlag: string, issue: number, milestone: number): void {
-  const path = `repos/${repoFlag}/issues/${issue}`
+async function attachIssue(tracker: Tracker, issue: number, milestone: number): Promise<void> {
+  const ref = String(issue)
+  const groupRef = String(milestone)
   for (let attempt = 1; ; attempt++) {
     try {
-      sh(['gh', 'api', '-X', 'PATCH', path, '--input', '-'], JSON.stringify({ milestone }))
+      await tracker.updateTask(ref, { groupRef })
       return
     } catch (error) {
-      let carried: number | undefined
+      let carried: string | undefined
       try {
-        carried = shJson<{ milestone: { number: number } | null }>(['gh', 'api', path]).milestone?.number
+        carried = (await tracker.getTask(ref))?.groupRef
       } catch {
         // Unreadable: not known to be written. Writing the same Milestone twice changes nothing.
       }
-      if (carried === milestone) return
+      if (carried === groupRef) return
       if (attempt === 2) throw error
     }
   }
@@ -1076,18 +997,19 @@ function attachIssue(repoFlag: string, issue: number, milestone: number): void {
  * Issues and no description of its own is emptied into `target`, renamed and
  * closed in one write. Nothing is deleted. Returns the ones left as they were.
  */
-function clearDuplicateMilestones(
+async function clearDuplicateMilestones(
+  tracker: Tracker,
   repoFlag: string,
   slug: string,
   issues: readonly LabeledIssueRef[],
   target: number,
   milestones: readonly Milestone[]
-): Milestone[] {
+): Promise<Milestone[]> {
   const own = new Set(issues.map((i) => i.number))
   const kept: Milestone[] = []
   for (const other of milestones) {
     if (other.number === target || other.title !== slug || other.state === 'closed') continue
-    const members = fetchMilestoneMembers(repoFlag, other.number)
+    const members = await fetchMilestoneMembers(repoFlag, other.number)
     if (!members.every((n) => own.has(n)) || !holdsNoOwnDescription(other.description ?? '', slug)) {
       process.stdout.write(
         `Milestone #${other.number} is also titled '${slug}' and holds something else or a description of its own — left as it is.\n`
@@ -1095,19 +1017,16 @@ function clearDuplicateMilestones(
       kept.push(other)
       continue
     }
-    for (const n of members) attachIssue(repoFlag, n, target)
-    retireMilestone(repoFlag, slug, other.number)
+    for (const n of members) await attachIssue(tracker, n, target)
+    await retireMilestone(tracker, slug, other.number)
   }
   return kept
 }
 
 /** Renames and closes a duplicate. The new title holds a space, so no reader takes it for a tranche's slug. */
-function retireMilestone(repoFlag: string, slug: string, milestoneNumber: number): void {
+async function retireMilestone(tracker: Tracker, slug: string, milestoneNumber: number): Promise<void> {
   const title = `${slug} duplicate ${milestoneNumber}`
-  sh(
-    ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestoneNumber}`, '--input', '-'],
-    JSON.stringify({ title, state: 'closed' })
-  )
+  await tracker.updateGroup(String(milestoneNumber), { title, state: 'closed' })
   process.stdout.write(`Duplicate Milestone #${milestoneNumber} renamed to '${title}' and closed.\n`)
 }
 
@@ -1122,6 +1041,7 @@ type SlugMilestone =
  * guarantee: create, then read the list, then choose.
  */
 async function settleSlugMilestone(
+  tracker: Tracker,
   repoFlag: string,
   slug: string,
   issues: LabeledIssueRef[],
@@ -1134,14 +1054,14 @@ async function settleSlugMilestone(
     return { kind: 'done', outcome: { exit: 0, changed: false } }
   }
 
-  let milestones = fetchAllMilestones(repoFlag)
+  let milestones = await fetchAllMilestones(tracker)
   const archived = archivedIn(milestones)
   if (archived) return alreadyArchived(archived)
 
   const attached = issues.flatMap((i) => (i.milestone?.title === slug ? [i.milestone.number] : []))
   for (const number of new Set(attached)) {
     if (milestones.some((m) => m.number === number)) continue
-    milestones.push(shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${number}`]))
+    milestones.push(await readMilestone(tracker, number))
   }
   const titled = () => milestones.filter((m) => m.title === slug).sort((a, b) => a.number - b.number)
   const unattached = issues.filter((i) => !i.milestone)
@@ -1166,16 +1086,16 @@ async function settleSlugMilestone(
 
   let made: number | null = null
   if (titled().length === 0) {
-    const { milestone, mine } = createMilestone(repoFlag, slug)
+    const { milestone, mine } = await createMilestone(tracker, slug)
     if (mine) made = milestone.number
     // Another run may have created one at the same moment: read the list again before attaching anything.
-    milestones = fetchAllMilestones(repoFlag)
+    milestones = await fetchAllMilestones(tracker)
     if (!milestones.some((m) => m.number === milestone.number)) {
       milestones.push({ ...milestone, title: slug, state: 'open' })
     }
     const finished = archivedIn(milestones)
     if (finished) {
-      if (made !== null) retireMilestone(repoFlag, slug, made)
+      if (made !== null) await retireMilestone(tracker, slug, made)
       return alreadyArchived(finished)
     }
   }
@@ -1185,8 +1105,8 @@ async function settleSlugMilestone(
     attached.map((n) => list.find((m) => m.number === n)).find((m) => m !== undefined)
   const target = (firstAttached(open) ?? firstAttached(titled()) ?? open[0] ?? titled()[0]) as Milestone
 
-  clearDuplicateMilestones(repoFlag, slug, issues, target.number, milestones)
-  for (const issue of unattached) attachIssue(repoFlag, issue.number, target.number)
+  await clearDuplicateMilestones(tracker, repoFlag, slug, issues, target.number, milestones)
+  for (const issue of unattached) await attachIssue(tracker, issue.number, target.number)
   return { kind: 'ready', milestone: target, confirmed, created: made === target.number }
 }
 
@@ -1198,6 +1118,7 @@ async function settleSlugMilestone(
  * more. Returns `false` when a duplicate kept for a person still blocks it.
  */
 async function closeSlugMilestone(
+  tracker: Tracker,
   repoFlag: string,
   slug: string,
   issues: readonly LabeledIssueRef[],
@@ -1205,18 +1126,18 @@ async function closeSlugMilestone(
   description: string,
   deps: ArchiveDeps
 ): Promise<boolean> {
-  const write = (patch: { description?: string; state?: 'closed' }) =>
-    sh(['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestone}`, '--input', '-'], JSON.stringify(patch))
+  const write = (patch: GroupUpdate) => tracker.updateGroup(String(milestone), patch)
   try {
-    write({ description, state: 'closed' })
+    await write({ description, state: 'closed' })
     return true
   } catch {
-    write({ description })
+    await write({ description })
   }
   await deps.wait(CLOSE_RETRY_WAIT_MS)
-  const kept = clearDuplicateMilestones(repoFlag, slug, issues, milestone, fetchAllMilestones(repoFlag))
+  const all = await fetchAllMilestones(tracker)
+  const kept = await clearDuplicateMilestones(tracker, repoFlag, slug, issues, milestone, all)
   try {
-    write({ state: 'closed' })
+    await write({ state: 'closed' })
     return true
   } catch (error) {
     if (kept.length === 0) throw error
@@ -1241,13 +1162,13 @@ async function closeSlugMilestone(
  * renamed.
  */
 async function archiveCompleteTranche(
-  ctx: { owner: string; repo: string; repoFlag: string },
+  ctx: { owner: string; repo: string; repoFlag: string; tracker: Tracker },
   slug: string,
   issues: LabeledIssueRef[],
   yes: boolean,
   deps: ArchiveDeps
 ): Promise<ArchiveOutcome> {
-  const { repoFlag } = ctx
+  const { repoFlag, tracker } = ctx
   const taskMilestone = resolveTaskMilestone(issues)
   let milestone: Milestone
   let confirmed = false
@@ -1255,11 +1176,11 @@ async function archiveCompleteTranche(
   // A Milestone titled with the slug, or none yet: one of them is settled on. Any other title is only read.
   const slugTitled = !taskMilestone || issues.some((i) => i.milestone?.title === slug)
   if (slugTitled) {
-    const settled = await settleSlugMilestone(repoFlag, slug, issues, yes, deps)
+    const settled = await settleSlugMilestone(tracker, repoFlag, slug, issues, yes, deps)
     if (settled.kind === 'done') return settled.outcome
     ;({ milestone, confirmed, created } = settled)
   } else {
-    milestone = shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${taskMilestone.number}`])
+    milestone = await readMilestone(tracker, taskMilestone.number)
   }
 
   if (isArchivedMilestone(milestone, slug)) {
@@ -1269,17 +1190,9 @@ async function archiveCompleteTranche(
 
   // O7: the Milestone can hold other tranches or backlog tasks — closing
   // it the moment THIS tranche finishes would close out work that is
-  // still open. The raw `gh api .../issues?milestone=…` REST call
-  // `tranchesAttachedToMilestone` (the forge-state modules) used for
-  // this same question returns each Issue's FULL body/labels/etc — a
-  // Milestone with more Issues than that call can hold in one response
-  // overran `execFileSync`'s default output buffer (`ENOBUFS`) before a
-  // single state could be read. `fetchMilestoneIssueStates` below asks for
-  // only the one field this check needs (`gh issue list --json state`),
-  // the same field-selecting shape already used a few lines up for this
-  // tranche's own labeled Issues, so the payload stays small regardless of
-  // how many Issues the Milestone holds.
-  const milestoneIssues = fetchMilestoneIssueStates(repoFlag, milestone.number)
+  // still open. Bodies are left out of the read, so a Milestone with many
+  // Issues stays small to hold.
+  const milestoneIssues = await fetchMilestoneIssueStates(tracker, milestone.number)
   const otherWorkOpen = milestoneIssues.some((i) => i.state === 'OPEN')
 
   // An attached Issue is not the whole of a Milestone's scope: its own
@@ -1321,15 +1234,12 @@ async function archiveCompleteTranche(
   )
   const newDescription = appendRetrospectiveSection(description, slug, section)
   if (verdict.close && slugTitled) {
-    const closed = await closeSlugMilestone(repoFlag, slug, issues, milestone.number, newDescription, deps)
+    const closed = await closeSlugMilestone(tracker, repoFlag, slug, issues, milestone.number, newDescription, deps)
     if (!closed) return { exit: 1, changed: true }
   } else {
-    const patch: { description: string; state?: 'closed' } = { description: newDescription }
+    const patch: GroupUpdate = { description: newDescription }
     if (verdict.close) patch.state = 'closed'
-    sh(
-      ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestone.number}`, '--input', '-'],
-      JSON.stringify(patch)
-    )
+    await tracker.updateGroup(String(milestone.number), patch)
   }
   const madeNote = created ? ', created because none of its tasks carried one' : ''
   process.stdout.write(
@@ -1350,14 +1260,11 @@ function alreadyArchivedMessage(slug: string, milestoneNumber: number): string {
  * then finds the winner's (`mine: false`). It does not refuse when both requests
  * arrive together, so the caller reads the list again after this.
  */
-function createMilestone(repoFlag: string, title: string): { milestone: Milestone; mine: boolean } {
+async function createMilestone(tracker: Tracker, title: string): Promise<{ milestone: Milestone; mine: boolean }> {
   try {
-    const milestone = JSON.parse(
-      sh(['gh', 'api', '-X', 'POST', `repos/${repoFlag}/milestones`, '--input', '-'], JSON.stringify({ title }))
-    ) as Milestone
-    return { milestone, mine: true }
+    return { milestone: toMilestone(await tracker.createGroup({ title })), mine: true }
   } catch (error) {
-    const raced = findMilestoneByTitle(repoFlag, title)
+    const raced = await findMilestoneByTitle(tracker, title)
     if (raced) return { milestone: raced, mine: false }
     throw error
   }
@@ -1383,17 +1290,18 @@ export async function runArchiveTranches(args: string[], deps: ArchiveDeps): Pro
     return 1
   }
   const repoFlag = `${repo.owner}/${repo.repo}`
-  const ctx = { owner: repo.owner, repo: repo.repo, repoFlag }
+  const tracker = deps.tracker(repoFlag)
+  const ctx = { owner: repo.owner, repo: repo.repo, repoFlag, tracker }
 
   const pending: Array<{ slug: string; issues: LabeledIssueRef[] }> = []
-  for (const slug of [...new Set(fetchTrancheSlugs(repoFlag))]) {
-    const issues = fetchTrancheIssuesByLabel(repoFlag, trancheLabel(slug))
+  for (const slug of [...new Set(await fetchTrancheSlugs(tracker))]) {
+    const issues = await fetchTrancheIssuesByLabel(tracker, trancheLabel(slug))
     if (trancheArchivalStatus(issues).kind !== 'complete') continue
     const taskMilestone = resolveTaskMilestone(issues)
     const milestone =
       taskMilestone && !issues.some((i) => i.milestone?.title === slug)
-        ? shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${taskMilestone.number}`])
-        : fetchAllMilestones(repoFlag).find((m) => m.title === slug && isArchivedMilestone(m, slug))
+        ? await readMilestone(tracker, taskMilestone.number)
+        : (await fetchAllMilestones(tracker)).find((m) => m.title === slug && isArchivedMilestone(m, slug))
     if (milestone && isArchivedMilestone(milestone, slug)) continue
     pending.push({ slug, issues })
   }

@@ -211,8 +211,9 @@ describe('vinaya dispatch — no trailing flush ([task-files-v1] 5, O3)', () => 
   // dispatch is gone entirely — telemetry reaches its destination live, as
   // `dispatchRole` emits it (`logs`, `harness/kernel/log/log-sink.ts`), so
   // there is nothing left to ship in a trailing step. `gh` is never called
-  // by this command at all any more, `logPublish` configured or not.
-  it('never calls gh, regardless of a configured logPublish target', () => {
+  // by this command at all any more. `logPublish` is a removed setting, so a
+  // file that still carries it stops the command.
+  it('stops on the removed logPublish setting, naming it, and never calls gh', () => {
     const home = tempDir('vinaya-dispatch-cmd-home-')
     const cwd = tempDir('vinaya-dispatch-cmd-cwd-')
     const toolsDir = tempDir('vinaya-dispatch-cmd-tools-')
@@ -230,7 +231,8 @@ describe('vinaya dispatch — no trailing flush ([task-files-v1] 5, O3)', () => 
       home,
       `${toolsDir}:${process.env.PATH}`
     )
-    expect(r.status).toBe(0)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('logPublish')
     expect(readFileSync(callsLog, 'utf8')).toBe('')
   })
 

@@ -94,6 +94,7 @@ import {
   type PauseBoundRuling,
   type ReviewInputManifest
 } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { readGateTaskBody, readGateTaskComments } from '../gate-task-read'
 import { resolveFrozenPauseBoundRuling } from '../review-gate-input'
 import {
   CODE_REVIEW_SEVERITY_ORDER,
@@ -133,6 +134,7 @@ import {
 } from '@harness/workflow/integration/config/compose'
 import { printJson } from '@harness/kernel/effects/envelope'
 import { isForgeReadOversize, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { rootCause } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import {
   makeCheckError,
   refuse,
@@ -1598,10 +1600,6 @@ function fetchPrBody(pr: string): string {
   }
 }
 
-function fetchIssueBodyForObjectives(issue: number): string {
-  return gh(['issue', 'view', String(issue), '--json', 'body', '--jq', '.body'])
-}
-
 export type ObjectivesResolution =
   | { kind: 'list'; objectives: readonly Objective[]; version: string }
   | { kind: 'skip' }
@@ -1621,7 +1619,7 @@ export type ObjectivesResolution =
  * empty list — an Issue at/above the cutover that does not resolve, or an
  * Issue/body `## Objectives` section that exists but does not parse.
  */
-function resolveObjectivesForPr(pr: string): ObjectivesResolution {
+async function resolveObjectivesForPr(pr: string): Promise<ObjectivesResolution> {
   const prBody = fetchPrBody(pr)
   const { issue } = extractIssue(prBody, REGION_PREFIXES)
   // The Objectives cutover from the working-tree config — an absent
@@ -1642,7 +1640,7 @@ function resolveObjectivesForPr(pr: string): ObjectivesResolution {
   if (source.kind === 'issue') {
     let issueBody: string
     try {
-      issueBody = fetchIssueBodyForObjectives(source.issue)
+      issueBody = await readGateTaskBody(source.issue)
     } catch (err) {
       if (isIssueNotFoundError(err)) {
         refuseCmd(
@@ -1726,22 +1724,48 @@ function resolveFrozenBriefContentForPr(pr: string, principalAllowlist: readonly
       author: c.author?.login ?? null
     }))
   } catch (err) {
-    if (isForgeReadOversize(err)) {
-      refuseCmd(`${err.message} No frozen brief can be bound.`, "Trim the Issue's comments, then re-run.")
-    }
-    if (isIssueNotFoundError(err)) {
-      refuseCmd(
-        `Issue #${issue} does not resolve via \`gh issue view\` — no frozen brief to bind against.`,
-        'Confirm the Issue exists, or fix `Closes #N` in the PR body, then re-run.'
-      )
-    }
-    refuseCmd(
-      `Could not fetch Issue #${issue}'s comments via \`gh issue view\` to resolve its frozen-brief hash: ${err instanceof Error ? err.message : String(err)}`,
-      'Confirm `gh auth status` passes, then re-run.'
-    )
+    refuseBriefRead(issue, err)
   }
+  return frozenBriefContentOf(comments, principalAllowlist)
+}
+
+/** `resolveFrozenBriefContentForPr` with the task's comments read through the tracker: what this command posts from. */
+async function readFrozenBriefContentForPr(pr: string, principalAllowlist: readonly string[]): Promise<string | null> {
+  const prBody = fetchPrBody(pr)
+  const { issue } = extractIssue(prBody, REGION_PREFIXES)
+  if (issue === null) return null
+  let comments: Array<{ body: string; author: string | null }>
+  try {
+    comments = await readGateTaskComments(issue)
+  } catch (err) {
+    refuseBriefRead(issue, rootCause(err), err)
+  }
+  return frozenBriefContentOf(comments, principalAllowlist)
+}
+
+function frozenBriefContentOf(
+  comments: Array<{ body: string; author: string | null }>,
+  principalAllowlist: readonly string[]
+): string | null {
   const frozen = resolveNewestFrozenBrief(comments, principalAllowlist as string[])
   return frozen ? frozen.content : null
+}
+
+/** Refuses a failed read of the task's comments; `reported` is the failure as its reader raised it. */
+function refuseBriefRead(issue: number, cause: unknown, reported: unknown = cause): never {
+  if (isForgeReadOversize(cause)) {
+    refuseCmd(`${cause.message} No frozen brief can be bound.`, "Trim the Issue's comments, then re-run.")
+  }
+  if (isIssueNotFoundError(reported)) {
+    refuseCmd(
+      `Issue #${issue} does not resolve via \`gh issue view\` — no frozen brief to bind against.`,
+      'Confirm the Issue exists, or fix `Closes #N` in the PR body, then re-run.'
+    )
+  }
+  refuseCmd(
+    `Could not fetch Issue #${issue}'s comments via \`gh issue view\` to resolve its frozen-brief hash: ${reported instanceof Error ? reported.message : String(reported)}`,
+    'Confirm `gh auth status` passes, then re-run.'
+  )
 }
 
 function readObjectivesFile(path: string): ObjectiveResult[] {
@@ -1886,11 +1910,11 @@ function unboundFields(binding: ManifestBindingResult): string[] {
  * cannot be proven: a snapshot with a missing binding is never exported or
  * compared.
  */
-function resolveCurrentManifest(
+async function resolveCurrentManifest(
   pr: string,
   policy: ReviewPolicy,
   principalAllowlist: readonly string[]
-): ReviewInputManifest {
+): Promise<ReviewInputManifest> {
   const headSha = resolveHeadSha(pr)
   const baseSha = resolveBaseShaForPr(pr)
   if (baseSha === null) {
@@ -1899,19 +1923,22 @@ function resolveCurrentManifest(
       'Confirm `gh auth status` passes and the base branch exists on origin, then re-run.'
     )
   }
-  const resolution = resolveObjectivesForPr(pr)
+  const resolution = await resolveObjectivesForPr(pr)
   const prNumber = Number(pr)
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
     refuseCmd(`\`--pr ${pr}\` is not a pull request number.`, 'Pass the pull request number to `--pr`.')
   }
-  const pauseBound = resolveFrozenPauseBoundRuling(prNumber, fetchComments(pr), principalAllowlist, (issue) =>
-    readIssueComments(issue, `Issue #${issue}`).map((c) => ({ body: c.body, author: c.author?.login ?? null }))
+  const pauseBound = await resolveFrozenPauseBoundRuling(
+    prNumber,
+    fetchComments(pr),
+    principalAllowlist,
+    readGateTaskComments
   )
   if (!pauseBound.ok) refuseCmd(pauseBound.failure.message, pauseBound.failure.agentRecoveryPrompt)
   return buildReviewInputManifest({
     headSha,
     baseSha,
-    briefContent: resolveFrozenBriefContentForPr(pr, principalAllowlist),
+    briefContent: await readFrozenBriefContentForPr(pr, principalAllowlist),
     objectivesVersion: resolution.kind === 'list' ? resolution.version : null,
     rulingOrdinal: resolveRulingOrdinalForPr(pr),
     pauseBoundRuling: pauseBound.value,
@@ -2028,13 +2055,13 @@ function readJudgedManifest(path: string): ReviewInputManifest {
  * version), also requires exact equality. Refuses naming every binding that no
  * longer holds; returns the current manifest on a match.
  */
-function requireJudgedManifestCurrent(
+async function requireJudgedManifestCurrent(
   judged: ReviewInputManifest,
   pr: string,
   policy: ReviewPolicy,
   principalAllowlist: readonly string[]
-): ReviewInputManifest {
-  const current = resolveCurrentManifest(pr, policy, principalAllowlist)
+): Promise<ReviewInputManifest> {
+  const current = await resolveCurrentManifest(pr, policy, principalAllowlist)
   const binding = compareManifest(manifestAsEchoed(judged), current)
   const drift = unboundFields(binding)
   if (judged.briefHash !== current.briefHash && !drift.includes('briefHash')) drift.push('briefHash')
@@ -2312,7 +2339,7 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
       )
     }
     const exportPr = requireFlag(flags, '--pr')
-    const manifest = resolveCurrentManifest(exportPr, exportPolicy, principalsOrRefuse())
+    const manifest = await resolveCurrentManifest(exportPr, exportPolicy, principalsOrRefuse())
     process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`)
     return
   }
@@ -2410,7 +2437,7 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
       )
     }
     const { judgedManifest } = loadJudged()
-    requireJudgedManifestCurrent(judgedManifest, pr, policy, principalsOrRefuse())
+    await requireJudgedManifestCurrent(judgedManifest, pr, policy, principalsOrRefuse())
     const headSha = judgedManifest.headSha
     const body = renderEscalationComment({
       ...tokens,
@@ -2491,10 +2518,10 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
 
     // The judged snapshot is the only source of every binding this verdict
     // echoes; the live manifest is read once, here, to prove it is unchanged.
-    requireJudgedManifestCurrent(judgedManifest, pr, policy, principalAllowlist)
+    await requireJudgedManifestCurrent(judgedManifest, pr, policy, principalAllowlist)
     const headSha = judgedManifest.headSha
 
-    const objectivesResolution = resolveObjectivesForPr(pr)
+    const objectivesResolution = await resolveObjectivesForPr(pr)
     const { objectivesVersion: resolvedObjectivesVersion, objectiveResults } = resolveObjectiveResultsForCommand(
       objectivesResolution,
       flags.get('--objectives-file')
@@ -2566,7 +2593,7 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
       body,
       resolvedObjectivesVersion,
       resolvedRulingOrdinal,
-      resolveCurrentManifest(pr, policy, principalAllowlist)
+      await resolveCurrentManifest(pr, policy, principalAllowlist)
     )
     if (!result.ok) {
       refuseCmd(
@@ -2642,14 +2669,14 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
   }
   const principalAllowlist = principalsOrRefuse()
 
-  const objectivesResolution = resolveObjectivesForPr(pr)
+  const objectivesResolution = await resolveObjectivesForPr(pr)
   const { objectivesVersion: resolvedObjectivesVersion, objectiveResults } = resolveObjectiveResultsForCommand(
     objectivesResolution,
     flags.get('--objectives-file')
   )
   refuseIfCleanVerdictHasNotMetObjective(isCleanVerdict(verdict), 'PASS', objectiveResults)
   const resolvedRulingOrdinal = judgedManifest.rulingOrdinal
-  requireJudgedManifestCurrent(judgedManifest, pr, policy, principalAllowlist)
+  await requireJudgedManifestCurrent(judgedManifest, pr, policy, principalAllowlist)
 
   let comments: ReviewGateComment[]
   try {
@@ -2712,7 +2739,7 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
     body,
     resolvedObjectivesVersion,
     resolvedRulingOrdinal,
-    resolveCurrentManifest(pr, policy, principalAllowlist)
+    await resolveCurrentManifest(pr, policy, principalAllowlist)
   )
   if (!result.ok) {
     refuseCmd(

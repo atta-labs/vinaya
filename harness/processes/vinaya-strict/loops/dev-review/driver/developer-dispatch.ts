@@ -6,6 +6,7 @@
  * (rulings, developer stops, objectives edits), and open-PR/branch lookup.
  */
 
+import { reportHeader, splitPrBody } from '@harness/workflow/tools/task-contract/brief-validation'
 import { execFile } from 'node:child_process'
 import {
   appendFileSync,
@@ -874,14 +875,6 @@ export type IssueStartRead = (issueNumber: number) => {
   body?: string | null
 }
 
-/** One attempt, no retry backoff: a failed read only means the run records none of these. */
-export function fetchIssueStart(issueNumber: number): ReturnType<IssueStartRead> {
-  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title,url,labels,milestone,body'], {
-    attempts: 1
-  })
-  return JSON.parse(out) as ReturnType<IssueStartRead>
-}
-
 /** The one Issue read a run starts with, through the tracker: one request, one attempt. */
 export async function readTaskStart(
   issueNumber: number,
@@ -918,28 +911,10 @@ const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
 /**
  * What the run records about its task as it was when the run started, from one Issue read: the title, the tracker
  * `github`, the Issue's address, its tranche slug, its milestone's title, the paths its `## Documentation`
- * section lists and the project names its `**Project:**` field lists. A read that fails, or a field it lacks, leaves that field out; it never refuses the start.
+ * section lists and the project names its `**Project:**` field lists. A read that fails, or a field it lacks, leaves
+ * that field out; it never refuses the start. The label names the same read gave come back too, so a branch
+ * derivation reuses them instead of reading the Issue again; `labels` is absent when the read failed or gave none.
  */
-export function issueStartOrNone(
-  issueNumber: number,
-  read: IssueStartRead = fetchIssueStart
-): { title?: string } & TaskStartFacts {
-  return issueStartWithLabels(issueNumber, read).start
-}
-
-/**
- * `issueStartOrNone`, also returning the label names the same read gave, so a branch derivation reuses them instead
- * of reading the Issue again. `labels` is absent when the read failed or gave none, and the derivation then reads them.
- */
-export function issueStartWithLabels(issueNumber: number, read: IssueStartRead = fetchIssueStart): IssueStart {
-  try {
-    return issueStartOf(read(issueNumber))
-  } catch {
-    return { start: {} }
-  }
-}
-
-/** `issueStartWithLabels` for a read that answers later. */
 export async function readIssueStartWithLabels(
   issueNumber: number,
   read: (n: number) => ReturnType<IssueStartRead> | Promise<ReturnType<IssueStartRead>> = readTaskStart
@@ -2164,12 +2139,14 @@ export function renderDeveloperModelsLine(runs: readonly DeveloperModelRun[]): s
  */
 export function withDeveloperModelsLine(body: string, runs: readonly DeveloperModelRun[]): string {
   if (runs.length === 0) return body
-  const headingAt = body.search(/^##\s/m)
-  const header = headingAt === -1 ? body : body.slice(0, headingAt)
+  // The header is the report's: a line of the summary above the report's title is never rewritten.
+  const { reportStart } = splitPrBody(body)
+  const header = reportHeader(body)
   const forLine = /^\*\*For:\*\*.*$/m
   if (!forLine.test(header)) return body
   return (
+    body.slice(0, reportStart) +
     header.replace(forLine, () => `**For:** ${renderDeveloperModelsLine(runs)}`) +
-    (headingAt === -1 ? '' : body.slice(headingAt))
+    body.slice(reportStart + header.length)
   )
 }

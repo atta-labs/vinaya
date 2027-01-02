@@ -92,6 +92,14 @@
       "preload": "scripts/test-no-log-token.ts"
     },
     {
+      "id": "settings",
+      "owner": "@attalabs/vinaya-settings",
+      "kind": "workspace",
+      "dir": "packages/settings",
+      "runner": "bun",
+      "preload": "scripts/test-no-log-token.ts"
+    },
+    {
       "id": "kernel",
       "owner": "@attalabs/harness",
       "kind": "workspace",

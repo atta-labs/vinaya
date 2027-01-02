@@ -939,3 +939,47 @@ describe('the pull-request report template', () => {
     expect(violationLines(filled)).toEqual([])
   })
 })
+
+describe('body-bare-digits — the header block of a body that opens with a summary', () => {
+  const closes = ['<!-- VINAYA:CLOSES:START -->', 'Closes #135', '<!-- VINAYA:CLOSES:END -->']
+  const project = ['<!-- VINAYA:PROJECT:START -->', '**Project:** cli, vinaya', '<!-- VINAYA:PROJECT:END -->']
+  const fields = [...closes, ...project]
+  const summary = ['This change covers the list.', '', '# Details for the agents', '']
+  const rest = ['', '## Decisions', '', 'Kept the list.']
+
+  it('accepts the same fields with and without the summary above them', () => {
+    expect(violationLines([...fields, ...rest].join('\n'))).toEqual([])
+    expect(violationLines([...summary, ...fields, ...rest].join('\n'))).toEqual([])
+  })
+
+  it('refuses an anchor pair moved above the heading', () => {
+    const body = [...closes, '', ...summary, ...rest].join('\n')
+    expect(violationLines(body)).toEqual([2])
+  })
+
+  it('refuses an anchor pair moved below the first report section', () => {
+    const body = [...summary, ...rest, '', ...closes].join('\n')
+    expect(violationLines(body).length).toBe(1)
+  })
+
+  it('refuses a claim padded into a real anchor pair', () => {
+    const body = [...summary, closes[0], 'Closes #135', 'and fixed 4500 other bugs', closes[2], ...rest].join('\n')
+    expect(violationLines(body).length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['a code block', ['```', '# Details for the agents', '```']],
+    ['a comment', ['<!--', '# Details for the agents', '-->']],
+    ['a folded block', ['<details>', '', '# Details for the agents', '', '</details>']]
+  ])('a heading written inside %s opens no header block', (_label, hidden) => {
+    const body = ['## Notes', '', ...hidden, '', ...closes].join('\n')
+    expect(violationLines(body).length).toBe(1)
+  })
+
+  it('refuses a bare digit in the summary and beside the real fields', () => {
+    expect(violationLines(['It fixed 4500 bugs.', '', '# Details for the agents', '', ...fields].join('\n'))).toEqual([
+      1
+    ])
+    expect(violationLines([...summary, ...fields, 'fixed 4500 bugs', ...rest].join('\n')).length).toBe(1)
+  })
+})

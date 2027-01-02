@@ -109,6 +109,12 @@ import { initHookPaths } from '@harness/kernel/gates/ring0-hooks/init-hook-paths
 import { findCrossingFiles, globCandidateFiles } from '@harness/kernel/gates/checks/github-crossing-files.js'
 import { blockingGateFiles, gatherLogProducerGraph, readG7Exemptions } from '../log-producer-graph.js'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
+import {
+  exitOnIncompleteForgeSnapshot,
+  snapshotIssue,
+  snapshotPullRequest
+} from '@harness/kernel/adapters/code-host/github/forge-snapshot'
+import { readTaskOnce } from '../../tools/task-issue-read'
 import { coreCheckRegistry } from '@harness/workflow/checks/registry.js'
 
 const CHECK_NAME = 'registry-gates'
@@ -178,15 +184,27 @@ function sh(cmd: string): string {
   }
 }
 
-function makeResolveFn(repoFlag: string): (n: number) => boolean {
-  const cache = new Map<number, boolean>()
-  return (n: number): boolean => {
-    if (cache.has(n)) return cache.get(n) ?? false
-    const issueOk = sh(`gh issue view ${n} -R ${repoFlag} --json number`) !== ''
-    const resolved = issueOk || sh(`gh pr view ${n} -R ${repoFlag} --json number`) !== ''
-    cache.set(n, resolved)
-    return resolved
+/**
+ * Whether one cited number names a task or a pull request: from the run's saved
+ * copy when it holds that number, else through the tracker, whose one request
+ * answers for both. A read that fails resolves nothing.
+ */
+async function resolvesOnForge(n: number, repository: string): Promise<boolean> {
+  try {
+    if (snapshotPullRequest(n) !== null || snapshotIssue(n) !== null) return true
+    return (await readTaskOnce(n, repository)) !== null
+  } catch {
+    return false
   }
+}
+
+/** G4 over `content`: the numbers it cites are read first, then judged by the rule. */
+async function checkReferences(content: string, repository: string): Promise<RegistryCheckResult> {
+  const cited: number[] = []
+  checkG4(content, (n) => cited.push(n) > 0)
+  const resolved = new Map<number, boolean>()
+  for (const n of cited) resolved.set(n, await resolvesOnForge(n, repository))
+  return checkG4(content, (n) => resolved.get(n) ?? false)
 }
 
 function resolveRepo(): { owner: string; repo: string } | null {
@@ -251,15 +269,14 @@ async function main(): Promise<void> {
   const roles = readRoles()
   const contracts = readContracts()
 
+  exitOnIncompleteForgeSnapshot(CHECK_NAME)
   const repo = resolveRepo()
   const ghOk = repo !== null && ghReachable()
 
   const g4Result: RegistryCheckResult = ghOk
-    ? checkG4(
+    ? await checkReferences(
         enforcementContent,
-        makeResolveFn(
-          `${(repo as { owner: string; repo: string }).owner}/${(repo as { owner: string; repo: string }).repo}`
-        )
+        `${(repo as { owner: string; repo: string }).owner}/${(repo as { owner: string; repo: string }).repo}`
       )
     : {
         check: 'G4',

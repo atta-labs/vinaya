@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveMeteringCapability } from '@harness/kernel/adapters/agents/claude-code/claude-code-transcript'
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, beforeAll, afterAll } from 'bun:test'
 import {
   agentCommandText,
   anyGateFailed,
@@ -50,6 +50,7 @@ import {
 } from './pr-report'
 import { agentCommandEnv } from '../pr-report-engine'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { linkedIssueGh } from '@harness/workflow/tests/linked-issue-gh.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../../../../apps/cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -1034,6 +1035,17 @@ describe('runAgentCommand — per-file reuse of a recorded green run (O1, Issue 
 // the very first `pr create --validate-only`. These tests hold the fix: a
 // body written from the corrected template's shape passes clean.
 describe('pr report --write then pr create --validate-only — the written body passes every check the first time (O3, Issue #715)', () => {
+  // The Issue the fixture body closes is read for the summary the body is graded with.
+  const forge = linkedIssueGh()
+  const saved = { PATH: process.env.PATH, GH_REPO: process.env.GH_REPO }
+  beforeAll(() => Object.assign(process.env, forge.env))
+  afterAll(() => {
+    process.env.PATH = saved.PATH
+    if (saved.GH_REPO === undefined) delete process.env.GH_REPO
+    else process.env.GH_REPO = saved.GH_REPO
+    forge.cleanup()
+  })
+
   class ExitCalled extends Error {
     constructor(public code: number | undefined) {
       super(`process.exit(${code})`)

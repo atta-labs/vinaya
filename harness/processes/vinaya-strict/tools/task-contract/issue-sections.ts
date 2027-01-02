@@ -1,4 +1,4 @@
-import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
+import { maskCode, maskDetailsBlocks } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { stripCode } from '@harness/kernel/gates/checks/anchored-region'
 
 /**
@@ -203,13 +203,53 @@ function notPlain(text: string): string[] {
   return [...found]
 }
 
+const HTML_COMMENT_RE = /<!--[\s\S]*?(?:-->|$(?![\s\S]))/g
+
+/** `body` with code, HTML comments and folded blocks blanked, every position kept: what a reader of it sees. */
+function readerView(body: string): string {
+  return maskDetailsBlocks(maskCode(body).replace(HTML_COMMENT_RE, (hidden) => hidden.replace(/[^\n]/g, ' ')))
+}
+
+/**
+ * What only a new task is refused for: no `## Summary` a reader sees, more than
+ * one, or one whose text is folded away or hidden.
+ */
+function newTaskSummaryErrors(body: string): string[] {
+  const view = readerView(body)
+  const sections = summarySections(body)
+  const visible = sections.filter((s) => view.startsWith('##', s.start))
+  if (visible.length === 0) {
+    return ['issue-validation Summary: a new task needs a `## Summary` section, and the body shows a reader none.']
+  }
+  const errors: string[] = []
+  if (sections.length > 1) {
+    errors.push(
+      `issue-validation Summary: the body has ${sections.length} \`## Summary\` sections; a new task has exactly one.`
+    )
+  }
+  for (const { start, end, text } of visible) {
+    if (/<details\b/i.test(maskCode(text))) {
+      errors.push(
+        'issue-validation Summary: the `## Summary` section holds a folded block; write it as plain sentences.'
+      )
+    } else if (text.trim() !== '' && view.slice(body.indexOf('\n', start) + 1, end).trim() === '') {
+      errors.push('issue-validation Summary: the `## Summary` section shows a reader no text.')
+    }
+  }
+  return errors
+}
+
 /**
  * Refuses a `## Summary` the person who approves the task cannot read at a
  * glance: empty, longer than `SUMMARY_WORD_LIMIT` words, or not plain
- * sentences. A body without the section passes.
+ * sentences. A body without the section passes unless `newTask` is set: a task
+ * not yet published needs exactly one that a reader sees.
  */
-export function checkIssueSummary(body: string): { status: 'pass' | 'fail'; errors: string[] } {
-  const errors = summarySections(body).flatMap(({ text }) => {
+export function checkIssueSummary(
+  body: string,
+  { newTask = false }: { newTask?: boolean } = {}
+): { status: 'pass' | 'fail'; errors: string[] } {
+  const content = summarySections(body).flatMap(({ text }) => {
     const words = text.split(/\s+/).filter((w) => w !== '').length
     if (words === 0) return ['issue-validation Summary: the `## Summary` section is empty.']
     const long =
@@ -224,5 +264,6 @@ export function checkIssueSummary(body: string): { status: 'pass' | 'fail'; erro
     )
     return [...long, ...shape]
   })
+  const errors = newTask ? [...newTaskSummaryErrors(body), ...content] : content
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
 }

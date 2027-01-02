@@ -11,7 +11,7 @@
  * cannot be changed there and is left out.
  *
  * Each pin also keeps `before`: the list from when only an entry that could decide its test counted. A list only grows
- * from it, and only by tests whose entry cannot decide them and lists a changed file.
+ * from it, and only by tests with no entry or with an incomplete entry that lists a changed file.
  *
  * The recorded set is not asserted to be smaller than the static one: the record also finds the tests that read a
  * changed file through other files, which static selection misses, so it may select more, and that set is the
@@ -144,7 +144,7 @@ describe('five real changes replayed onto the record’s commit', () => {
     expect(strange).toEqual([])
   })
 
-  it('each pinned list holds every test it held before, and each added test has an incomplete entry that lists a changed file', () => {
+  it('keeps every test from before and allows additions with no entry or an incomplete entry that lists a changed file', () => {
     let additions = 0
     for (const change of CHANGES) {
       const pin = PINS[change] as { selected: string[]; before: string[] }
@@ -163,13 +163,14 @@ describe('five real changes replayed onto the record’s commit', () => {
             status: status === 'A' ? ('added' as const) : status === 'D' ? ('deleted' as const) : ('modified' as const)
           }
         })
-      // The record's commit is the comparison base, so no entry is outdated here: an added one is incomplete.
+      // The record's commit is the comparison base, so no entry is outdated here.
       const unexplained = pin.selected
         .filter((test) => !pin.before.includes(test))
         .filter((test) => {
           additions += 1
           const entry = RECORD.tests[test]
-          if (!entry?.fallback) return true
+          if (!entry) return false
+          if (!entry.fallback) return true
           const index = indexRecordedTest(entry)
           return !changed.some((path) => recordReach(index, path) !== null)
         })

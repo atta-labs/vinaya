@@ -203,7 +203,7 @@ const deps = (now: number): VibeWorkDeps => ({
   runtimeDir: () => runtime,
   now: () => now,
   readWork: readSessionWork,
-  readIssue: () => ({
+  readIssue: async () => ({
     title: 'Say more about vibe work',
     tracker: 'github',
     url: 'https://github.com/acme/widgets/issues/7',

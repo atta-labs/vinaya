@@ -116,7 +116,7 @@ import {
   readClaudeTurnOutput,
   readCodexTurnOutput
 } from '../driver/turn-result.js'
-import { loadConfig } from '@harness/workflow/integration/config/compose.js'
+import { assertSettingsValid, loadConfig } from '@harness/workflow/integration/config/compose.js'
 import { DISPATCHED_SESSION_MARKERS } from '../run-control/planner-seat.js'
 import {
   RUN_AREA_DIRNAMES,
@@ -4555,6 +4555,9 @@ export async function dispatchRole(
   prompt: string,
   opts: DispatchOpts
 ): Promise<DispatchHandle> {
+  // A settings file that broke since the run started stops it here, before a turn is sent or recorded.
+  assertSettingsValid()
+
   // The sink's own destination resolution reads `VINAYA_ROLE` to decide whether THIS call counts as unattended
   // (`isUnattendedProcess`), so its `operation` events see the synthetic environment of this dispatch.
   // Construction reads the environment before the launch record exists.

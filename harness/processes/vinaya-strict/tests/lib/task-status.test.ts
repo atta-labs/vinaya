@@ -13,6 +13,7 @@
  * the CLI end-to-end, in `apps/cli/tests/commands/task-status.test.ts`.
  */
 
+import { trackerGhCases } from '../tracker-gh.js'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -27,7 +28,7 @@ import {
   taskRunnerRecordPath
 } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 import {
-  BRIEF_CANDIDATE_SEARCH,
+  BRIEF_CANDIDATE_PHRASES,
   claimDepsForOneRead,
   continueCommandFor,
   confidenceFromSummaryComments,
@@ -341,8 +342,7 @@ function claimThunk(
 
 describe('the frozen-brief candidate search', () => {
   it('is one query naming both spellings joined by OR under a single in:comments', () => {
-    expect(BRIEF_CANDIDATE_SEARCH).toBe(`"${FROZEN_BRIEF_MARKER.current}" OR "${FROZEN_BRIEF_MARKER.old}" in:comments`)
-    expect(BRIEF_CANDIDATE_SEARCH.match(/in:comments/g)).toHaveLength(1)
+    expect(BRIEF_CANDIDATE_PHRASES).toEqual([FROZEN_BRIEF_MARKER.current, FROZEN_BRIEF_MARKER.old])
   })
 })
 
@@ -3006,28 +3006,20 @@ echo "$*" >> "${calls}"
 if [ "$1" = "api" ] && [ "$2" = "repos/acme/widget/contents/vinaya.config.json" ]; then
   ${configAnswer}
 fi
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  case "$*" in
-    *--search*) echo '[{"number":701},{"number":702}]' ;;
-    *) cat "${join(home, 'issues.json')}" ;;
-  esac
-  exit 0
-fi
-if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-  case "$3" in
-    701|704) cat "${join(home, 'frozen.json')}" ;;
-    702) cat "${join(home, 'chatter.json')}" ;;
-    *) echo "gh stub: issue view $3 must never be read" >&2; exit 1 ;;
-  esac
-  exit 0
-fi
+${trackerGhCases(
+  join(home, 'tracker'),
+  'acme/widget',
+  issues.map((issue) => ({
+    ...issue,
+    // 703 is no search hit: a read of its comments is not answered, so it fails loudly.
+    ...(issue.number === 703 ? {} : { comments: [issue.number === 702 ? chatter : frozen] })
+  })),
+  [701, 702]
+)}
 if [ "$1" = "pr" ]; then echo '[]'; exit 0; fi
 echo "gh stub: unhandled: $*" >&2
 exit 1
 `
-    writeFileSync(join(home, 'issues.json'), JSON.stringify(issues))
-    writeFileSync(join(home, 'frozen.json'), JSON.stringify({ comments: [frozen] }))
-    writeFileSync(join(home, 'chatter.json'), JSON.stringify({ comments: [chatter] }))
     writeFileSync(join(bin, 'gh'), script)
     chmodSync(join(bin, 'gh'), 0o755)
     // 704 carries the outbox directory a dispatched run leaves behind.
@@ -3068,7 +3060,7 @@ console.log('ROWS:' + JSON.stringify(view.rows.map((r) => (${reader.row ?? '{ is
   it('reads a named frozen, never-started backlog Issue as not started', () => {
     const { rows, calls } = run('{ issue: 701 }')
     expect(rows).toEqual([{ issue: 701, state: { kind: 'not_started' } }])
-    expect(calls.filter((c) => c.includes('--search'))).toEqual([])
+    expect(calls.filter((c) => c.includes('search/issues'))).toEqual([])
   })
 
   it("reports an Engine run's round, stage and minutes in stage from its driver log's newest stage-change line", () => {
@@ -3103,9 +3095,10 @@ appendLoopLogLine(log, ago(6).toISOString() + '  # Loop   Round 2 started.')`,
       [701, 'not_started'],
       [704, 'no_driver']
     ])
-    expect(calls.filter((c) => c.includes('--search'))).toHaveLength(1)
+    // One search for each spelling of the brief's marker.
+    expect(calls.filter((c) => c.includes('search/issues'))).toHaveLength(2)
     // 703 is no search hit, so its comments are never read.
-    expect(calls.some((c) => c.startsWith('issue view 703'))).toBe(false)
+    expect(calls.some((c) => c.includes('issues/703/comments'))).toBe(false)
   })
 
   it('throws the typed error, naming the fix, when the default branch configures no principals — never an empty listing', () => {
@@ -3296,20 +3289,22 @@ describe('the task status table and labelled tasks', () => {
       title: `[hold-v1] ${id} — Task ${id}`,
       labels: ['vinaya/tranche:hold-v1', ...labels].map((name) => ({ name }))
     })
-    writeFileSync(
-      join(home, 'issues.json'),
-      JSON.stringify([issue(801, 1, ['vinaya/blocked']), issue(802, 2, ['vinaya/blocked']), issue(803, 3, [])])
+    const tracker = trackerGhCases(
+      join(home, 'tracker'),
+      'acme/widget',
+      [issue(801, 1, ['vinaya/blocked']), issue(802, 2, ['vinaya/blocked']), issue(803, 3, [])].map((each) => ({
+        ...each,
+        comments: []
+      }))
     )
     const script = `#!/bin/sh
 case "$*" in
-  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')}' ;;
-  "repo view"*) echo 'acme/widget' ;;
-  *issues/801/timeline*) echo '[{"event":"labeled","label":{"name":"vinaya/blocked"},"actor":{"login":"ada"},"created_at":"2026-12-20T10:00:00Z"}]' ;;
-  "api repos/acme/widget/issues/801 "*) echo '{"number":801,"title":"[hold-v1] 1 — Task 1","state":"open","labels":[],"html_url":"https://github.com/acme/widget/issues/801","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}' ;;
-  "issue list"*--search*) echo '[]' ;;
-  "issue list"*) cat "${join(home, 'issues.json')}" ;;
-  "issue view"*) echo '{"comments":[]}' ;;
-  "pr "*) echo '[]' ;;
+  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')}'; exit 0 ;;
+  *issues/801/timeline*) echo '[{"event":"labeled","label":{"name":"vinaya/blocked"},"actor":{"login":"ada"},"created_at":"2026-12-20T10:00:00Z"}]'; exit 0 ;;
+  "pr "*) echo '[]'; exit 0 ;;
+esac
+${tracker}
+case "$*" in
   *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
 esac
 `
@@ -3389,18 +3384,17 @@ describe('gatherTaskStatusList — one request for all tasks', () => {
     const idOf = (number: number) => numbers.indexOf(number) + 1
     const pullsOf = (number: number) =>
       (forge.pulls ?? []).filter((p) => p.headRefName === `task/batch-v1/${idOf(number)}`)
-    writeFileSync(
-      join(home, 'issues.json'),
-      JSON.stringify(
-        numbers.map((number) => ({
-          number,
-          title: `[batch-v1] ${idOf(number)} — Task`,
-          labels: [{ name: 'vinaya/tranche:batch-v1' }]
-        }))
-      )
+    const tracker = trackerGhCases(
+      join(home, 'tracker'),
+      'acme/widget',
+      numbers.map((number) => ({
+        number,
+        title: `[batch-v1] ${idOf(number)} — Task`,
+        labels: [{ name: 'vinaya/tranche:batch-v1' }],
+        comments: forge.comments[number]
+      }))
     )
     for (const number of numbers) {
-      writeFileSync(join(home, `view-${number}.json`), JSON.stringify({ comments: forge.comments[number] }))
       writeFileSync(join(home, `pulls-task-batch-v1-${idOf(number)}.json`), JSON.stringify(pullsOf(number)))
     }
     // One answer for every request: a request reads only the aliases it asked for.
@@ -3417,15 +3411,15 @@ describe('gatherTaskStatusList — one request for all tasks', () => {
     const calls = join(home, 'gh-calls')
     const config = Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')
     const script = `#!/bin/sh
-printf '%s' "$*" | tr '\\n' ' ' >> "${calls}"
-echo >> "${calls}"
+# One write for each call, so calls that run beside each other keep their own lines.
+echo "$(printf '%s' "$*" | tr '\\n' ' ')" >> "${calls}"
 case "$*" in
-  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${config}' ;;
-  "api graphql"*) ${forge.failRequest ? 'echo "gh: HTTP 502" >&2; exit 1' : `cat "${join(home, 'answer.json')}"`} ;;
-  "issue list"*--search*) echo '[]' ;;
-  "issue list"*) cat "${join(home, 'issues.json')}" ;;
-  "issue view"*) cat "${home}/view-$3.json" ;;
-  "pr list --head"*) cat "${home}/pulls-$(printf '%s' "$4" | tr '/' '-').json" ;;
+  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${config}'; exit 0 ;;
+  "api graphql"*) ${forge.failRequest ? 'echo "gh: HTTP 502" >&2; exit 1' : `cat "${join(home, 'answer.json')}"; exit 0`} ;;
+  "pr list --head"*) cat "${home}/pulls-$(printf '%s' "$4" | tr '/' '-').json"; exit 0 ;;
+esac
+${tracker}
+case "$*" in
   *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
 esac
 `
@@ -3461,7 +3455,8 @@ console.log('ROWS:' + JSON.stringify((await gatherTaskStatusList(null, 'skip')).
   }
 
   const requests = (calls: string[]) => calls.filter((c) => c.startsWith('api graphql'))
-  const perTask = (calls: string[]) => calls.filter((c) => c.startsWith('issue view') || c.startsWith('pr list'))
+  const commentReads = (calls: string[]) => calls.filter((c) => c.includes('/comments?'))
+  const perTask = (calls: string[]) => calls.filter((c) => c.includes('/comments?') || c.startsWith('pr list'))
   const facts = (rows: TaskStatusRow[]) => rows.map((r) => [r.issue, r.state.kind, r.pr?.number ?? null])
 
   const forge: Forge = {
@@ -3490,7 +3485,7 @@ console.log('ROWS:' + JSON.stringify((await gatherTaskStatusList(null, 'skip')).
       [804, 'not_started', null]
     ])
     expect(requests(single.calls)).toHaveLength(1)
-    expect(single.calls.filter((c) => c.startsWith('issue view'))).toHaveLength(4)
+    expect(commentReads(single.calls)).toHaveLength(4)
     expect(single.calls.filter((c) => c.startsWith('pr list'))).toHaveLength(2)
   })
 
@@ -3504,7 +3499,8 @@ console.log('ROWS:' + JSON.stringify((await gatherTaskStatusList(null, 'skip')).
       [801, 'no_driver', null],
       [802, 'no_driver', null]
     ])
-    expect(perTask(calls)).toEqual(['issue view 801 --json comments'])
+    expect(perTask(calls)).toHaveLength(1)
+    expect(perTask(calls)[0]).toStartWith('api repos/acme/widget/issues/801/comments?')
   })
 
   it('takes no pull request of a fork and no draft', () => {
@@ -3597,7 +3593,9 @@ describe('the task status table and cut off work', () => {
       `#!/bin/sh
 case "$*" in
   "api repos/acme/widget/contents/vinaya.config.json"*) echo '${config}' ;;
-  "issue list"*) echo '[]' ;;
+  "repo view"*) echo 'acme/widget' ;;
+  "api repos/acme/widget/issues?"*) echo '[]' ;;
+  "api search/issues?"*) echo '{"items":[],"incomplete_results":false,"total_count":0}' ;;
   *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
 esac
 `

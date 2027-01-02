@@ -325,7 +325,7 @@ export interface PublishedWatch {
    * a Flow whose reconcile step does not send a ruling back, which the watch then never ends on one. Throws when the
    * forge cannot be read.
    */
-  readUnconsumedSendBack?: (prNumber: number) => { ordinal: number } | null
+  readUnconsumedSendBack?: (prNumber: number) => { ordinal: number } | null | Promise<{ ordinal: number } | null>
   /**
    * The remote head the watch's CI read took and that head's failing checks. When a red head's failing checks are all
    * body checks, the watch keeps watching: only an edit of the pull request's body runs them again. Absent, or any
@@ -407,7 +407,8 @@ export async function watchPublishedPullRequest(
     // fails is tried again on the next poll and never ends the watch.
     if (read !== 'merged' && read !== 'closed' && watch.readUnconsumedSendBack) {
       try {
-        if (watch.readUnconsumedSendBack(prNumber) !== null) {
+        // An answer not in yet is no answer, and an empty one is no send-back.
+        if ((await watch.readUnconsumedSendBack(prNumber)) != null) {
           // As for a conflict or a red head: a person may have merged or closed the pull request meanwhile.
           const now = read === 'watching' ? watch.fetchPrState(prNumber) : 'OPEN'
           if (now === 'MERGED') return 'merged'
@@ -1771,7 +1772,7 @@ export interface RecoveryDeps {
   /** The task's open pull request number, or null. */
   prNumber: () => number | null
   /** The round journal rebuilt from Principal-authored forge comments and the review-gate verdict. */
-  fetchLoopHistory: (prNumber: number | null) => ReconstructedJournal
+  fetchLoopHistory: (prNumber: number | null) => ReconstructedJournal | Promise<ReconstructedJournal>
   /** The loop state the history seeds. */
   loopState: () => LoopState
   /** The recorded prior Developer launch. */
@@ -1823,7 +1824,7 @@ export async function recoverRun(deps: RecoveryDeps): Promise<Recovery> {
   }
   const launch = reconcileLaunch(parsed, { requireContinuity: true }, deps.launchDeps)
   const prNumber = deps.prNumber()
-  const seeded = seedLoopHistory({
+  const seeded = await seedLoopHistory({
     fetchLoopHistory: deps.fetchLoopHistory,
     prNumber,
     state: deps.loopState()

@@ -65,7 +65,12 @@ import {
   type RefusalReceipt,
   tallyRefusals
 } from '@harness/workflow/executing/developer/developer-turn-result'
-import { defaultCommitWorktree } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import {
+  defaultBuildVendoredCliIfMissing,
+  defaultCommitWorktree
+} from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import { dispatchDevTool } from '@harness/kernel/tools/dev-tools-server'
+import { vinayaToolGrantPolicy } from '@harness/workflow/integration/policies/vinaya-policies'
 import { readUnpushedWorkDetail } from '@harness/workflow/loops/dev-review/driver/unpushed-work'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
@@ -1290,6 +1295,42 @@ describe('publication preconditions on the shared live context', () => {
   })
 })
 
+describe('a build that fails before the publication commit', () => {
+  test("answers the Developer with the build's error line, and neither commits nor pushes", async () => {
+    const worktree = join(runtimeRoot, 'vendoring')
+    mkdirSync(join(worktree, 'apps', 'cli'), { recursive: true })
+    fixtureGit(worktree, 'init', '-q')
+    writeFileSync(join(worktree, 'package.json'), JSON.stringify({ workspaces: ['apps/*'] }))
+    const missingExport = 'error: No matching export in "src/a.ts" for import "gone"'
+    writeFileSync(
+      join(worktree, 'apps', 'cli', 'package.json'),
+      JSON.stringify({
+        name: '@attalabs/vinaya',
+        bin: './dist/index.js',
+        scripts: { build: 'bun run bundle', bundle: 'sh build.sh' }
+      })
+    )
+    writeFileSync(join(worktree, 'apps', 'cli', 'build.sh'), `echo 'bundling'\necho '${missingExport}' >&2\nexit 1\n`)
+    const world = makeWorld()
+    const context = createLiveDeveloperContext({
+      ...paramsFor(world, createLivePublicationState(BASE), {
+        ...fakeDeps(world),
+        buildVendoredCliIfMissing: defaultBuildVendoredCliIfMissing
+      }),
+      worktree
+    })
+    const answer = await dispatchDevTool(vinayaToolGrantPolicy(), context, 'developer', 'publish_changes', {
+      header: HEADER
+    })
+    expect(answer).toMatchObject({
+      ok: false,
+      error: { output: `vendored CLI build failed before publication commit:\n${missingExport}` }
+    })
+    expect(world.commits).toEqual([])
+    expect(world.pushes).toEqual([])
+  })
+})
+
 describe('the pushed commit range', () => {
   test('is the remote head when the branch has one, else the recorded base', () => {
     expect(pushedCommitRangeBase('remote', 'base')).toBe('remote')
@@ -2002,8 +2043,10 @@ describe('invariants asserted on the shared context', () => {
     const world = makeWorld({ pr: { number: 7 }, prBody: PR_BODY, changed: [OUTSIDE] })
     const result = await createLiveDeveloperContext(paramsFor(world)).refreshEvidence()
     expect(result).toEqual({ ok: true, result: { head: 'head-0', checksPassed: true, evidence: 'evidence' } })
-    expect(world.bodyWrites).toHaveLength(1)
-    expect(world.bodyWrites[0]).toContain(OUTSIDE)
+    // A body of the earlier layout is converted whole first, then the record is written into the converted body.
+    expect(world.bodyWrites).toHaveLength(2)
+    for (const body of world.bodyWrites) expect(body.startsWith('This change covers keep the list saved.')).toBe(true)
+    expect(world.bodyWrites[1]).toContain(OUTSIDE)
   })
 
   test('INV-121: refresh_evidence with no open pull request is refused, writing nothing', async () => {
@@ -3512,3 +3555,91 @@ for (const agent of ['claude', 'codex'] as const) {
     }
   })
 }
+
+describe('the summary on an immediate publication', () => {
+  const OPENING = 'This change covers keep the list saved.\n\n# Details for the agents\n\n'
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`the body opened and the body edited both start with it (${agent})`, async () => {
+      const world = makeWorld()
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const context = createLiveDeveloperContext({ ...paramsFor(world, state), agent })
+      await context.publishChanges(HEADER)
+      expect((await context.openPullRequest('[t] 8 — Title', PR_BODY)).ok).toBe(true)
+      const opened = world.opened[0]!.body
+      expect(opened.startsWith(`${OPENING}## Report\n\nbody`)).toBe(true)
+
+      expect((await context.updatePullRequestBody('## Report\n\nthe second text')).ok).toBe(true)
+      const edited = world.bodyWrites.at(-1)!
+      expect(edited.startsWith(`${OPENING}## Report\n\nthe second text`)).toBe(true)
+      expect(edited.split('# Details for the agents')).toHaveLength(2)
+    })
+
+  test('a task that cannot be read reaches no body writer', async () => {
+    const world = makeWorld()
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const deps = {
+      ...fakeDeps(world),
+      readLinkedTask: async () => {
+        throw new Error('the tracker did not answer')
+      }
+    }
+    const context = createLiveDeveloperContext(paramsFor(world, state, deps))
+    await context.publishChanges(HEADER)
+    const opened = await context.openPullRequest('[t] 8 — Title', PR_BODY)
+    expect(opened.ok).toBe(false)
+    if (!opened.ok) expect(opened.error.output).toContain('the linked task could not be read')
+    world.pr = { number: 7 }
+    expect((await context.updatePullRequestBody(PR_BODY)).ok).toBe(false)
+    expect(world.opened).toEqual([])
+    expect(world.bodyWrites).toEqual([])
+  })
+})
+
+describe('an Evidence refresh that cannot convert an earlier-layout body', () => {
+  const refusal = async (overrides: Record<string, unknown>) => {
+    const world = makeWorld({ pr: { number: 7 }, prBody: PR_BODY })
+    const deps = { ...fakeDeps(world), ...overrides }
+    const result = await createLiveDeveloperContext(
+      paramsFor(world, createLivePublicationState(BASE), deps)
+    ).refreshEvidence()
+    if (result.ok) throw new Error('the refresh was not refused')
+    return { error: result.error, world }
+  }
+
+  test('an unreadable task asks for the same call again, not for a new body', async () => {
+    const { error, world } = await refusal({
+      readLinkedTask: async () => {
+        throw new Error('the tracker refused')
+      }
+    })
+    expect(error).toMatchObject({
+      errorClass: 'dependency_unavailable',
+      check: 'linked-task',
+      effectState: 'not_started'
+    })
+    expect(world.bodyWrites).toEqual([])
+  })
+
+  test('a code host that does not answer the write is an outage to wait out', async () => {
+    const { error } = await refusal({
+      updatePrBody: async () => {
+        throw new Error('gh: Service Unavailable (HTTP 503)')
+      }
+    })
+    expect(error).toMatchObject({
+      errorClass: 'dependency_unavailable',
+      retryDisposition: 'after_reset',
+      check: 'pr-body'
+    })
+  })
+
+  test('a body the checks refuse is still a refusal of the body', async () => {
+    const { error } = await refusal({
+      validatePrBodyForCreate: async () => [{ check: 'body-shape', message: 'refused', group: 'other' }]
+    })
+    expect(error).toMatchObject({ errorClass: 'policy_refusal', check: 'pr-body' })
+  })
+})

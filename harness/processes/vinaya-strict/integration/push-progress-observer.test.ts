@@ -307,6 +307,7 @@ function devTools(work: string, open: boolean): DevToolContext {
     store: stagedPullRequestStore(runDir()),
     findOpenPullRequest: () => (open ? { number: 1 } : null),
     onStoragePush: () => {},
+    readTask: () => ({ title: 'Feat(x): y', body: '' }),
     branch: 'task/issue-9',
     readyTestsPolicy: () => ({ mode: 'ci', workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }),
     checkBaseline: () => ({ ok: true })

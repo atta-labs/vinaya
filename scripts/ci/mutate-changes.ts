@@ -21,13 +21,15 @@
  * ## The mutation
  *
  * Each placed function, however many changed lines it holds, gets one
- * `throw new Error("mutate-changes: <path>:<line> <function>")` at the start of its body, naming the file, the first
+ * `throw "mutate-changes: <path>:<line> <function>"` at the start of its body, naming the file, the first
  * changed line placed in it and the function, so a failing test's output points back to the line. In a block body
  * the throw goes after the directive prologue and, in a constructor, after a top-level `super(…)` call, since a
  * throw before it is a type error. An arrow function with an expression body has it turned into
- * `{ throw …; return (<body>) }`, so what it returns when it does not throw is unchanged. In an async function the
- * throw rejects the returned promise, and in a generator it throws on the first `next()`. Every insertion stays on
- * the line it is inserted into, so line numbers in the mutated file are the head's.
+ * `{ if (true as boolean) throw …; return (<body>) }`. The guard is always true at runtime, but TypeScript sees a
+ * boolean and continues to check the original body with normal control-flow narrowing and return inference. The
+ * thrown string uses no bindings from the original scope. In an
+ * async function the throw rejects the returned promise, and in a generator it throws on the first `next()`.
+ * Every insertion stays on the line it is inserted into, so line numbers in the mutated file are the head's.
  *
  * Every edit is a text insertion computed against the original text and applied from the end of the file, so no
  * edit shifts the position another was computed at. Nested functions' insertions never overlap: an inner function's
@@ -321,7 +323,7 @@ export function mutateSource(
   for (const [index, [span]] of placed.entries()) {
     const fn = functions[index] as MutatedFunction
     const body = span.node.body as ts.ConciseBody
-    const thrown = `throw new Error(${JSON.stringify(`mutate-changes: ${file}:${fn.line} ${fn.name}`)});`
+    const thrown = `if (true as boolean) throw ${JSON.stringify(`mutate-changes: ${file}:${fn.line} ${fn.name}`)};`
     if (ts.isBlock(body)) {
       const point = blockInsertionPoint(span.node, body, sf)
       insertions.push({

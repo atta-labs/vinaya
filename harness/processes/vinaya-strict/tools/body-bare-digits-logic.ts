@@ -105,6 +105,7 @@ import { REGION_PREFIXES } from './legacy-markers'
 import { objectivesSectionBounds } from './task-contract/objectives'
 import { TIER_FIELD } from './task-contract/pr-tier'
 import { PROJECT_SLUG, unwrapValue } from './task-contract/forge/list-tasks'
+import { splitPrBody } from './task-contract/brief-validation'
 import { ScanContext } from '@harness/kernel/gates/checks/scan-context'
 
 export type BareDigitViolation = { line: number; text: string }
@@ -146,7 +147,7 @@ type ExemptAnchorField = (typeof EXEMPT_ANCHOR_FIELDS)[number]
 /**
  * The canonical section each exempt field is documented to live in
  * (`harness/processes/vinaya-strict/artifacts/templates/pr-report-template.md`): `CLOSES`/`PROJECT` sit in
- * the header block, before the first `##` heading; `TIER`/`EVIDENCE` sit
+ * the header block, between the report's title (or the top of a body with none) and the first `##` heading; `TIER`/`EVIDENCE` sit
  * under their own named heading.
  *
  * `anchoredRegionBounds` trusts ANY
@@ -221,7 +222,11 @@ function namedSectionBounds(body: string, namePattern: RegExp): { start: number;
 /** Does this field's anchor pair, starting at `outerStart` in `body`, sit inside the section it's documented to live in? */
 function isInCanonicalSection(body: string, field: ExemptAnchorField, outerStart: number): boolean {
   const pattern = FIELD_SECTION_HEADING[field]
-  if (pattern === null) return outerStart < headerBlockEnd(body)
+  if (pattern === null) {
+    // The header block starts below the report's title when the body has one, and at the top when it has none.
+    const { reportStart } = splitPrBody(body)
+    return outerStart >= reportStart && outerStart < reportStart + headerBlockEnd(body.slice(reportStart))
+  }
   const bounds = namedSectionBounds(body, pattern)
   return bounds !== null && outerStart >= bounds.start && outerStart < bounds.end
 }

@@ -56,6 +56,11 @@ import {
   readyCiPlanCommand
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
+import { readForgeLogin } from './planner-seat.js'
+import { recordVibeWork, trackerIssueStart } from './vibe-record.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
+
+import { SUMMARY_WORD_LIMIT } from '@harness/workflow/tools/task-contract/issue-sections.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
@@ -473,6 +478,56 @@ describe('vibe ship at a usage limit', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('The Planner dispatch on codex failed: usage-limit.')
     expect(dispatches).toBe(1)
+  })
+})
+
+describe('vibe ship over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  it('ships the branch, then answers for the shipped one, and no call is refused', async () => {
+    const tracker = createMemoryTracker({ user: 'principal-login', reference: () => String(ISSUE) })
+    await tracker.createTask({ title: 'Feat(src): The feature', body: SHORT_BODY, labels: [] })
+    let asked = 0
+    const recordedWork: string[] = []
+    const w = world()
+    const source = async () => {
+      asked++
+      // The Planner's tools in this world write the Issue to its own map: the tracker holds what they wrote.
+      const written = w.issues.get(ISSUE)
+      if (written) await tracker.updateTask(String(ISSUE), written)
+      return tracker
+    }
+    const guard = refusingGh()
+    try {
+      const principals = () => ['principal-login']
+      const deps: VibeShipDeps = {
+        ...w.deps,
+        readActor: () => readForgeLogin(source),
+        readIssue: (issue) => readShippedIssue(issue, source),
+        // The recording step is the real one, its Issue read over the tracker; only its records and Log are stand-ins.
+        recordWork: async (input) => {
+          const said = await recordVibeWork(input, {
+            runtimeDir: () => w.runtime,
+            now: Date.now,
+            readWork: () => [],
+            readIssue: trackerIssueStart(source),
+            recorder: () => ({ handle: () => undefined, drain: async () => {}, failed: () => false })
+          })
+          recordedWork.push(said)
+          return said
+        },
+        reviewCovers: (pr, issue, head) =>
+          readReviewCovers(pr, issue, head, { source, pullRequestComments: async () => [], principals })
+      }
+      await runVibeShip({ agent: 'codex' }, deps)
+      const shipped = await runVibeShip({ approve: FINGERPRINT }, deps)
+      expect(shipped.kind, shipped.message).toBe('opened')
+      expect(recordedWork).toEqual(['The Log records nothing here, so the work is not recorded.'])
+      const afterShipping = asked
+      await runVibeShip({ agent: 'codex' }, deps)
+      expect(asked).toBeGreaterThan(afterShipping)
+      expect(guard.refused()).toEqual([])
+    } finally {
+      guard.restore()
+    }
   })
 })
 
@@ -1219,6 +1274,113 @@ describe('vibe ship --approve ends saying how the required checks stand', () => 
     ).toEqual({ state: 'running' })
     expect(requiredChecksStateOf(null, HEAD).state).toBe('unreadable')
     expect(requiredChecksStateOf({ head: 'd'.repeat(40), runs: [], statuses: [] }, HEAD).state).toBe('unreadable')
+  })
+})
+
+describe('closing lines when the base branch requires a check by name', () => {
+  const head = 'c'.repeat(40)
+  const check = (name: string, required: boolean, conclusion = 'SUCCESS'): MergeCheckRun => ({
+    name,
+    required,
+    status: 'COMPLETED',
+    conclusion,
+    stepCount: 1,
+    checkSuiteId: 1,
+    startedAt: '2026-01-01T00:00:00Z'
+  })
+  const line = async (
+    runs: MergeCheckRun[],
+    names: string[],
+    statuses: MergeCommitStatus[] = [],
+    asked: (string | undefined)[] = []
+  ) =>
+    requiredChecksMessage(
+      head,
+      await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
+        requiredCheck: () => null,
+        checks: () => ({ head, baseRef: 'release', runs, statuses }),
+        workflowRuns: () => [],
+        advisoryWorkflows: () => [],
+        branchChecks: (base) => {
+          asked.push(base)
+          return { names }
+        }
+      })
+    )
+  const notReady = 'The pull request is not ready to merge while its required checks are not green.'
+
+  it('names the absent one of two required, with the other passed', async () => {
+    const asked: (string | undefined)[] = []
+    const message = await line([check('unit', true)], ['unit', 'e2e'], [], asked)
+    expect(message).toBe(
+      `Required checks on ${head}: Waiting on e2e, which the base branch requires and which has not reported. ${notReady}`
+    )
+    expect(asked).toEqual(['release'])
+  })
+
+  it('names every required one when all are absent and other checks passed', async () => {
+    const message = await line([check('lint', false)], ['unit', 'e2e'])
+    expect(message).toContain('Waiting on unit, e2e, which the base branch requires and which have not reported.')
+    expect(message).toContain(notReady)
+    expect(message).not.toContain(': green')
+  })
+
+  it('is red beside a failed check, and still names the absent one', async () => {
+    const message = await line([check('unit', true, 'FAILURE')], ['unit', 'e2e'])
+    expect(message).toStartWith(`Required checks on ${head}: red (unit failed). Waiting on e2e,`)
+    expect(message).toContain(notReady)
+  })
+
+  it('counts a commit status of that name as reported', async () => {
+    const message = await line(
+      [check('unit', true)],
+      ['unit', 'ci/external'],
+      [{ context: 'ci/external', required: true, state: 'SUCCESS' }]
+    )
+    expect(message).toBe(`Required checks on ${head}: green. Every required check passed.`)
+  })
+
+  async function withGh(script: string): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'vibe-ship-rules-'))
+    const savedPath = process.env.PATH
+    try {
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$4" in\n${script}\n*) exit 1 ;;\nesac\n`, { mode: 0o755 })
+      process.env.PATH = `${dir}:${savedPath}`
+      return requiredChecksMessage(
+        head,
+        await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
+          requiredCheck: () => null,
+          checks: () => ({ head, baseRef: 'main', runs: [check('unit', true)], statuses: [] })
+        })
+      )
+    } finally {
+      process.env.PATH = savedPath
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const rules = 'repos/acme/widgets/rules/branches/main*'
+  const branch = 'repos/acme/widgets/branches/main'
+  const open = `echo '{"protected":false}'`
+  const refuse = 'echo "gh: Resource not accessible (HTTP 403)" >&2; exit 1'
+  const planRequired =
+    'echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1'
+
+  it.each([
+    ['rules', `${rules}) ${refuse} ;;\n${branch}) ${open} ;;`],
+    ['branch', `${rules}) : ;;\n${branch}) ${refuse} ;;`]
+  ])('a refused %s read says it could not tell, never green', async (_read, script) => {
+    const message = await withGh(script)
+    expect(message).toContain('Could not tell whether every required check reported')
+    expect(message).toContain('gh: Resource not accessible (HTTP 403)')
+    expect(message).toContain(notReady)
+    expect(message).not.toContain(': green')
+  })
+
+  it.each([
+    ['nothing required', `${rules}) : ;;\n${branch}) ${open} ;;`],
+    ['a plan that cannot require checks', `${rules}) ${planRequired} ;;\n${branch}) ${open} ;;`]
+  ])('with %s it answers as before', async (_name, script) => {
+    expect(await withGh(script)).toBe(`Required checks on ${head}: green. Every required check passed.`)
   })
 })
 
@@ -2591,6 +2753,7 @@ describe('closing lines name the declared check', () => {
     const lint = { ...base, name: 'lint', required: true, checkSuiteId: 1, status: 'COMPLETED', conclusion: 'SUCCESS' }
     const state = await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
       requiredCheck: () => policy,
+      branchChecks: () => ({ names: [] }),
       checks: () => ({
         head,
         runs: check ? [lint, { ...base, name: policy.check, ...check }] : [lint],
@@ -2670,6 +2833,7 @@ describe('closing lines with nothing required by the code host', () => {
   }): Promise<{ state: Awaited<ReturnType<typeof readRequiredChecks>>; message: string }> {
     const state = await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
       requiredCheck: () => (input.configured ? policy : null),
+      branchChecks: () => ({ names: [] }),
       checks: () => ({ head, runs: input.runs ?? [], statuses: input.statuses ?? [] }),
       workflowRuns: () => (input.workflowRuns === undefined ? [] : input.workflowRuns),
       advisoryWorkflows: () => input.advisory ?? []
@@ -3623,6 +3787,7 @@ describe('vibe ship with vibeAutoMerge', () => {
       repo: { owner: 'acme', repo: 'widgets' },
       readFactoryMode: () => true,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => ['principal-login'],
       readPublishedHead: () => head(),
       readReading: () => ({
@@ -3706,6 +3871,27 @@ describe('vibe ship with vibeAutoMerge', () => {
     expect(host.merges).toHaveLength(1)
   })
 
+  it('on and a required name absent: does not merge, and merges once it has passed', async () => {
+    const w = world()
+    const names = ['ci', 'e2e']
+    const host = autoMerge(w, { check: 'SUCCESS' }, { readBranchRequiredChecks: () => ({ names }) })
+    const reading = host.steps.readReading
+    let reported = false
+    host.steps.readReading = (...args) => {
+      const seen = reading(...args)
+      if (seen && reported) seen.checks.runs.push({ ...seen.checks.runs[0]!, name: 'e2e' })
+      return seen
+    }
+    w.deps.sleep = async () => {
+      expect(host.merges).toEqual([])
+      reported = true
+    }
+    const message = await ship(w)
+    expect(host.lines.join('\n')).toContain('the base branch requires e2e, which has not reported on the head')
+    expect(host.merges).toEqual([`7 ${head(w)}`])
+    expect(message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
+  })
+
   it('on and red: merges nothing and says which check', async () => {
     const w = world()
     const host = autoMerge(w, { check: 'FAILURE' })
@@ -3782,5 +3968,86 @@ describe('vibe ship with vibeAutoMerge', () => {
     expect(result.kind, result.message).toBe('updated')
     expect(host.merges).toEqual([`7 ${next}`])
     expect(result.message.split('\n').at(-1)).toContain('Merged https://example.test/pull/7')
+  })
+})
+
+describe("the ship command's list of a pull request's comments", () => {
+  it('asks the code host for each page at the same address', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibe-ship-comments-'))
+    try {
+      const log = join(dir, 'calls.log')
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$*" >> '${log}'\necho '[]'\n`, { mode: 0o755 })
+      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-rest.ts')
+      writeFileSync(
+        join(dir, 'list.ts'),
+        `import { listPullRequestRestComments } from ${JSON.stringify(helpers)}
+await listPullRequestRestComments('o/r', 5)\n`
+      )
+      execFileSync('bun', [join(dir, 'list.ts')], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }
+      })
+      expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+        'api repos/o/r/issues/5/comments?per_page=100&page=1'
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the summary on a shipped pull request', () => {
+  const ACCOUNT = 'Adds the shine feature so the page can glow. It reads no configuration.'
+  const opensWith = (body: string, summary: string) => {
+    expect(body.replace(/\r\n/g, '\n').startsWith(`${summary}\n\n# Details for the agents\n\n`), body).toBe(true)
+    expect(body.split('# Details for the agents')).toHaveLength(2)
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, the Issue and the first pull request carry the account, and an update keeps it`, async () => {
+      const w = world()
+      await shipFirst(w, agent)
+      expect(w.issues.get(ISSUE)?.body).toContain(`## Summary\n\n${ACCOUNT}\n`)
+      opensWith(w.programCwds.created ?? '', ACCOUNT)
+      opensWith(w.pull?.body ?? '', ACCOUNT)
+
+      commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind, result.message).toBe('updated')
+      expect(w.issues.get(ISSUE)?.body).toContain(`## Summary\n\n${ACCOUNT}\n`)
+      opensWith(w.pull?.body ?? '', ACCOUNT)
+    })
+
+    it(`on ${agent}, an unchanged commit still moves an old pull request under a summary from the title`, async () => {
+      const w = world()
+      await shipFirst(w, agent)
+      const issue = w.issues.get(ISSUE)!
+      w.issues.set(ISSUE, { ...issue, body: issue.body.replace(`## Summary\n\n${ACCOUNT}\n\n`, '') })
+      expect(w.issues.get(ISSUE)?.body).not.toContain('## Summary')
+      const pull = w.pull!
+      pull.body = pull.body.slice(pull.body.indexOf('# Details for the agents') + '# Details for the agents\n\n'.length)
+      const calls = w.calls.length
+
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind, result.message).toBe('updated')
+      expect(w.calls.slice(calls)).toContain('program pr-report --push --body-file')
+      opensWith(w.pull?.body ?? '', 'This change covers the feature.')
+      expect(w.issues.get(ISSUE)?.body).not.toContain('## Summary')
+    })
+  }
+
+  it('refuses an account over the word limit at the real whole-draft check', async () => {
+    const w = world()
+    const dispatch = w.deps.dispatch
+    const long = Array.from({ length: SUMMARY_WORD_LIMIT + 1 }, () => 'glow').join(' ')
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      expect(prompt).toContain(`at most \`${SUMMARY_WORD_LIMIT}\` words`)
+      const handle = await dispatch(role, agent, prompt, opts)
+      const stored = w.drafts.get(vibeDraftName('feature/shine'))
+      if (stored) stored.draft.tasks[0]!.body = SHORT_BODY.replace('It reads no configuration.', `${long}.`)
+      return handle
+    }
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('stopped')
+    expect((await wholeDraftBlocking(w)).join('\n')).toContain('Summary')
   })
 })

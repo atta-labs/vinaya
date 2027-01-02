@@ -5,7 +5,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ghApiGet, ghApiPost } from '@harness/kernel/adapters/code-host/github/gh.js'
+import {
+  postPullRequestCommentById,
+  readPullRequestCommentById
+} from '@harness/kernel/adapters/code-host/github/pull-request-rest.js'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue.js'
 import { findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary.js'
 import { runRecorder } from '@harness/kernel/log/run-recorder.js'
@@ -68,7 +71,7 @@ import {
   verifyPostedSecurity
 } from '../bin/review-post.js'
 import { dispatchRole } from '../dispatch/dispatch.js'
-import { assembleReviewGateInput } from '../review-gate-input.js'
+import { assembleReviewGateInput, type ReviewGateInputAssembly } from '../review-gate-input.js'
 import {
   fetchFrozenBrief,
   fetchTaskComments,
@@ -95,7 +98,6 @@ import { resolveTrustAnchorSecurityScanCommand } from '../driver/security-scan-c
 export { secretScanStatusFromJobLog }
 
 const ROUND = 1
-const REPO_API = 'repos/{owner}/{repo}'
 
 type PullRequest = {
   state: string
@@ -225,7 +227,7 @@ type VibeReviewDeps = {
   /** The repository the review runs in, as `owner/repo`; `undefined` when it cannot be read. */
   readRepository: () => string | undefined
   /** The linked Issue's title, read from the same repository and Issue number; `undefined` when it cannot be read. */
-  readTitle: (repository: string, issue: number) => string | undefined
+  readTitle: (repository: string, issue: number) => string | undefined | Promise<string | undefined>
   /** The model each reviewer seat runs on, as the dispatch model selection gives it; absent when none is known. */
   resolveModels: (agent: 'claude' | 'codex', brief: string) => Partial<Record<ReviewerSeat, string>>
   /** The Log handle the review's run is recorded on; `undefined` when nothing is recorded. */
@@ -233,7 +235,7 @@ type VibeReviewDeps = {
   /** Hands the pull request over, to be followed in the Log until it is merged or closed. */
   follow: (input: { runId: string; repository: string; pr: number; workRef: string; workflow: string }) => Promise<void>
   readBrief: (task: number) => string | Promise<string>
-  readGate: typeof assembleReviewGateInput
+  readGate: (pr: number) => ReviewGateInputAssembly | Promise<ReviewGateInputAssembly>
   readObjectives: (task: number) => ObjectivesResolution | Promise<ObjectivesResolution>
   readRulings: (task: number, pr: number) => string[] | Promise<string[]>
   /** `registered` is one reading of whether the repository registers the scan, shared by the polls that pass it. */
@@ -492,6 +494,18 @@ export function trackerActor(source: TrackerSource = quietRepositoryTracker): ()
   return async () => (await source()).authenticatedUser()
 }
 
+/** An Issue's title as the tracker holds it; `undefined` when there is none or it cannot be read. */
+export function trackerTitle(source: TrackerSource = quietRepositoryTracker): VibeReviewDeps['readTitle'] {
+  return async (repository, issue) => {
+    try {
+      const title = (await (await source(repository)).getTask(String(issue)))?.title.trim()
+      return title ? title : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
 const LIVE: VibeReviewDeps = {
   readPr,
   readRepository: () => {
@@ -501,14 +515,7 @@ const LIVE: VibeReviewDeps = {
       return undefined
     }
   },
-  readTitle: (repository, issue) => {
-    try {
-      const title = ghApiGet<{ title?: unknown }>(`repos/${repository}/issues/${issue}`).title
-      return typeof title === 'string' && title.trim() !== '' ? title.trim() : undefined
-    } catch {
-      return undefined
-    }
-  },
+  readTitle: trackerTitle(),
   resolveModels: (agent, brief) => {
     const model = resolveModelFromRationale(agent, brief, undefined)
     return model === undefined ? {} : { 'code-reviewer': model, security: model }
@@ -557,15 +564,12 @@ const LIVE: VibeReviewDeps = {
   checkout: checkoutReview,
   dispatch: dispatchRole,
   resolveDoctrine: resolveRoleDoctrineText,
-  post: (pr, body) => ghApiPost<{ id: number }>(`${REPO_API}/issues/${pr}/comments`, { body }).id,
-  readComment: (id) => {
-    const comment = ghApiGet<{ body: string; user: { login: string } | null }>(`${REPO_API}/issues/comments/${id}`)
-    return { body: comment.body, author: comment.user?.login ?? null }
-  }
+  post: postPullRequestCommentById,
+  readComment: readPullRequestCommentById
 }
 
-function gateInput(deps: VibeReviewDeps, pr: number): ReviewGateInput {
-  const gate = deps.readGate(pr)
+async function gateInput(deps: VibeReviewDeps, pr: number): Promise<ReviewGateInput> {
+  const gate = await deps.readGate(pr)
   if (!gate.ok) throw new Error(gate.failure.message)
   return gate.input
 }
@@ -914,7 +918,7 @@ export async function runVibeReview(
     if (repository !== undefined) {
       let title: string | undefined
       try {
-        title = deps.readTitle(repository, task)
+        title = await deps.readTitle(repository, task)
       } catch {
         title = undefined
       }
@@ -930,7 +934,7 @@ export async function runVibeReview(
       })
       await recording.follow(pr)
     }
-    const gate = gateInput(deps, pr)
+    const gate = await gateInput(deps, pr)
     const policy = gate.policy
     if (!policy || gate.headSha !== candidate.headRefOid)
       throw new ReviewStop(
@@ -1076,9 +1080,9 @@ export async function runVibeReview(
         throw new ReviewStop('input_changed', 'The secret-scan result changed during review.')
     }
 
-    const ensureCurrent = (): ReviewGateInput => {
+    const ensureCurrent = async (): Promise<ReviewGateInput> => {
       requireSamePr(deps.readPr(pr), candidate)
-      const current = gateInput(deps, pr)
+      const current = await gateInput(deps, pr)
       if (!compareManifest(manifestAsEchoed(buildManifest(current, brief)), manifest).bound) {
         throw new ReviewStop('input_changed', 'The review-input manifest changed during review.')
       }
@@ -1123,7 +1127,7 @@ export async function runVibeReview(
       [reviewerBody, verifyCode],
       [securityBody, verifySecurity]
     ] as const) {
-      ensureCurrent()
+      await ensureCurrent()
       try {
         const id = deps.post(pr, body)
         posts++
@@ -1135,7 +1139,7 @@ export async function runVibeReview(
         throw new ReviewStop('verdict_not_posted', error instanceof Error ? error.message : String(error))
       }
     }
-    const current = ensureCurrent()
+    const current = await ensureCurrent()
     const evaluation = checkReviewGate({ ...current, labels: [], waiverLabelActor: null, patchIdOf: undefined })
     if (evaluation.verdict !== 'pass') throw new Error(evaluation.reason)
     // After the verified pair only, the comment that names the commit the review of the change started from. It

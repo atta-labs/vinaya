@@ -5,6 +5,12 @@ import { dirname, join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { progressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { recordedRoundTests, type TaskInput } from '@harness/workflow/executing/actions'
+import { BASE, fakeDeps, makeWorld } from '@harness/workflow/tests/live-developer-context-world'
+import {
+  createLivePublicationState,
+  openDraftPullRequest,
+  writeDraftPullRequestBody
+} from '../actions/live-developer-context'
 import { MAX_FAILURE_EXCERPT_CHARS, readFailedCheckExcerpt } from '../run-control/pr-facts'
 import type { RequiredCiRead, RequiredCiView } from './ci-recovery'
 import { draftRerunsOf, promoteDraft, readHeadWorkflows } from './early-draft'
@@ -797,5 +803,68 @@ describe('the draft wait says what it waits for', () => {
     } as never)
     await expect(run).rejects.toThrow('cancelled')
     expect(s.timer.ended).toBe(1)
+  })
+})
+
+describe('a pull request published from text saved before the summary layout', () => {
+  const OLD = { title: 'Feat(sample): Do the thing', body: 'Closes #3\n\n## Decisions\n- keep the list' }
+  const OPENING = 'This change covers keep the list saved.\n\n# Details for the agents\n\nCloses #3'
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`the early draft and the final text both start with the summary (${agent})`, async () => {
+      const forge = makeWorld()
+      const runtimeRoot = fixtureDir('early-draft-summary-')
+      const scope = {
+        d: fakeDeps(forge),
+        task: 3,
+        branch: 'task/x/3',
+        repo: null,
+        worktree: runtimeRoot,
+        runtimeRoot,
+        loopLogPath: join(runtimeRoot, 'loop.log'),
+        state: createLivePublicationState(BASE)
+      }
+      let marked = 0
+      const publication = {
+        openDraftPullRequest: (staged: { title: string; body: string }) =>
+          openDraftPullRequest(scope, { ...staged, round: 1, agent }),
+        writeDraftBody: (pr: number, body: string, title: string) => writeDraftPullRequestBody(scope, pr, body, title),
+        markPullRequestReady: () => void marked++
+      } satisfies Partial<V2Functions>
+      const w = world({ staged: OLD, functions: publication })
+      expect((await w.run()).outcome).toBe('passed')
+      expect(forge.opened).toHaveLength(1)
+      expect(forge.opened[0]!.body.startsWith(OPENING)).toBe(true)
+      expect(forge.opened[0]!.body).toContain('## Decisions\n- keep the list')
+
+      expect(await promoteDraft(publication as unknown as V2Functions, 7, OLD)).toEqual({ ok: true, pr: 7 })
+      expect(marked).toBe(1)
+      expect(forge.prBody.startsWith(OPENING)).toBe(true)
+      expect(forge.prBody.split('# Details for the agents')).toHaveLength(2)
+    })
+
+  test('an unreadable task writes nothing, early or final', async () => {
+    const forge = makeWorld()
+    const runtimeRoot = fixtureDir('early-draft-summary-')
+    const scope = {
+      d: {
+        ...fakeDeps(forge),
+        readLinkedTask: async () => {
+          throw new Error('the tracker did not answer')
+        }
+      },
+      task: 3,
+      branch: 'task/x/3',
+      repo: null,
+      worktree: runtimeRoot,
+      runtimeRoot,
+      loopLogPath: join(runtimeRoot, 'loop.log'),
+      state: createLivePublicationState(BASE)
+    }
+    const opened = await openDraftPullRequest(scope, { ...OLD, round: 1, agent: 'claude' })
+    expect(opened).toMatchObject({ ok: false, reason: expect.stringContaining('the linked task could not be read') })
+    await expect(writeDraftPullRequestBody(scope, 7, OLD.body, OLD.title)).rejects.toThrow('Try the same write again')
+    expect(forge.opened).toEqual([])
+    expect(forge.bodyWrites).toEqual([])
   })
 })

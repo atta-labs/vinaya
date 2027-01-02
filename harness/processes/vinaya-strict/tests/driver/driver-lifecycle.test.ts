@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { issueStartOrNone } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
+import { readIssueStartWithLabels } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
 import * as lifecycle from '@harness/workflow/loops/dev-review/driver/driver-lifecycle'
 import {
   createDriverExitRecorder,
@@ -705,9 +705,9 @@ describe('seeding the loop from the forge journal', () => {
     initialLoopState({ loopId: 'l', task: 7, reviewers: [], models: {}, maxRounds: 5 } as never)
   const journal = (input: Parameters<typeof reconstructRounds>[0]): ReconstructedJournal => reconstructRounds(input)
 
-  it('asks the forge about the pull request it is given', () => {
+  it('asks the forge about the pull request it is given', async () => {
     const asked: Array<number | null> = []
-    seedLoopHistory({
+    await seedLoopHistory({
       fetchLoopHistory: (pr) => {
         asked.push(pr)
         return journal({ roundMarkers: [], summaryPublished: false, summaryUrl: null, reviewGate: 'unknown' })
@@ -718,10 +718,10 @@ describe('seeding the loop from the forge journal', () => {
     expect(asked).toEqual([31])
   })
 
-  it('carries the rounds of an unfinished review into the state', () => {
+  it('carries the rounds of an unfinished review into the state', async () => {
     const history = journal({ roundMarkers: [1, 2], summaryPublished: false, summaryUrl: null, reviewGate: 'unknown' })
     const before = state()
-    const seeded = seedLoopHistory({ fetchLoopHistory: () => history, prNumber: 31, state: before })
+    const seeded = await seedLoopHistory({ fetchLoopHistory: () => history, prNumber: 31, state: before })
     expect(seeded.historyApplies).toBe(true)
     expect(seeded.loopHistory).toBe(history)
     expect(seeded.state.rounds.map((r) => r.round)).toEqual([1, 2])
@@ -730,23 +730,24 @@ describe('seeding the loop from the forge journal', () => {
     expect(before.rounds).toEqual([])
   })
 
-  it('leaves the state alone for a journal that already concluded, so no round is doubled', () => {
+  it('leaves the state alone for a journal that already concluded, so no round is doubled', async () => {
     const history = journal({ roundMarkers: [1], summaryPublished: true, summaryUrl: 'u', reviewGate: 'pass' })
     const before = state()
-    const seeded = seedLoopHistory({ fetchLoopHistory: () => history, prNumber: 31, state: before })
+    const seeded = await seedLoopHistory({ fetchLoopHistory: () => history, prNumber: 31, state: before })
     expect(seeded.historyApplies).toBe(false)
     expect(seeded.state).toBe(before)
   })
 
-  it('seeds again when the gate has since failed on a published summary', () => {
+  it('seeds again when the gate has since failed on a published summary', async () => {
     const history = journal({ roundMarkers: [1], summaryPublished: true, summaryUrl: 'u', reviewGate: 'fail' })
-    expect(seedLoopHistory({ fetchLoopHistory: () => history, prNumber: 31, state: state() }).historyApplies).toBe(true)
+    const seeded = await seedLoopHistory({ fetchLoopHistory: () => history, prNumber: 31, state: state() })
+    expect(seeded.historyApplies).toBe(true)
   })
 
-  it('leaves the state alone when the forge holds no round at all', () => {
+  it('leaves the state alone when the forge holds no round at all', async () => {
     const history = journal({ roundMarkers: [], summaryPublished: false, summaryUrl: null, reviewGate: 'unknown' })
     const before = state()
-    const seeded = seedLoopHistory({ fetchLoopHistory: () => history, prNumber: null, state: before })
+    const seeded = await seedLoopHistory({ fetchLoopHistory: () => history, prNumber: null, state: before })
     expect(seeded.historyApplies).toBe(false)
     expect(seeded.state).toBe(before)
   })
@@ -802,8 +803,8 @@ describe('the run start names its task as it was when the run started', () => {
     }
   })
 
-  it('reads the facts from one Issue: tranche, milestone and Documentation paths; none of them when absent; none on a failed read', () => {
-    const full = issueStartOrNone(7, () => ({
+  it('reads the facts from one Issue: tranche, milestone and Documentation paths; none of them when absent; none on a failed read', async () => {
+    const { start: full } = await readIssueStartWithLabels(7, () => ({
       title: 'A task',
       url: 'https://github.com/acme/repo/issues/7',
       labels: [{ name: 'bug' }, { name: 'vinaya/tranche:brain-v1' }],
@@ -820,18 +821,22 @@ describe('the run start names its task as it was when the run started', () => {
       projects: ['log-sdk', 'vinaya']
     })
     expect(
-      issueStartOrNone(8, () => ({
-        title: 'Bare',
-        url: 'https://github.com/acme/repo/issues/8',
-        labels: [],
-        milestone: null,
-        body: '## Documentation\n\nNone\n'
-      }))
+      (
+        await readIssueStartWithLabels(8, () => ({
+          title: 'Bare',
+          url: 'https://github.com/acme/repo/issues/8',
+          labels: [],
+          milestone: null,
+          body: '## Documentation\n\nNone\n'
+        }))
+      ).start
     ).toEqual({ title: 'Bare', tracker: 'github', url: 'https://github.com/acme/repo/issues/8' })
     expect(
-      issueStartOrNone(9, () => {
-        throw new Error('could not reach the forge')
-      })
+      (
+        await readIssueStartWithLabels(9, () => {
+          throw new Error('could not reach the forge')
+        })
+      ).start
     ).toEqual({})
   })
 })

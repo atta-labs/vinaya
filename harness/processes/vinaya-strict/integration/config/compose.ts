@@ -1,4 +1,5 @@
 import { CustomEventDeclarationsSchema } from '@harness/kernel/log/custom'
+import { basename } from 'node:path'
 import { z } from 'zod'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract.js'
 import { AGENT_VENDORS, type AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
@@ -6,6 +7,7 @@ import {
   type ConfigLoadResult as KernelConfigLoadResult,
   createConfigLoader,
   gitCommonDir,
+  InvalidConfigError,
   resolveCiTrustAnchorProbeRef as kernelResolveCiTrustAnchorProbeRef,
   type TrustAnchorFetcher,
   type TrustAnchorRead,
@@ -61,6 +63,7 @@ import {
   PrincipalsUnresolvedError,
   type ProjectEntry,
   parseTokensCollectDeclaration,
+  personalFileProblem,
   type RoleEntry,
   resolveCollisionThreshold as sectionResolveCollisionThreshold,
   resolveFactoryMode as sectionResolveFactoryMode,
@@ -287,28 +290,35 @@ export {
   globalTokensCollectIgnoredWarning
 }
 
+/** A settings file that cannot be used: which file, and the setting and reason. */
+export type BrokenSettings = { path: string; detail: string }
+
+/** The words every broken-settings refusal carries; a pause is told apart by them. */
+export const BROKEN_SETTINGS_PHRASE = 'is not a valid Vinaya configuration'
+
+/** The one line every command, hook, check and health finding refuses a broken settings file with. */
+export function brokenSettingsMessage({ path, detail }: BrokenSettings): string {
+  return `${path} ${BROKEN_SETTINGS_PHRASE} (${detail.replace(/\s*[\r\n]+\s*/g, ' ')}) — fix the file; nothing runs on defaults in its place.`
+}
+
 /**
- * Inside a check the runner spawned (`VINAYA_CHECK_NAME` set), standard error
- * is the check-error channel: any non-JSON line there turns the check into a
- * malformed-output `error`. So there the report is one `warning` check-error
- * line naming that check — `warning`, because the check still runs, on
- * defaults. Elsewhere it is one line on standard error.
+ * The same refusal for a place other people read, such as a pull request comment. A machine-wide or own file can hold
+ * private values and a parser quotes what it could not read, so for those it names the file and the setting and never
+ * the reason. The team's file is the repository's own, and its refusal is given whole.
  */
-function reportInvalidConfig(path: string, detail: string): void {
-  const message = `${path} is not a valid Vinaya configuration (${detail}) — falling back to built-in defaults.`
-  const checkName = process.env.VINAYA_CHECK_NAME
-  if (checkName) {
-    emitCheckError({
-      schema: CHECK_SCHEMA_VERSION,
-      check: checkName,
-      severity: 'warning',
-      message,
-      agent_recovery_prompt: `Fix the failing keys in ${path} (${detail}) so the file parses and satisfies the configuration schema, then re-run.`,
-      file: path
-    })
-    return
-  }
-  console.error(`⚠ ${message}`)
+export function publicBrokenSettingsMessage({ path, detail }: BrokenSettings): string {
+  if (basename(path) === 'vinaya.config.json') return brokenSettingsMessage({ path, detail })
+  const setting = /^(?!unreadable:)([\w-]+(?:\.[\w-]+)*)(?: is not valid)?:/.exec(detail)?.[1]
+  const where = setting === undefined ? '' : `setting \`${setting}\`; `
+  return `${path} ${BROKEN_SETTINGS_PHRASE} (${where}the run's own output on this machine says why) — fix the file; nothing runs on defaults in its place.`
+}
+
+// Set only by a program that repairs or reports on the installation, which must run with a broken file.
+let brokenSettingsAllowed = false
+
+/** Lets this process read a broken file as absent — for the health report, upgrade and install, never for a run. */
+export function allowBrokenSettings(allowed = true): void {
+  brokenSettingsAllowed = allowed
 }
 
 /** The environment variable the pre-merge probe job sets to its checked-out pull-request ref. */
@@ -333,7 +343,8 @@ const loader = createConfigLoader({
     VINAYA_GLOBAL_ONLY_KEYS.commits,
     { key: 'runtimeDir', present: (config) => Boolean(config.runtimeDir), warning: globalRuntimeDirIgnoredWarning }
   ],
-  reportInvalid: reportInvalidConfig,
+  invalidMessage: (path, detail) => brokenSettingsMessage({ path, detail }),
+  toleratesInvalid: () => brokenSettingsAllowed,
   trustAnchorFallbackWarning,
   probeRefVariable: CI_CONFIG_PROBE_REF_VARIABLE
 })
@@ -359,18 +370,64 @@ export type ConfigLoadResult = KernelConfigLoadResult<VinayaConfig>
 export const configPath: () => string | null = loader.configPath
 
 /**
- * Hierarchical config loader: the repo-local file, else the global one, else
- * `null`. An invalid file is reported once and read as `null`, so every caller
- * falls back to built-in defaults.
+ * Every settings file that cannot be used from `cwd`: the team's `vinaya.config.json`, the machine-wide file and the
+ * person's own file, in that order. A missing file is not broken. The team's list of locks is read from the default
+ * branch only when the own file holds a bad value, which a lock would leave unused.
  */
-export const loadConfig: () => VinayaConfig | null = loader.loadConfig
+export function findBrokenSettings(cwd: string = process.cwd()): BrokenSettings[] {
+  const found: BrokenSettings[] = []
+  const team = loader.findLocalConfig(cwd)
+  for (const path of [team, loader.globalConfigPath]) {
+    const detail = path === null ? null : loader.fileProblem(path)
+    if (path !== null && detail !== null) found.push({ path, detail })
+  }
+  const own = personalFileProblem(() => teamListOnce(readTeamForChoices), cwd)
+  if (own) found.push(own)
+  return found
+}
+
+/** Throws `InvalidConfigError` for the first broken settings file; a program allowed to run with one passes. */
+export function assertSettingsValid(cwd: string = process.cwd()): void {
+  if (brokenSettingsAllowed) return
+  const broken = findBrokenSettings(cwd)[0]
+  if (broken) throw new InvalidConfigError(brokenSettingsMessage(broken), broken.path, broken.detail)
+}
 
 /**
- * Same hierarchical resolution as `loadConfig()`, but parse/validation
- * failures go back to the caller instead of `null` — used by `check` and task
- * runner selection, where a typo'd `checks` key must refuse, never print green.
+ * Hierarchical config loader: the repo-local file, else the global one, else `null` when there is neither. Any broken
+ * settings file throws, so no caller reads it as defaults. Inside a check the runner spawned (`VINAYA_CHECK_NAME` set)
+ * standard error is the check-error channel, so there the refusal is one check-error line and the check fails.
  */
-export const loadConfigChecked: (scope?: 'repo-local') => ConfigLoadResult = loader.loadConfigChecked
+export function loadConfig(): VinayaConfig | null {
+  try {
+    assertSettingsValid()
+    return loader.loadConfig()
+  } catch (error) {
+    const checkName = process.env.VINAYA_CHECK_NAME
+    if (!(error instanceof InvalidConfigError) || !checkName) throw error
+    emitCheckError({
+      schema: CHECK_SCHEMA_VERSION,
+      check: checkName,
+      severity: 'error',
+      message: error.message,
+      agent_recovery_prompt: `Stop and report this: ${error.path} must be repaired by its owner before this check can run (${error.detail}).`,
+      file: error.path
+    })
+    process.exit(1)
+  }
+}
+
+/**
+ * Same hierarchical resolution as `loadConfig()`, but a broken settings file goes back to the caller instead of
+ * throwing — used by `check` and task runner selection, which word their own refusal.
+ */
+export function loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult {
+  const result = loader.loadConfigChecked(scope)
+  // A caller that asks for the team's file alone is answered about it alone.
+  if (!result.ok || scope === 'repo-local') return result
+  const other = findBrokenSettings()[0]
+  return other ? { ok: false, path: other.path, error: other.detail } : result
+}
 
 /**
  * Writes config to `<repoRoot or cwd>/vinaya.config.json` ('local') or
@@ -704,7 +761,8 @@ declare module '@harness/kernel/config/loader/config-provider.js' {
 /** Vinaya's composed loader, as the provider kernel code reads configuration through. */
 export const vinayaConfigProvider: ConfigProvider = {
   homeDir: VINAYA_HOME,
-  loadConfig: () => loadConfig(),
+  // The active file alone: log recording reads through this, and a broken second file must not move its records.
+  loadConfig: () => loader.loadConfig(),
   loadTrustAnchorConfig: (options) => loadTrustAnchorConfig(undefined, options),
   loadTrustAnchorConfigAsync: (fetcher, options) => loadTrustAnchorConfigAsync(fetcher, options)
 }

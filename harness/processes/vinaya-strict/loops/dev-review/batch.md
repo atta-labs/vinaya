@@ -355,10 +355,11 @@ record with no completed record, whether its process is alive or not — is held
 by that batch. A task marked as blocked and a paused computer read as held, as in
 a batch of one plan.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const tasks = await (await source()).listTasks({ state: 'open', omitBody: true }) -->
 **Reads.** The state of all listed tasks is one GraphQL request, whatever the
-number of plans. The open Issues are listed with one read of at most 1000; an
-answer that reaches it, or a plan that cannot be read, ends the command with that
-message and no table. The list does not run the checks a start runs, so a listed
+number of plans. The open Issues are listed through the tracker, every page of
+them, however many there are; a list or a plan that cannot be read ends the
+command with that message and no table. The list does not run the checks a start runs, so a listed
 task can still be refused by its own start.
 
 ## The batch over every plan
@@ -492,6 +493,17 @@ requests, so a snapshot with nothing left to ask makes no request. An open
 pull request, an open Issue and an Issue closed as not planned are asked about
 again on every snapshot.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const task = await (await source()).getTask(String(issue)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const taskComments = await fetchTaskComments(task.issue, 'defaultReadRulings', source) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const comments = await (await source()).listComments(String(issue)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const body = (await readTask(issue, source, 1)).body ?? '' -->
+What the batch reads beside that request about one task it reads through the
+tracker: the single read of an Issue the answer does not hold, the rulings on a
+task's Issue, the creation time of one of its comments, and its description. A
+read that fails, or that finds no such Issue, is a failed read, never an open
+task or an Issue with no ruling. The rulings on a pull request are read from the
+code host.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:log(`code host read failed: ${readFailed}`) -->
 A code host read that fails does not end the batch run. The tick that could not
 read decides nothing: it starts no task, merges no pull request and writes no
@@ -571,7 +583,7 @@ refused start and is not counted.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = await deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:postTaskComment(String(issue), marker, body, () => repositoryTracker( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:postIssueComment: (issue, marker, body) => postTaskComment(String(issue), marker, body, tracker), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:why: 'start_refused', -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return taken.has(id) ? null : startOrReadEnded(task, disposition, checkoutDigest, quiet) -->
 A refusal that needs a change is also a pause a person sees, from the tick that
@@ -598,7 +610,7 @@ read again with the same message keeps its comment and its question. A comment
 that fails to post, or whose creation time cannot be read, is one log line and is
 tried again on a later tick; the batch keeps running. The comment moves the
 Issue's update time, so right after it is posted the batch reads that comment's
-creation time once from the code host's REST API and keeps it in the record. The
+creation time once from the tracker and keeps it in the record. The
 Issue counts as changed only when its update time is later than both the one read
 at the refusal and that creation time; until the creation time is read, the
 Issue's update time counts for nothing, while the default branch and the checkout
@@ -656,7 +668,7 @@ line and no error line is kept whole.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const choice = await deps.chooseLaunch?.(task) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const model = header.model ?? (header.agent === batch.agent ? batch.model : classModel(header.agent)) -->
 A task Issue may name an agent and a model in its header. The batch reads the
-Issue once, when it first starts the task, and chooses:
+Issue's description once, through the tracker, when it first starts the task, and chooses:
 
 - A task whose Issue names no agent starts exactly as the batch was recorded: the
   batch's agent, model and effort.
@@ -828,6 +840,20 @@ carry the same own patch against the pull request's base branch, as when the hea
 only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
 
+The merge also waits for every check and commit status the pull request's base
+branch requires, reported or not. The step reads their names from the branch's
+rulesets and its classic protection, as "What the base branch requires is read
+by name" in the loop document says. While a listed name has no check run and no
+commit status on the head, and while the list cannot be read, nothing merges and
+nothing reads ready to merge, whatever merge state the code host reports, and
+the reason names the missing check or why the list could not be read. A missing
+check is a wait, never work for the task's run, and counts as unfinished. It
+does not stop the rerun of a cancelled workflow below, which is often what
+creates it and merges nothing. A base branch that requires nothing, or a plan
+that cannot require anything, changes nothing here.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...branchCheckBlockers(input)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branchChecks: { names: [] } -->
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return ![...runs, ...untold, ...statuses].some((item) => item.required) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const LATE_CHECK_WAIT_MS = 2 * 60_000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:held.config?.prePush?.advisoryWorkflows -->
@@ -846,7 +872,8 @@ that cannot be read is a wait. After that it waits for nothing that was never
 reported. What is unfinished in a workflow that the default branch's
 configuration lists in `prePush.advisoryWorkflows` is not waited for. None of
 these reasons is work left for the task's run. As soon as one check or status
-on the head is required, none of this applies.
+on the head is required, none of this applies. A name on the base branch's list
+that has not reported is waited for in either case.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reasons.length === 0 && blockers.length === 1) -->
@@ -1039,7 +1066,7 @@ never count as done.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)), -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return onIssue + onPullRequest -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return onIssue + newestPrincipalRulingOrdinal(pullComments, principals, pullRequest) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const done = everyPlan ? null : readBatchCompletion(deps.runtimeDir, scope) -->
 The completed record is `completed.json` beside the batch record, written once:
 a later write returns the record already there. It holds each task's outcome

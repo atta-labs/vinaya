@@ -1,3 +1,4 @@
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -48,8 +49,28 @@ import { recordBatch } from './batch-record'
 import { startBatch } from './batch-start'
 import { readIssueTitles } from '@harness/workflow/tools/plan-draft/check'
 import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
-import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
+import type { QueueDeps } from './batch-queue'
 import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
+import {
+  removeTrackerOnlyWorlds,
+  TWO_OPEN_TASKS_SNAPSHOT,
+  trackerOnlyWorld
+} from '@harness/workflow/tests/tracker-only-world'
+
+describe('the batch queue over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  test('lists the open tasks across plans, and no call is refused', () => {
+    const world = trackerOnlyWorld(TWO_OPEN_TASKS_SNAPSHOT)
+    try {
+      const run = world.cli(['batch', 'run', '--all', '--dry-run'], undefined, world.checkout())
+      expect(run.status).toBe(0)
+      expect(run.stdout).toContain('#9401')
+      expect(run.stdout).toContain('#9402')
+      expect(world.refused()).toEqual([])
+    } finally {
+      removeTrackerOnlyWorlds()
+    }
+  }, 90_000)
+})
 import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
 import { defaultMergeStepDeps, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
@@ -1023,11 +1044,17 @@ describe('the dry run over every plan', () => {
     expect(existsSync(join(runtimeDir, 'batches'))).toBe(false)
   })
 
-  test('every plan: a list of open Issues that reached its limit ends with that message and no table', async () => {
+  test('every plan: a list of open Issues that cannot be read ends with that failure and no table', async () => {
     const tables: string[] = []
-    await expect(
-      runQueueDryRun({}, { deps: queueDeps(OPEN_ISSUE_LIMIT, []), onTable: (table) => tables.push(table) })
-    ).rejects.toThrow(`reached its ${OPEN_ISSUE_LIMIT}-Issue limit`)
+    const deps: QueueDeps = {
+      ...queueDeps(1, []),
+      listOpenIssues: async () => {
+        throw new Error('the list of open Issues could not be read')
+      }
+    }
+    await expect(runQueueDryRun({}, { deps, onTable: (table) => tables.push(table) })).rejects.toThrow(
+      'could not be read'
+    )
     expect(tables).toEqual([])
   })
 })
@@ -1138,6 +1165,7 @@ describe('the batch over every plan and what it merges', () => {
     return {
       readFactoryMode: () => factoryMode,
       readRequiredCheck: () => null,
+      readBranchRequiredChecks: () => ({ names: [] }),
       readPrincipals: () => [],
       readReading: (pr: number) =>
         ({
@@ -1361,7 +1389,6 @@ describe('a recorded batch with an edge that names no Issue', () => {
     const edge = { second: '#1' }
     const seen = { reads: 0, lines: [] as string[], started: [] as string[] }
     const gh = async (args: string[]) => {
-      if (args[0] === 'issue') return JSON.stringify({ state: 'MERGED' })
       seen.reads++
       const query = args.find((arg) => arg.startsWith('query=')) ?? ''
       const repository: Record<string, unknown> = {}
@@ -1405,7 +1432,8 @@ describe('a recorded batch with an edge that names no Issue', () => {
       const controller = createBatchController(batch, {
         runtimeDir,
         repo,
-        ...createForgeReaders(repo, { gh, listBranches: () => '' }),
+        // Number 1 is no task, so the tracker holds none for it.
+        ...createForgeReaders(repo, { gh, listBranches: () => '' }, async () => createMemoryTracker()),
         readRun: () => ({ recorded: false, driverLive: false, publishedRound: null, pause: null }),
         launchedProcessAlive: () => false,
         engineRunInFlight: () => false,

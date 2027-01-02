@@ -30,6 +30,11 @@ import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
 import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted } from './batch-record'
+import {
+  removeTrackerOnlyWorlds,
+  TWO_OPEN_TASKS_SNAPSHOT,
+  trackerOnlyWorld
+} from '@harness/workflow/tests/tracker-only-world'
 import { readEveryPlanRows } from './batch-status'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -96,6 +101,7 @@ test('status uses the default branch policy and shows the listed part, file and 
     tmpdir()
   )
   deps.readPrincipals = () => []
+  deps.readBranchRequiredChecks = () => ({ names: [] })
   deps.readPublishedHead = () => head
   deps.readChangedFiles = () => ({ baseOid: head, files: [changedFile] })
   deps.readReading = () => ({
@@ -1096,6 +1102,26 @@ test('plan table: no control character from a title or a reason is printed', () 
   expect(text.split('\n')).toHaveLength(6)
 })
 
+describe('`vinaya batch status` over the in-memory tracker with a `gh` that refuses every Issue request', () => {
+  test('reads a recorded batch’s tasks, and no call is refused', () => {
+    const world = trackerOnlyWorld(TWO_OPEN_TASKS_SNAPSHOT)
+    try {
+      const runtime = join(world.home, '.vinaya', 'runtime', 'acme-widget')
+      recordBatch(runtime, { owner: 'acme', repo: 'widget' }, { tranche: 'demo', agent: 'claude', capacity: 1 }, [
+        { id: '1', issue: 9401, dependsOn: [], conflictsWith: [] },
+        { id: '2', issue: 9402, dependsOn: [], conflictsWith: [] }
+      ])
+      const run = world.cli(['batch', 'status', 'demo'], undefined, world.checkout())
+      expect(run.status).toBe(0)
+      expect(run.stdout).toContain('#9401')
+      expect(run.stdout).toContain('#9402')
+      expect(world.refused()).toEqual([])
+    } finally {
+      removeTrackerOnlyWorlds()
+    }
+  }, 90_000)
+})
+
 describe('the status of the batch over every plan', () => {
   const planTask = (issue: number, plan: string, closed = false): PlanTask => ({
     id: String(issue),
@@ -1174,6 +1200,7 @@ test('status reads ready to merge and names the personal file that holds the mer
   w.forge.set('1', open(11))
   const deps = defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), folder)
   deps.readPrincipals = () => []
+  deps.readBranchRequiredChecks = () => ({ names: [] })
   deps.readPublishedHead = () => head
   deps.readReading = () => ({
     number: 11,

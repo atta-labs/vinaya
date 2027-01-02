@@ -1,3 +1,4 @@
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,7 +8,7 @@ import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-a
 import type { BatchReadDeps, ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
 import { recordBatch } from './batch-record'
-import { type OpenIssue, type QueueDeps, readQueue } from './batch-queue'
+import { listOpenIssues, type OpenIssue, type QueueDeps, readQueue } from './batch-queue'
 import { createPlanReader } from './batch-queue'
 
 type Snapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
@@ -320,5 +321,22 @@ describe('the plans as the batch over every plan reads them', () => {
     expect(lines).toEqual([
       'plan all-plans starts nothing: its name all-plans is reserved for the batch over every plan'
     ])
+  })
+})
+
+describe('the list of open Issues a queue is made from', () => {
+  test('is every open task the tracker holds, with its labels and last change, past any former limit', async () => {
+    let next = 0
+    const tracker = createMemoryTracker({ reference: () => String(++next), now: () => '2026-01-01T00:00:00Z' })
+    for (let i = 0; i < 1_001; i++) await tracker.createTask({ title: `task ${i}`, labels: ['vinaya/backlog'] })
+    await tracker.updateTask('1', { state: 'closed' })
+    const open = await listOpenIssues({ owner: 'acme', repo: 'widgets' }, async () => tracker)
+    expect(open).toHaveLength(1_000)
+    expect(open[0]).toEqual({ number: 2, labels: [{ name: 'vinaya/backlog' }], updatedAt: '2026-01-01T00:00:00Z' })
+  })
+
+  test('a list that cannot be read is an error, never an empty queue', async () => {
+    const tracker = createMemoryTracker({ faults: { listTasks: 'offline' } })
+    await expect(listOpenIssues({ owner: 'acme', repo: 'widgets' }, async () => tracker)).rejects.toThrow('offline')
   })
 })

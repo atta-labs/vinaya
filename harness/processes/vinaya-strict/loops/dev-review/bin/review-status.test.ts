@@ -225,21 +225,21 @@ describe('vinaya review status', () => {
     const pr = { comments: threeRoundHistory, headRefOid: HEAD, baseRefName: 'main' }
 
     // No `reviewPolicy` in the default branch's config (`stubPath` serves
-    // `principals` only): the default `DEFAULT_MAX_ROUNDS` of 3 applies, and a
-    // 3-round history PAUSEs.
+    // `principals` only): the default cap of 8 applies, so a 3-round history
+    // CONTINUEs.
     const defaultResult = runCli(['review', 'status', '381'], stubPath(pr, 0))
-    expect(statusLines(defaultResult.stdout)).toEqual(['PAUSE: max-rounds'])
-    expect(defaultResult.status).toBe(1)
+    expect(statusLines(defaultResult.stdout)).toEqual(['CONTINUE'])
+    expect(defaultResult.status).toBe(0)
 
-    // The SAME 3-round history, with repo config raising `reviewPolicy.maxRounds`
-    // to 5: the loop has not reached the configured cap, so it CONTINUEs —
-    // proving this command reads the resolved policy, not a retired constant.
+    // The SAME 3-round history, with repo config lowering `reviewPolicy.maxRounds`
+    // to 3: the configured cap is reached, so it PAUSEs — proving this command
+    // reads the resolved policy, not a constant.
     const configuredResult = runCli(
       ['review', 'status', '381'],
-      stubPathWithConfig(pr, 0, { ...PRINCIPALS_CONFIG, reviewPolicy: { maxRounds: 5, maxTaskMinutes: 180 } })
+      stubPathWithConfig(pr, 0, { ...PRINCIPALS_CONFIG, reviewPolicy: { maxRounds: 3, maxTaskMinutes: 180 } })
     )
-    expect(statusLines(configuredResult.stdout)).toEqual(['CONTINUE'])
-    expect(configuredResult.status).toBe(0)
+    expect(statusLines(configuredResult.stdout)).toEqual(['PAUSE: max-rounds'])
+    expect(configuredResult.status).toBe(1)
   })
 
   it('refuses with exit 2 — never a status line — when `gh pr view` cannot answer', () => {

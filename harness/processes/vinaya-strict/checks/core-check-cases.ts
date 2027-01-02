@@ -158,6 +158,7 @@ case "$1 $2" in
   "issue list") if [ -f "$HOME/gh-issues.json" ]; then cat "$HOME/gh-issues.json"; else echo "[]"; fi ;;
   "pr view") if [ -f "$HOME/gh-pr-view.json" ]; then cat "$HOME/gh-pr-view.json"; else echo "no pull requests found" >&2; exit 1; fi ;;
   "issue view") if [ -f "$HOME/gh-issue-view.json" ]; then cat "$HOME/gh-issue-view.json"; else echo "[]"; fi ;;
+  "api repos/acme/widget/issues/"[0-9]) if [ -f "$HOME/gh-issue-row.json" ]; then cat "$HOME/gh-issue-row.json"; else echo "[]"; fi ;;
   "auth status") exit 0 ;;
   "auth token") exit 1 ;;
   "api graphql") case "$*" in *"labels(first:"*) echo '{"data":{"repository":{"labels":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;; *) echo "[]" ;; esac ;;
@@ -263,7 +264,14 @@ export function createFixture(base?: (repo: CaseRepo) => void): Fixture {
     }
     if (forge.pullRequests) writeFileSync(join(home, 'gh-pr-list.json'), JSON.stringify(forge.pullRequests))
     if (forge.pullRequestView) writeFileSync(join(home, 'gh-pr-view.json'), JSON.stringify(forge.pullRequestView))
-    if (forge.issueView) writeFileSync(join(home, 'gh-issue-view.json'), JSON.stringify(forge.issueView))
+    if (forge.issueView) {
+      writeFileSync(join(home, 'gh-issue-view.json'), JSON.stringify(forge.issueView))
+      // The same Issue as the tracker reads it.
+      writeFileSync(
+        join(home, 'gh-issue-row.json'),
+        JSON.stringify(restIssueRow({ ...TASK_ISSUE, ...(forge.issueView as Partial<typeof TASK_ISSUE>) }))
+      )
+    }
     if (forge.issueComments) writeFileSync(join(home, 'gh-issue-comments.json'), JSON.stringify(forge.issueComments))
     if (forge.refSha) writeFileSync(join(home, 'gh-ref-sha.txt'), `${forge.refSha}\n`)
     if (forge.timeline) writeFileSync(join(home, 'gh-timeline.json'), JSON.stringify(forge.timeline))

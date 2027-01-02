@@ -283,6 +283,49 @@ export function runTrackerConformance(
       expect(user.length).toBeGreaterThan(0)
     })
 
+    it('says who wrote a task', async () => {
+      const tracker = await makeTracker()
+      const user = await tracker.authenticatedUser()
+      const made = await tracker.createTask({ title: 'Written' })
+      expect(made.author).toBe(user)
+      expect((await tracker.getTask(made.ref))?.author).toBe(user)
+      expect((await tracker.listTasks({ omitBody: true })).map((task) => task.author)).toEqual([user])
+      expect((await tracker.updateTask(made.ref, { title: 'Rewritten' })).author).toBe(user)
+    })
+
+    it('lists the tasks that mention a task, open and closed, each once', async () => {
+      const tracker = await makeTracker()
+      const target = await tracker.createTask({ title: 'Target' })
+      const inBody = await tracker.createTask({ title: 'Body', body: `Fixes #${target.ref}, see #${target.ref}` })
+      const inComment = await tracker.createTask({ title: 'Comment' })
+      await tracker.postComment(inComment.ref, `Related to #${target.ref}.`)
+      await tracker.createTask({ title: 'Unrelated', body: 'Nothing here.' })
+      const closed = await tracker.updateTask(inBody.ref, { state: 'closed', closeReason: 'completed' })
+      const mentions = await tracker.listMentions(target.ref)
+      expect(mentions.map((task) => task.ref).sort()).toEqual([inBody.ref, inComment.ref].sort())
+      expect(mentions.find((task) => task.ref === inBody.ref)).toEqual(closed)
+      expect(await tracker.listMentions(inComment.ref)).toEqual([])
+      await expect(tracker.listMentions(absentRef)).rejects.toMatchObject({ operation: 'listMentions' })
+    })
+
+    it('moves a task into a group named by its reference', async () => {
+      const tracker = await makeTracker()
+      const first = await tracker.createGroup({ title: 'First home' })
+      const second = await tracker.createGroup({ title: 'Second home' })
+      const made = await tracker.createTask({ title: 'Movable', group: first.title })
+      const moved = await tracker.updateTask(made.ref, { groupRef: second.ref })
+      expect(moved).toMatchObject({ group: second.title, groupRef: second.ref })
+      expect(await tracker.listTasks({ groupRef: second.ref })).toEqual([moved])
+      expect(await tracker.listTasks({ groupRef: first.ref })).toEqual([])
+      await expect(tracker.updateTask(made.ref, { groupRef: 'no-such-group' })).rejects.toMatchObject({
+        operation: 'updateTask'
+      })
+      await expect(tracker.updateTask(made.ref, { group: first.title, groupRef: first.ref })).rejects.toMatchObject({
+        operation: 'updateTask'
+      })
+      expect(await tracker.getTask(made.ref)).toEqual(moved)
+    })
+
     it('hands out copies, so changing a returned task changes nothing in the tracker', async () => {
       const tracker = await makeTracker()
       const made = await tracker.createTask({ title: 'Mine', labels: ['keep'] })

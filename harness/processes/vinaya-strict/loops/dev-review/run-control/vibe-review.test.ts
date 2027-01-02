@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -33,8 +33,10 @@ import {
   runVibeReview,
   secretScanStatusFromJobLog,
   trackerActor,
+  trackerTitle,
   VIBE_CHANGE_COMMENT_MARKER
 } from './vibe-review.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 
 const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
@@ -112,6 +114,8 @@ function world(
     full?: boolean
     /** The comment naming the starting commit cannot be posted. */
     scopeCommentFails?: boolean
+    /** Collaborators that replace this world's stand-ins. */
+    over?: Partial<Deps>
   } = {}
 ) {
   const head = options.head ?? HEAD
@@ -404,6 +408,7 @@ function world(
       return comment
     }
   }
+  Object.assign(deps, options.over)
   return {
     run: () =>
       runVibeReview(
@@ -465,6 +470,21 @@ describe('vibe review', () => {
     expect(result.message).toContain(message)
     expect(fixture.posts).toEqual([])
     expect(fixture.dispatches).toEqual([])
+  })
+
+  it('publishes a review over the in-memory tracker with a `gh` that refuses every Issue request', async () => {
+    const tracker = createMemoryTracker({ user: 'principal', reference: () => String(ISSUE) })
+    await tracker.createTask({ title: 'The Issue title', body: 'A task.', labels: [] })
+    const source = async () => tracker
+    const guard = refusingGh()
+    try {
+      // The gate and the objectives are the review gate's own reads, so they stay this world's stand-ins.
+      const fixture = world({ over: { readActor: trackerActor(source), readTitle: trackerTitle(source) } })
+      expect((await fixture.run()).kind).toBe('posted')
+      expect(guard.refused()).toEqual([])
+    } finally {
+      guard.restore()
+    }
   })
 
   it('posts and re-reads both clean verdicts with all manifest fields and the judged head’s scan', async () => {
@@ -630,6 +650,57 @@ describe('vibe review', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('manifest')
     expect(fixture.posts).toHaveLength(1)
+  })
+})
+
+describe('a vibe review waits for the merge gate input', () => {
+  it('refuses with the words of a task the gate could not read, and posts nothing', async () => {
+    const message = "review-gate severity:infra — could not fetch Issue #7's body via `gh issue view`"
+    const fixture = world({
+      over: {
+        readGate: async () => ({ ok: false, failure: { message, agentRecoveryPrompt: 'Retry.' } })
+      }
+    })
+    const result = await fixture.run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(message)
+    expect(fixture.dispatches).toEqual([])
+    expect(fixture.posts).toEqual([])
+  })
+
+  it("posts a comment and reads it back with the code host's own requests", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibe-comment-requests-'))
+    try {
+      const log = join(dir, 'calls.log')
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh
+echo "$*" >> '${log}'
+case "$2" in
+  */comments/9) echo '{"body":"b","user":{"login":"principal"}}' ;;
+  *) echo '{"id":9}' ;;
+esac
+`,
+        { mode: 0o755 }
+      )
+      const helpers = join(import.meta.dir, '../../../../../kernel/adapters/code-host/github/pull-request-rest.ts')
+      writeFileSync(
+        join(dir, 'post.ts'),
+        `import { postPullRequestCommentById, readPullRequestCommentById } from ${JSON.stringify(helpers)}
+process.stdout.write(JSON.stringify(readPullRequestCommentById(postPullRequestCommentById(5, 'b'))))\n`
+      )
+      const out = execFileSync('bun', [join(dir, 'post.ts')], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }
+      })
+      expect(JSON.parse(out)).toEqual({ body: 'b', author: 'principal' })
+      expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+        'api repos/{owner}/{repo}/issues/5/comments -f body=b',
+        'api repos/{owner}/{repo}/issues/comments/9'
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -117,7 +117,7 @@ export function loopHistoryFromComments(
  * (`ReviewGateFact`): a failed forge read must not stop a recovery aid, and it
  * must not reopen a review on the absence of an answer either.
  */
-export function fetchLoopHistory(prNumber: number | null): ReconstructedJournal {
+export async function fetchLoopHistory(prNumber: number | null): Promise<ReconstructedJournal> {
   if (prNumber === null) return EMPTY_JOURNAL
   let out: string
   try {
@@ -128,7 +128,15 @@ export function fetchLoopHistory(prNumber: number | null): ReconstructedJournal 
     // aid, not a dispatch gate. The control store still recovers the round.
     return EMPTY_JOURNAL
   }
-  return loopHistoryFromComments(markerComments(out), principalAllowlist(), () =>
-    reviewGateFactForCurrentState(prNumber)
-  )
+  const comments = markerComments(out)
+  const allowlist = principalAllowlist()
+  // The gate is asked only when the comments hold a published summary: the first pass says whether they do.
+  let asked = false
+  const unasked = loopHistoryFromComments(comments, allowlist, () => {
+    asked = true
+    return 'unknown'
+  })
+  if (!asked) return unasked
+  const fact = await reviewGateFactForCurrentState(prNumber)
+  return loopHistoryFromComments(comments, allowlist, () => fact)
 }

@@ -14,15 +14,32 @@ import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tra
 import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { engineTracker } from '../bin/run-engine'
 import { briefMarkerFor } from '../tools/task-contract/brief-validation'
-import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir, testSides } from './round-fakes'
+import {
+  confidentTurn,
+  keepLogLocal,
+  QUIET_FORGE_GATES,
+  SCENARIO_ENV_KEYS,
+  testForge,
+  useRuntimeDir,
+  testSides
+} from './round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
   clearDriverLock,
   pauseMarker,
   readPauseState,
+  renderPauseComment,
   sanitizePublicPauseDetail,
+  shownPauseDetail,
   writePauseState
 } from '../loops/dev-review/driver/pause-resume'
+import { pauseCauseOf } from '../executing/pause-cause'
+import {
+  isForgeOutagePauseDetail,
+  isRateLimitPauseDetail,
+  isUsageLimitPauseDetail,
+  spendsInfrastructureRetry
+} from '../loops/dev-review/driver/round-assess'
 import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
 import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-assess'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
@@ -1803,6 +1820,7 @@ describe('a ruling restarts the refusals in a row', () => {
 
 describe('a pause at the refusal bound names the refused tool', () => {
   const WORDS = 'error: could not install left-pad\nthe commit hook exited with code 1'
+  const REPORTED = "the Developer's rejected answer reported a blocker (tooling_unavailable):\nthe hook cannot install"
   const failed = (id: string, extra: Partial<RefusalReceipt> = {}): RefusalReceipt => ({
     id,
     kind: 'tool_refusal',
@@ -1875,7 +1893,7 @@ describe('a pause at the refusal bound names the refused tool', () => {
       expect(pause.detail).not.toContain(word)
       expect(stdout).not.toContain(word)
     }
-    expect(pause.localWords).toBe(WORDS)
+    expect(pause.localWords).toBe(`${WORDS}\n${REPORTED}`)
   })
 
   test('the public text of a long evidence list keeps the tool, the check and the whole file name', async () => {
@@ -1900,7 +1918,7 @@ describe('a pause at the refusal bound names the refused tool', () => {
       const { pause } = await paused([failed('old'), reset, unsupported('a'), unsupported('b')])
       expect(pause.detail).not.toContain('refusal file')
       expect(pause.detail).not.toContain('last refused')
-      expect(pause.localWords).toBeUndefined()
+      expect(pause.localWords).toBe(REPORTED)
     }
   })
 
@@ -1910,6 +1928,182 @@ describe('a pause at the refusal bound names the refused tool', () => {
       "the Developer's refusals reached the task's bound: 3 consecutive refusals (limit 3). Evidence: " +
         'tool_refusal publish_changes (commit-hook), tool_refusal (controller-unsupported-blocker), tool_refusal (controller-unsupported-blocker)'
     )
-    expect(pause.localWords).toBeUndefined()
+    expect(pause.localWords).toBe(REPORTED)
+  })
+})
+
+describe("a stop after rejected answers shows the Developer's report", () => {
+  type Pause = {
+    reason: string
+    detail: string
+    publicDetail?: string
+    localWords?: string
+    error?: unknown
+  }
+  const blocked = (detail: string) => ({
+    turnResult: {
+      schemaVersion: 1,
+      status: 'blocked',
+      summary: 'the summary is not the report',
+      blocker: { kind: 'tooling_unavailable', detail },
+      sourceUses: null
+    }
+  })
+  const asked = (question: string) => ({
+    turnResult: {
+      schemaVersion: 1,
+      status: 'needs_ruling',
+      summary: 'the summary is not the report',
+      rulingRequest: { question, decisions: ['proceed_as_briefed'] },
+      sourceUses: null
+    }
+  })
+  const unsupported = (id: string): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    check: 'controller-unsupported-blocker'
+  })
+  const toolRefusal = (id: string): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    check: 'commit-hook',
+    message: 'error: could not install left-pad'
+  })
+  const LONG = Array.from({ length: 50 }, (_, i) => `word${i} `)
+    .join('')
+    .padEnd(400, 'x')
+    .slice(0, 400)
+
+  /** Judges `turns` in order with the real step, each after the record the one before it left. */
+  async function stopped(turns: readonly unknown[], receipts: readonly RefusalReceipt[] = []) {
+    const runtimeDir = fixtureDir('stop-words-')
+    const pauses: Pause[] = []
+    const task = {
+      runtimeDir,
+      issueNumber: 7,
+      branch: 'task/x/1',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 7,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      handoff: { pause: (request: Pause) => pauses.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/1' }), readWorktreeHead: () => 'h1' },
+      rateLimitReader: () => '{}'
+    } as unknown as TaskInput
+    for (const receipt of receipts) appendRefusalReceipt(refusalLedgerPath(runtimeDir, 7), receipt)
+    let record: string | undefined
+    for (const turn of turns) {
+      const result = await (
+        createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
+      )({
+        nodeId: 'validate-developer-output',
+        action: 'vinaya.validate-developer-output',
+        results: {
+          develop: { kind: 'agent-spawn', exitCode: 0, events: [turn] },
+          ...(record === undefined
+            ? {}
+            : { 'validate-developer-output': { kind: 'command', exitCode: 1, stdout: record } })
+        } as never
+      })
+      record = result.stdout
+    }
+    expect(pauses).toHaveLength(1)
+    return pauses[0] as Pause
+  }
+
+  /** The stop comment as the pull request's post renders it. */
+  const comment = (pause: Pause): string =>
+    renderPauseComment(
+      70,
+      pause.reason as 'escalation',
+      sanitizePublicPauseDetail(pause.detail),
+      { agent: 'claude' },
+      7,
+      shownPauseDetail(pause.detail, pause.publicDetail)
+    )
+
+  test('a long blocker and a long question that reach the bound show their first 150 characters', async () => {
+    const report = await stopped([blocked(LONG)], [unsupported('a'), unsupported('b')])
+    expect(comment(report)).toContain(LONG.slice(0, 150))
+    expect(comment(report)).toContain('a blocker (tooling_unavailable)')
+    const question = await stopped([asked(LONG)], [unsupported('a'), unsupported('b')])
+    expect(comment(question)).toContain(LONG.slice(0, 150))
+    expect(comment(question)).toContain('reported a question')
+    expect(comment(question)).not.toContain('the summary is not the report')
+  })
+
+  test('an answer rejected twice shows its first 150 characters', async () => {
+    for (const turn of [blocked(LONG), asked(LONG)]) {
+      const pause = await stopped([turn, turn])
+      expect(pause.detail).toContain('rejected twice')
+      expect(pause.detail).not.toContain('word000')
+      expect(comment(pause)).toContain('rejected twice')
+      expect(comment(pause)).toContain(LONG.slice(0, 150))
+    }
+  })
+
+  test('line breaks, mentions, hidden markers, secrets and home paths never reach the public text', async () => {
+    const token = `ghp_${'a1'.repeat(15)}`
+    const words = [
+      'ask @octocat and @org/team',
+      '<!-- vinaya:hidden-marker -->',
+      `use ${token} from /Users/someone/keys\u001b[31m now\u200b\u0007`,
+      '<details>more</details> &#64;hubot [here](http://hidden.example)'
+    ].join('\n')
+    const shown = comment(await stopped([blocked(words), blocked(words)]))
+    const headline = shown.split('\n')[0] as string
+    expect(headline).toContain('ask (at)octocat and (at)org/team')
+    expect(headline).toContain('from ~/keys now')
+    for (const part of ['@', '<', 'hidden-marker', token, 'someone', '\u001b', '\u200b', '\u0007', '&#', '](http'])
+      expect(headline).not.toContain(part)
+  })
+
+  test('a refused publish then a long blocker shows the report, tool, check and file, none of the tool words', async () => {
+    const pause = await stopped([blocked(LONG)], [toolRefusal('a'), unsupported('b')])
+    const shown = comment(pause)
+    for (const part of [LONG.slice(0, 150), 'publish_changes', 'commit-hook', 'developer-refusals/7.jsonl'])
+      expect(shown).toContain(part)
+    expect(shown).not.toContain('left-pad')
+    expect(pause.localWords).toContain('left-pad')
+    expect(pause.localWords).toContain(LONG)
+  })
+
+  test('a bound reached by a tool refusal with a completed answer adds no words', async () => {
+    const pause = await stopped([confidentTurn], [toolRefusal('a'), toolRefusal('b'), toolRefusal('c')])
+    expect(pause.detail).toContain("refusals reached the task's bound")
+    expect(pause.publicDetail).toBeUndefined()
+    expect(pause.localWords).toBe('error: could not install left-pad')
+  })
+
+  test('only the judged answer is quoted, or the one before an unreadable correction', async () => {
+    const completedButRejected = { turnResult: { ...confidentTurn.turnResult, addressedFindingIds: ['R1-CR-1'] } }
+    const superseded = await stopped([blocked('the first report'), completedButRejected])
+    expect(superseded.publicDetail).toBeUndefined()
+    expect(superseded.localWords).toBeUndefined()
+    const unreadable = await stopped([blocked('the first report'), {}])
+    expect(comment(unreadable)).toContain('the first report')
+  })
+
+  test('rate-limit and connection wording in the report changes only the shown words', async () => {
+    const words = 'API rate limit exceeded; GitHub did not answer: ECONNRESET, usage limit reached'
+    const with_ = await stopped([blocked(words), blocked(words)])
+    const without = await stopped([blocked('the tool is missing'), blocked('the tool is missing')])
+    expect(with_.publicDetail).toContain(words)
+    expect({ reason: with_.reason, detail: with_.detail }).toEqual({ reason: without.reason, detail: without.detail })
+    expect(pauseCauseOf({ error: with_.error })).toBe(pauseCauseOf({ error: without.error }))
+    expect(spendsInfrastructureRetry(with_.error)).toBe(spendsInfrastructureRetry(without.error))
+    for (const search of [isRateLimitPauseDetail, isForgeOutagePauseDetail, isUsageLimitPauseDetail])
+      expect(search(with_.detail)).toBe(false)
+    expect(comment(with_).replace(words, 'W')).toBe(comment(without).replace('the tool is missing', 'W'))
   })
 })

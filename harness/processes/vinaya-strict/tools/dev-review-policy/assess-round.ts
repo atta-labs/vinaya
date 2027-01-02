@@ -24,8 +24,8 @@
  *   (`stop_condition_met` `condition: 'reappearance'`),
  *   a confidence collapse per the rule above (`condition: 'confidence'`), and
  *   a round that reaches the cap without going green (`condition: 'max_rounds'`;
- *   the default cap is 3, so rounds 1–3 run and the loop pauses after round
- *   3's review, and a green round at the cap still publishes) — distinct
+ *   the default cap is 8, so rounds 1–8 run and the loop pauses after round
+ *   8's review, and a green round at the cap still publishes) — distinct
  *   `condition` values a 2026-09-06 amendment adds to `stop_condition_met.condition` so a reader
  *   tells a confidence collapse and a finding reappearance apart from each
  *   other and from the round cap. A fourth exit once lived here too — two

@@ -1,5 +1,17 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { z } from 'zod'
@@ -30,6 +42,18 @@ export type TrustAnchorRead<Config> =
 
 export type ConfigLoadResult<Config> = { ok: true; config: Config | null } | { ok: false; path: string; error: string }
 
+/** A configuration file that exists and cannot be used. It is never read as an absent file, which takes the defaults. */
+export class InvalidConfigError extends Error {
+  constructor(
+    message: string,
+    readonly path: string,
+    readonly detail: string
+  ) {
+    super(message)
+    this.name = 'InvalidConfigError'
+  }
+}
+
 /** Everything that varies from one process's configuration to another's. */
 export type ConfigLoaderOptions<Schema extends z.ZodTypeAny> = {
   schema: Schema
@@ -40,8 +64,10 @@ export type ConfigLoaderOptions<Schema extends z.ZodTypeAny> = {
   globalFileName: string
   /** Keys stripped from the machine-wide file, in the order they are checked. */
   globalOnlyKeys: readonly GlobalOnlyKey<z.infer<Schema>>[]
-  /** Reports an invalid file once — the loader dedupes by path and detail before calling it. */
-  reportInvalid(path: string, detail: string): void
+  /** The one line an invalid file is refused with. */
+  invalidMessage(path: string, detail: string): string
+  /** Whether this process may read an invalid file as absent — only a program that repairs or reports on it. */
+  toleratesInvalid?(): boolean
   /** The line a swallowed trust-anchor read failure prints, `why` naming the failure. */
   trustAnchorFallbackWarning(why: string): string
   /** The environment variable naming the pre-merge probe ref (`resolveCiTrustAnchorProbeRef`). */
@@ -270,6 +296,19 @@ function commonDirOnDisk(cwd: string): string | null {
 }
 
 /**
+ * The primary checkout's root as the folders themselves record it, spawning nothing: `null` outside a repository, in
+ * one without a primary working tree, or when the record cannot be read.
+ */
+export function primaryRootOnDisk(cwd: string = process.cwd()): string | null {
+  try {
+    const common = commonDirOnDisk(cwd)
+    return common !== null && basename(common) === '.git' ? dirname(common) : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Reads the file at the primary checkout's root for a caller whose every doubt is a stop, or `null` when there is no
  * file and no place for one (no repository, or one without a primary checkout). No environment variable and no linked
  * worktree turns it off. A file that cannot be read, is no JSON object, is a link or is tracked by git is `unusable`.
@@ -374,6 +413,23 @@ export function schemaIssueDetail(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
 }
 
+/**
+ * Replaces the file at `path` in one step: the text is written beside it and renamed over, so a write that stops
+ * halfway leaves the old file whole. A linked file stays a link, and an existing file keeps its mode.
+ */
+function replaceFile(path: string, text: string): void {
+  const old = statSync(path, { throwIfNoEntry: false })
+  const target = old ? realpathSync(path) : path
+  const temporary = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.tmp`)
+  try {
+    writeFileSync(temporary, text, { encoding: 'utf-8', flag: 'wx', flush: true })
+    if (old) chmodSync(temporary, old.mode)
+    renameSync(temporary, target)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
 /** One process's configuration loader, bound to its schema and its files. */
 export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigLoaderOptions<Schema>) {
   type Config = z.infer<Schema>
@@ -387,8 +443,8 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
    * a file planted in a world-writable ancestor never registers commands for a
    * repository below it. Outside any repository it reaches the filesystem root.
    */
-  function findLocalConfig(): string | null {
-    let dir = process.cwd()
+  function findLocalConfig(cwd: string = process.cwd()): string | null {
+    let dir = resolve(cwd)
     while (true) {
       const candidate = join(dir, localFileName)
       if (existsSync(candidate)) return candidate
@@ -435,57 +491,52 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
     return result
   }
 
-  const emittedInvalidConfigReports = new Set<string>()
-  function reportInvalidConfigOnce(path: string, detail: string): void {
-    const key = `${path}\n${detail}`
-    if (emittedInvalidConfigReports.has(key)) return
-    emittedInvalidConfigReports.add(key)
-    options.reportInvalid(path, detail)
-  }
-
-  /** The active file, parsed — `null` when there is none or it is invalid, an invalid file reported once. */
-  function loadConfig(): Config | null {
-    const path = configPath()
-    if (!path) return null
+  /** The file at `path`, parsed and validated, or why it cannot be used. */
+  function readFileAt(path: string): { ok: true; config: Config } | { ok: false; error: string } {
     let text: string
     try {
       text = readFileSync(path, 'utf-8')
     } catch (err) {
-      reportInvalidConfigOnce(path, `unreadable: ${(err as Error).message}`)
-      return null
+      return { ok: false, error: `unreadable: ${(err as Error).message}` }
     }
     let raw: unknown
     try {
       raw = JSON.parse(text)
     } catch (err) {
-      reportInvalidConfigOnce(path, `invalid JSON: ${(err as Error).message}`)
-      return null
+      return { ok: false, error: `invalid JSON: ${(err as Error).message}` }
     }
     const parsed = schema.safeParse(raw)
-    if (!parsed.success) {
-      reportInvalidConfigOnce(path, schemaIssueDetail(parsed.error))
-      return null
-    }
-    return stripGlobalOnlyKeys(parsed.data, path)
+    return parsed.success ? { ok: true, config: parsed.data } : { ok: false, error: schemaIssueDetail(parsed.error) }
   }
 
-  /** `loadConfig`'s resolution, returning a parse or validation failure to the caller and reporting nothing itself. */
+  /** Why the file at `path` cannot be used, or `null` when it can, or when there is none. */
+  function fileProblem(path: string): string | null {
+    if (!existsSync(path)) return null
+    const read = readFileAt(path)
+    return read.ok ? null : read.error
+  }
+
+  /**
+   * The active file, parsed — `null` when there is none. An invalid one throws `InvalidConfigError`, so no caller
+   * takes it for an absent file; a process that tolerates it (`toleratesInvalid`) reads `null`.
+   */
+  function loadConfig(): Config | null {
+    const path = configPath()
+    if (!path) return null
+    const read = readFileAt(path)
+    if (read.ok) return stripGlobalOnlyKeys(read.config, path)
+    if (options.toleratesInvalid?.()) return null
+    throw new InvalidConfigError(options.invalidMessage(path, read.error), path, read.error)
+  }
+
+  /** `loadConfig`'s resolution, returning a parse or validation failure to the caller instead of throwing it. */
   function loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult<Config> {
     const path = scope === 'repo-local' ? findLocalConfig() : configPath()
     if (!path) return { ok: true, config: null }
-
-    let raw: unknown
-    try {
-      raw = JSON.parse(readFileSync(path, 'utf-8'))
-    } catch (err) {
-      return { ok: false, path, error: `invalid JSON: ${(err as Error).message}` }
-    }
-
-    const parsed = schema.safeParse(raw)
-    if (!parsed.success) {
-      return { ok: false, path, error: schemaIssueDetail(parsed.error) }
-    }
-    return { ok: true, config: stripGlobalOnlyKeys(parsed.data, path) }
+    const read = readFileAt(path)
+    return read.ok
+      ? { ok: true, config: stripGlobalOnlyKeys(read.config, path) }
+      : { ok: false, path, error: read.error }
   }
 
   /** The repository-root file's parsed value at `repoRoot`, or `null` on any read or parse failure — never the walking lookup. */
@@ -511,7 +562,7 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
       }
       targetPath = globalConfigPath
     }
-    writeFileSync(targetPath, JSON.stringify(config, null, 2), 'utf-8')
+    replaceFile(targetPath, JSON.stringify(config, null, 2))
   }
 
   // ── The trust-anchor read ────────────────────────────────────────────────
@@ -709,12 +760,15 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
     globalConfigPath,
     localFileName,
     configPath,
+    findLocalConfig,
+    fileProblem,
     repoLocalConfigDir,
     loadConfig,
     loadConfigChecked,
     readRepoConfig,
     writeConfig,
     fetchTrustAnchorConfig,
+    fetchTrustAnchorConfigAsync,
     parseTrustAnchorContent,
     loadTrustAnchorConfig,
     loadTrustAnchorConfigOrThrow,
@@ -729,12 +783,16 @@ export type ConfigLoader<Config> = {
   globalConfigPath: string
   localFileName: string
   configPath(): string | null
+  findLocalConfig(cwd?: string): string | null
+  fileProblem(path: string): string | null
   repoLocalConfigDir(): string | null
   loadConfig(): Config | null
   loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult<Config>
   readRepoConfig(repoRoot: string): Config | null
   writeConfig(scope: 'local' | 'global', config: Config, repoRoot?: string): void
   fetchTrustAnchorConfig: TrustAnchorFetcher
+  /** `fetchTrustAnchorConfig` for a caller that can wait; rejects where that one throws. */
+  fetchTrustAnchorConfigAsync: () => Promise<string>
   parseTrustAnchorContent(content: string, warn?: (why: string) => void): Config | null
   loadTrustAnchorConfig(fetcher?: TrustAnchorFetcher, options?: { quiet?: boolean }): Config | null
   loadTrustAnchorConfigOrThrow(fetcher?: TrustAnchorFetcher): Config | null

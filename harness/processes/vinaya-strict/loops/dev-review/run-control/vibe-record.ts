@@ -10,7 +10,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { runRecorder } from '@harness/kernel/log/run-recorder.js'
-import { issueStartOrNone } from '../driver/developer-dispatch.js'
+import { type IssueStart, readIssueStartWithLabels, readTaskStart } from '../driver/developer-dispatch.js'
+import type { TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker.js'
 import { type CodingAgent, type DispatchSpan, readSessionWork, type SessionWork } from './vibe-session.js'
 
 export type VibeWorkInput = {
@@ -37,15 +38,20 @@ export type VibeWorkDeps = {
   runtimeDir: () => string
   now: () => number
   readWork: typeof readSessionWork
-  readIssue: typeof issueStartOrNone
+  readIssue: (issue: number) => Promise<IssueStart['start']>
   recorder: () => Pick<ReturnType<typeof runRecorder>, 'handle' | 'drain' | 'failed'>
+}
+
+/** The Issue's facts as the tracker holds them; none when it cannot be read. */
+export function trackerIssueStart(source?: TrackerSource): VibeWorkDeps['readIssue'] {
+  return async (issue) => (await readIssueStartWithLabels(issue, (n) => readTaskStart(n, source))).start
 }
 
 const LIVE: VibeWorkDeps = {
   runtimeDir: runtimeDirForThisRepo,
   now: () => Date.now(),
   readWork: readSessionWork,
-  readIssue: issueStartOrNone,
+  readIssue: trackerIssueStart(),
   recorder: runRecorder
 }
 
@@ -144,7 +150,7 @@ export async function recordVibeWork(input: VibeWorkInput, deps: VibeWorkDeps = 
     })
     const round = (before?.round ?? 0) + 1
     const workRef = input.repository === undefined ? String(input.issue) : `${input.repository}#${input.issue}`
-    const { title, tracker, url, milestone, projects, sources: planned = [] } = deps.readIssue(input.issue)
+    const { title, tracker, url, milestone, projects, sources: planned = [] } = await deps.readIssue(input.issue)
     const sources = [...new Set([...planned, ...input.sources])]
 
     const keys = ['VINAYA_WORK_REF', 'VINAYA_FLOW'] as const

@@ -12,7 +12,10 @@
  * Read-only, always. No writes, no labels, no comments.
  */
 
-import { graphql } from '@octokit/graphql'
+import {
+  queryClosingPullRequests,
+  queryCrossReferencingPullRequests
+} from '@harness/kernel/adapters/code-host/github/task-pull-request-queries'
 import { PROVENANCE_HEADINGS } from '../../tools/legacy-markers'
 
 // Both spellings of the heading, from the one module that holds the retired one.
@@ -77,37 +80,9 @@ async function fetchProvenanceViaCrossReferences(
   const result = new Map<number, boolean>()
   if (issueNums.length === 0) return result
 
-  const client = graphql.defaults({ headers: { authorization: `bearer ${token}` } })
-
-  const perIssue = issueNums
-    .map(
-      (n) => `
-    i_${n}: issue(number: ${n}) {
-      timelineItems(first: 50, itemTypes: [CROSS_REFERENCED_EVENT]) {
-        nodes {
-          ... on CrossReferencedEvent {
-            source {
-              ... on PullRequest {
-                number
-                body
-                comments(first: 50) { nodes { body } }
-              }
-            }
-          }
-        }
-      }
-    }`
-    )
-    .join('')
-
-  const query = `query ProvenanceCrossRef($owner: String!, $repo: String!) {
-  repository(owner: $owner, name: $repo) {${perIssue}
-  }
-}`
-
   let response: CrossRefResponse
   try {
-    response = await client<CrossRefResponse>(query, { owner, repo })
+    response = await queryCrossReferencingPullRequests<CrossRefResponse>(token, { owner, repo }, issueNums)
   } catch {
     return result
   }
@@ -155,39 +130,9 @@ export async function fetchProvenance(
   const result = new Map<number, boolean>()
   if (issueNums.length === 0) return result
 
-  const client = graphql.defaults({ headers: { authorization: `bearer ${token}` } })
-
-  const perIssue = issueNums
-    .map(
-      (n) => `
-    i_${n}: issue(number: ${n}) {
-      timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
-        nodes {
-          ... on ClosedEvent {
-            closer {
-              ... on PullRequest {
-                number
-                body
-                comments(first: 50) {
-                  nodes { body }
-                }
-              }
-            }
-          }
-        }
-      }
-    }`
-    )
-    .join('')
-
-  const query = `query Provenance($owner: String!, $repo: String!) {
-  repository(owner: $owner, name: $repo) {${perIssue}
-  }
-}`
-
   let response: ProvenanceResponse
   try {
-    response = await client<ProvenanceResponse>(query, { owner, repo })
+    response = await queryClosingPullRequests<ProvenanceResponse>(token, { owner, repo }, issueNums)
   } catch {
     return result // network / auth error — A2 will skip entries with no key
   }

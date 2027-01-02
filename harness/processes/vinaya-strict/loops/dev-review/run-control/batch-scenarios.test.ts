@@ -179,6 +179,7 @@ function world(batch: BatchRecord) {
     repo,
     readFactoryMode: () => mergeState.factoryMode,
     readRequiredCheck: () => null,
+    readBranchRequiredChecks: () => ({ names: [] }),
     readPrincipals: () => ['daniboomerang'],
     readReading: () => mergeState.reading,
     readPublishedHead: () => HEAD,

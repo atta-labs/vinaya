@@ -51,9 +51,11 @@ const args = process.argv.slice(2)
 if (args[0] === 'repo' && args[1] === 'view') {
   const owner = process.cwd() === ${JSON.stringify(checkout)} ? 'upstream' : 'fork'
   console.log(JSON.stringify({ nameWithOwner: owner + '/sample', url: 'https://github.example/' + owner + '/sample' }))
-} else if (args[0] === 'api' && args[1]?.startsWith('repos/upstream/sample/labels') && args[3] === 'github.example') {
-  if (args[1].endsWith('/vinaya%2Ftier%3A1') || (${canList} && args[1].endsWith('?per_page=1'))) {
-    console.log('{}')
+} else if (args[0] === 'api' && args[1]?.startsWith('repos/upstream/sample/labels?') &&
+           args.at(-2) === '--hostname' && args.at(-1) === 'github.example' &&
+           process.cwd() === ${JSON.stringify(checkout)}) {
+  if (${canList}) {
+    console.log('[{"name":"vinaya/tier:1"}]')
   } else {
     console.error('gh: Not Found (HTTP 404)')
     process.exit(1)
@@ -77,12 +79,21 @@ if (args[0] === 'repo' && args[1] === 'view') {
 const PINNED = ['src/a.ts', 'src/b.ts', 'src/c.ts']
 
 function taskBody(
-  o: { depends?: string; conflicts?: string; premise?: string; pins?: string[]; dataSources?: string | null } = {}
+  o: {
+    depends?: string
+    conflicts?: string
+    premise?: string
+    pins?: string[]
+    dataSources?: string | null
+    /** The whole summary block as written; `null` leaves the body without one. */
+    summary?: string | null
+  } = {}
 ): string {
   const pins = (o.pins ?? PINNED).map((p) => `\`${p}\``).join(', ')
   return [
     '**Project:** cli',
     '',
+    ...(o.summary === null ? [] : [o.summary ?? '## Summary\n\nThe draft is graded before you approve it.', '']),
     '## Objectives',
     '',
     'O1. The fixture is graded as part of its draft.',
@@ -204,6 +215,66 @@ describe('the draft check', () => {
   let before = ''
   let repo: string | undefined
   let github: string | undefined
+
+  const words = (n: number) => Array.from({ length: n }, () => 'word').join(' ')
+  const summaryFindings = (report: Awaited<ReturnType<typeof checkDraft>>) =>
+    report.tasks.map((t) => t.findings.filter((e) => e.message.startsWith('issue-validation Summary')))
+  const lightBody = (summary: string | null) =>
+    [
+      '**Project:** cli',
+      '',
+      ...(summary === null ? [] : [summary, '']),
+      '## Objectives',
+      '',
+      'O1. The fixture is graded as part of its draft.',
+      '',
+      '## Surface',
+      '',
+      'in: src',
+      'out: node_modules',
+      '',
+      '**Boundary** — The fixture. Pinned files: `src/a.ts`.'
+    ].join('\n')
+  const shapes = ['tranche', 'single', 'vibe'] as const
+  const shaped = (shape: (typeof shapes)[number], summary: string | null): PlanDraft => {
+    const draft = draftOf(revision, [{ summary }])
+    if (shape === 'tranche') return draft
+    const task = draft.tasks[0] as PlanDraft['tasks'][number]
+    const own = { ...task, title: 'Fix(fixture): Grade the draft' }
+    return {
+      ...draft,
+      singleIssue: true,
+      tasks: [shape === 'vibe' ? { ...own, body: lightBody(summary), labels: ['vinaya/vibe'] } : own]
+    }
+  }
+
+  for (const shape of shapes) {
+    it(`requires one plain summary of an unpublished ${shape} draft`, async () => {
+      const refused: Array<[string | null, string]> = [
+        [null, 'shows a reader none'],
+        ['## Summary', 'is empty'],
+        ['## Summary\n\nOne.\n\n## Summary\n\nTwo.', 'has 2 `## Summary` sections'],
+        ['<details>\n## Summary\n\nText.\n</details>', 'shows a reader none'],
+        [`## Summary\n\n${words(81)}`, 'has 81 words']
+      ]
+      for (const [summary, said] of refused) {
+        const report = await checkDraft(shaped(shape, summary), OFFLINE)
+        const found = summaryFindings(report)[0] ?? []
+        expect(found.map((e) => e.message).join('\n')).toContain(said)
+        expect(found[0]?.agent_recovery_prompt).toContain('Add one `## Summary` section, or rewrite')
+        expect(report.blocking).toBe(true)
+      }
+      const accepted = await checkDraft(shaped(shape, `## Summary\n\n${words(80)}`), OFFLINE)
+      expect(summaryFindings(accepted)).toEqual([[]])
+    }, 60000)
+  }
+
+  it('asks an imported published task for no summary, and the new task beside it for one', async () => {
+    const draft = draftOf(revision, [{ summary: null }, { summary: null, pins: ['src/d.ts'] }])
+    draft.tasks = draft.tasks.map((t) => (t.number === 1 ? { ...t, issue: 73 } : t))
+    const found = summaryFindings(await checkDraft(draft, OFFLINE))
+    expect(found.map((f) => f.length)).toEqual([0, 1])
+  }, 60000)
 
   it('refuses a label the repository lacks and suggests the prefixed name for each affected task', async () => {
     const draft = draftOf(revision, [{ pins: ['src/a.ts'] }, { pins: ['src/d.ts'] }, { pins: ['src/e.ts'] }])
@@ -379,7 +450,20 @@ describe('the draft check', () => {
     expect(findings.map((e) => e.agent_recovery_prompt.includes('bare number'))).toEqual([false, true, true, false])
     expect(findings[1]?.agent_recovery_prompt).toContain('Write the bare number `1`')
     expect(report.blocking).toBe(true)
-    expect(host.asked).toHaveLength(1)
+    expect(host.asked).toEqual([
+      [
+        'api',
+        'graphql',
+        '--hostname',
+        'github.com',
+        '-f',
+        'query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { i0: issue(number: 1) { title } i1: issue(number: 50) { title } i2: issue(number: 999) { title } } }',
+        '-f',
+        'owner=o',
+        '-f',
+        'repo=r'
+      ]
+    ])
   })
 
   it('asks the code host nothing for a draft with no `#<n>` edge, or only edges to its own published tasks', async () => {

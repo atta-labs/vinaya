@@ -365,6 +365,11 @@ An `other` phase span whose `vinaya.phase.step` is a bounded code token names th
 
 - **Narration uses the reading's seat names** (§ 6).
 
+Stopping a writer from faking a governed record remains unsolved, so a screen that displays claimed provenance shows the label as the writer sent it.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/connect.ts contains:provenance: options.provenance === 'governed' ? 'governed' : 'reported', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/reader/records.ts contains:return attributes[A.provenance] === 'governed' ? 'governed' : 'reported' -->
+
 ## 8. Claude Code command hooks
 
 `vinaya-log hook claude-code` reads one Claude Code command-hook JSON object from standard input. Register the command for `SessionStart`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` and `Stop`. It also accepts `PermissionDenied` to end a denied tool call, `PostToolBatch` to discard unmatched starts for calls in a completed batch, and `StopFailure` to discard unmatched starts at a failed turn's end. Run all hooks for the session with the same project configuration. The command uses `CLAUDE_PROJECT_DIR` when available and the working directory otherwise. Git discovery falls back after a short timeout, and hook input above 8 MiB is ignored.

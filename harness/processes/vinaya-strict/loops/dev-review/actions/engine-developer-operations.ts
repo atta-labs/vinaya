@@ -10,7 +10,14 @@ import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import type { AgentVendor } from '../dispatch/dispatch.js'
-import { engineTrackerSource, fetchPrBody, findOpenPrForBranch, readTaskTitle } from '../driver/developer-dispatch.js'
+import {
+  engineTrackerSource,
+  fetchPrBody,
+  findOpenPrForBranch,
+  readTask,
+  readTaskTitle
+} from '../driver/developer-dispatch.js'
+import type { LinkedTask } from '../v2/pull-request-summary.js'
 import type { TrackerSource } from '@harness/workflow/tools/task-contract/forge/task-tracker'
 import { readWorktreeHead, resolveHead } from '../driver/gate-reading.js'
 import { readUnpushedWorkDetail } from '../driver/unpushed-work.js'
@@ -131,6 +138,8 @@ export type EngineDeveloperOperations = {
     | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean; protectedPath?: boolean }
   /** Moves the worktree's branch back to `head`; `false` when the head is not back at `head` afterwards. */
   restoreWorktreeHead: (worktreePath: string, head: string) => boolean
+  /** The linked task's title and body from one answer; throws when the read fails or there is no such task. */
+  readLinkedTask: (task: number) => Promise<LinkedTask>
   /** The body gates `vinaya pr create` runs. */
   validatePrBodyForCreate: typeof validatePrBodyForCreate
   /** Opens the pull request through the Broker's governed `pr-open` operation; `null` when the open could not be confirmed. */
@@ -202,6 +211,10 @@ export function engineDeveloperOperations(source: TrackerSource = engineTrackerS
     pushTaskBranch: defaultPushTaskBranch,
     pushTaskBranchWithLease: defaultPushTaskBranchWithLease,
     restoreWorktreeHead: defaultRestoreWorktreeHead,
+    readLinkedTask: async (task) => {
+      const { title, body } = await readTask(task, source)
+      return { title, body: body ?? '' }
+    },
     validatePrBodyForCreate,
     openTaskPullRequest: defaultOpenTaskPullRequest,
     markPullRequestReady: defaultMarkPullRequestReady,

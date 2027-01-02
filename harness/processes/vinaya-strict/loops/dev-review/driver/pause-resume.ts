@@ -10,6 +10,7 @@ import { unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import {
   acquireOwnership,
   appendTransition,
@@ -45,7 +46,11 @@ import {
   reconcilePullRequestComment
 } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { postTaskComment, reconcileTaskComment } from '@harness/workflow/tools/task-contract/forge/task-tracker'
-import { loadTrustAnchorConfigRead, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import {
+  BROKEN_SETTINGS_PHRASE,
+  loadTrustAnchorConfigRead,
+  resolveTrustedPrincipals
+} from '@harness/workflow/integration/config/compose'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
@@ -212,18 +217,51 @@ const CREDENTIAL_LIKE =
  * credential shapes redacted, this machine's hostname redacted, and capped
  * to a bounded length.
  */
-export function sanitizePublicPauseDetail(raw: string): string {
-  const firstLine = (raw.split('\n')[0] ?? raw).trim()
+export function sanitizePublicPauseDetail(raw: string, maxLength = PUBLIC_PAUSE_DETAIL_MAX_LENGTH): string {
+  const redacted = redactPublicText((raw.split('\n')[0] ?? raw).trim())
+  return redacted.length > maxLength ? `${redacted.slice(0, maxLength)}…` : redacted
+}
+
+/** Home paths, credentials and this machine's hostname taken out of text bound for a public comment. */
+function redactPublicText(text: string): string {
   const home = process.env.HOME
-  let redacted = home && home.length > 0 ? firstLine.split(home).join('~') : firstLine
+  let redacted = home && home.length > 0 ? text.split(home).join('~') : text
   redacted = redacted.replace(HOME_LIKE_PATH, '~')
   redacted = redacted.replace(URL_CREDENTIAL, '://<redacted>@')
   redacted = redacted.replace(CREDENTIAL_LIKE, '<redacted>')
   const host = hostname()
   if (host && host.length > 0) redacted = redacted.split(host).join('<host>')
-  return redacted.length > PUBLIC_PAUSE_DETAIL_MAX_LENGTH
-    ? `${redacted.slice(0, PUBLIC_PAUSE_DETAIL_MAX_LENGTH)}…`
-    : redacted
+  return redacted
+}
+
+/**
+ * The cleaning of an agent's own words, outside text, before they join a public stop text: one line with no terminal
+ * sequence, control or invisible format character; secrets and home paths taken out; no HTML comment or tag, no
+ * hidden link target and no mention of a person. Cut to `maxLength` characters after all of it.
+ */
+export function cleanAgentWords(raw: string, maxLength: number): string {
+  const oneLine = stripVTControlCharacters(raw)
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\p{Cc}\s]+/gu, ' ')
+  const cleaned = redactPublicText(oneLine.replace(/<!--.*?-->/g, ''))
+    .replaceAll('<', '‹')
+    .replaceAll('>', '›')
+    .replaceAll('@', '(at)')
+    .replace(/&(?=#|\w+;)/g, '& ')
+    .replaceAll('](', '] (')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+  const characters = [...cleaned]
+  return characters.length > maxLength ? `${characters.slice(0, maxLength).join('')}…` : cleaned
+}
+
+/** The longest public stop text that quotes the agent: room for the quoted words and the refusal file's name both. */
+const QUOTING_PAUSE_DETAIL_MAX_LENGTH = 800
+
+/** What a stop comment shows: `quoting`, the text that holds the agent's words, when there is one, else `detail`. */
+export function shownPauseDetail(detail: string | undefined, quoting: string | undefined): string | undefined {
+  if (quoting !== undefined) return sanitizePublicPauseDetail(quoting, QUOTING_PAUSE_DETAIL_MAX_LENGTH)
+  return detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
 }
 
 // --- pause (O2) --------------------------------------------------------------
@@ -231,6 +269,20 @@ export function sanitizePublicPauseDetail(raw: string): string {
 /** The host remedy a `sandbox_refused` pause comment names; the full one is the escalation packet's `attemptedRecovery`. */
 const SANDBOX_REFUSED_COMMENT_REMEDY =
   "the agent's sandbox could not run a command on this host, which only a change to the host fixes (the escalation packet names the remedy)."
+
+/** A `sandbox_refused` pause is also how a run stops on a broken settings file; its detail tells the two apart. */
+const isBrokenSettingsPauseDetail = (detail: string | null | undefined): boolean =>
+  detail?.includes(BROKEN_SETTINGS_PHRASE) === true
+
+/** What a host-repair pause comment names as broken, and the words for when it is put right. */
+function hostRepairWords(detail: string | undefined): { remedy: string; onceRepaired: string } {
+  return isBrokenSettingsPauseDetail(detail)
+    ? {
+        remedy: 'a settings file on this host is not valid, which only a change to that file fixes.',
+        onceRepaired: 'Once the file is repaired'
+      }
+    : { remedy: SANDBOX_REFUSED_COMMENT_REMEDY, onceRepaired: 'Once the host is repaired' }
+}
 
 /** What an infrastructure pause comment says about ruling: true at every pause of a series, so it takes no count. */
 const INFRASTRUCTURE_RETRIES_SENTENCE =
@@ -322,13 +374,15 @@ export function renderPauseComment(
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
-  task?: number
+  task?: number,
+  /** The text shown in place of `detail`, which alone is searched for what stopped the run. */
+  shown: string | undefined = detail
 ): string {
   const resume = pauseContinueCommand(invocation, task)
   const signedOut = signInAgentFromDetail(detail)
-  const headline = `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`
+  const headline = `The dev-review-loop paused: ${reason}${shown ? ` — ${shown}` : ''}.`
   const noRuling = isHostRepairPause(reason)
-    ? `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, start the task again, or resume with:`
+    ? `No Principal ruling is needed, and the loop does not retry this by itself: ${hostRepairWords(detail).remedy} ${hostRepairWords(detail).onceRepaired}, start the task again, or resume with:`
     : isForgeOutagePauseDetail(detail)
       ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
       : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
@@ -470,8 +524,11 @@ export function renderNoPushStopComment(
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
-  rulingOrdinal?: number
+  rulingOrdinal?: number,
+  /** The text shown in place of `detail`, which alone is searched for what stopped the run. */
+  shown: string | undefined = detail
 ): string {
+  const headline = `The dev-review-loop paused: ${reason}${shown ? ` — ${shown}` : ''}.`
   // Built by `principalRulingMarker`, never interpolated here: the ordinal the
   // gates compare is the marker's SECOND number (`<ref>-<ordinal>`), and a
   // hand-written template that put it first rendered a marker parsing as
@@ -482,10 +539,10 @@ export function renderNoPushStopComment(
   // A sandbox the host cannot run needs the host repaired, not a ruling.
   if (isHostRepairPause(reason)) {
     return [
-      `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
-      `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, continue with:`,
+      `No Principal ruling is needed, and the loop does not retry this by itself: ${hostRepairWords(detail).remedy} ${hostRepairWords(detail).onceRepaired}, continue with:`,
       '',
       '```',
       noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
@@ -495,7 +552,7 @@ export function renderNoPushStopComment(
   // A GitHub rate limit needs no ruling: the pause says so and names the resume.
   if (isForgeOutagePauseDetail(detail)) {
     return [
-      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; continue it with this command only when that process has stopped:',
@@ -507,7 +564,7 @@ export function renderNoPushStopComment(
   }
   if (isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)) {
     return [
-      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       'No Principal ruling is needed. Once the limit has reset, continue with:',
@@ -520,7 +577,7 @@ export function renderNoPushStopComment(
   const signedOut = signInAgentFromDetail(detail)
   if (signedOut !== null) {
     return [
-      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      headline,
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; continue it with this command only when that process has stopped:`,
@@ -532,7 +589,7 @@ export function renderNoPushStopComment(
   }
   const bySelf = selfResumingSentence(reason, invocation)
   return [
-    `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
+    headline,
     '',
     'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
     `${
@@ -611,11 +668,20 @@ export async function postIssuePauseComment(
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
-  rulingOrdinal?: number
+  rulingOrdinal?: number,
+  quoting?: string
 ): Promise<PauseCommentPostResult> {
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
-  const body = renderNoPushStopComment(task, branch, reason, publicDetail, invocation, rulingOrdinal)
+  const body = renderNoPushStopComment(
+    task,
+    branch,
+    reason,
+    publicDetail,
+    invocation,
+    rulingOrdinal,
+    shownPauseDetail(detail, quoting)
+  )
   const key = `pause-issue-${round}-${reason}`
   const identity: EffectIdentity = {
     operation: 'issue-comment',
@@ -724,7 +790,8 @@ export function postPauseComment(
   prNumber: number,
   reason: PauseReason,
   detail?: string,
-  invocation?: PauseInvocation
+  invocation?: PauseInvocation,
+  quoting?: string
 ): PauseCommentPostResult {
   // Sanitized HERE, unconditionally — the caller's `detail` may be the raw machine-local
   // string a `decision.detail` field carries (a subprocess's stderr, a
@@ -733,7 +800,7 @@ export function postPauseComment(
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
   // The default continue command names this task when the caller's invocation does not.
-  const body = renderPauseComment(prNumber, reason, publicDetail, invocation, task)
+  const body = renderPauseComment(prNumber, reason, publicDetail, invocation, task, shownPauseDetail(detail, quoting))
   const key = `pause-${round}-${head}`
   const identity: EffectIdentity = {
     operation: 'pr-comment',
@@ -1308,6 +1375,24 @@ export const PAUSE_REASON_PROFILE: Record<
   }
 }
 
+/** `reason`'s profile, or the settings file's own when that is what the host-repair pause is about. */
+export function pauseProfileFor(
+  reason: PauseReason,
+  detail: string | null | undefined
+): (typeof PAUSE_REASON_PROFILE)[PauseReason] {
+  const profile = PAUSE_REASON_PROFILE[reason]
+  if (reason !== 'sandbox_refused' || !isBrokenSettingsPauseDetail(detail)) return profile
+  return {
+    ...profile,
+    attemptedRecovery:
+      'none — a settings file that is not valid does not repair itself, so the driver did not retry and will not resume on its own. `detail` names the file.',
+    nextActions: [
+      'Have the file named in `detail` repaired on the host — a change to settings, which agents never make.',
+      'Then start the task again with `vinaya task run` on that host: no ruling is needed, and the run continues where it stopped.'
+    ]
+  }
+}
+
 /** `<task>-<round>-<head>` — the same round+head granularity `postPauseComment`'s own idempotency key already uses to tell two real pauses apart, reused here as the escalation/resolution storage key so a resume/cancel and the pause it targets are always addressing the identical instance. */
 export function escalationIdFor(task: number, round: number, head: string): string {
   return `${task}-${round}-${head}`
@@ -1322,9 +1407,9 @@ export function personQuestionKey(escalationId: string): string {
 }
 
 /** What a person is told to do to answer: the ruling command when the run has a pull request, else the pause reason's first next action. */
-function howToAnswerFor(reason: string, pr: number | null): string {
+function howToAnswerFor(reason: string, pr: number | null, detail: string | undefined): string {
   if (pr !== null) return rulingCommand('pr', pr)
-  const profile = (PAUSE_REASON_PROFILE as Record<string, { nextActions: string[] }>)[reason]
+  const profile = pauseProfileFor(reason as PauseReason, detail)
   return profile?.nextActions[0] ?? 'resume or cancel'
 }
 
@@ -1432,7 +1517,7 @@ export function writeEscalationRecord(
       `writeEscalationRecord: could not acquire a control-store epoch for task ${facts.task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
     )
   }
-  const profile = PAUSE_REASON_PROFILE[facts.reason]
+  const profile = pauseProfileFor(facts.reason, facts.detail)
   const now = new Date().toISOString()
   const record = writeEscalation(deps, facts.task, acquired.epoch, {
     escalationId,
@@ -1488,7 +1573,7 @@ function askPerson(record: EscalationRecord, reason: PauseReason, at: Date): voi
       key: personQuestionKey(record.escalationId),
       why: reason,
       decision: PERSON_DECISION,
-      howToAnswer: howToAnswerFor(reason, record.pr),
+      howToAnswer: howToAnswerFor(reason, record.pr, record.detail),
       startTime: at
     },
     { task: record.task, runId: record.runId }

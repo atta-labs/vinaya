@@ -1,0 +1,107 @@
+# The settings library
+
+`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's own readers, described in [README.md](README.md), do not use it yet.
+
+## The catalogue
+
+A setting is declared as one entry:
+
+| Field | Meaning |
+|---|---|
+| `name` | the dotted path of the setting in a settings file |
+| `help` | what it does |
+| `group` | where it is listed |
+| `schema` | its valid values |
+| `default` | the value when no file sets one, or `undefined` |
+| `readFrom` | which copy of the team's file holds it: `checkout` or `default-branch` |
+| `machineFile` | whether the machine-wide file may set it (`may-set`) or is ignored for it (`ignored`) |
+| `ownFile` | what a developer's own file may do |
+| `writtenBy` | who writes it: `team`, `developer` or `vinaya`, never an agent |
+| `public` | whether its value may be shown in public |
+
+<!-- VINAYA:CLAIM: packages/settings/src/entry.ts contains:if (byName.has(name)) throw new Error(`setting "${name}" is declared twice`) -->
+`createCatalogue` takes the three file names and the entries. It refuses a name declared twice, an empty help or group, and a default outside the valid values. It may also name one setting as the lock list: that setting must be read from the default branch and take no own value.
+
+## The openings
+
+An opening reads every file once and gives its settings their values. The result is a snapshot; a caller that must see a later change opens again. A **protected** setting is one read from the default branch.
+
+<!-- VINAYA:CLAIM: packages/settings/src/trusted.ts contains:export async function openTrustedSettings( -->
+<!-- VINAYA:CLAIM: packages/settings/src/trusted.ts contains:export function openTrustedSettingsSync( -->
+- **Trusted**: `openTrustedSettings`, or `openTrustedSettingsSync` for a caller that cannot wait, reads this computer's files and the default branch's copy of the team's file, and answers for every setting. The two give the same answers and the same failures.
+<!-- VINAYA:CLAIM: packages/settings/src/resolve.ts contains:throw new SettingsError(defaultBranchFile(catalogue), [name], 'only a trusted opening reads it') -->
+- **Untrusted**: `openSettings` never reads the default branch. It answers for `checkout` settings only: asking it for a protected one does not type-check, and is refused with a `SettingsError` when the program runs.
+<!-- VINAYA:CLAIM: packages/settings/src/text.ts contains:export function openTrustedSettingsText( -->
+- **From text**, for a part without a disk: `openSettingsText` and `openTrustedSettingsText`, exported from `@attalabs/vinaya-settings/text`, take the text of the team's file, or `null` for no file, and give the answers a folder holding that file gives. They read no machine-wide file and no own file. A caller whose read failed stops; it does not pass `null`.
+
+The caller passes the trusted opening its fetch of the default branch's file, which gives the content base64-encoded and throws when it cannot. <!-- VINAYA:CLAIM: packages/settings/src/trusted.ts contains:export type DefaultBranchFetch = () => string --> An error saying the file is not there (a 404, or "not found") means there is none, which gives defaults; a client that could not be started, and every other error, is a failed read. <!-- VINAYA:CLAIM: packages/settings/src/trusted.ts contains:if (code !== 'ENOENT' && /\b404\b|not found/i.test( -->
+
+## Reading order
+
+<!-- VINAYA:CLAIM: packages/settings/src/resolve.ts contains:const machine = checkout ? null : machineWide -->
+1. **The team's file**, for a `checkout` setting: found by walking up from the folder, never past the repository root.
+2. **The machine-wide file**, in `.vinaya` in the home directory, gives values only when there is no team's file; it is checked either way. A setting it may not set is left at its default.
+3. **The default branch's copy**, for a `default-branch` setting: the only source of its team value. Only a trusted opening reads it; neither the checkout nor the machine-wide file stands in for it.
+4. **The developer's own file**, over any of the above, as far as the entry allows.
+5. **The default**, when none of them sets it.
+
+`explain` gives the value, its source (`team`, `machine`, `own` or `default`), the file, why something in the own file was not used, and why a machine-wide value was not used.
+
+## Trust rules
+
+**The team's word.** A setting that protects a merge is declared `default-branch`, so a change under review cannot set it. Names the lock list holds, by their own name or their group's, take no own value. An untrusted opening does not know the list, so when the catalogue names one it counts no `choose` value; `tighten` and `remove` still apply, since they only make a setting more careful. <!-- VINAYA:CLAIM: packages/settings/src/own-rules.ts contains:if (locks === null) return keep(LOCKS_UNREAD) -->
+
+<!-- VINAYA:CLAIM: packages/settings/src/own-rules.ts contains:export const OWN_FILE_SUPPRESSED_BY = ['VINAYA_ROLE', 'GITHUB_ACTIONS'] as const -->
+**The own file** is looked for only at the primary checkout's root. A repository without one has no own file. The entry says what it may do:
+
+- `nothing`: an own value is ignored.
+- `choose`: a valid own value replaces the team's; for a group value, key by key. It does not count when `VINAYA_ROLE` or `GITHUB_ACTIONS` is set or the folder is in a linked worktree, unless the entry says `anywhere`. It never counts when git tracks the file, the file is a link or not a regular file, or git cannot say where the primary checkout is.
+- `tighten`: the own file may only move the setting to its careful value, such as adding a stop. This holds wherever a command runs. A file that cannot be trusted counts as the careful value.
+- `remove`: the own file may only keep fewer of the team's list items. It holds wherever a command runs; a file that cannot be trusted keeps none.
+
+## Changing a setting
+
+A change takes two steps.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:export function planChange( -->
+1. `planChange` takes the setting's name, the file (`team`, `own` or `machine`) and either a value or `remove: true`. It returns a plan holding the exact lines removed and added, or a refusal with its reason. It writes nothing.
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:export function applyChange( -->
+2. `applyChange` writes the plan, unless the file changed since it was planned.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:after = removing ? removeAt(after, place, name) : setAt(after, place, value, name) -->
+Only the text of that setting is edited, so the order and layout of the rest stay. A missing setting is added after the last member of its group. A removal takes the setting out of that one file, which returns it to what the other files and the default give; an emptied group stays.
+
+A change is refused when:
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:function checkWholeFile( -->
+- the value is not valid, or the whole new file would not be: a declared setting in it is invalid, or the caller's `checkFile` rejects it;
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:function checkOwnChange( -->
+- an own value is for a setting an own file cannot set or the team locked, or would be less careful than the team's: a `tighten` setting takes only its careful value, and a `remove` list only items the team's list holds. Setting an own value needs `fetchDefaultBranch` when the catalogue names a lock list, and is refused when that read fails. Removing one does not;
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:an agent never changes a setting -->
+- `VINAYA_ROLE` is set, since an agent never changes a setting;
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:setting.writtenBy === 'vinaya' && !options.vinayaCommand -->
+- the setting is written by `vinaya` and the caller does not state it is a Vinaya command (`vinayaCommand`);
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:the machine-wide file may not set it -->
+- the machine-wide file is given a setting it may not set;
+- the file is not a regular file or not valid JSON, it names a key of the setting twice, or it is an own file that is a link or that git tracks.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:renameSync(temporary, target) -->
+The new text is written beside the file and renamed over it, so a write that stops halfway leaves the old file whole. A linked team's file stays a link. Two programs applying at the same moment are not kept apart: the check that the file is unchanged comes just before the swap, not inside it.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:function noticesOf( -->
+A plan also carries what the person should know: creating an own file that git does not ignore; changing a protected setting in the team's file, which counts only once it is on the default branch; and creating a team's file, which ends the machine-wide file's values.
+
+## When opening stops
+
+<!-- VINAYA:CLAIM: packages/settings/src/values.ts contains:export class SettingsError extends Error -->
+Opening stops with a `SettingsError` naming the file, the settings and the reason, and gives no value at all, when:
+
+- the team's file, the machine-wide file or the default branch's copy cannot be read, is not a JSON object, or holds an invalid value for a declared setting;
+- for a trusted opening, the default branch cannot be read, or its copy comes back with no content;
+- the own file cannot be read, is not a JSON object, or holds a value an own file cannot give a declared setting. This holds wherever the command runs, whether or not the value would count there.
+
+A missing file or a missing setting is not a failure: it gives the default. Two own files are not checked: one git tracks, and one that is a link or not a regular file. Neither stops the opening; `choose` ignores it and `tighten` and `remove` take their careful value. A bad own value of a setting the team locked stops nothing, and neither does one of a `nothing` setting. For broken JSON, the error names the setting at the fault where it can be told, and every declared setting where it cannot.
+
+The reason can quote what a file holds. A caller that reports a machine-wide or own file where other people read leaves the reason out.
+
+Only declared settings are checked. Keys nobody declared, and rules that join two settings, are the caller's.

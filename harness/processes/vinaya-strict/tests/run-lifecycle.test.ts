@@ -1894,9 +1894,11 @@ describe('a run no batch holds merges its own published pull request', () => {
         readPrincipals: () => [],
         readPublishedHead: () => head,
         isReleasePr: () => false,
+        readBranchRequiredChecks: () => ({ names: ['unit'] }),
         readReading: () => ({
           number: 502,
           branch: 'task/plan/5',
+          baseRef: 'main',
           author: 'someone',
           head,
           mergeable: 'MERGEABLE',
@@ -2123,6 +2125,53 @@ describe('a watched pull request that ends is recorded on the run', () => {
     }
     expect(await watchPublishedPullRequest(337, watch, controller.signal, (line) => lines.push(line))).toBe('send-back')
     expect(reads).toBe(2)
+    expect(lines.join('\n')).toContain('forge down')
+  })
+
+  test('a send-back answered late is acted on once', async () => {
+    let reads = 0
+    let answer = (_value: { ordinal: number }) => {}
+    const watch = {
+      ...watchOf(['OPEN']),
+      readUnconsumedSendBack: () => {
+        reads += 1
+        return new Promise<{ ordinal: number }>((resolve) => {
+          answer = resolve
+        })
+      }
+    }
+    let ended: string | null = null
+    const run = watchPublishedPullRequest(338, watch, new AbortController().signal).then((result) => {
+      ended = result
+      return result
+    })
+    await Bun.sleep(5)
+    // The read is not answered yet: nothing was decided on it.
+    expect(ended).toBeNull()
+    answer({ ordinal: 5 })
+    expect(await run).toBe('send-back')
+    expect(reads).toBe(1)
+  })
+
+  test('a rejected or empty late ruling read changes nothing', async () => {
+    const controller = new AbortController()
+    const lines: string[] = []
+    let reads = 0
+    let polls = 0
+    const watch = {
+      ...watchOf(['OPEN']),
+      readUnconsumedSendBack: async () => {
+        await Bun.sleep(1)
+        reads += 1
+        if (reads === 1) throw new Error('forge down')
+        return reads === 2 ? null : (undefined as unknown as null)
+      },
+      sleep: async () => {
+        if (++polls === 3) controller.abort()
+      }
+    }
+    expect(await watchPublishedPullRequest(339, watch, controller.signal, (line) => lines.push(line))).toBe('stopped')
+    expect(reads).toBe(3)
     expect(lines.join('\n')).toContain('forge down')
   })
 

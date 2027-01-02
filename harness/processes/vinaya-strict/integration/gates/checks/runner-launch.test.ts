@@ -478,7 +478,7 @@ describe('runChecks — env allowlist flip (task 3, #776)', () => {
     expect(outcome?.errors[0]?.message).toBe('VINAYA_CHECK_NAME=named-probe')
   })
 
-  it('an invalid vinaya.config.json under a passing check arrives as one warning check-error line, never malformed output', async () => {
+  it('an invalid vinaya.config.json fails a check that would pass, with one check-error line, never malformed output', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vinaya-runner-invalid-config-'))
     writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify({ rings: { ring2_asyncAudits: 'no' } }))
     const spec = fullScope({ name: 'loads-config', run: LOADS_CONFIG, args: [dir] })
@@ -487,10 +487,10 @@ describe('runChecks — env allowlist flip (task 3, #776)', () => {
       defaultTimeoutMs: 20000,
       callerEnv: { ...REAL_PATH, HOME: dir }
     })
-    expect(outcome?.status).toBe('pass')
+    expect(outcome?.status).toBe('fail')
     expect(outcome?.errors).toHaveLength(1)
     expect(outcome?.errors[0]?.check).toBe('loads-config')
-    expect(outcome?.errors[0]?.severity).toBe('warning')
+    expect(outcome?.errors[0]?.severity).toBe('error')
     expect(outcome?.errors[0]?.message).toContain('vinaya.config.json')
     expect(outcome?.errors[0]?.message).toContain('rings.ring2_asyncAudits:')
   })
