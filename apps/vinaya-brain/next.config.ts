@@ -13,6 +13,7 @@ const config: NextConfig = {
   transpilePackages: [
     '@attalabs/process-vinaya',
     '@attalabs/vinaya-log-sdk',
+    '@attalabs/vinaya-settings',
     '@vinaya/cms',
     '@vinaya/configuration',
     '@vinaya/mission-control',

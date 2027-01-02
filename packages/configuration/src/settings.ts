@@ -3,6 +3,8 @@
  * reads them from the repository's configuration and answers them by `id` (`ConfigurationAnswer`).
  */
 
+import type { SettingEntry, SettingReading } from './answer'
+
 export type NumberUnit = { singular: string; plural: string }
 
 export const NUMBER_UNITS = {
@@ -914,6 +916,83 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
     ]
   }
 ]
+
+/** The settings a row shows besides the one its id names. */
+const ALSO_SHOWN: Readonly<Record<string, readonly string[]>> = {
+  'planning.reviewModel': ['planning.reviewModel.claude', 'planning.reviewModel.codex'],
+  securityScan: ['securityScan.command'],
+  briefSchema: ['briefSchema.pr.sections', 'briefSchema.issue.sections', 'briefSchema.milestone.sections'],
+  commits: ['commits.pattern', 'commits.template'],
+  'proseGates.paths': [
+    'proseGates.doctrineRoot',
+    'proseGates.readerFacingPrefix',
+    'proseGates.readerFacingSuffix',
+    'proseGates.legacySlugDir',
+    'proseGates.sourceComments.globs',
+    'proseGates.sourceComments.allowlist',
+    'proseGates.sourceComments.severity',
+    'proseGates.specPaths',
+    'proseGates.productPaths',
+    'proseGates.published.allow'
+  ],
+  'logs.otlp': ['logs.otlp.url'],
+  'logs.keepUnsentDays': ['logs.sendSeconds'],
+  findings: ['findings.minRuns', 'findings.count', 'findings.rounds', 'findings.minutes'],
+  missionControl: ['missionControl.quietMinutes', 'missionControl.presumedDeadMinutes']
+}
+
+/** The names in the setting list that the row `id` may show. */
+export const shownByRow = (id: string): readonly string[] => [id, ...(ALSO_SHOWN[id] ?? [])]
+
+const SOURCE_WORDS: Readonly<Record<SettingEntry['source'], string>> = {
+  team: 'Set in the team’s file.',
+  machine: 'Set in this computer’s shared file.',
+  own: 'Set in your own file.',
+  default: 'The default.'
+}
+
+export const MORE_SECTION_ID = 'more-settings'
+
+/**
+ * The screen's parts for one answer. A setting of the list that no row shows is drawn by its own row, in a section
+ * after the Harness's others, so a new one appears with no code of its own.
+ */
+export function configurationParts(
+  entries: readonly SettingEntry[],
+  hidden: readonly string[] = []
+): { parts: readonly ConfigurationPart[]; readings: Record<string, SettingReading> } {
+  const rows = CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings))
+  const drawn = new Set(rows.flatMap(({ id }) => shownByRow(id)))
+  const added = entries.filter((entry) => !drawn.has(entry.name))
+  const readings = Object.fromEntries(added.map((entry) => [entry.name, { value: entry.value }]))
+  const more: SettingSection = {
+    id: MORE_SECTION_ID,
+    title: 'More settings',
+    line: 'Every other setting, by its name in the file.',
+    settings: added.map((entry) => ({
+      id: entry.name,
+      name: entry.name,
+      line: `${entry.help} ${SOURCE_WORDS[entry.source]}`,
+      control: typeof entry.value === 'boolean' ? { kind: 'switch' } : { kind: 'text' },
+      gives: entry.help,
+      standard: entry.standard,
+      key: entry.name,
+      doc: 'features/configuration/the-file-and-its-keys',
+      undocumented: true
+    }))
+  }
+  const parts = CONFIGURATION_PARTS.map((part) => {
+    const own = part.id === 'harness' && added.length > 0 ? [...part.sections, more] : part.sections
+    return {
+      ...part,
+      sections: own.map((section) => ({
+        ...section,
+        settings: section.settings.filter((setting) => !hidden.includes(setting.id))
+      }))
+    }
+  })
+  return { parts, readings }
+}
 
 /** The file in the project folder where a developer sets their own values; it is never committed. */
 export const OWN_FILE = 'vinaya.config.local.json'

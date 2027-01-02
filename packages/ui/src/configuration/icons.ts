@@ -33,6 +33,7 @@ export const SECTION_ICONS: Record<string, Icon> = {
   'ai-agents': AgentIcon,
   reviews: ReviewerIcon,
   limits: ConfigurationIcon,
+  'more-settings': ConfigurationIcon,
   computers: MachineIcon,
   'texts-and-tests': OwnChecksIcon,
   'set-in-another-place': CliIcon,

@@ -250,6 +250,18 @@
       "reason": "The test starts the probe as its own process, outside any import."
     },
     {
+      "id": "web-app-setting-readers",
+      "kind": "import",
+      "paths": ["apps/vinaya-brain/src/server/", "apps/vinaya-portal/src/lib/live/"],
+      "readers": [
+        {
+          "kind": "code",
+          "tests": ["apps/vinaya-brain/src/server/configuration/catalogue-screen.test.ts"]
+        }
+      ],
+      "reason": "The test loads the two web apps' setting readers from paths built as it runs, outside any static import, and reads their sources."
+    },
+    {
       "id": "record-due-program",
       "kind": "spawn",
       "paths": ["scripts/ci/record-due.ts"],

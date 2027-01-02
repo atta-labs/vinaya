@@ -3,7 +3,7 @@
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, Text } from '../components'
 import { cn } from '../lib/utils'
 import { Braces, Laptop } from 'lucide-react'
-import { CONFIGURATION_PARTS, type ConfigurationPart } from '@vinaya/configuration'
+import type { ConfigurationPart } from '@vinaya/configuration'
 import { PART_ICONS, SECTION_ICONS } from './icons'
 
 /** A setting, or a place with one, that this computer changes: the sign the note at the page's top carries. */
@@ -20,6 +20,7 @@ function OnlyHere() {
  * A section of another part opens that part at it.
  */
 export function PartsNav({
+  parts,
   at,
   section,
   onPart,
@@ -28,6 +29,7 @@ export function PartsNav({
   file,
   className
 }: {
+  parts: readonly ConfigurationPart[]
   at: ConfigurationPart['id'] | null
   section: string
   onPart: (part: string) => void
@@ -55,7 +57,7 @@ export function PartsNav({
           </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
-      {CONFIGURATION_PARTS.map((part) => {
+      {parts.map((part) => {
         const PartIcon = PART_ICONS[part.id]
         const open = part.id === at
         return (

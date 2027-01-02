@@ -4,8 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { LOG_SETTINGS } from '@attalabs/vinaya-log-sdk/settings-catalogue'
-import { COUNCIL_SETTINGS } from '@harness/kernel/config/catalogue.ts'
 import {
   CONFIG_KEY_ORDER,
   LOCAL_CHOICE_KEYS,
@@ -22,7 +20,7 @@ import {
   OWN_SETTINGS,
   type SettingControl
 } from '@vinaya/configuration'
-import { FACTORY_DEFAULTS, type Fetch, KEEP_MS, MAX_FILE_BYTES, readingsOf } from '@vinaya/configuration/reading'
+import { type Fetch, KEEP_MS, MAX_FILE_BYTES, openTeamText, readingsOf } from '@vinaya/configuration/reading'
 import type { BrainRepository } from '../repositories.ts'
 import { createConfigurationRoute, type ConfigurationRouteDeps } from './route.ts'
 import { createTeamConfigReader } from './source.ts'
@@ -59,6 +57,30 @@ describe('configuration key coverage', () => {
   })
 })
 
+/** The settings a file holding `content` opens. */
+function teamOf(content: object | null) {
+  const opened = openTeamText(content === null ? null : JSON.stringify(content))
+  if (!opened.ok) throw new Error(opened.message)
+  return opened.team
+}
+
+const parsed = (content: unknown): object => VinayaConfigSchema.parse(content)
+
+type Context = { mode: 'laptop' | 'team' | 'public'; own: object | null; logKeys: boolean }
+
+/** The screen's readings of one team's file, and of the settings an own file holding `context.own` changes. */
+function readingsFor(content: object | null, { own, ...context }: Context) {
+  const mine = own === null ? null : teamOf(own)
+  const values = mine
+    ? new Map(
+        [...mine.catalogue.settings.keys()]
+          .filter((name) => mine.settings.explain(name).source !== 'default')
+          .map((name) => [name, mine.settings.get(name)] as const)
+      )
+    : null
+  return readingsOf(teamOf(content), { ...context, own: values })
+}
+
 function fits(value: unknown, control: SettingControl, on: boolean): void {
   if (control.kind === 'switch' || control.kind === 'sides' || control.kind === 'soon') {
     // two sides, neither of them set, answer in words
@@ -83,63 +105,14 @@ function checkAll(readings: ReturnType<typeof readingsOf>['readings']): void {
   }
 }
 
-describe('the written-again defaults', () => {
-  const strict = resolve(import.meta.dir, '../../../../../harness/processes/vinaya-strict')
-  const sources: [keyof typeof FACTORY_DEFAULTS, string, string][] = [
-    ['dispatchTimeoutMs', 'loops/dev-review/dispatch/dispatch.ts', 'DEFAULT_TIMEOUT_MS'],
-    ['reviewerTimeoutMs', 'loops/dev-review/dispatch/dispatch.ts', 'DEFAULT_REVIEWER_TIMEOUT_MS'],
-    ['commandTimeoutMs', 'tools/pr-report/pr-report-engine.ts', 'DEFAULT_COMMAND_TIMEOUT_MS'],
-    ['batchCapacity', 'loops/dev-review/run-control/batch-start.ts', 'DEFAULT_BATCH_CAPACITY'],
-    ['maxRounds', 'tools/task-contract/review-policy.ts', 'DEFAULT_MAX_ROUNDS']
-  ]
-
-  it.each(sources)('keeps %s equal to the factory’s', (key, file, name) => {
-    const found = new RegExp(`export const ${name} = ([\\d_]+)`).exec(readFileSync(join(strict, file), 'utf-8'))
-    expect(Number(found?.[1]?.replaceAll('_', ''))).toBe(FACTORY_DEFAULTS[key])
-  })
-
-  // The factory takes these from a catalogue entry: its source names the entry, and the screen shows the entry's.
-  const entries: [keyof typeof FACTORY_DEFAULTS, string, string, number][] = [
-    [
-      'maxRuns',
-      'integration/council-command.ts',
-      'DEFAULT_MAX_RUNS = COUNCIL_SETTINGS.maxRuns.default',
-      COUNCIL_SETTINGS.maxRuns.default
-    ],
-    [
-      'keepDays',
-      '../../../packages/log-sdk/src/writer/settings.ts',
-      'DEFAULT_KEEP_DAYS = LOG_SETTINGS.keepDays.default',
-      LOG_SETTINGS.keepDays.default
-    ],
-    [
-      'keepUnsentDays',
-      '../../../packages/log-sdk/src/writer/settings.ts',
-      'DEFAULT_KEEP_UNSENT_DAYS = LOG_SETTINGS.keepUnsentDays.default',
-      LOG_SETTINGS.keepUnsentDays.default
-    ],
-    [
-      'sendBoundMs',
-      '../../kernel/log/local-copy-writer.ts',
-      'LOCAL_COPY_SEND_BOUND_MS = LOG_SETTINGS.sendSeconds.default * 1000',
-      LOG_SETTINGS.sendSeconds.default * 1000
-    ]
-  ]
-
-  it.each(entries)('takes %s from its entry, as the factory does', (key, file, declared, value) => {
-    expect(readFileSync(join(strict, file), 'utf-8')).toContain(`export const ${declared}\n`)
-    expect(FACTORY_DEFAULTS[key]).toBe(value)
-  })
-})
-
 describe('readingsOf', () => {
   it('uses singular units for the team’s limits of one', () => {
-    const config = VinayaConfigSchema.parse({
+    const config = parsed({
       reviewPolicy: { maxRounds: 1, maxTaskMinutes: 60, readyPushTimeoutMinutes: 1 }
     })
-    const { readings } = readingsOf(config, {
+    const { readings } = readingsFor(config, {
       ...LAPTOP,
-      own: VinayaConfigSchema.parse({
+      own: parsed({
         reviewPolicy: { maxRounds: 2, maxTaskMinutes: 120, readyPushTimeoutMinutes: 2 }
       })
     })
@@ -149,49 +122,49 @@ describe('readingsOf', () => {
   })
 
   it('uses a singular unit for the one-minute quiet threshold', () => {
-    const config = VinayaConfigSchema.parse({ missionControl: { quietMinutes: 1 } })
-    expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1 minute and 10 minutes' })
+    const config = parsed({ missionControl: { quietMinutes: 1 } })
+    expect(readingsFor(config, LAPTOP).readings.missionControl).toEqual({ value: '1 minute and 10 minutes' })
   })
 
   it('keeps a fractional quiet threshold distinct from a singular minute', () => {
-    const config = VinayaConfigSchema.parse({ missionControl: { quietMinutes: 1.004 } })
-    expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1.004 and 10 minutes' })
+    const config = parsed({ missionControl: { quietMinutes: 1.004 } })
+    expect(readingsFor(config, LAPTOP).readings.missionControl).toEqual({ value: '1.004 and 10 minutes' })
   })
 
   it('keeps dispatch times close to one distinct from an exact hour or minute', () => {
-    const config = VinayaConfigSchema.parse({ dispatch: { timeoutMs: 3_596_400, reviewerTimeoutMs: 60_240 } })
-    const { readings } = readingsOf(config, LAPTOP)
+    const config = parsed({ dispatch: { timeoutMs: 3_596_400, reviewerTimeoutMs: 60_240 } })
+    const { readings } = readingsFor(config, LAPTOP)
     expect(readings['dispatch.timeoutMs']).toEqual({ value: '0.999' })
     expect(readings['dispatch.reviewerTimeoutMs']).toEqual({ value: '1.004' })
   })
 
   it('answers with just the names of the parts that wait for a person', () => {
-    const config = VinayaConfigSchema.parse({
+    const config = parsed({
       factoryMode: true,
       riskyChanges: [
         { name: 'Billing', paths: ['src/payments/'], person: 'octocat' },
         { name: 'Shipping', paths: ['src/shipping/**'], person: 'hubot' }
       ]
     })
-    expect(readingsOf(config, LAPTOP).readings.riskyChanges).toEqual({ value: 'Billing, Shipping' })
+    expect(readingsFor(config, LAPTOP).readings.riskyChanges).toEqual({ value: 'Billing, Shipping' })
   })
 
   it('names the settings the team locks as the screen does, and a locked group as the file does', () => {
-    const config = VinayaConfigSchema.parse({ hardSettings: ['factoryMode', 'reviewPolicy'] })
-    expect(readingsOf(config, LAPTOP).readings.hardSettings).toEqual({
+    const config = parsed({ hardSettings: ['factoryMode', 'reviewPolicy'] })
+    expect(readingsFor(config, LAPTOP).readings.hardSettings).toEqual({
       value: 'Add finished work without asking me, reviewPolicy'
     })
-    expect(readingsOf(null, LAPTOP).readings.hardSettings).toEqual({ value: 'None' })
+    expect(readingsFor(null, LAPTOP).readings.hardSettings).toEqual({ value: 'None' })
   })
 
   it('answers None when no parts are listed to wait for a person', () => {
-    expect(readingsOf(null, LAPTOP).readings.riskyChanges).toEqual({ value: 'None' })
-    const config = VinayaConfigSchema.parse({ riskyChanges: [] })
-    expect(readingsOf(config, LAPTOP).readings.riskyChanges).toEqual({ value: 'None' })
+    expect(readingsFor(null, LAPTOP).readings.riskyChanges).toEqual({ value: 'None' })
+    const config = parsed({ riskyChanges: [] })
+    expect(readingsFor(config, LAPTOP).readings.riskyChanges).toEqual({ value: 'None' })
   })
 
   it('answers every setting with the real defaults when nothing is set', () => {
-    const { readings, changedHere } = readingsOf(null, LAPTOP)
+    const { readings, changedHere } = readingsFor(null, LAPTOP)
     checkAll(readings)
     expect(changedHere).toBe(0)
     expect(readings['reviewPolicy.maxRounds']).toEqual({ value: '8' })
@@ -206,23 +179,23 @@ describe('readingsOf', () => {
   })
 
   it("answers every setting of this repository's own configuration", () => {
-    const { readings } = readingsOf(VinayaConfigSchema.parse(REPO_CONFIG), LAPTOP)
+    const { readings } = readingsFor(parsed(REPO_CONFIG), LAPTOP)
     checkAll(readings)
   })
 
   it('keeps a fraction of an hour and drops the fraction of an unknown model', () => {
-    const config = VinayaConfigSchema.parse({
+    const config = parsed({
       reviewPolicy: { maxTaskMinutes: 90 },
       planning: { reviewModel: { codex: 'gpt-9' } }
     })
-    const { readings } = readingsOf(config, LAPTOP)
+    const { readings } = readingsFor(config, LAPTOP)
     expect(readings['reviewPolicy.maxTaskMinutes']!.value).toBe('1.5')
     expect(readings['planning.reviewModel']!.value).toBe('gpt-9')
   })
 
   it('answers a command by its program alone, whatever its arguments hold', () => {
     const shown = (command: string[]) =>
-      readingsOf(VinayaConfigSchema.parse({ securityScan: { command } }), LAPTOP).readings.securityScan!.value
+      readingsFor(parsed({ securityScan: { command } }), LAPTOP).readings.securityScan!.value
     for (const argument of [
       'cd /Users/MARKER/tools && ./scan',
       '-I/Users/MARKER/lib',
@@ -237,15 +210,15 @@ describe('readingsOf', () => {
   })
 
   it('says a time limit of 0 is no limit', () => {
-    const { readings } = readingsOf(VinayaConfigSchema.parse({ reviewPolicy: { maxTaskMinutes: 0 } }), {
+    const { readings } = readingsFor(parsed({ reviewPolicy: { maxTaskMinutes: 0 } }), {
       ...LAPTOP,
-      own: VinayaConfigSchema.parse({ reviewPolicy: { maxTaskMinutes: 60 } })
+      own: parsed({ reviewPolicy: { maxTaskMinutes: 60 } })
     })
     expect(readings['reviewPolicy.maxTaskMinutes']).toEqual({ value: '1', team: 'No limit' })
   })
 
   it('leaves out the review settings the factory itself refuses', () => {
-    const { readings } = readingsOf(VinayaConfigSchema.parse({ reviewPolicy: { codeReviewThreshold: 'x' } }), LAPTOP)
+    const { readings } = readingsFor(parsed({ reviewPolicy: { codeReviewThreshold: 'x' } }), LAPTOP)
     expect(readings['reviewPolicy.codeReviewThreshold']).toBeUndefined()
     expect(readings.factoryMode).toBeDefined()
   })
@@ -506,7 +479,7 @@ describe('the configuration route', () => {
   it('answers the defaults, never this computer’s machine-wide file, when the project has none', async () => {
     const { answer } = await ask({ fetch: offline })
     expect(read(answer).source).toBe('folder')
-    expect(read(answer).readings).toEqual(readingsOf(null, LAPTOP).readings)
+    expect(read(answer).readings).toEqual(readingsFor(null, LAPTOP).readings)
   })
 
   it('asks GitHub nothing about a repository of another host', async () => {
