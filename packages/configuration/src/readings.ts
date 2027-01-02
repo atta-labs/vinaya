@@ -14,7 +14,10 @@ import {
   resolveScopeBoundary,
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
-import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy'
+import {
+  DEFAULT_MAX_ROUNDS,
+  DEFAULT_READY_PUSH_TIMEOUT_MINUTES
+} from '@harness/workflow/tools/task-contract/review-policy'
 import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture'
 import type { SettingReading, SettingValue } from './answer'
 import { CONFIGURATION_PARTS, NUMBER_UNITS, numberUnit, OWN_SETTINGS } from './settings'
@@ -37,8 +40,7 @@ export const FACTORY_DEFAULTS = {
   commandTimeoutMs: 900_000,
   maxRuns: 20,
   batchCapacity: 1,
-  // the Engine's own; `resolveReviewPolicy` alone answers the older flow's 3
-  maxRounds: 8,
+  maxRounds: DEFAULT_MAX_ROUNDS,
   keepDays: 90,
   keepUnsentDays: 30,
   sendBoundMs: 3_000

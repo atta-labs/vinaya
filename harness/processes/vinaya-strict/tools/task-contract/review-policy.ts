@@ -25,7 +25,7 @@ export const SECURITY_SEVERITY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as 
 export type SecuritySeverity = (typeof SECURITY_SEVERITY_ORDER)[number]
 
 /** The dev-review-loop's own round cap, default — replaces the `assess-round.ts` constant this once was; overridable via `reviewPolicy.maxRounds` in `vinaya.config.json`. */
-export const DEFAULT_MAX_ROUNDS = 3
+export const DEFAULT_MAX_ROUNDS = 8
 
 /**
  * The dev-review-loop's own wall-clock budget for one task, in minutes —

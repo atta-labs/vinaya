@@ -266,14 +266,14 @@ describe('config', () => {
     expect(resolveReviewPolicy({ reviewPolicy: { codeReviewThreshold: 'MAJOR' } })).toEqual({
       codeReviewThreshold: 'MAJOR',
       securityThreshold: 'HIGH',
-      maxRounds: 3,
+      maxRounds: 8,
       maxTaskMinutes: 180,
       readyPushTimeoutMinutes: 20
     })
     expect(resolveReviewPolicy({ reviewPolicy: { securityThreshold: 'MEDIUM' } })).toEqual({
       codeReviewThreshold: 'BLOCKER',
       securityThreshold: 'MEDIUM',
-      maxRounds: 3,
+      maxRounds: 8,
       maxTaskMinutes: 180,
       readyPushTimeoutMinutes: 20
     })
@@ -283,7 +283,7 @@ describe('config', () => {
     expect(resolveReviewPolicy({ reviewPolicy: { codeReviewThreshold: 'MAJOR', securityThreshold: 'HIGH' } })).toEqual({
       codeReviewThreshold: 'MAJOR',
       securityThreshold: 'HIGH',
-      maxRounds: 3,
+      maxRounds: 8,
       maxTaskMinutes: 180,
       readyPushTimeoutMinutes: 20
     })
@@ -305,7 +305,7 @@ describe('config', () => {
     expect(() => resolveReviewPolicy({ reviewPolicy: { codeReviewThreshold: 'HIGH' } })).toThrow(/not one of/)
   })
 
-  it('resolveReviewPolicy (#543 O4) resolves a configured maxRounds, defaults to 3 when omitted', () => {
+  it('resolveReviewPolicy (#543 O4) resolves a configured maxRounds, defaults to 8 when omitted', () => {
     expect(resolveReviewPolicy({ reviewPolicy: { maxRounds: 5 } })).toEqual({
       codeReviewThreshold: 'BLOCKER',
       securityThreshold: 'HIGH',
@@ -313,14 +313,14 @@ describe('config', () => {
       maxTaskMinutes: 180,
       readyPushTimeoutMinutes: 20
     })
-    expect(resolveReviewPolicy({})).toEqual(expect.objectContaining({ maxRounds: 3 }))
+    expect(resolveReviewPolicy({})).toEqual(expect.objectContaining({ maxRounds: 8 }))
   })
 
   it('resolveReviewPolicy resolves a configured maxTaskMinutes, defaults to 180 when omitted, and accepts 0 as off', () => {
     expect(resolveReviewPolicy({ reviewPolicy: { maxTaskMinutes: 45 } })).toEqual({
       codeReviewThreshold: 'BLOCKER',
       securityThreshold: 'HIGH',
-      maxRounds: 3,
+      maxRounds: 8,
       maxTaskMinutes: 45,
       readyPushTimeoutMinutes: 20
     })
@@ -346,7 +346,7 @@ describe('config', () => {
     expect(resolveReviewPolicy({ reviewPolicy: { readyPushTimeoutMinutes: 90 } })).toEqual({
       codeReviewThreshold: 'BLOCKER',
       securityThreshold: 'HIGH',
-      maxRounds: 3,
+      maxRounds: 8,
       maxTaskMinutes: 180,
       readyPushTimeoutMinutes: 90
     })

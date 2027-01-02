@@ -268,7 +268,7 @@ describe('the settings the team locks', () => {
     const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true)
     try {
       for (const broken of ['not json', JSON.stringify({ hardSettings: ['reviewPolicy.maxRound'] })]) {
-        const lines = errorLines(() => expect(runPolicy(broken).maxRounds).toBe(3))
+        const lines = errorLines(() => expect(runPolicy(broken).maxRounds).toBe(8))
         for (const line of lines) expect(line).toContain('could not be read')
       }
     } finally {
