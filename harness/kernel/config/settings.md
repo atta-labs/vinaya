@@ -81,7 +81,15 @@ The kernel knows only the harness and Log settings. `loader/config-provider.ts` 
 
 <!-- VINAYA:CLAIM: harness/kernel/log/run-recorder.ts contains:const SETTINGS_FILE = 'vinaya.config.json' -->
 <!-- VINAYA:CLAIM: harness/kernel/log/local-copy-writer.ts contains:resolveSettings -->
-`settings-readers.test.ts` scans these sources. Two still open the file themselves, to hash it: the pre-push failed-tests step and the run recorder. The scan also finds `local-copy-writer.ts` and `log-send.ts`, which read through the Log SDK's own settings reader, `resolveSettings`, as the published writer of the same records does.
+`settings-readers.test.ts` scans these sources. Two still open the file themselves, to hash it: the pre-push failed-tests step and the run recorder.
+
+The Log SDK reads the settings for itself, with its own `resolveSettings`, because it is a package that works without the harness. Two of these sources use it, for `logs` and its parts and for `runtimeDir`: `local-copy-writer.ts`, which decides where records are written, and `log-send.ts`, which sends them from there. The scan fails if a third one does. Its answer can differ from the library's:
+
+- It reads `log.config.json` first. When that file exists, it does not read `vinaya.config.json`. The library does not read `log.config.json`.
+- It looks only in the repository root it is given, and searches no parent folder.
+- It has no machine-wide file.
+
+The process's `tools/follow-view.ts`, which is outside these sources, calls it too, to find the records it shows.
 
 ## Listing and explaining
 

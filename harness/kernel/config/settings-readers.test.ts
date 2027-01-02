@@ -157,24 +157,35 @@ function movedSources(): string[] {
 const READS_BY_ITSELF = [
   /(['"`])vinaya\.config\.json\1/,
   /(?<!settingsFrom\()\b(loadConfig|readConfigIfValid|loadTrustAnchorConfig(Async)?)\(/,
-  /\b[cC]onfig\??\.(logs|runtimeDir|checks)\b/,
-  // The Log SDK's own reader, which opens and parses the file itself.
-  /\b(resolveSettings|sdkResolveSettings)\b/
+  /\b[cC]onfig\??\.(logs|runtimeDir|checks)\b/
 ]
 
-test('a source scan finds only the named exceptions', () => {
+/** The Log SDK's own reader, which opens and parses the file itself. */
+const READS_THROUGH_LOG_SDK = [/\b(resolveSettings|sdkResolveSettings)\b/]
+
+/** The moved sources whose code, comments aside, matches one of the patterns. */
+function sourcesMatching(patterns: RegExp[]): string[] {
   const found = movedSources().filter((file) => {
     const code = readFileSync(file, 'utf8')
       .split('\n')
       .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
       .join('\n')
-    return READS_BY_ITSELF.some((pattern) => pattern.test(code))
+    return patterns.some((pattern) => pattern.test(code))
   })
-  expect(found.map((file) => relative(ROOT, file)).sort()).toEqual([
+  return found.map((file) => relative(ROOT, file)).sort()
+}
+
+test('a source scan finds only the two hash readers reading the file themselves', () => {
+  expect(sourcesMatching(READS_BY_ITSELF)).toEqual([
     'harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts',
-    // The next two read through the Log SDK's reader, as the SDK's writer of the same records does.
+    'harness/kernel/log/run-recorder.ts'
+  ])
+})
+
+// Records are written and sent from one place, and the SDK's writer finds it this way.
+test("a source scan finds only the two named users of the Log SDK's settings reader", () => {
+  expect(sourcesMatching(READS_THROUGH_LOG_SDK)).toEqual([
     'harness/kernel/log/local-copy-writer.ts',
-    'harness/kernel/log/run-recorder.ts',
     'harness/processes/vinaya-strict/integration/bin/log-send.ts'
   ])
 })
