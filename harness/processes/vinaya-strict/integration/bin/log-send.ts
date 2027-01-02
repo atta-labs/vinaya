@@ -23,7 +23,12 @@ import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point.js'
 import { existsSync, readFileSync, readdirSync, realpathSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { loadConfig, loadTrustAnchorConfigAsync, resolveCiTrustAnchorProbeRef } from '../config/compose.js'
+import {
+  assertSettingsValid,
+  loadConfig,
+  loadTrustAnchorConfigAsync,
+  resolveCiTrustAnchorProbeRef
+} from '../config/compose.js'
 import { defaultRuntimeDir, repoSegment as sdkRepoSegment, resolveSettings } from '@attalabs/vinaya-log-sdk/writer'
 import { sendLocalCopy } from '@attalabs/vinaya-log-sdk/sender'
 import { printJson } from '@harness/kernel/effects/envelope.js'
@@ -126,6 +131,8 @@ export async function logSendCommand(args: string[]): Promise<void> {
     return
   }
   const jsonOutput = args.includes('--json')
+  // Where records go is read from the settings: with a broken file nothing is moved, sent or removed.
+  assertSettingsValid()
   const repo = await resolveRepo()
 
   // Resolve the destination the SAME way a live event does — the sink's own

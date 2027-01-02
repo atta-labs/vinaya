@@ -35,7 +35,7 @@ import type {
 } from '@harness/kernel/tools/catalog/task-tools'
 import {
   escalationIdFor,
-  PAUSE_REASON_PROFILE,
+  pauseProfileFor,
   readEscalationRecord,
   readPauseState,
   type PauseState
@@ -260,7 +260,7 @@ export function readEscalationPacket(
   const freshness: Freshness = pauseOver(root, task, pause, newestPublication(root, task)) ? 'stale' : 'fresh'
 
   const verdictLines: RoundVerdictLines | null = lastRoundVerdictLines(root, task)
-  const profile = PAUSE_REASON_PROFILE[pause.reason]
+  const profile = pauseProfileFor(pause.reason, pause.detail)
   const escalationId = pause.escalationId ?? escalationIdFor(pause.task, pause.round, pause.head)
   const controlStoreDeps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
   const escalation = readEscalationRecord(pause.task, escalationId, controlStoreDeps)

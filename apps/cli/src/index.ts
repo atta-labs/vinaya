@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { printJson } from '@harness/kernel/effects/envelope.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import {
+  assertCommandSettings,
   installServices,
   loadBunCheck,
   loadGateTrigger,
@@ -136,6 +137,15 @@ if (checked.kind === 'refuse') {
 if (checked.chdir !== undefined) process.chdir(checked.chdir)
 
 if (command !== 'version') installServices()
+
+// A broken settings file stops the command before it does anything.
+try {
+  assertCommandSettings(command, args)
+} catch (error) {
+  console.error(`Error: ${error instanceof Error ? error.message : String(error)}`)
+  // `task run` exits 2 for every start it refuses, and a broken file is one of those refusals.
+  process.exit(command === 'task' && args[0] === 'run' ? 2 : 1)
+}
 
 try {
   switch (command) {

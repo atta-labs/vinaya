@@ -67,8 +67,8 @@ const BASE_CONFIG = `${JSON.stringify(
     batch: { maxCapacity: 3 },
     prePush: {
       alwaysRun: ['a.test.ts'],
-      readyTests: { mode: 'ci', workflow: '.github/workflows/ci.yml', check: 'CI' },
-      requiredCi: { workflow: '.github/workflows/ci.yml', check: 'CI' }
+      readyTests: { mode: 'ci', workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' },
+      requiredCi: { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
     }
   },
   null,
