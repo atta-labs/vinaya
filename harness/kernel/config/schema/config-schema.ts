@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path'
+import { absolutePathSchema, LOG_SETTINGS, otlpUrlSchema } from '@attalabs/vinaya-log-sdk/settings-catalogue'
 import { z } from 'zod'
 
 // The kernel's configuration keys: the ones that name no process — checks and
@@ -229,52 +229,36 @@ export function resolveAgentVendors<Vendor extends string>(
   return new Set(manifest.agents)
 }
 
-/** The `logs` key's schema for one log-event grammar. */
+/**
+ * The `logs` key's schema for one log-event grammar. Each key's valid values are its entry's, beside the Log's own
+ * code (`@attalabs/vinaya-log-sdk/settings-catalogue`).
+ */
 export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
   return z
     .object({
       // Must be absolute: each process would otherwise resolve a relative
       // folder against its own working directory.
-      folder: z
-        .string()
-        .min(1)
-        .refine((v) => isAbsolute(v), { message: 'logs.folder: must be an absolute path' })
-        .optional(),
-      url: z.string().url().optional(),
+      folder: LOG_SETTINGS.folder.schema,
+      url: LOG_SETTINGS.url.schema,
       otlp: z
         .object({
-          url: z
-            .string()
-            .url()
-            .regex(/^https?:\/\//i),
-          headers: z.record(z.string()).optional()
+          url: otlpUrlSchema,
+          headers: LOG_SETTINGS.otlpHeaders.schema
         })
         .strict()
         .optional(),
       // Header values may reference `${VAR_NAME}`, resolved at delivery time
       // (`resolveLogsHeaderValues`), so a credential never sits in the file.
-      headers: z.record(z.string()).optional(),
+      headers: LOG_SETTINGS.headers.schema,
       // The read credential, distinct from the write-only ingest `headers`;
       // the same `${VAR_NAME}` resolution.
-      readHeaders: z.record(z.string()).optional(),
-      // Whole days a run's local copy is kept after its last write; 90 when absent.
-      keepDays: z
-        .number({ invalid_type_error: 'must be a whole number of days' })
-        .int({ message: 'must be a whole number of days' })
-        .min(1, { message: 'must be at least 1' })
-        .optional(),
-      // Days a file with a record not yet delivered is kept, when records are sent; 30 when absent.
-      keepUnsentDays: z
-        .number({ invalid_type_error: 'must be a whole number of days' })
-        .int({ message: 'must be a whole number of days' })
-        .min(1, { message: 'must be at least 1' })
-        .optional(),
-      // Seconds a process's exit waits on sending the local copy; 3 when absent.
-      sendSeconds: z
-        .number({ invalid_type_error: 'must be a number of seconds' })
-        .min(1, { message: 'must be at least 1' })
-        .max(60, { message: 'must be at most 60' })
-        .optional(),
+      readHeaders: LOG_SETTINGS.readHeaders.schema,
+      // Whole days a run's local copy is kept after its last write.
+      keepDays: LOG_SETTINGS.keepDays.schema.optional(),
+      // Days a file with a record not yet delivered is kept, when records are sent.
+      keepUnsentDays: LOG_SETTINGS.keepUnsentDays.schema.optional(),
+      // Seconds a process's exit waits on sending the local copy.
+      sendSeconds: LOG_SETTINGS.sendSeconds.schema.optional(),
       // The repository's own log events, declared by name.
       events: events.optional()
     })
@@ -303,6 +287,9 @@ const minutes = (name: string) =>
     .min(1, { message: `${name}: must be at least 1` })
     .optional()
 
+/** The minutes `missionControl` means when it names none. */
+export const MISSION_CONTROL_DEFAULT_MINUTES = { quiet: 5, presumedDead: 10 } as const
+
 /** `missionControl`: when a silent run is shown quiet, and when it is presumed dead. */
 function missionControlSchema() {
   return z
@@ -311,9 +298,14 @@ function missionControlSchema() {
       presumedDeadMinutes: minutes('missionControl.presumedDeadMinutes')
     })
     .strict()
-    .refine((v) => (v.quietMinutes ?? 5) < (v.presumedDeadMinutes ?? 10), {
-      message: 'missionControl: quietMinutes must be less than presumedDeadMinutes'
-    })
+    .refine(
+      (v) =>
+        (v.quietMinutes ?? MISSION_CONTROL_DEFAULT_MINUTES.quiet) <
+        (v.presumedDeadMinutes ?? MISSION_CONTROL_DEFAULT_MINUTES.presumedDead),
+      {
+        message: 'missionControl: quietMinutes must be less than presumedDeadMinutes'
+      }
+    )
     .optional()
 }
 
@@ -405,12 +397,8 @@ function councilSchema() {
     .optional()
 }
 
-/** The kernel's top-level keys, each the schema the composed configuration places under it. */
-export function kernelConfigFragment<
-  Vendors extends Readonly<[string, ...string[]]>,
-  Events extends z.ZodTypeAny,
-  CheckFields extends z.ZodRawShape
->(leaves: KernelConfigLeaves<Vendors, Events, CheckFields>) {
+/** The kernel's keys that need no name from a process. */
+export function fixedKernelFragment() {
   return {
     // Declarative booleans only; ring 0 (git hooks) and the branch-protection
     // guarantee are never represented here.
@@ -420,10 +408,6 @@ export function kernelConfigFragment<
         ring2_asyncAudits: z.boolean()
       })
       .optional(),
-    // Custom-check registration: every entry produces the same check shape the
-    // built-in registry does, with no privileged field on either side.
-    checks: z.record(z.string(), checkEntrySchema(leaves.checkEntryFields)).optional(),
-    managed: managedManifestSchemas(leaves.agentVendors, leaves.hookBlockPrefixes).manifest.optional(),
     // A shell command emitted verbatim as a step of the generated workflows
     // that run the repository's checks, read at generation time from the
     // repository-root file only. Absent, the workflows carry no setup step.
@@ -438,11 +422,7 @@ export function kernelConfigFragment<
     // The one folder every file a task's run writes lives under. Must be
     // absolute; read only from the default branch by an unattended caller
     // (`resolveTrustAnchorRuntimeDir`).
-    runtimeDir: z
-      .string()
-      .min(1)
-      .refine((v) => isAbsolute(v), { message: 'runtimeDir: must be an absolute path' })
-      .optional(),
+    runtimeDir: absolutePathSchema('runtimeDir').optional(),
     // The Engine is the only runner; the removed runner's name is refused with what to do instead.
     runner: z
       .enum(['vinaya-engine', LEGACY_ENGINE_RUNNER], {
@@ -451,15 +431,38 @@ export function kernelConfigFragment<
         })
       })
       .optional(),
-    // Where the log delivers events live: a folder (the default when absent)
-    // or a server, never both. Default-branch only for an unattended caller
-    // (`resolveTrustAnchorLogsDestination`).
-    logs: logsSchema(leaves.logEvents),
     // The thresholds `vinaya findings` judges counts against; each a positive number, a documented default when absent.
     findings: findingsSchema(),
     missionControl: missionControlSchema(),
     // How many runs one `vinaya council investigate` reads at most; a positive whole number, 20 when absent.
     council: councilSchema()
+  }
+}
+
+/** The kernel's top-level keys, each the schema the composed configuration places under it. */
+export function kernelConfigFragment<
+  Vendors extends Readonly<[string, ...string[]]>,
+  Events extends z.ZodTypeAny,
+  CheckFields extends z.ZodRawShape
+>(leaves: KernelConfigLeaves<Vendors, Events, CheckFields>) {
+  const fixed = fixedKernelFragment()
+  return {
+    rings: fixed.rings,
+    // Custom-check registration: every entry produces the same check shape the
+    // built-in registry does, with no privileged field on either side.
+    checks: z.record(z.string(), checkEntrySchema(leaves.checkEntryFields)).optional(),
+    managed: managedManifestSchemas(leaves.agentVendors, leaves.hookBlockPrefixes).manifest.optional(),
+    ci: fixed.ci,
+    logPublish: fixed.logPublish,
+    runtimeDir: fixed.runtimeDir,
+    runner: fixed.runner,
+    // Where the log delivers events live: a folder (the default when absent)
+    // or a server, never both. Default-branch only for an unattended caller
+    // (`resolveTrustAnchorLogsDestination`).
+    logs: logsSchema(leaves.logEvents),
+    findings: fixed.findings,
+    missionControl: fixed.missionControl,
+    council: fixed.council
   }
 }
 
@@ -586,6 +589,9 @@ export function resolveLogsHeaderValues(
 /** The one runner a task runs on. */
 export type TaskRunner = 'vinaya-engine'
 
+/** The runner of a configuration that names none. */
+export const DEFAULT_TASK_RUNNER: TaskRunner = 'vinaya-engine'
+
 /**
  * The runner for one invocation: always the Engine. An absent setting or flag runs it, and the Engine's earlier name
  * is still read as the Engine, so a configuration or command written before the rename keeps working. The removed
@@ -596,7 +602,7 @@ export function resolveTaskRunner(
   override: string | undefined,
   config: Pick<KernelConfig, 'runner'> | null
 ): TaskRunner {
-  const runner = engineRunnerName(override ?? config?.runner ?? 'vinaya-engine')
+  const runner = engineRunnerName(override ?? config?.runner ?? DEFAULT_TASK_RUNNER)
   if (runner === REMOVED_RUNNER) throw new Error(REMOVED_RUNNER_MESSAGE)
   if (runner !== 'vinaya-engine') throw new Error(UNKNOWN_RUNNER_MESSAGE)
   return runner

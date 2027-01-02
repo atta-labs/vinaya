@@ -12,6 +12,7 @@
     "@attalabs/test-selection": "workspace:*",
     "@attalabs/vinaya-engine": "workspace:*",
     "@attalabs/vinaya-log-sdk": "workspace:*",
+    "@attalabs/vinaya-settings": "workspace:*",
     "gray-matter": "^4.0.3",
     "yaml": "2.9.0",
     "zod": "3.25.76"

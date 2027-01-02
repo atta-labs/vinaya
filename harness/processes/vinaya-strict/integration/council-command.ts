@@ -29,6 +29,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { COUNCIL_SETTINGS } from '@harness/kernel/config/catalogue.js'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
 import { runtimeDirForRepoAsync, repoRootSync } from '@harness/kernel/run-paths.js'
@@ -125,7 +126,7 @@ export async function newestProposals(runtimeDir: string, storeDir: string) {
 }
 
 /** How many runs one investigation reads when `council.maxRuns` is not set. */
-export const DEFAULT_MAX_RUNS = 20
+export const DEFAULT_MAX_RUNS = COUNCIL_SETTINGS.maxRuns.default
 /** The time one investigation session may take: thirty minutes, after which it is stopped and no proposal is stored (reason `timed_out`). */
 export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000
 

@@ -34,6 +34,7 @@
       "@attalabs/vinaya-log-sdk/hooks": ["packages/log-sdk/src/hooks-entry.ts"],
       "@attalabs/vinaya-log-sdk/sender": ["packages/log-sdk/src/sender-entry.ts"],
       "@attalabs/vinaya-log-sdk/forge": ["packages/log-sdk/src/forge-entry.ts"],
+      "@attalabs/vinaya-log-sdk/settings-catalogue": ["packages/log-sdk/src/settings-catalogue.ts"],
       "@harness/kernel/*": ["harness/kernel/*"],
       "@harness/workflow/*": ["harness/processes/vinaya-strict/*"]
     }

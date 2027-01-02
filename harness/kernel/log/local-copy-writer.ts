@@ -5,10 +5,11 @@ import {
   resolveSettings as sdkResolveSettings
 } from '@attalabs/vinaya-log-sdk/writer'
 import { sendLocalCopy } from '@attalabs/vinaya-log-sdk/sender'
+import { LOG_SETTINGS } from '@attalabs/vinaya-log-sdk/settings-catalogue'
 import { isInsideRepo } from '../run-paths.js'
 
 /** The longest a drain waits on sending the local copy, whatever the OpenTelemetry address does. */
-export const LOCAL_COPY_SEND_BOUND_MS = 3_000
+export const LOCAL_COPY_SEND_BOUND_MS = LOG_SETTINGS.sendSeconds.default * 1000
 /** The least time between the starts of two sends from one process. */
 export const LOCAL_COPY_SEND_INTERVAL_MS = 2_000
 

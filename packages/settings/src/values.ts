@@ -76,13 +76,22 @@ export function validate(file: string, setting: Setting, value: unknown): unknow
   throw new SettingsError(file, [setting.name], `invalid value — ${reason}`)
 }
 
+/**
+ * Whether a group holding `name` is a setting itself. Its own schema then says what may stand there, such as `false`
+ * for a group turned off, and the settings inside it are simply not set.
+ */
+function hasDeclaredGroup(catalogue: Catalogue, name: string): boolean {
+  const parts = name.split('.')
+  return parts.slice(1).some((_, index) => catalogue.settings.has(parts.slice(0, index + 1).join('.')))
+}
+
 export function readLayer(file: string, text: string, catalogue: Catalogue): Layer {
   const raw = parseObject(file, text, [...catalogue.settings.keys()])
   const values = new Map<string, unknown>()
   for (const setting of catalogue.settings.values()) {
     const held = lookUp(raw, setting.name)
     if (held.found) values.set(setting.name, validate(file, setting, held.value))
-    else if ('blockedBy' in held) {
+    else if ('blockedBy' in held && !hasDeclaredGroup(catalogue, setting.name)) {
       throw new SettingsError(file, [setting.name], 'invalid value — its group is not an object')
     }
   }
