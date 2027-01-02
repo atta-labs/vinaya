@@ -21,6 +21,9 @@ import {
   ToggleGroupItem,
   toneClasses
 } from '../components'
+import { motion } from 'motion/react'
+import { WINDOW_SURFACE } from '../lib/texture'
+import { cn } from '../lib/utils'
 import { COUNTED_STATES, type CountedState, StateCounts } from '../components/state-counts'
 import { Listening } from '../brain/listening'
 import { ReadingLog } from '../brain/reading-log'
@@ -289,9 +292,14 @@ function emptyFeedText(status: BoardStatus): string {
   }
 }
 
+/** A dropped connection that comes back sooner than this shows no box: seconds. */
+const LOST_SECONDS = 4
+
 /**
- * The connection's standing over a picture, when there is something to say; nothing while it is live. A reading that
- * begins at the newest records is how the board always works, so it is no notice either.
+ * The box that floats over the foot of the window when the connection is lost or refused, so nothing on the page moves.
+ * Reading the Log is no notice: the top bar says it, with its word and its line (`BarLine`). A reading that begins at
+ * the newest records is how the board always works, so it is no notice either. A drop the page is still repairing by
+ * itself shows only once it has lasted.
  */
 export function ConnectionNotice({
   status,
@@ -305,21 +313,34 @@ export function ConnectionNotice({
   reconnect: Reconnect
   className?: string
 }) {
-  if (LIVE_KINDS.has(status.kind)) return null
+  // a pressed Reconnect keeps its box while the page tries, so the button and the focus stay
+  if (LIVE_KINDS.has(status.kind) || (PANEL_STATES[status.kind] === 'loading' && !reconnect.retrying)) return null
+  const waits = reconnect.onRetry === undefined && status.kind === 'disconnected'
   return (
-    <section aria-label='Connection' className={className} data-board-part='status'>
-      <StatePanel
-        size='line'
-        state={PANEL_STATES[status.kind]}
-        title={status.label}
-        detail={detail}
-        {...reconnect}
-        retryLabel='Reconnect'
-        data-board-badge={status.kind}
-      >
-        {status.detail}
-      </StatePanel>
-    </section>
+    <motion.section
+      aria-label='Connection'
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: waits ? LOST_SECONDS : 0, duration: 0.2 }}
+      className={cn('fixed inset-x-4 bottom-4 z-40 mx-auto max-w-xl', className)}
+      data-board-part='status'
+    >
+      <Frame size='md'>
+        <FrameSurface data-unlit='' className={cn('rounded-xl px-4 py-3.5', WINDOW_SURFACE)}>
+          <StatePanel
+            size='line'
+            state={PANEL_STATES[status.kind]}
+            title={status.label}
+            detail={detail}
+            {...reconnect}
+            retryLabel='Reconnect'
+            data-board-badge={status.kind}
+          >
+            {status.detail}
+          </StatePanel>
+        </FrameSurface>
+      </Frame>
+    </motion.section>
   )
 }
 
@@ -903,7 +924,6 @@ export function LiveList({
         )}
         <ConnectionNotice
           status={status}
-          className='rounded-xl bg-card px-4 py-3.5 lg:px-6'
           reconnect={reconnect}
           detail={
             repos.length < 2 ? undefined : (

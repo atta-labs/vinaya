@@ -212,9 +212,9 @@ Rows follow the board's state order, then the repository's launch order, then th
 The page always says which of these it is, and a connected socket alone never means the Log is live:
 
 - **Connecting** — before the first picture arrives.
-- **Catching up** — the Log is still being read; the rows shown are not yet the whole picture.
+- **Catching up** — the Log is still being read; the rows shown are not yet the whole picture. No notice is added to the page: the header's word says it in amber, with a thin amber line along the foot of the top bar, shown only once the read has lasted. Connecting shows the same line.
 - **Live** — the source's last read succeeded and no limit is declared.
-- **Disconnected** — the browser's socket dropped, or the Log source reconnecting, stopped or unreachable. The last rows stay, labelled; they are never replaced by an empty board. While rows show, the notice says they may be out of date; with none, it gives the reason alone.
+- **Disconnected** — the browser's socket dropped, or the Log source reconnecting, stopped or unreachable. The last rows stay, labelled; they are never replaced by an empty board. While rows show, the notice says they may be out of date; with none, it gives the reason alone. The notice floats over the foot of the window, so nothing on the page moves; a drop the page is repairing by itself shows it only after a few seconds.
 - **Source-limited** — live, but the Log source declares a limit (for example a folder opening that left older runs out, or a server opening that began mid-history). The board reads the newest records by design, so it shows no notice of it and the live hexagon stands as it does for a live Log, green or quiet; a task that is not in what was read says so on its own page.
 - **Credential refused** — the Log source reported a missing or refused read credential. The protocol carries the source's own words, so this reads them for "credential", "unauthorized", "forbidden", 401 or 403.
 - **Live, no task on the board** — only when the Log has been read in full, is live, declares no limit and leaves no task on the board.
