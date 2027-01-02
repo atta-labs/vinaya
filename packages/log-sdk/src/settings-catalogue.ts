@@ -105,7 +105,12 @@ const readHeaders = entry(
   undefined,
   false
 )
-const keepDays = entry<number>('logs.keepDays', "Days a run's local copy is kept.", wholeDaysSchema, 90, true)
+// Its own constant keeps the published `DEFAULT_KEEP_DAYS` typed as the number itself.
+const KEEP_DAYS = 90 as const
+const keepDays = {
+  ...entry<number>('logs.keepDays', "Days a run's local copy is kept.", wholeDaysSchema, KEEP_DAYS, true),
+  default: KEEP_DAYS
+}
 const keepUnsentDays = entry<number>(
   'logs.keepUnsentDays',
   'Days a file with an undelivered record is kept.',
