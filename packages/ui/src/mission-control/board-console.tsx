@@ -123,9 +123,6 @@ function TaskList({
   )
 }
 
-/** The facts that stand as tiles of their own, beside the now line. */
-const TOP_FACTS = ['Checks', 'Pull request']
-
 function facts(row: BoardRow, now: number): [string, string][] {
   const { task } = row
   const tokens = taskTokens(task)
@@ -165,11 +162,6 @@ function Picked({
   const readFor = links?.readTerminal
   const read = useMemo(() => readFor?.(repository, task.task), [readFor, repository, task.task])
   const rounds = [...task.rounds].sort((a, b) => b.n - a.n)
-  const all = facts(row, now)
-  const shown = [
-    ...all.filter(([term]) => TOP_FACTS.includes(term)),
-    ...all.filter(([term]) => !TOP_FACTS.includes(term))
-  ]
   const open = (
     <>
       Open task
@@ -206,26 +198,10 @@ function Picked({
           )}
         </div>
         <TabsContent value='overview' className='mt-2 flex flex-col gap-2'>
-          <div className='grid grid-cols-2 gap-2 @min-[720px]/picked:grid-cols-4'>
-            <FrameSurface className={cn('col-span-2 px-3.5 py-3', ROW_EDGES[task.state])}>
-              <Text as='p' size='md' className='m-0'>
-                <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
-                <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
-              </Text>
-            </FrameSurface>
-            {shown.slice(0, 2).map(([term, value]) => (
-              <FrameSurface key={term} className='px-3.5 py-3'>
-                <DescriptionList>
-                  <DescriptionItem term={term} termTone='muted' stacked>
-                    {value}
-                  </DescriptionItem>
-                </DescriptionList>
-              </FrameSurface>
-            ))}
-          </div>
-          <div className='grid grid-cols-1 gap-2 @min-[720px]/picked:grid-cols-4'>
+          {/* the rounds, and beside them everything said about the task */}
+          <div className='grid grid-cols-1 items-start gap-2 @min-[720px]/picked:grid-cols-3'>
             <div
-              className='flex min-w-0 flex-col gap-2 @min-[720px]/picked:col-span-3'
+              className='flex min-w-0 flex-col gap-2 @min-[720px]/picked:col-span-2'
               aria-label='Rounds'
               role='group'
             >
@@ -249,15 +225,23 @@ function Picked({
                 ))
               )}
             </div>
-            <FrameSurface className='px-3.5 py-3'>
-              <DescriptionList className='grid grid-cols-2 gap-3 @min-[720px]/picked:grid-cols-1'>
-                {shown.slice(2).map(([term, value]) => (
-                  <DescriptionItem key={term} term={term} termTone='muted' stacked>
-                    {value}
-                  </DescriptionItem>
-                ))}
-              </DescriptionList>
-            </FrameSurface>
+            <div className='flex min-w-0 flex-col gap-2'>
+              <FrameSurface className={cn('px-3.5 py-3', ROW_EDGES[task.state])}>
+                <Text as='p' size='md' className='m-0'>
+                  <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+                  <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
+                </Text>
+              </FrameSurface>
+              <FrameSurface className='px-3.5 py-3'>
+                <DescriptionList className='grid grid-cols-2 gap-3'>
+                  {facts(row, now).map(([term, value]) => (
+                    <DescriptionItem key={term} term={term} termTone='muted' stacked>
+                      {value}
+                    </DescriptionItem>
+                  ))}
+                </DescriptionList>
+              </FrameSurface>
+            </div>
           </div>
         </TabsContent>
         {read ? (
