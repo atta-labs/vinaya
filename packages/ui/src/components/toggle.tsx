@@ -34,7 +34,9 @@ const toggleVariants = cva(
         default: 'h-9 min-w-9 px-2',
         sm: 'h-8 min-w-8 px-1.5',
         lg: 'h-10 min-w-10 px-2.5',
-        icon: 'size-9'
+        icon: 'size-9',
+        // a sign alone that a finger can take below the wide screen
+        'icon-touch': 'size-11 lg:size-9'
       }
     },
     defaultVariants: {

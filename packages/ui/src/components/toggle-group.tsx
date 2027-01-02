@@ -30,7 +30,9 @@ const toggleGroupItemVariants = cva(
       size: {
         sm: 'h-8 px-3 text-sm',
         default: 'h-9 px-4 text-base max-lg:h-11',
-        lg: 'h-11 px-5 text-base'
+        lg: 'h-11 px-5 text-base',
+        // a sign alone, square
+        icon: 'size-8 max-lg:size-11'
       }
     },
     defaultVariants: { size: 'default' }

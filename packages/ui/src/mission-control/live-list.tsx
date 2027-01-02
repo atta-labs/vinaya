@@ -894,7 +894,7 @@ export function LiveList({
                   aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
                   title={feedOpen ? 'Close the live feed' : 'Terminal'}
                   data-board-control='feed'
-                  className='size-11 bg-background px-0 @min-[700px]/board:size-9'
+                  size='icon-touch'
                 >
                   <SquareTerminal aria-hidden />
                 </Toggle>

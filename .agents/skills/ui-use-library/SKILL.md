@@ -66,6 +66,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | The one bar over a Brain screen: name, what was read, filters, views | `ScreenBar` | `title`, `summary`, `about`, `filters`, `view` | `packages/ui/src/brain/screen-bar.tsx` |
 | A table row that opens to show more | `TableDisclosureRow`, with `useOpenRow` | `title`, `line`, `detail`, `stacked` | `packages/ui/src/components/table-disclosure-row.tsx` |
 | The same things compared across columns | `ComparisonTable` | `columns` (each with `lines`, `figures`), `groups`, `cell`, `detail`, `cellDetail`, `legend` | `packages/ui/src/components/comparison-table.tsx` |
+| The name of where the reader is, once the page's title has scrolled away | `ReadingBar` | `shown`, `title`, `section`, `sub` | `packages/ui/src/components/reading-bar.tsx` |
 | A table to sort, filter or page through | Not in the library yet: ask first | — | — |
 | Choose one of two or three views, all in sight | `ToggleGroup`, `ToggleGroupItem` | `type='single'`, `value`, `onValueChange`, `size` | `packages/ui/src/components/toggle-group.tsx` |
 | Several short equal items in a row | `RuleStrip` | `items` (`title` may be its two lines), `numbered`, `level` | `packages/ui/src/components/shared-lines.tsx` |

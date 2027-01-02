@@ -186,7 +186,10 @@ test('the list at the left names every part and section, and marks the page that
   await show(answer(), page('reviews'))
   const list = container.querySelector('nav[aria-label="Parts of Vinaya"]')!
   const names = [...list.querySelectorAll('button')].map((each) => each.textContent)
-  expect(names).toEqual(CONFIGURATION_PARTS.flatMap((part) => [part.name, ...part.sections.map((each) => each.title)]))
+  expect(names).toEqual([
+    'vinaya.config.json',
+    ...CONFIGURATION_PARTS.flatMap((part) => [part.name, ...part.sections.map((each) => each.title)])
+  ])
   expect(list.querySelector('[aria-current="page"]')!.textContent).toBe('Harness')
   expect(list.querySelector('[aria-current="location"]')!.textContent).toBe('Reviews')
 })

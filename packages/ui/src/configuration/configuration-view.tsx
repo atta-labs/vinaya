@@ -71,15 +71,15 @@ function ViewSwitch({ value, onChange }: { value: 'list' | 'json'; onChange: (va
     <ToggleGroup
       type='single'
       variant='outline'
-      size='sm'
+      size='icon'
       aria-label='Show this page as'
       value={value}
       onValueChange={onChange}
     >
-      <ToggleGroupItem value='list' aria-label='List' title='List' className='px-2'>
+      <ToggleGroupItem value='list' aria-label='List' title='List'>
         <List aria-hidden />
       </ToggleGroupItem>
-      <ToggleGroupItem value='json' aria-label='JSON' title='JSON' className='px-2'>
+      <ToggleGroupItem value='json' aria-label='JSON' title='JSON'>
         <Braces aria-hidden />
       </ToggleGroupItem>
     </ToggleGroup>
@@ -186,29 +186,15 @@ export function ConfigurationView({
       setTimeout(go, 350)
     }
     return (
-      <>
-        <div className='px-2 pt-2'>
-          <Button
-            variant='ghost'
-            size='sm'
-            aria-current={json === 'file' ? 'page' : undefined}
-            aria-label='The whole vinaya.config.json'
-            onClick={() => after(() => onJson('file'))}
-            className='w-full justify-start font-mono text-muted-foreground aria-[current=page]:bg-ring/10 aria-[current=page]:text-ring-ink'
-          >
-            <Braces aria-hidden />
-            vinaya.config.json
-          </Button>
-        </div>
-        <PartsNav
-          // the whole file is a page of its own: no part and no section is marked beside it
-          at={json === 'file' ? null : part.id}
-          section={json === 'file' ? '' : section.id}
-          marks={marks}
-          onPart={(id) => after(() => onOpen(id))}
-          onSection={(id, to) => after(() => onOpen(id, to))}
-        />
-      </>
+      <PartsNav
+        // the whole file is a page of its own: no part and no section is marked beside it
+        at={json === 'file' ? null : part.id}
+        section={json === 'file' ? '' : section.id}
+        marks={marks}
+        file={{ open: json === 'file', onOpen: () => after(() => onJson('file')) }}
+        onPart={(id) => after(() => onOpen(id))}
+        onSection={(id, to) => after(() => onOpen(id, to))}
+      />
     )
   }
   return (

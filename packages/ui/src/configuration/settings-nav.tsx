@@ -2,7 +2,7 @@
 
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, Text } from '../components'
 import { cn } from '../lib/utils'
-import { Laptop } from 'lucide-react'
+import { Braces, Laptop } from 'lucide-react'
 import { CONFIGURATION_PARTS, type ConfigurationPart } from '@vinaya/configuration'
 import { PART_ICONS, SECTION_ICONS } from './icons'
 
@@ -25,6 +25,7 @@ export function PartsNav({
   onPart,
   onSection,
   marks,
+  file,
   className
 }: {
   at: ConfigurationPart['id'] | null
@@ -32,10 +33,28 @@ export function PartsNav({
   onPart: (part: string) => void
   onSection: (part: string, section: string) => void
   marks: ReadonlySet<string>
+  /** The whole file, the list's first line. */
+  file: { open: boolean; onOpen: () => void }
   className?: string
 }) {
   return (
-    <nav aria-label='Parts of Vinaya' className={cn('flex flex-col gap-2 px-2 pt-4 pb-6', className)}>
+    <nav aria-label='Parts of Vinaya' className={cn('flex flex-col gap-2 px-2 pt-2 pb-6 md:pt-0', className)}>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            variant='compact'
+            isActive={file.open}
+            aria-current={file.open ? 'page' : undefined}
+            aria-label='The whole vinaya.config.json'
+            onClick={file.onOpen}
+          >
+            <Braces aria-hidden />
+            <Text as='span' size='sm' family='mono' tone={file.open ? 'accent' : 'muted'}>
+              vinaya.config.json
+            </Text>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
       {CONFIGURATION_PARTS.map((part) => {
         const PartIcon = PART_ICONS[part.id]
         const open = part.id === at
@@ -44,10 +63,9 @@ export function PartsNav({
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  variant='wrap'
+                  variant='compact'
                   aria-current={open ? 'page' : undefined}
                   onClick={() => onPart(part.id)}
-                  className='min-h-7 justify-start py-1 max-md:min-h-10'
                 >
                   <PartIcon size='sidebar' still />
                   <Text as='span' size='md' weight='semibold' tone={open ? 'accent' : 'foreground'}>
@@ -63,13 +81,12 @@ export function PartsNav({
                 return (
                   <SidebarMenuItem key={each.id}>
                     <SidebarMenuButton
-                      variant='wrap'
+                      variant='compact'
                       isActive={here}
                       aria-current={here ? 'location' : undefined}
                       // a sheet puts the focus here, so it opens on the section being read
                       data-autofocus={here ? 'true' : undefined}
                       onClick={() => onSection(part.id, each.id)}
-                      className='min-h-7 justify-start py-1 max-md:min-h-10'
                     >
                       <Icon size='sidebar' still />
                       <Text as='span' size='sm' weight='medium' tone={here ? 'accent' : 'foreground'}>
