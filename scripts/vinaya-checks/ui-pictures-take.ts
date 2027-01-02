@@ -60,8 +60,11 @@ export type Visit = {
   scale: number
   touch: boolean
 }
-/** What the browser saw: the page's status, the address it ended at, its root's `data-theme`, and the picture. */
-export type Pictured = { status: number; url: string; theme: string | null; png: Uint8Array }
+/**
+ * What the browser saw: the page's status, the address it ended at, its root's `data-theme`, whether it was still
+ * loading, and the picture.
+ */
+export type Pictured = { status: number; url: string; theme: string | null; busy: boolean; png: Uint8Array }
 export type Browser = { picture: (visit: Visit) => Promise<Pictured>; close: () => Promise<void> }
 
 export type TakeDeps = {
@@ -172,6 +175,11 @@ async function takeAddresses(deps: TakeDeps, urls: readonly URL[]): Promise<Take
         if (seen.theme !== scheme) {
           throw new Refusal(
             `${url.href}: asked for the ${scheme} scheme, the page's data-theme is ${seen.theme ?? 'absent'}. ${handOver}`
+          )
+        }
+        if (seen.busy) {
+          throw new Refusal(
+            `${url.href}: the page still shows that it is loading (an element marked aria-busy="true"), so its data may be missing. ${handOver}`
           )
         }
         pictures[shot] = { bytes: seen.png, extension: 'png' }
@@ -358,8 +366,33 @@ const SCROLL = `(async () => {
   await wait(600)
 })()`
 
+// `checkVisibility` takes no options: the shared loading element starts transparent, and it counts from the start.
+const BUSY = `[...document.querySelectorAll('[aria-busy="true"]')].some((element) => element.checkVisibility())`
+const BUSY_LIMIT_MS = 60_000
+const LOOK_EVERY_MS = 250
+/** One free look is not enough: a page can end one read and start the next a moment later. */
+const FREE_LOOKS = 3
+
+export type Clock = { now: () => number; sleep: (ms: number) => Promise<unknown> }
+
+/**
+ * Waits until three looks in a row find the page free, and returns `false`; returns `true` when the page is busy
+ * after `limit`. It watches the busy mark alone, since a page that updates by itself never goes quiet.
+ */
+export async function waitWhileBusy(look: () => Promise<boolean>, clock: Clock, limit: number): Promise<boolean> {
+  const until = clock.now() + limit
+  let free = 0
+  for (;;) {
+    const busy = await look()
+    free = busy ? 0 : free + 1
+    if (free === FREE_LOOKS) return false
+    if (busy && clock.now() >= until) return true
+    await clock.sleep(LOOK_EVERY_MS)
+  }
+}
+
 /** A headless Chrome of its own, told what to do over its debugging port. */
-export async function openChrome(): Promise<Browser> {
+export async function openChrome(busyLimit = BUSY_LIMIT_MS): Promise<Browser> {
   const program = chromeProgram()
   const profile = mkdtempSync(join(tmpdir(), 'vinaya-pictures-chrome-'))
   const child = spawn(
@@ -503,17 +536,23 @@ export async function openChrome(): Promise<Browser> {
         if (Date.now() > until) throw new Error('the page did not finish loading in 30 seconds')
         await Bun.sleep(250)
       }
+      const look = async () => (await evaluate(BUSY)) === true
+      // Before the scroll, because the page grows when its data arrives.
+      const clock = { now: () => Date.now(), sleep: (ms: number) => Bun.sleep(ms) }
+      const gaveUp = await waitWhileBusy(look, clock, busyLimit)
       await evaluate(SCROLL)
       const at = (await evaluate('location.href')) as string
       const theme = (await evaluate('document.documentElement.dataset.theme ?? null')) as string | null
       const metrics = await send('Page.getLayoutMetrics')
       const content = (metrics.cssContentSize as { height: number }).height
+      // Scrolling can start another read, so one more look right before the picture.
+      const busy = gaveUp || (await look())
       const shot = await send('Page.captureScreenshot', {
         format: 'png',
         captureBeyondViewport: true,
         clip: { x: 0, y: 0, width, height: Math.min(HIGHEST, Math.max(height, Math.ceil(content))), scale: 1 }
       })
-      return { status: status() as number, url: at, theme, png: Buffer.from(String(shot.data), 'base64') }
+      return { status: status() as number, url: at, theme, busy, png: Buffer.from(String(shot.data), 'base64') }
     }
     return { picture, close }
   } catch (error) {
@@ -525,7 +564,7 @@ export async function openChrome(): Promise<Browser> {
 if (import.meta.main) {
   process.exitCode = await runTake(process.argv.slice(2), {
     cwd: process.cwd(),
-    openBrowser: openChrome,
+    openBrowser: () => openChrome(),
     listenerFolders: lsofFolders,
     out: (line) => console.log(line),
     now: () => Date.now()
