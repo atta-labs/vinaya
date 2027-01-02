@@ -93,7 +93,7 @@ type ComparableTask = { id: string; issue: number | null }
 /**
  * `#TBD` rows (`issue: null`) are excluded before comparing: they have no
  * Issue to derive from, so `deriveTrancheFromForge` structurally cannot
- * ever list them (confirmed live: `vada-production-v1`'s 6a/6b/6c) — that's
+ * ever list them (confirmed live on a tranche with three such rows) — that's
  * an expected, by-design gap in forge derivation itself, not a data-quality
  * divergence this test exists to catch. `loadTrancheFiles` handles it
  * separately (appends file-only tasks as-is — see `mergeFileTopology`'s
@@ -118,7 +118,7 @@ describe('golden comparison: forge-derived vs file-derived id/issue', () => {
 
     const slugs = activeTrancheSlugs()
     if (slugs.length === 0) {
-      // Expected, permanent steady state post-#515/#517: every active
+      // Expected, permanent steady state since the forge cutover: every active
       // tranche is forge-native, so there is no file left for this test
       // to compare against — the comparison this test exists to prove
       // (file-derived vs forge-derived `id`/`issue`) is now vacuously true,

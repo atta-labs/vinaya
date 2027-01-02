@@ -5,7 +5,7 @@
  * — it already did):
  *
  * (a) A live tranche topology file directly under the retired tranche-file directory (`LEGACY_TRANCHES_DIR`)
- *     (not a subdirectory) — the residue class this task's own Part B proved
+ *     (not a subdirectory) — a residue class proved
  *     unnecessary (forge derivation already covers it, see
  *     the governing spec's deletion). Fails on `added` OR
  *     `modified`: this file class shouldn't exist at all post-cutover,

@@ -23,6 +23,7 @@ import {
   type DriverExitReason
 } from '@harness/workflow/loops/dev-review/driver/driver-lifecycle'
 import type { RunRecorder } from '@harness/kernel/log/run-recorder'
+import { restatedRoundStarts } from '@harness/workflow/loops/dev-review/driver/round-assess'
 import {
   attributeOf,
   createRunLifecycleWorld,
@@ -54,17 +55,12 @@ describe('the run lifecycle through the run handle', () => {
       models: { developer: 'opus', security: 'sonnet' }
     }
   })
-  const write = (
-    world: RunLifecycleWorld,
-    recorder: RunRecorder,
-    event: DevReviewLoopEventInput,
-    round?: number
-  ): void => {
+  const write = (world: RunLifecycleWorld, recorder: RunRecorder, event: DevReviewLoopEventInput): void => {
     expect(
       writeRunLifecycleEvent(
         event,
         { runId: 'run-1', repository: 'atta-labs/vinaya' },
-        { recorder, runtimeDir: () => world.runtimeDir, ...(round === undefined ? {} : { round }) }
+        { recorder, runtimeDir: () => world.runtimeDir }
       )
     ).toBe(true)
   }
@@ -105,15 +101,15 @@ describe('the run lifecycle through the run handle', () => {
   it('writes the alive event after two minutes of silence, and the exit with its kind and code', async () => {
     const world = createRunLifecycleWorld()
     const recorder = world.process()
-    write(world, recorder, started, 3)
+    write(world, recorder, started)
+    write(world, recorder, loop({ event: 'round_started', round: 3, base_head: 'aaa' }))
     world.advance(119_000)
     expect(world.events().filter((e) => eventNameOf(e) === 'vinaya.run.alive')).toHaveLength(0)
     world.advance(2_000)
     await recorder.drain()
     const alive = world.events().filter((e) => eventNameOf(e) === 'vinaya.run.alive')
     expect(alive).toHaveLength(1)
-    // The standalone runner supplies the round it is in, and records no stage change, so its alive carries the round
-    // and no phase.
+    // A round is open and no stage change is recorded, so the alive carries the round and no phase.
     expect(attributeOf(alive[0], 'vinaya.round.number')).toBe(3)
     expect(attributeOf(alive[0], 'vinaya.phase.name')).toBeUndefined()
     write(
@@ -552,6 +548,25 @@ describe('a round another process also starts', () => {
   const loop = (fields: Record<string, unknown>): DevReviewLoopEventInput =>
     ({ kind: 'dev_review_loop', payload: {}, loop_id: 'l1', ...fields }) as unknown as DevReviewLoopEventInput
   const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
+
+  it('tells a new run from a carried one, and starts no round for a restated start', async () => {
+    const world = createRunLifecycleWorld()
+    const options = (recorder: RunRecorder) => ({ recorder, runtimeDir: () => world.runtimeDir })
+    const started = loop({ event: 'loop_started', task: 7, policy: { max_rounds: 5, reviewers: [] } })
+    const first = world.process()
+    writeRunLifecycleEvent(started, where, options(first))
+    expect(first.startedHere('run-1')).toBe(true)
+    await first.drain()
+    const second = world.process()
+    writeRunLifecycleEvent(started, where, options(second))
+    expect(second.startedHere('run-1')).toBe(false)
+    const restated = loop({ event: 'round_started', round: 2, base_head: 'aaa' })
+    restatedRoundStarts.add(restated)
+    expect(writeRunLifecycleEvent(restated, where, options(second))).toBe(true)
+    await second.drain()
+    expect(world.events().filter((e) => eventNameOf(e) === 'vinaya.round.started')).toHaveLength(0)
+    expect(world.errors).toEqual([])
+  })
 
   it('is one span: a later process that starts the round the first holds open writes no second span', async () => {
     const world = createRunLifecycleWorld()

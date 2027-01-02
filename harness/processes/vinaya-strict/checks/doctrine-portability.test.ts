@@ -294,7 +294,7 @@ describe('vendor-name finding (Issue #298)', () => {
   })
 
   it('flags a bare model-tier name, not just a company/product name (review round 2 finding)', () => {
-    // Round-1 shipped this list with company/product names only, missing that
+    // This list first shipped with company/product names only, missing that
     // a MODEL-TIER name ("Sonnet") is the identical vendor-coupling class — the
     // real `brief-authoring/SKILL.md` gap a code-review pass caught.
     const findings = checkDoctrinePortability([
@@ -308,8 +308,8 @@ describe('vendor-name finding (Issue #298)', () => {
   })
 
   it("the corpus-fix regression: this repo's own rewritten doctrine tree produces zero vendor-name findings", () => {
-    // The 12+ real files fixed by this task all pass — see the corpus proof in
-    // the PR body (§9); this unit test locks the mechanism the corpus proof
+    // The 12+ real files that were rewritten all pass — this unit test locks
+    // the mechanism that corpus result
     // depends on, not the corpus itself (which lives on disk, not as fixture
     // text a unit test should duplicate).
     const findings = checkDoctrinePortability([

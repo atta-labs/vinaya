@@ -1,21 +1,20 @@
 /**
- * Pure comparison logic for the `evidence-fresh` check (fix/pr-report-emitter).
+ * Pure comparison logic for the `evidence-fresh` check.
  * No `fs`, no `git`/`gh` — every fact this needs (the anchored region's text,
  * the PR's actual head sha, the actual recomputed `--numstat`) is supplied by
  * the caller, so this is unit-testable with plain string fixtures alone. The
  * `check-evidence-fresh.ts` bin is the thin wiring that gathers those facts
  * via `gh`/`git` and calls this.
  *
- * Scope, deliberately narrow (see `harness/processes/vinaya-strict/executing/developer/doctrine.md`'s brief for
- * fix/pr-report-emitter, §6 Part 2): this closes fabrication for Group A (the
+ * Scope, deliberately narrow: this closes fabrication for Group A (the
  * recomputed diff stat) by exact-comparing recomputed text against the
  * block's stored text. For Group B (the attested `vinaya check --all
- * --diff-only` run) and Group C (the attested §9 `[agent]` command list,
- * task 12, Principal rulings PR `open-1`/`open-2`) it checks correspondence
+ * --diff-only` run) and Group C (the attested §9 `[agent]` command list)
+ * it checks correspondence
  * only — Group B's `Head:` sha still matches the PR's real head, Group C's
  * stored `#### C<n>: \`<command>\`` HEADING lines still equal the body's own
  * §9 list, in order — because re-running either suite here would be the
- * recursion this same brief's Part 1 rejected (Group C's own first attempt
+ * recursion rejected for Group B (Group C's own first attempt
  * at exact re-run did exactly that: deleted `dist` out from under CI's
  * twenty-six sibling checks and ran the whole test suite inside a single
  * check's timeout). Headings, not fence contents: a command's own output can
@@ -64,21 +63,20 @@ export const EVIDENCE_PLACEHOLDER_TEXT =
  * compared. Passing the pair whole is what keeps the located line and the
  * sliced text at the same offsets.
  *
- * `expectedGroupCCommandLines` (task 12, Principal rulings PR
- * `open-1`/`open-2`) is the caller's own command list read STRAIGHT OFF the
+ * `expectedGroupCCommandLines` is the caller's own command list read STRAIGHT OFF the
  * body's §9 Test Plan section (`agentCommandText`-stripped, never executed
  * by this check) — compared against the stored block's `#### C<n>:
  * \`<command>\`` heading lines, in order, WHEN the region carries a
  * `### Group C` heading at all. Group C is arbitrary §9 commands, not a
  * `git` recompute: re-running it here is exactly the class of recursion
  * Group B is already exempt from (a check re-executing a full test suite
- * under sibling checks that just consumed the same `dist` — the defect
- * `open-1` fixed). This is attestation, the same treatment Group B gets,
- * never a re-run and byte-compare — and, since `open-2`, never a scan of a
+ * under sibling checks that just consumed the same `dist`).
+ * This is attestation, the same treatment Group B gets,
+ * never a re-run and byte-compare, and never a scan of a
  * fence's own contents either, since a command's real output can itself
  * contain a line shaped like a delimiter. A body with no `### Group C`
  * heading predates this group (grandfathered — not every currently open PR
- * was written after task 12 landed) and is not compared on this axis;
+ * was written after the group was added) and is not compared on this axis;
  * `undefined` skips the comparison outright for a caller that has not
  * computed one.
  */
@@ -202,10 +200,10 @@ export function compareEvidenceBlock(
     }
   }
 
-  // Group C (task 12, Principal ruling PR `open-1`/`open-2`) — attested,
+  // Group C — attested,
   // like Group B: the stored `#### C<n>: \`<command>\`` HEADING lines must
   // equal the body's own §9 command list, in order. Never re-run, never
-  // byte-compared against fresh output, and — since `open-2` — never read
+  // byte-compared against fresh output, and never read
   // out of a fence's own contents either: a command's real output can
   // itself contain a line shaped like a delimiter (`bun run test` prints
   // its own `$ turbo test` progress line — and, discovered while adding

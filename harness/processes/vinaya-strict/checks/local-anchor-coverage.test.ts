@@ -153,9 +153,9 @@ describe('checkLocalAnchorCoverage', () => {
   })
 
   /**
-   * The confirmed historical fixture (see PR body for the commit pair):
-   * `0b53d460` "Docs(vinaya): Fix dangling Task 2 reference in
-   * vinaya-spec.md" on this repo's own `apps/vinaya/specs/vinaya-spec.md`.
+   * The confirmed historical fixture: commit `0b53d460`, which fixed a
+   * dangling task reference
+   * on this repo's own `apps/vinaya/specs/vinaya-spec.md`.
    * The bullet's header parenthetical cites `` — a bare forge number,
    * not the `(task N, #issue)` shape this check requires — so the pattern
    * must still fire pre-fix and go clean post-fix.
@@ -202,9 +202,9 @@ describe('checkLocalAnchorCoverage', () => {
    */
   describe('co-occurrence is counted per-match, not shared across a scope (review finding)', () => {
     it('flags exactly one of the two anchors — not zero — when the block has two anchors and one citation', () => {
-      // Citations are consumed in document order: the first match ("Task 2")
+      // Citations are consumed in document order: the first match
       // claims the block's one available citation, leaving the second
-      // ("Task 5") flagged — this primitive has no semantic notion of WHICH
+      // flagged — this primitive has no semantic notion of WHICH
       // citation belongs to WHICH anchor (see the function's own doc
       // comment), only that supply (1 citation) must meet demand (2
       // anchors). The point under test is the COUNT: exactly one finding,

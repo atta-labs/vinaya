@@ -1118,7 +1118,20 @@ describe('the Engine path writes the run lifecycle through the run Log handle', 
         policy: { max_rounds: 3, reviewers: ['code-reviewer', 'security'], models: { developer: 'opus' } }
       } as never,
       where,
-      { recorder, runtimeDir: () => world.runtimeDir, round: 2 }
+      { recorder, runtimeDir: () => world.runtimeDir }
+    )
+    // The Developer's turn in round 2 starts it.
+    writeRunLifecycleEvent(
+      {
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: config.loopId,
+        event: 'round_started',
+        round: 2,
+        base_head: 'base'
+      } as never,
+      where,
+      { recorder, runtimeDir: () => world.runtimeDir }
     )
     const paused = await runLeg(run.translator, () => startProcessRun(run.options), { resumed: false })
     expect(paused.reason).toBe('paused')
@@ -1218,11 +1231,19 @@ describe('the Engine path writes rounds, review and the change through the run L
     })
     run.options.control = control
     // The first leg starts the run on its handle with round 1 open, then halts before the round is assessed.
-    writeRunLifecycleEvent(loopStarted as never, where, {
-      recorder,
-      runtimeDir: () => world.runtimeDir,
-      round: 1
-    })
+    writeRunLifecycleEvent(loopStarted as never, where, { recorder, runtimeDir: () => world.runtimeDir })
+    writeRunLifecycleEvent(
+      {
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: config.loopId,
+        event: 'round_started',
+        round: 1,
+        base_head: 'base'
+      } as never,
+      where,
+      { recorder, runtimeDir: () => world.runtimeDir }
+    )
     const paused = await runLeg(run.translator, () => startProcessRun(run.options), { resumed: false })
     expect(paused.reason).toBe('paused')
     await recorder.drain()

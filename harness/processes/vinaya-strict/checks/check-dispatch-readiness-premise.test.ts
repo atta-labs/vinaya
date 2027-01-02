@@ -12,15 +12,15 @@ import { reassertPremiseFile } from '../tools/premise-reassert-logic'
 import { containedAbs } from '@harness/kernel/gates/ops'
 
 /**
- * Bin-level regression for the `PREMISE_FILE` wiring (task 10, #59). The
+ * Bin-level regression for the `PREMISE_FILE` wiring. The
  * bin's forge-dependent path (a real task branch) needs a live `gh`/network
  * round-trip that isn't hermetic to spawn in CI — `reassertPremiseFile`'s own
  * unit tests (`premise-reassert-logic.test.ts`) cover the pass/fail/missing-
  * file/no-pins decision logic directly. What this file proves instead: on a
  * non-task branch, with no `<tranche> <n>` argument either (`main` matches
  * neither), the check still exits `0` whether or not `PREMISE_FILE` is set —
- * `PREMISE_FILE` itself stays inert either way (issue-661, O2, did not
- * change that) — but now names the branch and says nothing was evaluated,
+ * `PREMISE_FILE` itself stays inert either way — and names the branch and
+ * says nothing was evaluated,
  * rather than the silent, unqualified pass this bypass used to print.
  */
 const REPO_ROOT = join(import.meta.dir, '../../../..')
@@ -295,7 +295,7 @@ describe('check-dispatch-readiness: <tranche> <n> argument path (issue-661, O2)'
  * import) against real files on disk, proving the containment holds for
  * every escape a `Premise:` pin's `path` (parsed by the frozen, unmodified
  * `parsePremiseBlock` grammar, which imposes none itself) could otherwise
- * carry: an absolute path, a `..`-traversal path, and — round `3`, the
+ * carry: an absolute path, a `..`-traversal path, and the
  * escape `containedAbs` alone cannot see — a symlink whose textual path is
  * inside the root but whose target resolves outside it. `PREMISE_FILE` is an
  * adopter-wired env var that can point at PR-author-controlled content on
@@ -393,7 +393,7 @@ describe('checkPremiseReassertion — containment on the per-pin fileReader', ()
     }
   })
 
-  // Security re-review, round `3`: a symlink whose PATH is lexically inside
+  // A security finding: a symlink whose PATH is lexically inside
   // the containment root but whose TARGET resolves outside it — `containedAbs`
   // alone is a pure `node:path` computation with no filesystem access, so it
   // cannot see this; `readFileSync` follows the symlink transparently. Live

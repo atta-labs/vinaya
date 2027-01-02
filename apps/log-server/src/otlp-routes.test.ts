@@ -198,6 +198,52 @@ describe('the records route pages OpenTelemetry records', () => {
     expect((await readRecords(repo, '?limit=0')).response.status).toBe(400)
     expect((await readRecords(repo, '?run=')).response.status).toBe(400)
   })
+
+  it('returns one trace’s records alone when asked for a trace, paged as for a run', async () => {
+    const repo = freshRepo()
+    await postAll(repo)
+    const own = capturedRecord((fixture.exports as Export[])[0] as Export).traceId as string
+    const other = (fixture.exports as Export[]).map((entry) => {
+      const body = structuredClone(entry.body)
+      capturedRecord({ ...entry, body }).traceId = 'e'.repeat(32)
+      return { ...entry, body }
+    })
+    await postAll(repo, other)
+    const total = fixture.exports.length
+    const seqs = fixture.exports.map((_, index) => index + 1)
+
+    const whole = await readRecords(repo, `?trace=${own}`)
+    expect(whole.lines.map((line) => line.seq)).toEqual(seqs)
+    expect(whole.response.headers.get('vinaya-log-last-seq')).toBe(String(total * 2))
+
+    const first = await readRecords(repo, `?trace=${'e'.repeat(32)}&limit=2`)
+    expect(first.lines.map((line) => line.seq)).toEqual([total + 1, total + 2])
+    expect(first.response.headers.get('vinaya-log-next-after')).toBe(String(total + 2))
+    const rest = await readRecords(repo, `?trace=${'e'.repeat(32)}&after=${total + 2}`)
+    expect(rest.lines.map((line) => line.seq)).toEqual(seqs.slice(2).map((seq) => seq + total))
+
+    const none = await readRecords(repo, `?trace=${'d'.repeat(32)}&after=1`)
+    expect(none.response.status).toBe(200)
+    expect(none.lines).toEqual([])
+    expect(none.response.headers.get('vinaya-log-next-after')).toBe('1')
+    expect(none.response.headers.get('vinaya-log-last-seq')).toBe(String(total * 2))
+  })
+
+  it('refuses a malformed trace id, and a trace sent together with a run, with 400', async () => {
+    const repo = freshRepo()
+    const trace = 'a'.repeat(32)
+    for (const query of [
+      '?trace=',
+      `?trace=${'A'.repeat(32)}`,
+      `?trace=${'a'.repeat(31)}`,
+      `?trace=${'a'.repeat(33)}`,
+      `?trace=${'g'.repeat(32)}`,
+      `?trace=${trace}&run=${encodeURIComponent(fixture.runId)}`,
+      `?trace=${trace}&run=`
+    ]) {
+      expect((await readRecords(repo, query)).response.status).toBe(400)
+    }
+  })
 })
 
 describe('tokens, content type and size', () => {

@@ -39,7 +39,7 @@ const KEEP_EVERY_MS = 5 * 60_000
 const KEPT_MS = 24 * 60 * 60_000
 /** The longest one page of records may take. */
 const REQUEST_MS = 10_000
-/** Records an opening reads back, and the step its start is aligned to, so every server instance shows the same tasks. */
+/** Records an opening reads back, and the step its start is aligned to, so server instances start at the same place. */
 export const STRETCH = 5_000
 export const ALIGN = 2_500
 /** Extra reads an opening makes, at most, for records held back behind a missing one. */
@@ -145,6 +145,8 @@ export function createLiveReading({
     const recordsOnly: FetchLike = async (url, init) => {
       // The reading asks for nothing but this repository's records; anything else never leaves this server.
       if (!url.startsWith(`${base}/records?`)) throw new Error('not the records route')
+      // One run's earlier records, asked for by its trace, say nothing of how far the Log has been followed.
+      if (new URL(url).searchParams.has('trace')) return fetchImpl(url, init)
       const isProbe = probe
       probe = false
       try {

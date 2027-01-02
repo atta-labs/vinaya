@@ -253,6 +253,7 @@ A field this server does not know is carried through as it came, as OTLP's JSON 
 
 ```
 GET /v1/repos/<owner>/<repo>/otlp/records?after=<seq>&limit=<n>&run=<run id>
+GET /v1/repos/<owner>/<repo>/otlp/records?after=<seq>&limit=<n>&trace=<trace id>
 authorization: Bearer <READ_TOKEN>
 ```
 
@@ -264,7 +265,7 @@ Returns `application/x-ndjson`, one stored record per line, in arrival order, st
 
 `received_at` on each line is the received time: when the server received the request that first stored the record, in milliseconds since the epoch. A resent record keeps its first one. It is read from the stored row, so records stored before the route returned it carry it too, and it is no part of `record`, which is returned unchanged.
 
-`record` is the record as a one-record OTLP JSON document — its resource and its scope with that one record under them — so a reader can hand it to any OTLP JSON consumer unchanged. `after`, `limit` and the `vinaya-log-next-after` header follow the events read route's rules exactly. `run`, when present, keeps only that run's records: those on the trace whose id the Log SDK derives from the run id (`traceIdFor`), read through the `trace_id` index. Every response, including an empty page and a `run`-filtered one, also carries the header `vinaya-log-last-seq`: the `seq` of the newest stored record, or `0` when none is stored. It is the newest position of the whole store, not of the page or the run, and it is read as `MAX(rowid)` rather than counted, so a reader can open at a recent stretch by passing a smaller number than it as `after`, without paging from the start. An empty `run` is `400`, as a malformed `after` or `limit` is. The ingest token, a wrong token and no token are all `401`.
+`record` is the record as a one-record OTLP JSON document — its resource and its scope with that one record under them — so a reader can hand it to any OTLP JSON consumer unchanged. `after`, `limit` and the `vinaya-log-next-after` header follow the events read route's rules exactly. `run`, when present, keeps only that run's records: those on the trace whose id the Log SDK derives from the run id (`traceIdFor`), read through the `trace_id` index. `trace`, when present, keeps only the records of that trace, read through the same index with the same paging and headers; it serves a reader that holds a record and not its run's id, which many records do not carry. A `trace` that is not 32 lower-case hexadecimal digits, or one sent together with `run`, is `400`. Every response, including an empty page and a filtered one, also carries the header `vinaya-log-last-seq`: the `seq` of the newest stored record, or `0` when none is stored. It is the newest position of the whole store, not of the page or the run, and it is read as `MAX(rowid)` rather than counted, so a reader can open at a recent stretch by passing a smaller number than it as `after`, without paging from the start. An empty `run` is `400`, as a malformed `after` or `limit` is. The ingest token, a wrong token and no token are all `401`.
 
 #### Notice
 

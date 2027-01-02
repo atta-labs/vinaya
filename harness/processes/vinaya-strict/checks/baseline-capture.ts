@@ -7,8 +7,8 @@
  * timestamp in here.
  *
  * Exists to make the dispatch-readiness bar honestly "no new findings versus
- * the captured baseline" rather than "zero findings" — live-fire #2
- * (an earlier dispatch wave) asserted "verify-docs full
+ * the captured baseline" rather than "zero findings" — an earlier
+ * dispatch wave asserted "verify-docs full
  * mode must be green" as a pre-flight precondition without ever running it;
  * full mode had 44 pre-existing, unrelated findings and was never green.
  * Baseline data is capture-at-run only, never a committed file.

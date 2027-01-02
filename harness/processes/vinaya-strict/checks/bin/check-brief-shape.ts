@@ -7,8 +7,7 @@
  * non-task/non-brief-shaped bypass, `requireClosesN: isTaskBranch(branch)`),
  * but emits the check contract (JSON lines on stderr, exit 0/1)
  * instead of human text — the reason this is a new executable rather than a
- * wrapper around `bin/*` (the process `checks/bin` folder is out of this task's
- * boundary to edit).
+ * wrapper around `bin/*`.
  *
  * scope: diff — the PR body is what's graded; the one filesystem read added
  * here is the workspace `package.json` manifests, read
@@ -89,7 +88,7 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
   // Same treatment `resolveObjectivesApplicability` already gives an
   // unresolvable Issue number just below (a fixture's placeholder
   // `Closes #NNN`, a deleted Issue): additive exemption, never a new
-  // hard-failure mode for a resource nothing required before this task.
+  // hard-failure mode for a resource nothing else requires.
   // A DIFFERENT fetch failure (network, auth, rate-limit) still hard-fails,
   // and so does a Principal list that does not resolve: with none, no frozen
   // brief can be trusted.
@@ -122,7 +121,7 @@ function readManifest(dir: string): PackageManifest | null {
 }
 
 /**
- * `checkConsumerTests`'s consumer enumeration (a round-2 ruling) —
+ * `checkConsumerTests`'s consumer enumeration —
  * `@attalabs/process-vinaya`'s `buildConsumersOf`, the SAME
  * enumeration `harness/processes/vinaya-strict/checks/standalone/verify-brief.ts` wires for the
  * authoring-time entry point, so CI and pre-dispatch can never disagree
@@ -209,7 +208,7 @@ type ObjectivesResolution =
  * uses — `applies: false` skips the objectives checks entirely: a task
  * branch whose `Closes #N` is missing/malformed, an Issue below the resolved
  * Objectives cutover (`objectivesSinceIssue`; `null` = no cutover, every Issue
- * graded, O1), a standalone brief with no `## Objectives`
+ * graded), a standalone brief with no `## Objectives`
  * section at all, or an Issue number that does not resolve (a fixture's
  * placeholder `Closes #NNN`, a deleted Issue) — additive exemptions, never
  * a new hard-failure mode for a resource nothing required before this
@@ -229,7 +228,7 @@ async function resolveObjectivesApplicability(
     return { applies: true, objectives: own.ok ? own.objectives : [] }
   }
   const { issue } = extractIssue(prBody, REGION_PREFIXES)
-  // A `null` cutover means no grandfathering — every Issue is graded (O1).
+  // A `null` cutover means no grandfathering — every Issue is graded.
   if (issue === null || (objectivesSinceIssue !== null && issue < objectivesSinceIssue)) return { applies: false }
   try {
     const parsed = objectivesOf(await fetchIssueBody(issue))
@@ -267,8 +266,8 @@ async function main(): Promise<void> {
 
   // The resolved gate cutovers from the working-tree config — an absent
   // `gateCutovers` key resolves every field to `null` (no cutover: the gates
-  // apply from Issue/PR 1, O1); this repo restates its own historical values
-  // (O2). Read from `loadConfig`, not the trust anchor, for the reason in
+  // apply from the first Issue and PR); this repo restates its own historical values.
+  // Read from `loadConfig`, not the trust anchor, for the reason in
   // `resolveGateCutovers`'s own doc comment.
   const gateCutovers = checkoutGateCutovers()
 
@@ -316,13 +315,13 @@ async function main(): Promise<void> {
     issueObjectives: objectivesResolution.applies ? objectivesResolution.objectives : undefined
   })
 
-  // Grandfathering (task 10 round-2 ruling addendum 1) — a PR opened before a
+  // Grandfathering — a PR opened before a
   // configured rollout cutover predates the rules `checkBriefSections` added; a
   // finding from one of them is informational there, never a failure.
   // `verify-brief.ts` (no PR number, authoring time) has no such exemption —
   // grandfathering is a CI rollout concern, not a grammar relaxation. The
   // cutovers come from `gateCutovers` (an absent key → all `null` → nothing
-  // grandfathered, every finding blocks from PR 1, O1). A missing/unparseable
+  // grandfathered, every finding blocks from the first PR). A missing/unparseable
   // PR_NUMBER parses to `null`, which `partitionBriefErrorsByRollout` treats as
   // NOT grandfathered (fail-closed).
   const parsedPrNumber = Number.parseInt(process.env.PR_NUMBER ?? '', 10)

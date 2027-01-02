@@ -8,12 +8,14 @@ import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
 import { readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
 import {
+  ALIGN,
   createLiveReading,
   FRESH_MS,
   type LiveReadingOptions,
   LOG_SERVER_VARIABLE,
   READ_TOKEN_VARIABLE,
-  recordsBase
+  recordsBase,
+  STRETCH
 } from './log-reading'
 import * as publicTerminal from './public-terminal'
 import { parseLivePicture, parseLiveTerminal } from './wire'
@@ -506,6 +508,93 @@ describe('kept pictures', () => {
     expect(await reading.terminal(41, 0)).toMatchObject({
       lines: expect.arrayContaining([expect.objectContaining({ recordName: 'vinaya.change.merged' })])
     })
+  })
+})
+
+describe('a task that started before the newest records', () => {
+  /** One run of two rounds, as a records route stores it, in the order it was written. */
+  async function longRun(): Promise<string[]> {
+    const root = join(scratch, '43')
+    mkdirSync(join(root, 'repo'), { recursive: true })
+    const log = connect({
+      runId: 'run-43',
+      repository: 'atta-labs/vinaya',
+      repoRoot: join(root, 'repo'),
+      runtimeDir: join(root, 'runtime'),
+      destination: { folder: join(root, 'logs') },
+      workRef: '43'
+    })
+    log.run.started({ process: 'vinaya-strict', roundLimit: 5, work: { title: 'Task 43' } })
+    log.round.started({ number: 1 })
+    log.round.started({ number: 2 })
+    log.run.alive()
+    await log.shutdown()
+    const folder = join(root, 'logs', 'atta-labs-vinaya')
+    const sequence = (line: string) => Number(/"vinaya\.seq","value":\{"intValue":"?(\d+)/.exec(line)?.[1])
+    return readdirSync(folder)
+      .filter((file) => file.endsWith('.jsonl'))
+      .flatMap((file) => readFileSync(join(folder, file), 'utf8').split('\n').filter(Boolean))
+      .sort((a, b) => sequence(a) - sequence(b))
+  }
+
+  /** A Log longer than the opening: the run's first records, thousands of another run's, then its last one. */
+  async function longLog() {
+    const run = await longRun()
+    const between = Array.from({ length: STRETCH + ALIGN }, (_, i) => records[i % records.length] as string)
+    return [...run.slice(0, -1), ...between, ...run.slice(-1)]
+  }
+
+  async function opened(failTraced: boolean) {
+    const log = await longLog()
+    const save = mock(async (_picture: string) => {})
+    const traced: Asked[] = []
+    const reading = createLiveReading({
+      env: { [LOG_SERVER_VARIABLE]: 'https://log.example', [READ_TOKEN_VARIABLE]: TOKEN },
+      keep: { load: async () => null, save },
+      fetchImpl: async (url, init) => {
+        const query = new URL(url).searchParams
+        const trace = query.get('trace')
+        if (trace !== null) {
+          traced.push({ url, headers: init.headers })
+          if (failTraced) throw new Error('socket hang up')
+        }
+        const after = Number(query.get('after'))
+        const page = log
+          .map((record, i) => ({ record, seq: i + 1 }))
+          .filter((line) => line.seq > after && (trace === null || line.record.includes(`"traceId":"${trace}"`)))
+          .slice(0, Number(query.get('limit')))
+        return new Response(page.map((line) => `{"seq":${line.seq},"record":${line.record}}\n`).join(''), {
+          headers: {
+            'vinaya-log-next-after': String(page.at(-1)?.seq ?? after),
+            'vinaya-log-last-seq': String(log.length)
+          }
+        })
+      }
+    })
+    const picture = parseLivePicture(JSON.stringify(await reading.picture()))
+    await reading.settled()
+    return { picture, save, traced }
+  }
+
+  it('is public with its start and both rounds, and the picture is saved as a whole one', async () => {
+    const { picture, save, traced } = await opened(false)
+    const task = picture?.repository.tasks.find((t) => t.task === 43)
+    expect(task?.startedAt).not.toBeNull()
+    expect(task?.rounds.map((round) => round.n)).toEqual([1, 2])
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(traced.length).toBeGreaterThan(0)
+    for (const { url, headers } of traced) {
+      expect(url.split('?')[0]).toBe(RECORDS)
+      expect(headers).toEqual({ authorization: `Bearer ${TOKEN}` })
+    }
+  })
+
+  it('whose earlier records cannot be read leaves the picture saved all the same', async () => {
+    const { picture, save, traced } = await opened(true)
+    expect(traced.length).toBeGreaterThan(0)
+    expect(picture?.repository.tasks.find((t) => t.task === 43)?.startedAt).toBeNull()
+    expect(picture?.repository.coverage.limits.map((limit) => limit.kind)).toContain('earlier-records-missing')
+    expect(save).toHaveBeenCalledTimes(1)
   })
 })
 

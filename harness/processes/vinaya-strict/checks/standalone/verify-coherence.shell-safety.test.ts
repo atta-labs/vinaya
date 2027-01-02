@@ -8,14 +8,14 @@ import { LEGACY_DOCTRINE_ROOT, LEGACY_TRANCHES_DIR } from '../../tools/legacy-pa
 
 /**
  * The two git readers spawn `git` with an argv array, never a shell string
- * (security pass round 3, MEDIUM 2).
+ * (a security finding).
  *
  * `listDirAtRef` and `readFileAtRef` interpolate a ref and a path into git's
  * own `<ref>:<path>` operand. One of those paths is assembled from a Milestone
  * title, which anyone with write access to the repo chooses; the refs are
  * code-supplied today, but the property that makes both safe is the spawn
- * form, not the current call sites — and call sites move, as this task's own
- * three enumeration rewrites show.
+ * form, not the current call sites — and call sites move, as
+ * three enumeration rewrites have shown.
  *
  * Each case feeds a live command-substitution payload through one of the two
  * sinks and asserts the command did not run. The final case is the instrument

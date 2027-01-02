@@ -11,7 +11,7 @@ import { LEGACY_PROJECT_DIR, LEGACY_TRANCHES_DIR } from '../tools/legacy-paths'
 /**
  * Unlike `retired-vocabulary.test.ts` (which proves the vitest suite's own
  * `grep -E` patterns against the real repo tree), this proves the pure,
- * zero-I/O `scanRetiredVocabulary` evaluator this task's CheckSpec adapter
+ * zero-I/O `scanRetiredVocabulary` evaluator the CheckSpec adapter
  * calls — synthetic in-memory files only, same charter as
  * `reader-resolvable-prose.test.ts`.
  */

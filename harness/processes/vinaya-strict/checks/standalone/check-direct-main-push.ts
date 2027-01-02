@@ -13,7 +13,7 @@
  *
  * Detection only, never mutation: on a violation this opens an incident Issue once for each SHA and exits
  * non-zero — it never reverts, force-pushes, or otherwise touches the
- * offending commit (Principal decision, brief §11).
+ * offending commit (a Principal decision).
  *
  * Usage: GITHUB_SHA=<sha> bun harness/processes/vinaya-strict/checks/standalone/check-direct-main-push.ts
  * Exit code: 0 (legitimate) or 1 (direct push detected / incident opened).

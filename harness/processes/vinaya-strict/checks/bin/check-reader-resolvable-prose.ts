@@ -396,8 +396,8 @@ function collectSpecFiles(root: string, specPaths: readonly string[]): string[] 
  * default set the way the product class has. Each `proseGates.sourceComments.globs`
  * entry is a repo-relative directory (or file) root, swept recursively for
  * `.ts` files the same way `collectProductScopeFiles` sweeps its own
- * list — "globs" names the config field (matching the brief's own
- * vocabulary for it), not a shell glob syntax this function implements.
+ * list — "globs" names the config field,
+ * not a shell glob syntax this function implements.
  */
 function collectSourceCommentFiles(root: string, globs: readonly string[]): string[] {
   const out: string[] = []

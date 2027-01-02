@@ -240,6 +240,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
   const runIdNow = (): string => bound.runId ?? deps.runId()
 
   const handles = new Map<string, { log: LogHandle; place: LocalCopyPlace }>()
+  /** The runs whose start this process wrote: a run it only carried on is not among them. */
+  const startedRuns = new Set<string>()
   function open(
     runId: string,
     repository?: string,
@@ -304,6 +306,7 @@ export function createRunRecorder(deps: RunRecorderDeps) {
           onEmit: (record: ReadableLogRecord) => {
             if (record.eventName === EVENT_NAMES.agentStarted)
               narrateRecord(startedRecordOf(record), record.spanContext?.spanId)
+            if (record.eventName === EVENT_NAMES.runStarted) startedRuns.add(runId)
             // Every record asks for a send; the sender coalesces the requests to one send per interval.
             sendSoon(place)
           }
@@ -395,6 +398,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
       bound.narrate = run.narrate
       bound.effort = run.effort
     },
+    /** Whether this process wrote the run's start, so the run is new: a run its local copy already held is carried on. */
+    startedHere: (runId: string = runIdNow()): boolean => startedRuns.has(runId),
     /** The run's handle, for every subject the harness writes through it; `undefined` while recording is off. A work reference names the task the records belong to when it is not the process's own. */
     handle(runId: string = runIdNow(), repository?: string, workRef?: string): LogHandle | undefined {
       try {

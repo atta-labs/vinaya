@@ -312,7 +312,7 @@ describe('compareEvidenceBlock — Group C is attested, never re-run (task 12, P
 
   it("an output line shaped like a command heading (or the old '$ ' delimiter) is never mistaken for a real command boundary — the Principal ruling PR open-2 fix", () => {
     // `bun run test`'s own progress output can print a line that starts
-    // with `$ ` — the exact ambiguity `open-2` closed by moving the
+    // with `$ ` — the exact ambiguity closed by moving the
     // boundary off fence contents entirely. A decoy heading-shaped line in
     // the output is equally inert: only the REAL rendered heading (one per
     // `GroupCCommandResult`) is ever a boundary.

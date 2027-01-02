@@ -2,7 +2,7 @@
  * Pure decision logic for the `token-collection-wired` check. No `fs`,
  * no `process.env` of its own — the caller
  * (`check-token-collection-wired.ts`) supplies the already-computed
- * `MeteringCapability`, task 1's `resolveMeteringCapability` probe run
+ * `MeteringCapability`, the `resolveMeteringCapability` probe run
  * against real `fs`/`process.env` deps.
  *
  * The pass/fail fact itself — `capable: true` passes; `no-transcript-

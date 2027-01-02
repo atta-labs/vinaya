@@ -30,8 +30,19 @@ export interface StagedRevision {
   readonly dir: string
   /** The number of lines of a file of the copy, or `null` when the path is not a file of it. */
   lineCount(path: string): number | null
+  /**
+   * A file of the copy: its text, and the path it really has inside the copy, which differs from the path
+   * asked for when a symbolic link stands on the way. `null` when the path is not a file of the copy.
+   */
+  readFile(path: string): StagedFile | null
   /** Removes the whole scratch folder; safe to call twice. */
   remove(): void
+}
+
+export interface StagedFile {
+  /** Relative to the copy's folder, with forward slashes. */
+  readonly path: string
+  readonly text: string
 }
 
 /** One extra read-only file: a path relative to the copy's folder, and its text. */
@@ -129,22 +140,29 @@ export function stageRevision(
     remove()
     throw new Error(`cannot stage revision ${revision}: ${error instanceof Error ? error.message : String(error)}`)
   }
+  const readStaged = (path: string): StagedFile | null => {
+    const file = resolve(dir, path)
+    if (!file.startsWith(dir + sep)) return null
+    try {
+      // A tracked symlink is not a file of the revision's tree: refuse it, and any path through one that leaves.
+      if (lstatSync(file).isSymbolicLink()) return null
+      const real = realpathSync(file)
+      const realDir = `${realpathSync(dir)}${sep}`
+      if (!real.startsWith(realDir)) return null
+      if (!statSync(file).isFile()) return null
+      return { path: real.slice(realDir.length).split(sep).join('/'), text: readFileSync(file, 'utf8') }
+    } catch {
+      return null
+    }
+  }
   return {
     root,
     dir,
     lineCount(path) {
-      const file = resolve(dir, path)
-      if (!file.startsWith(dir + sep)) return null
-      try {
-        // A tracked symlink is not a file of the revision's tree: refuse it, and any path through one.
-        if (lstatSync(file).isSymbolicLink()) return null
-        if (!realpathSync(file).startsWith(`${realpathSync(dir)}${sep}`)) return null
-        if (!statSync(file).isFile()) return null
-        return countLines(readFileSync(file, 'utf8'))
-      } catch {
-        return null
-      }
+      const file = readStaged(path)
+      return file === null ? null : countLines(file.text)
     },
+    readFile: readStaged,
     remove
   }
 }

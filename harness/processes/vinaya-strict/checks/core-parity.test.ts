@@ -7,11 +7,11 @@ import { coreCheckRegistry } from './registry'
 
 /**
  * Core parity: each core check's verdict agrees with its `bin/*` equivalent
- * on the same input. Covers brief-shape vs `bin/verify-brief.ts` — the case
- * §3/§9 name explicitly. Compares exit-code verdicts (pass/fail), not exact
+ * on the same input. Covers brief-shape vs `bin/verify-brief.ts`.
+ * Compares exit-code verdicts (pass/fail), not exact
  * message text — the two intentionally emit different shapes (JSON check
- * contract vs human text), by design (§2: "the existing bins do not honor
- * the error contract").
+ * contract vs human text), by design: the existing bins do not honor
+ * the error contract.
  */
 
 // tests/checks -> tests -> cli -> apps -> repo root. This was `../../../../..`
@@ -113,7 +113,7 @@ describe('core-parity: brief-shape vs bin/verify-brief.ts', () => {
     expect(binExit).toBe(0)
   })
 
-  // dev-review-loop-v1 task 1: on a non-task branch, the objectives checks
+  // On a non-task branch, the objectives checks
   // are the quick-lane rule — applying only when the body opts in with its
   // own `## Objectives` section. Neither entry point calls `gh` for this
   // case (no Issue to fetch), so this stays a pure, network-free agreement.

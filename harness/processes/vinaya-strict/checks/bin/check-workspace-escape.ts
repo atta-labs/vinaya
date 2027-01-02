@@ -28,15 +28,14 @@
  * reaching into `apps/cli/src/index.ts` via a constructed relative path,
  * structurally the same incident this check exists to catch) — a blocking
  * check on day one would fail this repo's own CI on that finding before
- * anyone has triaged fixing it, which is a separate task's surface, not
- * this one's.
+ * anyone has triaged fixing it, which is separate work.
  *
  * scope: full — the swept surface is every `.ts`/`.tsx` file under the
  * workspace packages, not just the PR's own changed-file list; a file left
  * untouched by a diff can still be the one that escapes.
  *
  * **`*.test.ts`/`*.test.tsx` are excluded from the swept surface entirely**
- * (O2, found live during the `0.24.0` release) — `findWorkspaceEscapes`'s own
+ * (found live during the `0.24.0` release) — `findWorkspaceEscapes`'s own
  * "KNOWN BLIND SPOT" (`workspace-escape.ts`) is a text scan reading a
  * string-literal test fixture as if it were a real call site, and this
  * repo's own `workspace-escape.test.ts` warns on itself every run for

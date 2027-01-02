@@ -708,6 +708,12 @@ const ROUND_AND_CHANGE_EVENTS: ReadonlySet<string> = new Set([
   'sent_back'
 ])
 
+/**
+ * The `round_started` events a resumed leg restates for its readers. Each is still narrated, but starts no round on
+ * the run's Log handle: the run may not be in that round, and the Developer's own turn records the start.
+ */
+export const restatedRoundStarts = new WeakSet<object>()
+
 /** Whether `event` is a run lifecycle event: one the process writes through the run's Log handle. */
 export function isRunLifecycleEvent(event: { kind?: unknown; event?: unknown }): boolean {
   return event.kind === 'dev_review_loop' && typeof event.event === 'string' && RUN_LIFECYCLE_EVENTS.has(event.event)

@@ -141,7 +141,7 @@ function sh(cmd: string): string {
  * this file, which only ever interpolate fixed literals or a
  * principal/CI-set `BASE_SHA`. A single-quoted `sh()` call here would let a
  * crafted filename (a stray `'`) break out of the quoting and run arbitrary
- * shell (security review, task 4). `base`/`path` are passed as
+ * shell (a security review finding). `base`/`path` are passed as
  * separate argv elements instead, so no value can ever reach a shell.
  */
 function shFile(cmd: string, args: string[]): string {
@@ -446,8 +446,8 @@ function runC7(only?: ReadonlySet<string>): void {
  * says it is.
  *
  * VINAYA:CLAIM: harness/processes/vinaya-strict/tools/reader-resolvable-prose.ts contains:export const PRODUCT_SLUG_SCOPE: readonly string[] = [
- * **Deliberately not `PRODUCT_SLUG_SCOPE`.** That export landed in `#436`
- * and this brief anticipated folding into it. It answers a different
+ * **Deliberately not `PRODUCT_SLUG_SCOPE`.** Folding into that export was
+ * the expected move, but it answers a different
  * question — which product paths a tranche slug is banned from — and is
  * narrower, carrying no retired core-package source entry at all. Reusing it
  * would silently shrink this corpus back below what the doctrine states and

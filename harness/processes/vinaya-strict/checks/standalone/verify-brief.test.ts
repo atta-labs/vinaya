@@ -12,7 +12,7 @@ import { FROZEN_BRIEF_MARKER } from '../../tools/legacy-markers'
  * covered in `src/brief-validation.test.ts` — this file only asserts routing.
  *
  * Live failure being regressed: a standalone fix brief on `fix/brain-tranche-href`
- * shipped with no §7 documentation-update list and CI stayed green, because the
+ * shipped with no documentation-update list and CI stayed green, because the
  * branch-only bypass exempted every non-`task/*` branch before any section check
  * ran.
  */
@@ -67,7 +67,7 @@ git worktree add .worktrees/fix/x -b fix/x origin/main
 covered by a stop condition, choose the most reasonable option.
 `
 
-/** The exact live failure shape: a real brief whose §7 documentation-update list is absent. */
+/** The exact live failure shape: a real brief whose documentation-update list is absent. */
 const FIX_BRIEF_NO_DOC_LIST = FIX_BRIEF.replace(/## Documentation-update list[\s\S]*?(?=## Stop conditions)/, '')
 
 /** An ordinary non-task PR body — the exemption the bypass exists to protect. */
@@ -132,7 +132,7 @@ const TASK_BRIEF_CLOSING_500 = FIX_BRIEF.replace(
 /**
  * A fake `gh` on PATH that names the repository and answers the tracker's comment read with exactly one
  * comment with `commentBody`, authored by `CONFIGURED_PRINCIPAL` —
- * `resolveNewestFrozenBrief` (task 4, Issue #483, O3) requires a
+ * `resolveNewestFrozenBrief` requires a
  * principal-authored comment, unlike the old raw marker-match this replaced.
  */
 function fakeGhWithComments(commentBody: string): string {
@@ -155,7 +155,7 @@ function fakeGhWithComments(commentBody: string): string {
   return `${dir}:${process.env.PATH}`
 }
 
-/** A complete task-branch brief closing Issue #12 — below `OBJECTIVES_SINCE_ISSUE` (404), so the Objectives fetch never fires and these tests exercise only `resolveGradedBody`'s own `gh` call. */
+/** A complete task-branch brief closing an Issue below `OBJECTIVES_SINCE_ISSUE`, so the Objectives fetch never fires and these tests exercise only `resolveGradedBody`'s own `gh` call. */
 const TASK_BRIEF_CLOSING_12 = FIX_BRIEF.replace(
   'git worktree add .worktrees/fix/x -b fix/x origin/main',
   'git worktree add .worktrees/task/iter/12 -b task/iter/12 origin/main'
@@ -195,7 +195,7 @@ describe('verify-brief — brief-shaped bodies are validated on any branch', () 
 
 describe('verify-brief — Objectives quick lane on a non-task branch (dev-review-loop-v1 task 1)', () => {
   it('does not force `## Objectives` onto a standalone brief that never had one', () => {
-    // Regression guard: FIX_BRIEF predates this task and carries no
+    // Regression guard: FIX_BRIEF carries no
     // `## Objectives` section — it must keep passing exactly as before.
     const { code } = runCli([], { BRANCH: 'fix/x', PR_BODY: FIX_BRIEF })
     expect(code).toBe(0)
@@ -243,7 +243,7 @@ describe('verify-brief — grades the dispatched Issue comment, not PR_BODY, on 
   it('grades the frozen brief Issue comment body instead of PR_BODY when the two disagree', () => {
     const commentBody = `<!-- ${FROZEN_BRIEF_MARKER.old}:v1 -->\nBrief hash: abc123\n${TASK_BRIEF_CLOSING_12}`
     const path = fakeGhWithComments(commentBody)
-    // PR_BODY carries only `Closes #12` — nothing else. If verify-brief
+    // PR_BODY carries only the `Closes` line — nothing else. If verify-brief
     // graded PR_BODY directly (the old behavior) this would fail on every
     // missing section; it must grade the Issue comment instead and pass.
     const { code, output } = runCli([], { BRANCH: 'task/iter/12', PR_BODY: 'Closes #12\n', PATH: path })
@@ -285,7 +285,7 @@ describe('verify-brief --body-file (authoring-time gate)', () => {
   })
 
   it('infers the branch from the brief Step 0 when no BRANCH is set', () => {
-    // Discriminating case (PR #631 review MINOR): asserting only that the fix
+    // Discriminating case: asserting only that the fix
     // brief exits 0 proves nothing — an inference that silently returned '' also
     // exits 0 (empty branch → no bypass → validated with `requireClosesN: false`
     // → passes). A brief whose Step 0 declares a TASK branch and carries no

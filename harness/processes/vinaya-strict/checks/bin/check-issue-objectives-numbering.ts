@@ -26,7 +26,7 @@ function main(): void {
   if (!body) process.exit(0)
 
   // An absent `gateCutovers.objectivesSinceIssue` resolves to `null` (no
-  // cutover — grade every Issue from 1, O1); this repo restates its own (O2).
+  // cutover — grade every Issue from 1); this repo restates its own.
   const { objectivesSinceIssue } = checkoutGateCutovers()
   const result = checkIssueObjectives(body, issueNumber, objectivesSinceIssue)
   if (result.status === 'pass') process.exit(0)

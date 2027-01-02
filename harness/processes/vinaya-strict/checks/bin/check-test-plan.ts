@@ -39,7 +39,7 @@ const CHECK_NAME = 'test-plan'
  * browser and ticking the box — so it is marked `pending: true` (see
  * `CheckSpec.principalOwed`'s doc comment) rather than left indistinguishable
  * from the structural case. `evaluateTestPlanGate` itself exposes no cause
- * field (its result type is unchanged, out of this task's surface), so the
+ * field, so the
  * class is read off its own message text, verbatim per that module's doc
  * comment. Returns `[]` for a `pass` result.
  */

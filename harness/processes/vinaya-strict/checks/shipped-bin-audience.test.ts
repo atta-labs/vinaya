@@ -5,7 +5,7 @@ import { CLI_CHECK_RING, GATE_AUDIENCE, isShipped, SHIPPED_BIN_AUDIENCE } from '
 import { CORE_CHECK_RING, coreCheckRegistry } from './registry.js'
 
 /**
- * The half of atta-labs/vinaya#186 that has to live here.
+ * The half of the "built but not registered" assertion that has to live here.
  *
  * `harness/processes/vinaya-strict/checks/bin/*` is where an adopter-runnable check executable
  * actually sits, so it is where "built but not registered" can hide — which is
@@ -175,7 +175,7 @@ describe('GATE_AUDIENCE.ring mirrors CORE_CHECK_RING — the only place both are
 
 describe('CLI_CHECK_RING mirrors CORE_CHECK_RING — the only place both are in scope at once', () => {
   // `registry-scaffold.ts` (the process module) reads CLI_CHECK_RING to place a stub row
-  // for an `harness/processes/vinaya-strict/checks/bin/` G2 candidate (Issue #307); `registry.ts`'s
+  // for an `harness/processes/vinaya-strict/checks/bin/` G2 candidate; `registry.ts`'s
   // `REGISTRY` pairing is the actual source of truth `CORE_CHECK_RING` derives
   // from. The process module cannot import `apps/cli` to check this itself (same
   // dependency-cycle constraint `GATE_AUDIENCE.ring` runs into above), so the

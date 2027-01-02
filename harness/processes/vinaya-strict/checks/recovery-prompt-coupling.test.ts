@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 
 /**
- * Issue #355, O3: the exhaustiveness switch in `check-dispatch-readiness.ts`
+ * The exhaustiveness switch in `check-dispatch-readiness.ts`
  * / `check-coherence.ts` guarantees every MEMBER of `DispatchBlockerClass` /
  * `CoherenceFailureCode` has a recovery arm — that is a property of the
  * TYPE. It says nothing about whether a producer that reuses an EXISTING
@@ -25,7 +25,7 @@ import { describe, expect, it } from 'bun:test'
  * invisible to this regex-based scan, exactly as `readCode()` there can only
  * see a literal `'gh'`/`"gh"` invocation, never one built by concatenation.
  * Every call site in `dispatch-gate.ts`/`coherence-checks.ts` today is a
- * literal (Traps to avoid: never widen the union with a catch-all member,
+ * literal (never widen the union with a catch-all member,
  * which would also remove the incentive to keep it that way) — this test
  * would need updating, not silently passing, the day one stops being.
  */

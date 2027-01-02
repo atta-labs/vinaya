@@ -12,24 +12,25 @@ import { reassertPrBodyPremise } from '../tools/premise-reassert-logic'
  * PR's own body — the one input a synthetic fixture the author also wrote
  * can never exercise, because the author's fixture agrees with the author's
  * mental model by construction (precedent:
- * `harness/processes/vinaya-strict/checks/test-plan-gate.test.ts`'s "a real PR's own body
- * (task 12, #387)").
+ * `harness/processes/vinaya-strict/checks/test-plan-gate.test.ts`'s case over a
+ * real pull request's own body).
  *
- * `pr-body-473.md` is PR #473's own live body, captured verbatim with
- * `gh pr view 473 --json body -q .body` — the machine-emitted
- * `VINAYA:EVIDENCE` block, the real `VINAYA:PREMISE` pins this task
+ * `pr-body-473.md` is the live body of the pull request that added this
+ * check, captured verbatim with
+ * `gh pr view --json body -q .body` — the machine-emitted
+ * `VINAYA:EVIDENCE` block, the real `VINAYA:PREMISE` pins that change
  * shipped, and the frozen brief pasted below in its `<details>` block
  * included. That last part is load-bearing the same way it was for the
  * precedent: the pasted reference brief's own `#### Premise pins` section
- * carries a DIFFERENT premise block (three `sha256` pins against files this
- * PR does not touch the same way), so a check reading anything but the
+ * carries a DIFFERENT premise block (three `sha256` pins against files that
+ * change does not touch the same way), so a check reading anything but the
  * anchored `VINAYA:PREMISE` section would grade the wrong pins.
  *
- * Captured as a point-in-time snapshot, not kept in sync with this PR's own
- * future edits — same as the precedent's `pr-body-393.md`, itself captured
+ * Captured as a point-in-time snapshot, not kept in sync with that pull
+ * request's future edits — same as the precedent's `pr-body-393.md`, itself captured
  * from an already-resolved PR rather than tracked live. Its job is to prove
  * `reassertPrBodyPremise` handles one real, fully-shaped forge body; it is
- * not an assertion about PR #473's current state, which moves on every push
+ * not an assertion about that pull request's current state, which moves on every push
  * this fixture does not.
  *
  * Runs with the REAL default file reader (rooted at the actual repo root
@@ -72,8 +73,8 @@ describe("reassertPrBodyPremise — a real PR's own body (round 1 review, PR #47
     // The reference copy of the brief in the `<details>` block carries its
     // own, different `Premise:` block (three `sha256` pins). If the check
     // read those too, they'd very likely fail (that copy's pin on
-    // `harness/processes/vinaya-strict/tools/pull-request/bin/open-pr.ts` describes a file this task's real
-    // diff never touches the way the brief originally assumed) and this
+    // `harness/processes/vinaya-strict/tools/pull-request/bin/open-pr.ts` describes a file that change's real
+    // diff never touches the way its brief originally assumed) and this
     // body would never pass.
     expect(LIVE).toContain(`<!-- ${REGION_PREFIX.old}:PREMISE:START -->`)
     expect(LIVE).toContain('#### Premise pins')

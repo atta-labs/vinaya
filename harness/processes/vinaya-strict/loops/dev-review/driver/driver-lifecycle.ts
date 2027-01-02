@@ -10,7 +10,7 @@ import {
   type ReconstructedJournal
 } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import { appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
-import { errorClassOf, isHandleEvent } from './round-assess.js'
+import { errorClassOf, isHandleEvent, restatedRoundStarts } from './round-assess.js'
 
 type Handle = NonNullable<ReturnType<ReturnType<typeof runRecorder>['handle']>>
 type RunPause = NonNullable<Parameters<Handle['run']['paused']>[0]>
@@ -165,8 +165,6 @@ export function writeRunLifecycleEvent(
   options: {
     runtimeDir?: () => string
     recorder?: Pick<ReturnType<typeof runRecorder>, 'handle'>
-    /** The round the run is in as this process starts or carries it on. */
-    round?: number
   } = {}
 ): boolean {
   if (!isHandleEvent(event)) return false
@@ -216,7 +214,6 @@ export function writeRunLifecycleEvent(
         ...(policy.max_rounds === undefined ? {} : { roundLimit: policy.max_rounds }),
         seats
       })
-      if (options.round !== undefined) startRoundOnHandle(where, options.round, options)
       break
     }
     case 'paused':
@@ -274,6 +271,7 @@ export function writeRunLifecycleEvent(
       break
     }
     case 'round_started': {
+      if (restatedRoundStarts.has(event)) break
       const number = numberOf(e.round)
       const startingCommit = textOf(e.base_head)
       if (number !== undefined)

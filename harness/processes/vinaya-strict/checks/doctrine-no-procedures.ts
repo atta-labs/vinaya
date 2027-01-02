@@ -1,10 +1,10 @@
 /**
- * Doctrine-no-procedures sweep — task 9's rule that
+ * Doctrine-no-procedures sweep — the rule that
  * doctrine prose describes no command sequence, made a check. `roles/*.md`
  * and `contracts/*.md` explain *what* a command sequence does and *why*;
  * they are not a runbook a reader executes verbatim, and a copy-pasted
- * sequence rots the moment the real command changes (found live: two of
- * this tranche's own PRs were blocked writing exactly this shape after the
+ * sequence rots the moment the real command changes (found live: two
+ * pull requests were blocked writing exactly this shape after the
  * rule was already known in prose).
  *
  * Zero I/O: every input (file paths + contents) is read by the adapter
@@ -45,7 +45,7 @@ function isCommandLine(line: string): boolean {
  * Anything else (`ts`, `js`, `yaml`, `json`, …) is a real illustration in
  * that language, not a command sequence — a two-line ` ```ts ` block with two
  * `export` statements is TypeScript, not shell, even though `export` is also
- * a shell builtin (round-2 ruling item 2, found live: this task's own
+ * a shell builtin (found live: a
  * `brief-validation.ts` excerpt in `state-machine.md` reads exactly this
  * way). A block outside this set never reaches the command-line count at
  * all — it is not a candidate, regardless of its content.

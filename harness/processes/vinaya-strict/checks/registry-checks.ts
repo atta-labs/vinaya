@@ -9,16 +9,16 @@
  * mirroring `coherence-checks.ts`'s shape exactly (plain executables,
  * deterministic pass/fail, no config conditionals).
  *
- * Rollout policy: G1 was report-only through its own rollout window; task 8
- * flipped it to blocking once the orphan backlog it existed to surface was
+ * Rollout policy: G1 was report-only through its own rollout window; it
+ * was flipped to blocking once the orphan backlog it existed to surface was
  * clean (0 findings against the real `enforcement.md` at the time of the
- * flip). G2 was report-only until this task, which found its
- * entire remaining backlog was not orphans at all — fourteen files were the
- * second physical form of an already-documented mechanism (`claimedCheckNames`
- * twin-form recognition, see `checkG2`'s own doc comment), and two more were
- * already `NON_GATE_BINS`-listed non-gate tooling — and flipped it to
- * blocking in the same task, on the same reasoning: a permanent `'info'`
- * finding on every run trains its readers to ignore it. G3–G6 are blocking
+ * flip). G2 was report-only until its backlog was closed: none of the
+ * remaining entries was an orphan. Fourteen files were the second physical
+ * form of an already-documented mechanism (`claimedCheckNames` twin-form
+ * recognition, see `checkG2`'s own doc comment), and two more were already
+ * `NON_GATE_BINS`-listed non-gate tooling. G2 was then flipped to blocking on
+ * the same reasoning: a permanent `'info'` finding on every run trains its
+ * readers to ignore it. G3–G6 are blocking
  * (`'fail'` on any violation). G7 is blocking too, and dormant (`'info'`, no
  * findings) when the caller has no enforcement map to hand it.
  */
@@ -100,10 +100,10 @@ export function findUnshippedHookRefs(docs: HookScanFile[], shipped: ReadonlySet
 /**
  * G1 — every row's non-empty `implementation` resolves on disk, and — when the
  * caller supplies `hookRefs` — every hook script the doctrine names is shipped
- * (`findUnshippedHookRefs`). Blocking as of task 8 (re-graded from
+ * (`findUnshippedHookRefs`). Blocking (re-graded from
  * report-only: eleven permanent `info` findings on every run had become
- * indistinguishable from silence, which is how the gap this tranche closes
- * stayed invisible; the report-only window had already cleared the backlog it
+ * indistinguishable from silence, which is how the gap stayed
+ * invisible; the report-only window had already cleared the backlog it
  * existed to surface).
  */
 export function checkG1(
@@ -158,7 +158,7 @@ const NON_GATE_BIN_NAMES: readonly string[] = NON_GATE_BINS
  *   (`shipped-bin-audience.test.ts` asserts every name in a `shippedAs`
  *   array shares that one ring). One file genuinely ships as two checks at
  *   two different rings — `GATE_AUDIENCE`'s shape cannot say that without a
- *   type change out of this task's surface.
+ *   type change.
  *
  * Each entry names the ALREADY-DOCUMENTED row (by its `Action`/`CI check`
  * column text) that covers this candidate's mechanism, so a reader can go
@@ -185,7 +185,7 @@ const NON_GATE_HOOK_SCRIPTS: readonly string[] = ['.claude/hooks/track-transcrip
  * standalone form and an `harness/processes/vinaya-strict/checks/bin/check-*.ts`
  * CLI-registered form — but a row's `implementation` cell holds exactly one
  * path (`GateRow.implementation: string`). Naming only one form orphaned
- * the other on every one of 14 checks this task found live: not a missing
+ * the other on every one of 14 checks found live: not a missing
  * row, but the SAME fact (this mechanism is documented) read through a
  * string-equality test too narrow to see its own second form. `claimedCheckNames`
  * already derives the `coreCheckRegistry()` name either physical shape
@@ -197,10 +197,10 @@ const NON_GATE_HOOK_SCRIPTS: readonly string[] = ['.claude/hooks/track-transcrip
  * A `NON_GATE_BINS`-listed standalone bin (`report-tokens.ts`,
  * `eval-agent-compliance.ts`, …) and a listed non-gate hook script
  * (`track-transcript.sh`) implement no gate of their own — per the doctrine
- * this task also writes (`enforcement.md`), the honest fix for a candidate
+ * states in `enforcement.md`, the honest fix for a candidate
  * that names no row is that this gate stops asking, never an invented row.
  *
- * Blocking as of this task (re-graded from report-only: the twin-form gap
+ * Blocking (re-graded from report-only: the twin-form gap
  * above was G2's entire non-scaffold-placeholder backlog, and closing it
  * rather than merely explaining it away is what makes a 0-finding G2 run
  * mean something again).
@@ -260,7 +260,7 @@ export function checkG3(ring0Rows: GateRow[], crossingFiles: string[]): Registry
 /**
  * G4 — every `#NNN` cited in enforcement.md's body resolves in the forge.
  * `resolveFn` wraps `gh issue view`/`gh pr view` (caller injects). Blocking.
- * Broad reading (brief): every `#`-prefixed 3-or-more-digit number
+ * Broad reading: every `#`-prefixed 3-or-more-digit number
  * occurring anywhere in the body is checked, not just ones near keywords
  * like "incident" — an incomplete keyword net would create a
  * false-negative gap. The current repo's real citations are all 3-4
@@ -365,8 +365,8 @@ function claimedCheckNames(implementation: string): string[] {
 
 /**
  * G6 — every row doctrine marks `product` must actually resolve to a
- * `coreCheckRegistry()` entry ("claimed checks must ship" — the parity gate
- * this task exists for). `registeredCheckNames` is caller-injected
+ * `coreCheckRegistry()` entry ("claimed checks must ship" — the parity
+ * gate). `registeredCheckNames` is caller-injected
  * (`coreCheckRegistry().map(s => s.name)`, from `apps/cli`, which
  * the process package cannot import without closing a dependency cycle — same
  * reasoning `gate-audience.ts` documents for `GATE_AUDIENCE` itself).
