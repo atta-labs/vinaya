@@ -33,6 +33,7 @@ import { TaskTerminal } from './task-terminal'
 import {
   lastSignClass,
   lastSignText,
+  notBegun,
   nowClass,
   PULL_REQUEST_WORDS,
   ROW_EDGES,
@@ -91,7 +92,7 @@ function TaskList({
                   className='flex w-full flex-col gap-1.5'
                 >
                   <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
-                    {taskSentence(row.task.title)}
+                    {taskSentence(row.task.title, row.task.task)}
                   </Text>
                   <span className='flex items-center gap-2'>
                     <span className='flex gap-0.5'>
@@ -256,6 +257,12 @@ function facts(row: BoardRow, now: number): [string, string][] {
   const { task } = row
   const tokens = taskTokens(task)
   const sources = task.sources ?? []
+  // Before anything ran, only what the start's record says is known.
+  if (notBegun(task))
+    return [
+      ['Task', `${row.repository} #${task.task}`],
+      ...(task.machine ? ([['Machine', task.machine]] as [string, string][]) : [])
+    ]
   return [
     ['Task', `${row.repository} #${task.task}`],
     ...(task.group ? ([['Batch', task.group]] as [string, string][]) : []),
@@ -287,6 +294,7 @@ function Picked({
   const readFor = links?.readTerminal
   const read = useMemo(() => readFor?.(repository, task.task), [readFor, repository, task.task])
   const rounds = [...task.rounds].sort((a, b) => b.n - a.n)
+  const waiting = notBegun(task)
   const open = (
     <>
       Open task
@@ -305,7 +313,7 @@ function Picked({
               tone='foreground'
               className='m-0 min-w-0 flex-1 wrap-anywhere'
             >
-              {taskSentence(task.title)}
+              {taskSentence(task.title, task.task)}
             </Heading>
             {href ? (
               <Button asChild variant='outline' size='sm'>
@@ -325,10 +333,11 @@ function Picked({
             )}
           </div>
           <Text as='p' size='md' className='m-0'>
-            <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+            {/* before anything ran, the line stands where the rounds do */}
+            {waiting ? null : <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>}{' '}
             <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
           </Text>
-          <Stations task={task} now={now} animated={animated} />
+          {waiting ? null : <Stations task={task} now={now} animated={animated} />}
           <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 @min-[720px]/picked:grid-cols-4'>
             {facts(row, now).map(([term, value]) => (
               <DescriptionItem key={term} term={term} termTone='muted' stacked>
@@ -344,7 +353,7 @@ function Picked({
           {rounds.length === 0 ? (
             <FrameSurface className='px-5 py-4'>
               <Text size='sm' tone='muted' className='m-0'>
-                No rounds recorded.
+                {waiting ? task.nowLine : 'No rounds recorded.'}
               </Text>
             </FrameSurface>
           ) : (

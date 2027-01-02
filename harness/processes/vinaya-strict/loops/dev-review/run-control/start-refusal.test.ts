@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CommandRecord, RecordScope } from '@harness/kernel/log/outside-log'
 import {
@@ -139,6 +141,45 @@ describe('the record of a start', () => {
         throw new Error('the Log is not writable')
       })
     ).not.toThrow()
+  })
+})
+
+describe('the record of a start, through the real writer into a Log folder', () => {
+  /** Every record a process of its own writes for one start, read back from the folder under its own home. */
+  function recordsOfStart(subject: Parameters<typeof recordStart>[0]): string {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-start-title-'))
+    try {
+      const repo = join(root, 'repo')
+      mkdirSync(join(repo, '.git'), { recursive: true })
+      writeFileSync(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/widgets.git\n')
+      const { VINAYA_TASK: _task, VINAYA_RUNTIME_DIR: _runtime, ...env } = process.env
+      const module = JSON.stringify(join(import.meta.dir, 'start-refusal'))
+      const child = spawnSync(
+        process.execPath,
+        ['-e', `require(${module}).recordStart(${JSON.stringify(subject)}, null)`],
+        { cwd: repo, env: { ...env, HOME: root }, encoding: 'utf8' }
+      )
+      expect(child.status).toBe(0)
+      return readdirSync(root, { recursive: true, encoding: 'utf8' })
+        .filter((name) => name.endsWith('.logs.jsonl'))
+        .map((name) => readFileSync(join(root, name), 'utf8'))
+        .join('')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  test("writes a known title in the field a run's own records use", () => {
+    const records = recordsOfStart({ issue: 41, title: 'A task with a title' })
+    expect(records).toContain('vinaya.command.completed')
+    expect(records).toContain('vinaya.work.title')
+    expect(records).toContain('A task with a title')
+  })
+
+  test('writes the record as before when no title is known', () => {
+    const records = recordsOfStart({ issue: 41 })
+    expect(records).toContain('vinaya.command.completed')
+    expect(records).not.toContain('vinaya.work.title')
   })
 })
 

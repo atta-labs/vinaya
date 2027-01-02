@@ -226,9 +226,12 @@ export function standingOf(task: TaskPicture, now: number | null, limits: Silenc
   const { pause, handoff, infrastructureHandoff, stop, endedReady, exit, change } = task.signals
   // The loop's own record that the pull request ended is the whole truth of the task: nothing after it competes.
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
-  // A refused start has no run, so silence says nothing of it.
-  const { refusal } = task.signals
-  if (refusal) return { state: 'needs_a_look', amber: false, reason: refusalSentence(refusal.kind), decision: null }
+  // A refused start and a failed one have no run, so silence says nothing of them.
+  const { start } = task.signals
+  if (start?.as === 'refused')
+    return { state: 'needs_a_look', amber: false, reason: refusalSentence(start.kind), decision: null }
+  if (start?.as === 'failed')
+    return { state: 'needs_a_look', amber: false, reason: START_FAILED_REASON, decision: null }
   const caused = pause?.cause === undefined ? null : causeReason(pause.code, pause.cause)
   const reset = usageWaitOf(task)
   const waitingForReset = reset !== null && (now ?? task.lastSign) <= usageWaitUntil(task, reset)
@@ -295,8 +298,8 @@ function readyWaitsFor(task: TaskPicture): string | null {
 const isReady = (task: TaskPicture): boolean => task.signals.endedReady && readyWaitsFor(task) === null
 
 function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; command: string | null } {
-  // The record of a refusal does not say what starts the task again.
-  if (task.signals.refusal) return { whoActs: PRINCIPAL, command: null }
+  // Neither a refusal's record nor a failed start's says what starts the task again.
+  if (task.signals.start && task.signals.start.as !== 'starting') return { whoActs: PRINCIPAL, command: null }
   // an approved task that lacks its pull request or a passed check asks for no ruling
   const pr = state === 'needs_a_look' && task.signals.endedReady ? null : task.pr
   switch (state) {
@@ -408,6 +411,12 @@ function refusalSentence(kind: string): string {
   return `the start was refused ${words}`
 }
 
+/** The line of a task known only from a start that went on. */
+const STARTING_LINE = 'Starting. Its first round begins soon.'
+
+/** Why a task whose start command failed before its run wrote anything needs a look. The record says no more. */
+const START_FAILED_REASON = 'the start failed before the first round'
+
 /** A code as a plain sentence, or as recorded when no sentence is known. A missing code stays missing. */
 export function reasonSentence(code: string | null): string | null {
   if (code === null) return null
@@ -501,7 +510,7 @@ function nowLineOf(
     case 'presumed_dead':
       return `No sign of life for ${limitWords(limits.deadMs)} or more, and no exit recorded.`
     case 'needs_a_look':
-      if (task.signals.refusal && standing.reason !== null) return `${capital(standing.reason)}.`
+      if (task.signals.start && standing.reason !== null) return `${capital(standing.reason)}.`
       if (task.signals.endedReady && task.signals.over && standing.reason?.startsWith('Approved.'))
         return standing.reason
       // The driver's leaving says less of why the task waits than the pause that is still open.
@@ -520,6 +529,7 @@ function nowLineOf(
           : `The usage limit reset at ${at}. Waiting for the loop to resume.`
       }
       if (standing.amber) return `No sign of life for ${limitWords(limits.quietMs)} or more.`
+      if (task.signals.start?.as === 'starting') return STARTING_LINE
       // The round's end can be recorded after the pause, so a run retrying after a pause keeps the pause's line.
       const retried = pause?.cause === undefined ? openPauseLine(task) : pauseLine(pause.code, pause.cause)
       const missing = task.signals.endedReady ? readyWaitsFor(task) : null
@@ -982,6 +992,12 @@ const SAFE_WORD = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 const safeWord = (value: unknown): string | null => (typeof value === 'string' && SAFE_WORD.test(value) ? value : null)
 
 const DEVELOPER_SEAT = 'developer'
+
+/** The records with which a run sets to work. */
+const STARTS_WORK: ReadonlySet<string> = new Set([E.runStarted, E.roundStarted, E.agentStarted])
+
+/** The records that say nothing a run has written: a command's own record, and a run's signs about its writing. */
+const NOT_OF_A_RUN: ReadonlySet<string> = new Set([E.commandCompleted, E.alive, E.retried])
 
 /** The stop rules the Log records, and the stop condition each one is on the board. */
 const CONDITION_OF_RULE: Record<string, string> = {
@@ -1630,9 +1646,12 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   }
   // Neither a review's own end span nor its verdicts say that a driver which exited is at work again.
   const keepsExit = record.name === E.exited || reviewSpan || (vibe && record.name === E.reviewVerdicts)
-  // A driver's leaving also stands against what was recorded before it and delivered after it.
+  // A driver's leaving also stands against what was recorded before it and delivered after it, and against what the
+  // same process still writes while it ends. A new leg is a new process, or starts work.
   const left = !vibe && driverLeft(signals.exit) ? signals.exit?.recordedAt : undefined
-  if (!keepsExit && !late && !(left && beforeLoopResume(event, left))) signals.exit = null
+  const ending =
+    left !== undefined && record.writerId !== null && record.writerId === left.writerId && !STARTS_WORK.has(record.name)
+  if (!keepsExit && !late && !ending && !(left && beforeLoopResume(event, left))) signals.exit = null
   /** Notes this end of a vibe review's run and returns the word its end records give so far. */
   const noteReviewEnd = (): string | null => {
     const word = pair?.word ?? safeWord(a[A.errorType])
@@ -2275,6 +2294,16 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
 const READ_PAST: ReadonlySet<string> = new Set([E.changeReverted, E.changeIncident])
 
 /**
+ * Whether the task holds nothing but what its start says: nothing read of it at all, an earlier start, or only an agent
+ * session's own records while it is held off the board.
+ */
+function knownByStartAlone(known: TaskPicture | undefined, held: TaskPicture | undefined): boolean {
+  if (held !== undefined && held.signals.change === null && held.lateOnly !== 'work') return true
+  const before = known ?? held
+  return before === undefined || before.signals.start !== undefined
+}
+
+/**
  * Reads one record of the Log's OpenTelemetry model into the picture. A record at a position already read changes
  * nothing but the repeat count. Every record of a run moves its task's last sign, the two-minute sign of life
  * included (a refused start, which is no run, moves none of a task shown for another reason); only `tick` moves silence into amber and presumed dead. State is worked out against the picture's own
@@ -2310,7 +2339,11 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const holds = known === undefined && (endRecord ? heldEnded !== false : isSessionRecord(record) && heldSessionOnly)
   const lateOnly = lateOnlyAfter(known ?? held, record, read.silence?.deadMs ?? DEFAULT_SILENCE.deadMs)
   let task = known ?? held ?? newTask(id, event.receivedAt)
-  task = withoutRefusal(task)
+  const started = isStartedStart(record) && knownByStartAlone(known, held)
+  // A refusal ends at the task's next record. A start that went on, or failed, ends when a run writes of the task.
+  const { start } = task.signals
+  if (start && (start.as === 'refused' || started || (!NOT_OF_A_RUN.has(record.name) && !isSessionRecord(record))))
+    task = withoutStart(task)
   // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
   // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
   if (
@@ -2328,6 +2361,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const swept = isSweptSessionEnd(record)
   const wasReady = isReady(task)
   if (!swept) task = withReadyRound(readOtelRecord(task, record, event))
+  task = withStart(task, record, event, started)
   const { lateOnly: _before, ...unmarked } = task
   task = { ...unmarked, ...(lateOnly === undefined ? {} : { lateOnly }) }
   task = { ...task, lastSign: Math.max(task.lastSign, event.receivedAt) }
@@ -2361,16 +2395,42 @@ function isRefusedStart({ name, attributes }: OtelRecord): boolean {
   return name === E.commandCompleted && attributes[A.action] === 'task_start' && attributes[A.result] === 'refused'
 }
 
-/** The task with no refused start: neither its signal nor the wait it opened, which counts in no total. */
-function withoutRefusal(task: TaskPicture): TaskPicture {
-  if (!task.signals.refusal) return task
-  const { refusal: _gone, ...signals } = task.signals
+/** The record of a start that went on, right before its run. */
+function isStartedStart({ name, attributes }: OtelRecord): boolean {
+  return name === E.commandCompleted && attributes[A.action] === 'task_start' && attributes[A.result] === 'ok'
+}
+
+/** The record a `task run` command that ended with an error writes of its own end; it names no task. */
+function isFailedStartCommand({ name, attributes }: OtelRecord): boolean {
+  return (
+    name === E.commandCompleted &&
+    attributes[A.action] === 'cli_command' &&
+    attributes[A.target] === 'task run' &&
+    attributes[A.result] === 'error'
+  )
+}
+
+/** The task with what this record says of its start: starting, or failed when the command of that start ended in error. */
+function withStart(task: TaskPicture, record: OtelRecord, event: RecordEvent, started: boolean): TaskPicture {
+  const { start } = task.signals
+  if (started) {
+    const signal = { as: 'starting' as const, trace: record.traceId, at: recordTime(event) }
+    return { ...task, signals: { ...task.signals, start: signal } }
+  }
+  if (start?.as !== 'starting' || start.trace !== record.traceId || !isFailedStartCommand(record)) return task
+  return { ...task, signals: { ...task.signals, start: { ...start, as: 'failed' } } }
+}
+
+/** The task with nothing said of its start: neither the signal nor the wait it opened, which counts in no total. */
+function withoutStart(task: TaskPicture): TaskPicture {
+  if (!task.signals.start) return task
+  const { start: _gone, ...signals } = task.signals
   return { ...task, signals: { ...signals, wait: null } }
 }
 
 /**
- * A refused start. It is the state of a task the picture holds nothing else of, an earlier refusal or an agent
- * session's own records apart. Any other task keeps its row as it is and gets the terminal line alone. The record's
+ * A refused start. It is the state of a task the picture holds nothing else of, an earlier refusal, a failed start or
+ * an agent session's own records apart. Any other task keeps its row as it is and gets the terminal line alone. The record's
  * trace is no run, so it joins neither the task's runs nor `loops`.
  */
 function reduceRefusedStart(picture: Picture, event: RecordEvent, id: number): Picture {
@@ -2380,28 +2440,28 @@ function reduceRefusedStart(picture: Picture, event: RecordEvent, id: number): P
   const before = known ?? held
   // A task that left the board is still held by the runs `loops` remembers.
   if (before === undefined && Object.values(picture.loops).includes(id)) return picture
-  const sessionOnly = held !== undefined && held.signals.change === null && held.lateOnly !== 'work'
-  if (before !== undefined && before.signals.refusal === undefined && !sessionOnly) {
+  // A start that went on is still coming up, so a refusal beside it changes nothing in its row.
+  if (before !== undefined && (!knownByStartAlone(known, held) || before.signals.start?.as === 'starting')) {
     const read = addTerminal(before, event)
     return known === undefined
       ? { ...picture, held: { ...picture.held, [String(id)]: read } }
       : { ...picture, tasks: picture.tasks.map((t) => (t.task === id ? read : t)) }
   }
 
-  const start = before ?? newTask(id, event.receivedAt)
-  const earlier = start.signals.refusal
-  const refusal =
+  const from = before ?? newTask(id, event.receivedAt)
+  const earlier = from.signals.start
+  const start: TaskPicture['signals']['start'] =
     earlier && beforeLoopResume(event, earlier.at)
       ? earlier
-      : { kind: safeWord(record.attributes[A.errorType]) ?? 'other', at: recordTime(event) }
+      : { as: 'refused', kind: safeWord(record.attributes[A.errorType]) ?? 'other', at: recordTime(event) }
   const lateOnly = lateOnlyAfter(before, record, picture.silence?.deadMs ?? DEFAULT_SILENCE.deadMs)
-  const { lateOnly: _before, ...unmarked } = start
+  const { lateOnly: _before, ...unmarked } = from
   let task: TaskPicture = {
     ...unmarked,
     ...(lateOnly === undefined ? {} : { lateOnly }),
-    machine: machineName(record.resource[A.osType]) ?? start.machine,
-    lastSign: Math.max(start.lastSign, event.receivedAt),
-    signals: { ...start.signals, refusal }
+    machine: machineName(record.resource[A.osType]) ?? from.machine,
+    lastSign: Math.max(from.lastSign, event.receivedAt),
+    signals: { ...from.signals, start }
   }
   task = addTerminal(withWait(task, event.receivedAt), event)
   const settled = settle(task, picture.now, picture.silence, picture.timeZone)

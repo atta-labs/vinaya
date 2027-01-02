@@ -83,7 +83,7 @@ const Merged = memo(function Merged({ entry, now }: { entry: MergedEntry; now: n
     <span className='grid grid-cols-[auto_1fr_auto] items-center gap-3 py-1.5'>
       <TaskStateIcon state='merged' size='lg' />
       <Text as='span' size='md' className='line-clamp-2 min-w-0'>
-        {task.title ? taskSentence(task.title) : `Task ${task.task}`}
+        {taskSentence(task.title, task.task)}
       </Text>
       <Text as='span' size='sm' tone='muted'>
         {task.prStateSince && now ? ageText(now, task.prStateSince) : ''}

@@ -11,7 +11,7 @@ export type ForgeRecord = Parameters<LogHandle['forge']['validated']>[0]
 export type ForgeRefusalRecord = Parameters<LogHandle['forge']['refused']>[0]
 
 /** Where a record belongs when the process works for more than one task: the task a task tool acts on. */
-export type RecordScope = { task?: number; runId?: string }
+export type RecordScope = { task?: number; runId?: string; title?: string }
 
 let warned = false
 
@@ -35,7 +35,8 @@ function through<T>(scope: RecordScope | undefined, write: (log: LogHandle) => T
     const handle = runRecorder().handle(
       scope?.runId,
       undefined,
-      scope?.task === undefined ? undefined : String(scope.task)
+      scope?.task === undefined ? undefined : String(scope.task),
+      scope?.title
     )
     return handle === undefined ? undefined : write(handle)
   } catch (error) {

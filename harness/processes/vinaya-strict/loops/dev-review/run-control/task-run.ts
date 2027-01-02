@@ -45,7 +45,7 @@ import {
 } from './task-run-engine.js'
 import { type AgentVendor, type DispatchEffort, isAgentVendor, terminateChildWithGrace } from '../dispatch/dispatch.js'
 import {
-  developerBranchFor as realDeveloperBranchFor,
+  developerBranchAndTitleFor as realDeveloperBranchAndTitleFor,
   findOpenPrForBranch as realFindOpenPrForBranch
 } from '../driver/developer-dispatch.js'
 import {
@@ -197,6 +197,12 @@ export type RunTaskOutcome = EngineTaskResult
  * Injection seam for `harness/processes/vinaya-strict/tests/lib/task-run.test.ts` — same convention
  * `dispatch-task.ts`'s own `DispatchTaskDeps`/`PrepareTaskDeps` already use.
  */
+/** A developer's branch, alone or with the task's title. */
+export type DeveloperBranch = string | { branch: string; title?: string | undefined }
+
+const branchAndTitle = (read: DeveloperBranch): { branch: string; title?: string | undefined } =>
+  typeof read === 'string' ? { branch: read } : read
+
 export type RunTaskDeps = {
   /** The pause of this computer, read before the task is prepared. */
   hostPause?: () => HostPause | null
@@ -211,7 +217,8 @@ export type RunTaskDeps = {
   prepareIssueTask: (input: { issue: number }) => Promise<PrepareTaskResult>
   assembleAndRenderBrief: (tranche: string, taskId: string) => Promise<AssembleAndRenderBriefResult>
   assembleAndRenderBriefForIssue: (issueNumber: number) => Promise<AssembleAndRenderBriefResult>
-  developerBranchFor: (issueNumber: number) => string | Promise<string>
+  /** The developer's branch, with the task's title when the read that derived the branch gave one. */
+  developerBranchFor: (issueNumber: number) => DeveloperBranch | Promise<DeveloperBranch>
   findOpenPrForBranch: (branch: string) => OpenPrRef | null
   /**
    * True only when this task's driver lock names a
@@ -460,7 +467,7 @@ export const defaultRunTaskDeps: RunTaskDeps = {
   prepareIssueTask: realPrepareIssueTask,
   assembleAndRenderBrief: realAssembleAndRenderBrief,
   assembleAndRenderBriefForIssue: realAssembleAndRenderBriefForIssue,
-  developerBranchFor: realDeveloperBranchFor,
+  developerBranchFor: (issueNumber) => realDeveloperBranchAndTitleFor(issueNumber),
   findOpenPrForBranch: realFindOpenPrForBranch,
   isDriverAlive: realIsDriverAlive,
   hasPauseState: realHasPauseState,
@@ -618,7 +625,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     reported ??
     (explicitModel !== undefined ? 'command-line' : resolvedModel !== undefined ? 'agent-class' : 'agent-default')
   console.error(`vinaya task run: ${taskLabel} — ${describeModelResolution(modelSource, resolvedModel)}`)
-  const branch = await deps.developerBranchFor(issue)
+  const { branch, title } = branchAndTitle(await deps.developerBranchFor(issue))
 
   // This check-then-act read has a real, accepted race window — two
   // concurrent `runTask` calls for the same task can both read no open PR
@@ -681,14 +688,14 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     deps.engine,
     () => {
       deps.recordRunner?.(issue, 'vinaya-engine')
-      deps.recordStart?.(startedSubject(input, issue, branch), null)
+      deps.recordStart?.({ ...startedSubject(input, issue, branch), ...(title ? { title } : {}) }, null)
     }
   )
   return { exitCode, task: issue, branch, prUrl: null, prNumber: null, finalDecision: null }
 }
 
 /** The task that did start, by both its addresses when both are known: the branch names the tranche of a task given by its Issue. */
-function startedSubject(input: RunTaskInput, issue: number, branch: string): StartSubject {
+function startedSubject(input: RunTaskInput, issue: number, branch: string): Exclude<StartSubject, { batch: string }> {
   if ('tranche' in input) return { tranche: input.tranche, n: input.n, issue }
   const identity = parseTaskBranchIdentity(branch)
   return identity?.kind === 'tranche' ? { tranche: identity.tranche, n: identity.taskId, issue } : { issue }
@@ -969,7 +976,7 @@ async function widenSurfaceBeforeRun(
     issue = input.issue
   }
 
-  const openPr = deps.findOpenPrForBranch(await deps.developerBranchFor(issue))
+  const openPr = deps.findOpenPrForBranch(branchAndTitle(await deps.developerBranchFor(issue)).branch)
   const { escalationId } = widenSurfaceEscalationOf(issue, label, widen.readFacts(issue), openPr?.number ?? null)
 
   // The run that follows the widening starts on the Engine, which cannot continue a run the removed runner recorded:

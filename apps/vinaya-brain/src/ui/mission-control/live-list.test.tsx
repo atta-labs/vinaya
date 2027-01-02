@@ -8,6 +8,7 @@ import { act, createElement, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control/connection'
+import { TaskDrawer, TaskPageView } from '@vinaya/ui'
 import type { AdviceSessionView, CoverageView, StatusView, TaskView } from '@/lib/mission-control/protocol'
 import { taskView } from '@/server/mission-control/projection'
 import { BrainAppHeaderView } from '@/ui/header'
@@ -152,12 +153,12 @@ describe('the live list rows', () => {
     expect(out.match(/data-task-row/g)).toHaveLength(2)
   })
 
-  it('shows the recorded title, or "Task" with the label when none was recorded', () => {
+  it('shows the recorded title, or the task by its number when none was recorded', () => {
     const out = html(stateOf([repo('widgets', [task(1, { title: 'Ship it' }), task(2, { title: null })])]))
     expect(out).toContain('Ship it')
     const untitled = out.split('data-task="2"')[1] ?? ''
     expect(untitled).toContain('data-cell="title"')
-    expect(untitled).toContain('>Task</span>')
+    expect(untitled).toContain('>Task 2</span>')
     expect(untitled).toContain(facts('acme/widgets', 2, 'opus', 'machine unknown'))
   })
 
@@ -1877,5 +1878,140 @@ describe('the mock engine', () => {
     expect(page.lines.map((l) => l.n)).toEqual([...page.lines.map((l) => l.n)].sort((a, b) => a - b))
     const rest = await read(page.next)
     expect(rest !== 'failed' && rest !== 'not-found' && rest.lines.length).toBe(0)
+  })
+})
+
+describe('a task nothing has run yet', () => {
+  const STARTING = 'Starting. Its first round begins soon.'
+  const FAILED = 'The start failed before the first round.'
+  const UNKNOWN_FACT = /unknown|not recorded|not started|none yet|No rounds recorded/i
+
+  /** One command record of a start, as the reading takes it: the start names the task, its command's end does not. */
+  const command = (position: number, attributes: Record<string, string>) => ({
+    position,
+    receivedAt: NOW + position,
+    record: {
+      kind: 'event' as const,
+      name: E.commandCompleted,
+      traceId: 'run',
+      spanId: 'span',
+      parentSpanId: null,
+      startTime: null,
+      time: String(BigInt(NOW + position) * 1_000_000n),
+      attributes,
+      resource: {},
+      seq: null,
+      writerId: null,
+      eventId: null,
+      provenance: 'reported' as const,
+      source: 'test'
+    }
+  })
+  const view = (failed: boolean): TaskView => {
+    let picture = reduceRecord(
+      emptyPicture(),
+      command(1, {
+        [A.workRef]: '5',
+        [A.workTitle]: 'A task that begins',
+        [A.action]: 'task_start',
+        [A.target]: 'issue:5',
+        [A.result]: 'ok'
+      })
+    )
+    if (failed)
+      picture = reduceRecord(
+        picture,
+        command(2, { [A.action]: 'cli_command', [A.target]: 'task run', [A.result]: 'error' })
+      )
+    const read = picture.tasks[0]
+    if (!read) throw new Error('The start record did not produce a task')
+    return taskView(read)
+  }
+
+  /** What the panel, the page and the drawer each write of one task. */
+  async function drawn(shown: TaskView): Promise<{ panel: string; page: string; drawer: string }> {
+    const page = renderToStaticMarkup(
+      createElement(TaskPageView, {
+        repository: 'acme/widgets',
+        taskNumber: shown.task,
+        task: shown,
+        now: NOW,
+        backHref: '/'
+      })
+    ).replace(/<[^>]*>/g, ' ')
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost/' })
+    const noop = new Proxy({}, { get: () => () => {} })
+    dom.window.HTMLCanvasElement.prototype.getContext = (() => noop) as never
+    const g = globalThis as Record<string, unknown>
+    const globals = {
+      window: dom.window,
+      document: dom.window.document,
+      navigator: dom.window.navigator,
+      HTMLElement: dom.window.HTMLElement,
+      Node: dom.window.Node,
+      Element: dom.window.Element,
+      Event: dom.window.Event,
+      MutationObserver: dom.window.MutationObserver,
+      requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+      cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+      getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+      ResizeObserver: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+      IS_REACT_ACT_ENVIRONMENT: true
+    }
+    const saved = Object.keys(globals).map((key) => [key, g[key]] as const)
+    Object.assign(g, globals)
+    const container = dom.window.document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    try {
+      dom.window.localStorage.setItem('vinaya-board-view', 'console')
+      const state = stateOf([repo('widgets', [shown])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      const panel = container.querySelector('[data-console-task]')?.textContent ?? ''
+      await act(async () =>
+        root.render(
+          createElement(TaskDrawer, {
+            repository: 'acme/widgets',
+            task: shown,
+            now: NOW,
+            open: true,
+            onClose: () => {}
+          })
+        )
+      )
+      const drawer = dom.window.document.querySelector('[data-slot="sheet-content"]')?.textContent ?? ''
+      return { panel, page, drawer }
+    } finally {
+      await act(async () => root.unmount())
+      for (const [key, value] of saved) {
+        if (value === undefined) delete g[key]
+        else g[key] = value
+      }
+    }
+  }
+
+  it('says it is starting where the rounds stand, and no unknown fact', async () => {
+    for (const text of Object.values(await drawn(view(false)))) {
+      expect(text).toContain('A task that begins')
+      expect(text).toContain(STARTING)
+      expect(text).not.toMatch(UNKNOWN_FACT)
+    }
+  })
+
+  it('says that a failed start failed', async () => {
+    for (const text of Object.values(await drawn(view(true)))) {
+      expect(text).toContain(FAILED)
+      expect(text).not.toContain(STARTING)
+      expect(text).not.toMatch(UNKNOWN_FACT)
+    }
+  })
+
+  it('reads a task that worked and has no rounds as before', async () => {
+    const worked = task(6, { startedAt: NOW - MIN, nowLine: 'Running.' })
+    const { panel, page, drawer } = await drawn(worked)
+    for (const text of [panel, page, drawer]) expect(text).toContain('No rounds recorded.')
   })
 })

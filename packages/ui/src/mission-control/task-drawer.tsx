@@ -40,7 +40,7 @@ import { WaitingNotice } from './waiting-notice'
 import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { type Detail, Details } from './task-panel'
 import { TaskTerminal } from './task-terminal'
-import { ADVICE_AGENTS, adviceDecision, adviceVerdict } from './task-words'
+import { ADVICE_AGENTS, adviceDecision, adviceVerdict, notBegun } from './task-words'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -147,7 +147,8 @@ function ReviewerResult({ reviewer }: { reviewer: ReviewerView | undefined }) {
 
 function Rounds({ task, now }: { task: TaskView; now: number }) {
   const tableId = useId()
-  if (task.rounds.length === 0) return <StatePanel size='line' state='empty' title='No rounds recorded.' />
+  if (task.rounds.length === 0)
+    return <StatePanel size='line' state='empty' title={notBegun(task) ? task.nowLine : 'No rounds recorded.'} />
 
   const roles = new Set(task.reviewerRoles)
   for (const round of task.rounds) {
@@ -254,7 +255,7 @@ function Standing({ task }: { task: TaskView }) {
       <StatusMark kind='task' state={task.state} animated={!paused} whole />
       <span className='flex items-center gap-2'>
         {/* a number recorded with no state is a pull request all the same: only its state is not known */}
-        {task.prState !== null || task.pr === null ? (
+        {!notBegun(task) && (task.prState !== null || task.pr === null) ? (
           <StatusMark kind='pull-request' state={task.prState ?? 'none'} />
         ) : null}
         {task.pr === null ? null : prHref ? (
@@ -319,8 +320,8 @@ export function TaskSummary({
           </NextLink>
         ) : (
           <span>#{task.task}</span>
-        )}{' '}
-        · {task.model ?? 'model unknown'}
+        )}
+        {notBegun(task) ? null : ` · ${task.model ?? 'model unknown'}`}
       </span>
       {title}
       <Standing task={task} />
@@ -332,6 +333,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
   const taskHref = links?.taskHref?.(repository, task.task) ?? null
   const readFor = links?.readTerminal
   const taskNumber = task.task
+  const waiting = notBegun(task)
   // One reader per task: a new function each render would restart the terminal's polling every tick.
   const readTerminal = useMemo(() => readFor?.(repository, taskNumber), [readFor, repository, taskNumber])
 
@@ -357,7 +359,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
               task={task}
               title={
                 <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
-                  {taskSentence(task.title)}
+                  {taskSentence(task.title, task.task)}
                 </SheetTitle>
               }
             />
@@ -388,7 +390,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
             <TabsList aria-label='Task details' className='overflow-x-auto'>
               <TabsTrigger value='story'>Story</TabsTrigger>
               <TabsTrigger value='rounds'>Rounds</TabsTrigger>
-              <TabsTrigger value='usage'>Usage</TabsTrigger>
+              {waiting ? null : <TabsTrigger value='usage'>Usage</TabsTrigger>}
               {readTerminal ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
             </TabsList>
             <TabsContent value='story' className='mt-4 flex flex-col gap-4'>
@@ -397,7 +399,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
                 Rounds
               </Text>
               <Rounds task={task} now={now} />
-              <Usage task={task} now={now} />
+              {waiting ? null : <Usage task={task} now={now} />}
             </TabsContent>
             <TabsContent value='rounds' className='mt-4'>
               <Rounds task={task} now={now} />
