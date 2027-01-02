@@ -1349,6 +1349,44 @@ describe('the connected list', () => {
     }
   })
 
+  it('scrolls only the rounds of the picked task, and draws its surfaces as cards', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    try {
+      const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      const rounds = container.querySelector('[aria-label="Rounds"]') as HTMLElement
+      // only where there is room for two columns: there the overview takes the pane's height, and each column scrolls
+      const wide = '@min-[720px]/picked:'
+      for (const column of [rounds, rounds.nextElementSibling as HTMLElement]) {
+        expect(column.className.split(' ')).toContain(`${wide}overflow-y-auto`)
+        expect(column.className.split(' ')).not.toContain('overflow-y-auto')
+      }
+      const grid = rounds.parentElement as HTMLElement
+      expect(grid.className).toContain(`${wide}h-[calc(100cqh-`)
+      expect(grid.className.split(' ')).toContain(`${wide}grid-rows-1`)
+      const pane = container.querySelector('[aria-label="Picked task"]') as HTMLElement
+      expect(pane.className.split(' ')).toContain('[container:picked/size]')
+      const surfaces = [...container.querySelectorAll('[data-slot="frame-surface"]:not([data-texture])')]
+      expect(surfaces.length).toBeGreaterThan(0)
+      for (const surface of surfaces) {
+        expect(surface.className.split(' ')).toContain('bg-card')
+        expect(surface.className.split(' ')).toContain('border')
+      }
+      // the list's heading and the tabs stand on one line
+      const heading = container.querySelector('[aria-label="Task list"] [role="group"] > div') as HTMLElement
+      const bar = container.querySelector('[data-slot="frame-bar"]') as HTMLElement
+      for (const head of [heading, bar]) expect(head.className.split(' ')).toContain('h-12')
+      // the list's box cuts at its edge, so a row draws its focus and picked lines inside
+      const row = container.querySelector('[data-task-row]') as HTMLElement
+      expect(row.className.split(' ')).toContain('-outline-offset-2')
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  })
+
   it('shows Line alone, with no view switch, in a narrow window that kept Console', async () => {
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
