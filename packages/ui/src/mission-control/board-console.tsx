@@ -123,6 +123,9 @@ function TaskList({
   )
 }
 
+/** The facts that stand as tiles of their own, beside the now line. */
+const TOP_FACTS = ['Checks', 'Pull request']
+
 function facts(row: BoardRow, now: number): [string, string][] {
   const { task } = row
   const tokens = taskTokens(task)
@@ -162,6 +165,11 @@ function Picked({
   const readFor = links?.readTerminal
   const read = useMemo(() => readFor?.(repository, task.task), [readFor, repository, task.task])
   const rounds = [...task.rounds].sort((a, b) => b.n - a.n)
+  const all = facts(row, now)
+  const shown = [
+    ...all.filter(([term]) => TOP_FACTS.includes(term)),
+    ...all.filter(([term]) => !TOP_FACTS.includes(term))
+  ]
   const open = (
     <>
       Open task
@@ -169,11 +177,11 @@ function Picked({
     </>
   )
   return (
-    <div className='flex min-w-0 flex-col gap-2' data-console-task={task.task}>
+    <div className='flex min-h-full min-w-0 flex-col gap-2' data-console-task={task.task}>
       <Heading level={3} className='sr-only'>
         {taskSentence(task.title)}
       </Heading>
-      <Tabs defaultValue='overview' className='min-w-0'>
+      <Tabs defaultValue='overview' className='flex min-w-0 flex-1 flex-col'>
         <div className='sticky top-0 z-20 flex items-end justify-between gap-3 bg-secondary px-1.5 pt-1.5'>
           <TabsList aria-label='Task detail' className='flex-1'>
             <TabsTrigger value='overview'>Overview</TabsTrigger>
@@ -198,40 +206,72 @@ function Picked({
           )}
         </div>
         <TabsContent value='overview' className='mt-2 flex flex-col gap-2'>
-          <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
-            {rounds.length === 0 ? (
-              <FrameSurface className='px-5 py-4'>
-                <Text size='sm' tone='muted' className='m-0'>
-                  No rounds recorded.
-                </Text>
+          <div className='grid grid-cols-2 gap-2 @min-[720px]/picked:grid-cols-4'>
+            <FrameSurface className={cn('col-span-2 px-3.5 py-3', ROW_EDGES[task.state])}>
+              <Text as='p' size='md' className='m-0'>
+                <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+                <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
+              </Text>
+            </FrameSurface>
+            {shown.slice(0, 2).map(([term, value]) => (
+              <FrameSurface key={term} className='px-3.5 py-3'>
+                <DescriptionList>
+                  <DescriptionItem term={term} termTone='muted' stacked>
+                    {value}
+                  </DescriptionItem>
+                </DescriptionList>
               </FrameSurface>
-            ) : (
-              rounds.map((round) => (
-                <RoundCard
-                  key={round.n}
-                  wide
-                  round={round}
-                  lasted={roundLasted(task, round, now)}
-                  now={countedTo(task, now)}
-                  runStartedAt={task.startedAt}
-                  timeZone={task.timeZone}
-                />
-              ))
-            )}
+            ))}
           </div>
-          <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
-            <Text as='p' size='md' className='m-0'>
-              <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
-              <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
-            </Text>
-            <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 @min-[720px]/picked:grid-cols-4'>
-              {facts(row, now).map(([term, value]) => (
-                <DescriptionItem key={term} term={term} termTone='muted' stacked>
-                  {value}
-                </DescriptionItem>
-              ))}
-            </DescriptionList>
-          </FrameSurface>
+          <div className='grid grid-cols-1 gap-2 @min-[720px]/picked:grid-cols-4'>
+            <div
+              className='flex min-w-0 flex-col gap-2 @min-[720px]/picked:col-span-3'
+              aria-label='Rounds'
+              role='group'
+            >
+              {rounds.length === 0 ? (
+                <FrameSurface className='flex-1 px-5 py-4'>
+                  <Text size='sm' tone='muted' className='m-0'>
+                    No rounds recorded.
+                  </Text>
+                </FrameSurface>
+              ) : (
+                rounds.map((round) => (
+                  <RoundCard
+                    key={round.n}
+                    wide
+                    round={round}
+                    lasted={roundLasted(task, round, now)}
+                    now={countedTo(task, now)}
+                    runStartedAt={task.startedAt}
+                    timeZone={task.timeZone}
+                  />
+                ))
+              )}
+            </div>
+            <FrameSurface className='px-3.5 py-3'>
+              <DescriptionList className='grid grid-cols-2 gap-3 @min-[720px]/picked:grid-cols-1'>
+                {shown.slice(2).map(([term, value]) => (
+                  <DescriptionItem key={term} term={term} termTone='muted' stacked>
+                    {value}
+                  </DescriptionItem>
+                ))}
+              </DescriptionList>
+            </FrameSurface>
+          </div>
+          {read ? (
+            // the latest lines take whatever height the tiles above leave, and scroll in their own box
+            <FrameSurface className='flex min-h-48 min-w-0 flex-1 basis-0 flex-col p-3'>
+              <TaskTerminal
+                repository={repository}
+                task={task.task}
+                read={read}
+                embedded
+                fill
+                timeZone={task.timeZone}
+              />
+            </FrameSurface>
+          ) : null}
         </TabsContent>
         {read ? (
           <TabsContent value='terminal' className='mt-2 [&_[data-test-count]]:top-12'>
@@ -277,19 +317,28 @@ export function ConsoleView({
       style={{ height }}
       data-board-part='console'
     >
-      <ScrollBox as='section' aria-label='Task list' className='min-h-0 overflow-y-auto rounded-xl -outline-offset-2'>
-        <TaskList rows={rows} picked={keyOf(row)} now={now} onPick={setPick} />
-      </ScrollBox>
-      {/* a box of its own for each task, so a pick shows it from the top */}
-      <ScrollBox
-        as='section'
-        key={keyOf(row)}
-        aria-label='Picked task'
-        className='@container/picked min-h-0 min-w-0 overflow-y-auto rounded-xl -outline-offset-2'
-        data-scroll-box=''
-      >
-        <Picked row={row} now={now} links={links} onOpen={onOpen} />
-      </ScrollBox>
+      {/* the list and the picked task each stand in a container of their own, with the page between them */}
+      <Frame className='flex min-h-0 flex-col' data-console-pane='list'>
+        <ScrollBox
+          as='section'
+          aria-label='Task list'
+          className='min-h-0 flex-1 overflow-y-auto rounded-xl -outline-offset-2'
+        >
+          <TaskList rows={rows} picked={keyOf(row)} now={now} onPick={setPick} />
+        </ScrollBox>
+      </Frame>
+      <Frame className='flex min-h-0 min-w-0 flex-col' data-console-pane='task'>
+        {/* a box of its own for each task, so a pick shows it from the top */}
+        <ScrollBox
+          as='section'
+          key={keyOf(row)}
+          aria-label='Picked task'
+          className='@container/picked min-h-0 min-w-0 flex-1 overflow-y-auto rounded-xl -outline-offset-2'
+          data-scroll-box=''
+        >
+          <Picked row={row} now={now} links={links} onOpen={onOpen} />
+        </ScrollBox>
+      </Frame>
     </div>
   )
 }

@@ -1267,10 +1267,11 @@ describe('the connected list', () => {
       const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
       await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
       const console = container.querySelector('[data-board-part="console"]') as HTMLElement
-      expect([...console.children].map((column) => column.getAttribute('aria-label'))).toEqual([
-        'Task list',
-        'Picked task'
-      ])
+      // each column is a container of its own, and none wraps them both
+      expect(
+        [...console.children].map((pane) => pane.querySelector('[aria-label]')?.getAttribute('aria-label'))
+      ).toEqual(['Task list', 'Picked task'])
+      expect([...console.children].map((pane) => pane.getAttribute('data-console-pane'))).toEqual(['list', 'task'])
       expect(container.querySelector('[data-board-part="feed"]')).toBeNull()
       expect(container.querySelector('[aria-label="Open the live feed"]')).not.toBeNull()
     } finally {
