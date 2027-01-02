@@ -25,8 +25,8 @@ const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..')
  *   naming the retired role, in order to refuse a request for it and point
  *   the caller at `planner`.
  * - `harness/processes/vinaya-strict/tools/task-contract/dispatch-task.ts` — quotes `doctrine/process.md`'s own
- *   Phase 5 verbatim, and the retired doctrine root is out of this task's surface (task
- *   4's doctrine rewrite); editing the quote to disagree with the doctrine
+ *   Phase 5 verbatim, and the retired doctrine root belongs to the doctrine,
+ *   not to this code; editing the quote to disagree with the doctrine
  *   it quotes would be the actual regression.
  */
 const SCAN_ROOTS = ['harness/processes/vinaya-strict', 'apps/cli/src', 'harness/kernel']

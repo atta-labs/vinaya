@@ -5675,8 +5675,8 @@ export async function dispatchRole(
     // `'exit'` (below) can fire before the LAST already-in-flight `'data'`
     // chunk from the DIRECT child is delivered — the OS process-exit
     // notification and the pipe's own data delivery are two independent
-    // event sources, and nothing orders one ahead of the other (CI, round
-    // 3: observed live as an intermittent empty `usage`/`resumeId` on a
+    // event sources, and nothing orders one ahead of the other (observed live
+    // in CI as an intermittent empty `usage`/`resumeId` on a
     // vendor that had already flushed a complete line before exiting).
     // `STDOUT_DRAIN_GRACE_MS` gives that last chunk a bounded chance to
     // land before `stdoutBuf` is read for `usage`/`resumeId` — resolved

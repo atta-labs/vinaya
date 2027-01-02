@@ -528,8 +528,8 @@ export async function fetchDeveloperStop(
 
 /**
  * Pure: the NEWEST principal-authored `vinaya:brief:v<k>` comment among
- * `comments`, or `null` — unit-testable with no `gh` call. task
- * 4 widened this from a `v1`-only lookup to
+ * `comments`, or `null` — unit-testable with no `gh` call. The lookup covers
+ * every version, not only `v1`, through
  * `@attalabs/process-vinaya`'s `resolveNewestFrozenBrief`, the single resolver
  * every frozen-brief reader (this loop, `resolveIssueObjectives` below, and
  * `check-brief-shape.ts`'s own Issue-comment read) now shares — a

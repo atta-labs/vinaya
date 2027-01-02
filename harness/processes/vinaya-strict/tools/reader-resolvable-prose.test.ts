@@ -23,8 +23,8 @@ import {
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../..')
 
 /**
- * The retired tranche-file directory's `completed/` is legitimately absent in this repo (task
- * 4's ratified boundary — attalabs' operational archive, not doctrine).
+ * The retired tranche-file directory's `completed/` is legitimately absent in this repo: it is
+ * attalabs' operational archive, not doctrine.
  * These tests' subject is the pattern's matching behavior — fires on a
  * legacy slug, does not fire on a substring inside a longer token, reports
  * only the slug — not this repo's own archive contents, so the corpus is a

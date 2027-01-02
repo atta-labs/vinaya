@@ -1122,8 +1122,8 @@ export function packagesNamedIn(text: string): string[] {
 /**
  * Whether `text` names a test-shaped path under workspace directory
  * `consumerDir` (e.g. `apps/cli`, `packages/sources`) — either a real
- * `*.test.<ext>` FILE, or a bare `tests`/`specs` DIRECTORY reference (task
- * 17, O6: `brief-render.ts`'s `renderSection4` names the latter, never a
+ * `*.test.<ext>` FILE, or a bare `tests`/`specs` DIRECTORY reference
+ * (`brief-render.ts`'s `renderSection4` names the latter, never a
  * file, whenever `boundaryNarrowsSurface` hides individual files from §4's
  * Modify list — a directory-only brief must never fail the validator its
  * own renderer produces). Segment equality for the directory form, the same
