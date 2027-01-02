@@ -229,8 +229,8 @@ export function ConfigurationView({
             <div className='flex items-center gap-3 md:hidden'>
               <Button
                 variant='ghost'
-                size='icon'
-                className='-ml-2 size-11'
+                size='icon-touch'
+                className='-ml-2'
                 aria-label='All settings'
                 onClick={() => setMenu(true)}
               >

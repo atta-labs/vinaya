@@ -36,6 +36,8 @@ const buttonVariants = cva(
         'icon-xs': "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
         'icon-sm': 'size-8 rounded-md',
         'icon-lg': 'size-10 rounded-md',
+        // a sign alone that a finger can take below the wide screen
+        'icon-touch': 'size-11 lg:size-9',
         // a whole block of content as the button: as tall as it is, text wrapping and left-aligned, no padding
         block: 'h-auto items-stretch justify-start whitespace-normal p-0 text-left font-normal leading-normal'
       }
