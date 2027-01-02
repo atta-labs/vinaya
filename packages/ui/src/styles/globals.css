@@ -139,7 +139,8 @@
 }
 
 /* The accent and the warning as ink. In the light scheme both hues are too pale for words and small signs, so there they
-   are mixed toward the foreground; the dark scheme takes them as they are. `text-*-ink` is for words and signs,
+   are mixed toward the foreground; the dark scheme takes them as they are. The warning is mixed in `oklab`, which has no
+   hue angle, so it stays amber whatever hue the foreground is written with. `text-*-ink` is for words and signs,
    `bg-*-ink` for a fill that carries small words in `--background`, or a small mark. A drawing, a large light or a focus
    line keeps the plain colour. */
 @utility text-ring-ink {
@@ -155,13 +156,13 @@
   }
 }
 @utility text-warning-ink {
-  color: color-mix(in oklch, var(--warning) 60%, var(--foreground));
+  color: color-mix(in oklab, var(--warning) 60%, var(--foreground));
   @variant dark {
     color: var(--warning);
   }
 }
 @utility bg-warning-ink {
-  background-color: color-mix(in oklch, var(--warning) 60%, var(--foreground));
+  background-color: color-mix(in oklab, var(--warning) 60%, var(--foreground));
   @variant dark {
     background-color: var(--warning);
   }

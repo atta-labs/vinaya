@@ -76,6 +76,14 @@ While the loop waits for a usage-limit reset, the pause's own `infrastructure` q
 
 The reason of a task with an open question to a person is, in this order: the open pause's recorded cause; the sentence of the open pause's reason code; the sentence for the kind of the question (`authority`, `product`, `strategy` or `handoff`). A code the reading does not keep has no sentence of its own, and a pause that has ended says nothing. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:function ownSentence( -->
 
+**The line of a waiting task** says why the task waits. It comes from the open pause and the open question, never from the story's newest line, which can be the end of a round. The loop writes that end after the pause, and a record can arrive in either order. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:function openPauseLine( -->
+
+- A task that needs you, with a pause that records no cause, reads “The loop paused for a person:” and the words of the pause's code. With no words for a code it reads the sentence of the task's reason, or “Waiting for a person.” A pause with a recorded cause reads its cause's reason.
+- A task that needs a look, stopped itself or is running with a pause still open reads that pause's line. The line says whether a person or the loop acts where the code tells that. A pause that names no reason claims neither. Once the driver has left, other than to wait out its pause or restart, a pause left to the loop gives no line, since nothing will resume it: the line says how the driver left, or why the task stopped.
+- A vibe review that asked for a change adds that the session that made the change acts next. One with a reviewer's question open adds that a person decides.
+
+Wording a pause code moves no task. The codes for refused work, a confirmed blocker, an unanswered call to GitHub and GitHub's request limit, read with no cause, leave the task in the state of a code the reading does not know. So does a pause that names no reason. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:const WORDS_ONLY_PAUSE_CODES -->
+
 ## Time
 
 The driver records a heartbeat at most every five minutes, and an open run's writer records a sign of life itself after two minutes with nothing written. Every record of a run, the sign of life included, moves its task's last sign; only a tick moves silence, so a record's arrival alone never turns a task amber or dead. At a tick, a running task silent for five minutes or more shows its amber warning. Silent for ten minutes or more, twice the heartbeat interval, with no exit recorded, it is presumed dead. A picture may carry a repository's own two limits (`silence`); the states, the now line and the warnings then use those instead of five and ten minutes. Before the first tick there is no silence.

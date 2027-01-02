@@ -23,8 +23,11 @@ export type NarrationLine = { kind: NarrationKind; text: string }
 
 const UNKNOWN_CAUSE_WORDS = 'a step could not be carried out and the cause is not known'
 
-/** Why the loop stops or pauses, in words, and whether a person has to act. A reason absent from this table reads as paused, with its code. */
-const REASONS: Record<string, { words: string; person: boolean }> = {
+/**
+ * Why the loop stops or pauses, in words, and whether a person has to act: `person` is `null` where the code alone does
+ * not tell. A reason absent from this table reads as paused, with its code.
+ */
+const REASONS: Record<string, { words: string; person: boolean | null }> = {
   escalation: { words: 'a role escalated a question', person: true },
   approved_repairs_spent: { words: 'the approved repair turns ran out without a green CI', person: true },
   ready_push_failed: { words: 'the ready push failed three consecutive times', person: true },
@@ -50,7 +53,15 @@ const REASONS: Record<string, { words: string; person: boolean }> = {
   developer_turn_needs_ruling: { words: 'the Developer needs a ruling', person: true },
   developer_turn_rejected: { words: "the Developer's turn result was rejected", person: true },
   developer_turn_stale: { words: "the Developer's turn result was stale", person: true },
-  developer_turn_no_adapter: { words: 'no adapter could run the Developer', person: true }
+  developer_turn_no_adapter: { words: 'no adapter could run the Developer', person: true },
+  developer_refusal_cap: { words: "the Developer's work was refused too many times", person: true },
+  developer_blocked_recovery: {
+    words: 'the Developer reported a blocker, and the run checked that it is real',
+    person: false
+  },
+  developer_forge_outage: { words: 'GitHub did not answer the Developer', person: false },
+  developer_rate_limited: { words: "GitHub's request limit stopped the Developer", person: false },
+  halt: { words: 'the pause names no reason', person: null }
 }
 
 /**
@@ -162,7 +173,7 @@ export function reasonWaitsOn(
   cause: string | null = null
 ): 'person' | 'loop' | null {
   const known = reasonOf(reasonCode, fallbackReason, cause)
-  if (!known) return null
+  if (!known || known.person === null) return null
   return known.person ? 'person' : 'loop'
 }
 
@@ -183,6 +194,7 @@ export function pausedLine(
 ): NarrationLine {
   const known = reasonOf(reasonCode, fallbackReason, cause)
   if (known) {
+    if (known.person === null) return { kind: 'paused', text: `The loop paused: ${known.words}.` }
     return known.person
       ? { kind: 'blocked', text: `The loop paused for a person: ${known.words}.` }
       : { kind: 'paused', text: `The loop paused itself: ${known.words}.` }
@@ -269,7 +281,9 @@ export function roundEndedLine(detail: {
         ? ['information', 'changes requested']
         : detail.outcome === 'escalated'
           ? ['blocked', 'a role escalated, a person has to decide']
-          : ['information', 'ended']
+          : detail.outcome === 'stopped'
+            ? ['information', 'stopped before it was complete']
+            : ['information', 'ended']
   return {
     kind,
     text: `${label} ended${took ? ` after ${took}` : ''}: ${words}.${detail.confidence ? ` ${detail.confidence}` : ''}`
