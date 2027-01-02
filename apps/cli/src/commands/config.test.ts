@@ -1,13 +1,24 @@
 /**
- * `vinaya config list` and `vinaya config get`, run as a person runs them, on a temporary repository whose default
- * branch a stand-in `gh` answers for.
+ * `vinaya config list`, `get`, `set` and `unset`, run as a person runs them, on a temporary repository whose default
+ * branch a stand-in `gh` answers for. The question is asked in-process, where a terminal can be stood in for.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { planSettingChange } from '@harness/workflow/integration/cli-services.js'
+import { configSetCommand, configUnsetCommand } from './config'
 
 const ENTRY = join(import.meta.dir, '..', 'index.ts')
 
@@ -227,5 +238,197 @@ describe('vinaya config', () => {
     expect(unknown.stderr).toContain('is not a setting')
     expect(config(['list', '--all']).status).toBe(2)
     expect(config(['get']).status).toBe(2)
+  })
+})
+
+describe('vinaya config set and unset', () => {
+  // Laid out as a person writes it, so that the difference is one line.
+  const team = `${JSON.stringify(TEAM, null, 2)}\n`
+  const own = `${JSON.stringify(OWN, null, 2)}\n`
+  const teamFile = () => join(repo, 'vinaya.config.json')
+  const ownFile = () => join(repo, 'vinaya.config.local.json')
+  const text = (path: string) => readFileSync(path, 'utf-8')
+  const held = (path: string) => JSON.parse(text(path))
+
+  function reset(): void {
+    writeFileSync(teamFile(), team)
+    writeFileSync(ownFile(), own)
+  }
+
+  function unchanged(): void {
+    expect(text(teamFile())).toBe(team)
+    expect(text(ownFile())).toBe(own)
+  }
+
+  afterAll(() => {
+    writeFileSync(teamFile(), JSON.stringify(TEAM))
+    writeFileSync(ownFile(), JSON.stringify(OWN))
+  })
+
+  /** The command in this process, with a terminal whose person gives `answer`. */
+  async function asked(command: typeof configSetCommand, args: string[], answer: boolean | null) {
+    const out: string[] = []
+    const questions: string[] = []
+    const write = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk))
+      return true
+    })
+    const error = spyOn(console, 'error').mockImplementation((line) => {
+      out.push(`${line}\n`)
+    })
+    const cwd = process.cwd()
+    const saved = { VINAYA_ROLE: process.env.VINAYA_ROLE, PATH: process.env.PATH, HOME: process.env.HOME }
+    process.chdir(repo)
+    delete process.env.VINAYA_ROLE
+    Object.assign(process.env, { PATH: env.PATH, HOME: env.HOME })
+    try {
+      await command(args, planSettingChange, {
+        isTerminal: () => true,
+        confirm: async (question) => {
+          questions.push(question)
+          // Nothing is written before the answer.
+          unchanged()
+          return answer
+        }
+      })
+      return { out: out.join(''), questions, code: Number(process.exitCode ?? 0) }
+    } finally {
+      process.exitCode = 0
+      process.chdir(cwd)
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      write.mockRestore()
+      error.mockRestore()
+    }
+  }
+
+  test("shows the difference, asks, then writes the team's file after a yes", async () => {
+    reset()
+    const set = await asked(configSetCommand, ['reviewPolicy.maxRounds', '4'], true)
+    expect(set.questions).toEqual(['Write this change?'])
+    expect(set.out).toMatch(/^- +"maxRounds": 3$/m)
+    expect(set.out).toMatch(/^\+ +"maxRounds": 4$/m)
+    expect(set.out).toContain('Nothing was committed.')
+    expect(set.code).toBe(0)
+    expect(held(teamFile()).reviewPolicy.maxRounds).toBe(4)
+    expect(text(ownFile())).toBe(own)
+
+    reset()
+    expect((await asked(configUnsetCommand, ['reviewPolicy.maxRounds'], true)).code).toBe(0)
+    expect(held(teamFile()).reviewPolicy).toEqual({})
+    expect(text(ownFile())).toBe(own)
+  })
+
+  test('writes your own file on request, setting and unsetting', async () => {
+    reset()
+    expect((await asked(configSetCommand, ['factoryMode', 'false', '--own'], true)).code).toBe(0)
+    expect(held(ownFile()).factoryMode).toBe(false)
+    expect(text(teamFile())).toBe(team)
+
+    reset()
+    expect(config(['unset', 'factoryMode', '--own', '--yes']).status).toBe(0)
+    expect(held(ownFile())).toEqual({ dispatch: { agent: 'codex' } })
+    expect(text(teamFile())).toBe(team)
+  })
+
+  test('writes nothing after a no, with no answer, or with no terminal and no --yes', async () => {
+    reset()
+    for (const args of [
+      ['reviewPolicy.maxRounds', '4'],
+      ['factoryMode', 'false', '--own']
+    ]) {
+      const no = await asked(configSetCommand, args, false)
+      expect(no.out).toContain('Nothing was written.')
+      expect(no.code).toBe(0)
+      expect((await asked(configSetCommand, args, null)).code).toBe(1)
+      const run = config(['set', ...args])
+      expect(run.status).toBe(1)
+      expect(run.stdout).toContain('@@')
+      expect(run.stderr).toContain('no terminal')
+    }
+    expect((await asked(configUnsetCommand, ['factoryMode', '--own'], false)).code).toBe(0)
+    unchanged()
+  })
+
+  test('names the file a linked team file is written through to, before it asks', async () => {
+    const target = join(root, 'linked-team.json')
+    writeFileSync(target, team)
+    rmSync(teamFile())
+    symlinkSync(target, teamFile())
+    try {
+      writeFileSync(ownFile(), own)
+      const no = await asked(configSetCommand, ['reviewPolicy.maxRounds', '4'], false)
+      expect(no.out).toContain(`is a link: the file written is ${target}`)
+      expect(text(target)).toBe(team)
+      const run = config(['set', 'reviewPolicy.maxRounds', '4', '--yes', '--json'])
+      expect(JSON.parse(run.stdout).data.notices.join()).toContain(target)
+      expect(held(target).reviewPolicy.maxRounds).toBe(4)
+    } finally {
+      rmSync(teamFile())
+      reset()
+    }
+  })
+
+  test('redacts a credential standing on a line the difference shows', () => {
+    // One line holds the whole file, so the difference shows every value of it.
+    writeFileSync(teamFile(), JSON.stringify(TEAM))
+    const run = config(['set', 'reviewPolicy.maxRounds', '4'])
+    expect(run.status).toBe(1)
+    expect(run.stdout).toContain('<redacted>')
+  })
+
+  test('refuses both inside an agent run, and writes nothing', () => {
+    reset()
+    for (const args of [
+      ['set', 'reviewPolicy.maxRounds', '4'],
+      ['set', 'factoryMode', 'false', '--own'],
+      ['unset', 'reviewPolicy.maxRounds'],
+      ['unset', 'factoryMode', '--own']
+    ]) {
+      const run = config([...args, '--yes'], { VINAYA_ROLE: 'developer' })
+      expect(run.status).toBe(2)
+      expect(run.stderr).toContain('an agent never changes a setting')
+    }
+    unchanged()
+  })
+
+  test("prints the library's refusal with its reason, as text and as JSON", () => {
+    reset()
+    for (const [args, reason] of [
+      [['set', 'reviewPolicy.maxRounds', 'many'], 'invalid value'],
+      [['set', 'dispatch.agent', 'claude', '--own'], 'the team locked it'],
+      [['set', 'factoryMode', 'true', '--own'], 'only make it more careful'],
+      [['set', 'managed.version', '1'], 'only a Vinaya command writes it'],
+      [['unset', 'nothing.here'], 'no such setting']
+    ] as const) {
+      const run = config([...args, '--yes'])
+      expect(run.status).toBe(2)
+      expect(run.stderr).toContain(reason)
+      const asJson = config([...args, '--yes', '--json'])
+      expect(asJson.status).toBe(2)
+      const { data } = JSON.parse(asJson.stdout)
+      expect(data).toMatchObject({ written: false, diff: '' })
+      expect(run.stderr).toContain(data.reason)
+    }
+    const unread = config(['set', 'factoryMode', 'false', '--own', '--yes'], { STAND_IN_UNREAD: '1' })
+    expect(unread.status).toBe(2)
+    expect(unread.stderr).toContain('cannot be read — gh: Bad credentials')
+    expect(unread.stderr).not.toContain('reviewPolicy.maxRounds')
+    unchanged()
+  })
+
+  test('reports a written change as JSON, and asks nothing there without --yes', () => {
+    reset()
+    const without = config(['set', 'reviewPolicy.maxRounds', '4', '--json'])
+    expect(without.status).toBe(1)
+    expect(JSON.parse(without.stdout).data).toMatchObject({ written: false })
+    unchanged()
+    const run = config(['set', 'reviewPolicy.maxRounds', '4', '--yes', '--json'])
+    expect(run.status).toBe(0)
+    expect(JSON.parse(run.stdout).data).toMatchObject({ written: true, reason: null, file: 'team' })
+    expect(config(['set', 'reviewPolicy.maxRounds']).status).toBe(2)
+    expect(config(['unset']).status).toBe(2)
   })
 })

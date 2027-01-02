@@ -1,8 +1,8 @@
 /**
- * Issue #660, O3, round 5 Principal ruling — "O3 becomes a check, and this
- * round closes it": four rounds of the reviewer naming individual sibling
- * fixtures by hand never converged (ninety-two test files under
- * `apps/cli/tests` start a real process). Rather than a fifth round of the
+ * A Principal ruling made O3 a check: a reviewer naming individual sibling
+ * fixtures by hand, again and again,
+ * never converged (ninety-two test files under `apps/cli/tests` start a real
+ * process). Rather than more of the
  * same, this file makes O3 mechanical: it walks the real tree, finds every
  * real-process CALL SITE that neither goes through the shared
  * `lib/process-fixture.ts` helper nor carries that helper's own two-halves
@@ -45,22 +45,20 @@
  *   - a file that regresses back to a raw spawn call after being migrated
  *     re-appears as a new offender, caught by the first case.
  *
- * Burning this list down is a later task, not this round's — see the
- * changeset for this round's own count.
+ * Burning this list down is separate, later work.
  *
- * Round 7 Principal ruling — "a shell is not a utility": `sh` and `bash`
+ * A Principal ruling — "a shell is not a utility": `sh` and `bash`
  * were in `SAFE_UTILITY_COMMANDS` alongside `git`/`chmod`/`mkdir`, but a
  * shell doesn't do one fixed thing the way those do — it runs whatever
  * string it's handed, so `spawnSync('bash', ['-c', 'bun ...'])` (or the
  * `sh` equivalent) hid an arbitrary command, including the `vinaya` CLI or
- * a build, behind a "safe" wrapper the scan never looked past. Round 7
- * removes both from the safe list, which reclassified three files
+ * a build, behind a "safe" wrapper the scan never looked past. Removing
+ * both from the safe list reclassified three files
  * (`claude-command-emitter.test.ts`, `claude-stop-hook-emitter.test.ts`,
  * `init.test.ts`) from silently-safe to real offenders; none of the three
  * already routed through the shared helper, so all three were added to
  * `GRANDFATHERED_FILES` below rather than hardened inline — that inline
- * work is the same later task the list's burn-down already is, not this
- * round's.
+ * work belongs to the same later burn-down of the list.
  *
  * Two rules of the scan itself, rather than of any one fixture:
  *   - `SPAWNS_REAL_PROCESS` matches `execSync` and `exec`, because both
@@ -471,7 +469,7 @@ function stripNonCode(content: string): string {
  * `content` with every line comment and block comment replaced by
  * same-length whitespace — string/template literals are left INTACT,
  * unlike `stripNonCode` above. Used only for the two compliance regexes
- * (`HAS_VINAYA_ENV_STRIP`, `HAS_KILL_BUDGET`, round 9 finding 1): those
+ * (`HAS_VINAYA_ENV_STRIP`, `HAS_KILL_BUDGET`): those
  * patterns' real evidence is often itself a string literal used as actual
  * call syntax — `killSignal: 'SIGKILL'`, `.kill('SIGKILL')`,
  * `startsWith('VINAYA_')` — so blanking every string the way `stripNonCode`
@@ -560,7 +558,7 @@ const SPAWNS_REAL_PROCESS =
  * separate handling (see `SPAWNS_REAL_PROCESS`'s own comment). Only counted
  * as a spawn when `identifierResolvesToChildProcess` proves the receiver is
  * the `node:child_process` module — otherwise `pattern.exec(text)`
- * (`RegExp.prototype.exec`) would be a false positive, exactly the round 8
+ * (`RegExp.prototype.exec`) would be a false positive, exactly the
  * BLOCKER this file's own carve-out exists to avoid.
  */
 const MEMBER_EXEC = /\b([A-Za-z_$][A-Za-z0-9_$]*)\.exec\s*\(/g
@@ -611,8 +609,8 @@ function identifierResolvesToChildProcess(content: string, codeOnly: string, hin
 /**
  * `lib/process-fixture.ts`'s own `stripVinayaEnv` — imported, or
  * reimplemented inline, anywhere in the file. Matched against
- * `stripComments` output (round 9 finding 1: a comment merely NAMING the
- * helper no longer counts) AND tightened to require call syntax —
+ * `stripComments` output (a comment merely NAMING the
+ * helper does not count) AND tightened to require call syntax —
  * `stripVinayaEnv(` (a call or its own declaration), never the bare word —
  * so a descriptive string that just mentions "stripVinayaEnv" in prose,
  * with no real call attached, doesn't count either.
@@ -623,7 +621,7 @@ const HAS_VINAYA_ENV_STRIP = /startsWith\(\s*['"]VINAYA_['"]\s*\)|\bstripVinayaE
  * An explicit kill-on-timeout budget — `lib/process-fixture.ts`'s own
  * `spawnSyncBudgeted`/`spawnBudgetedAsync`, or the same discipline
  * reimplemented inline, within the call's own top-level declaration.
- * Matched against `stripComments` output (round 9 finding 1) and tightened
+ * Matched against `stripComments` output and tightened
  * to the two real call/property shapes this codebase actually uses —
  * `killSignal: 'SIGKILL'` (a spawn options object) or `.kill('SIGKILL')`
  * (a direct signal) — never the bare words, for the same reason
@@ -635,7 +633,7 @@ const HAS_KILL_BUDGET = /killSignal\s*:\s*['"]SIGKILL['"]|\.kill\(\s*['"]SIGKILL
  * Inert setup utilities — never the `vinaya` CLI, never a build, never
  * anything the O3 incident (a leaked `VINAYA_RUNTIME_DIR` racing a driver
  * lock, or a hang with no budget) is actually about. The ruling's own words
- * name this category explicitly as out of scope for this round ("git, gh,
+ * name this category explicitly as out of scope ("git, gh,
  * ln, chmod, a fake vendor binary"). `bun`/`node`/`vinaya` are deliberately
  * NEVER in this set — those are the exact risk-bearing invocations.
  *
@@ -709,7 +707,7 @@ function isSafeCommand(content: string, hint: string | null): boolean {
  * (`conformance/harness.ts`'s `SpawnRpcClient`: the constructor spawns, a
  * SEPARATE method holds the kill-on-timeout budget — the same class, the
  * same span, correctly read as one unit), while two unrelated top-level
- * functions never share a span (the exact BLOCKER this round fixes).
+ * functions never share a span (sharing one was a BLOCKER review finding).
  */
 function topLevelSpans(content: string): [number, number][] {
   const spans: [number, number][] = []
@@ -766,7 +764,7 @@ function spanFor(spans: readonly [number, number][], index: number): [number, nu
  * anywhere, or whose own top-level declaration carries no kill-budget
  * evidence.
  *
- * Round 9 finding 1 — `fileHasVinayaStrip` and the kill-budget scope test
+ * `fileHasVinayaStrip` and the kill-budget scope test
  * both now run against `stripComments`'s output, never raw `content`: a
  * comment merely NAMING `stripVinayaEnv` or `SIGKILL` used to be enough to
  * mark a file compliant with no such code actually present. String literals
@@ -822,32 +820,29 @@ function isNonCompliant(content: string): boolean {
 }
 
 /**
- * Round 5's own fix: the two build spawns (`package-root.test.ts`,
+ * The two build spawns (`package-root.test.ts`,
  * `commands/check-json-pipe.test.ts`), the webhook-drain fixture
  * (`lib/log-webhook-drain.test.ts` — the sibling GitHub-comment-posting
- * fixtures it once stood alongside are deleted, task-files-v1 6, O1), and
- * the three round-4-named sites (`lib/dev-review-loop/gate-reading.test.ts`,
+ * fixtures it once stood alongside are deleted), and
+ * the three sites (`lib/dev-review-loop/gate-reading.test.ts`,
  * `conformance/harness.ts`, `commands/dispatch-task.test.ts`) are all NOT on
  * this list — proven by the negative assertion below, so a regression on any
  * of them is caught as a new offender rather than silently re-covered by a
  * stale entry.
  * `commands/task-status.test.ts` and `lib/dispatch.test.ts` (already fully
- * migrated in earlier rounds) are also absent — this round's move to
- * call-site precision re-verified both and found no gap.
+ * migrated) are also absent — call-site precision re-verified both and
+ * found no gap.
  *
  * Every other file below still spawns a real process (`git`, a fake vendor
  * binary, or the `vinaya` CLI itself for a command that never touches the
  * runtime-dir/driver-lock/control-store surface the original incident was
  * about) without the shared helper's pattern at that call's own scope.
  * Found by search — `bun harness/processes/vinaya-strict/integration/conformance/unit/process-fixture-coverage.test.ts`'s
- * own scan — never by memory, per round 3's ruling.
+ * own scan — never by memory, per a Principal ruling.
  *
- * Round 7 adds exactly three entries — `claude-command-emitter.test.ts`,
- * `claude-stop-hook-emitter.test.ts`, `init.test.ts` — the files
- * reclassified by removing `sh`/`bash` from `SAFE_UTILITY_COMMANDS`. The
- * list holds 55 entries as of round 7 (52 carried over from round 5 plus
- * these three); round 5's own list of names above this comment is
- * unchanged and still accurate for what it describes.
+ * Three entries — `claude-command-emitter.test.ts`,
+ * `claude-stop-hook-emitter.test.ts`, `init.test.ts` — are the files
+ * reclassified by removing `sh`/`bash` from `SAFE_UTILITY_COMMANDS`.
  */
 const GRANDFATHERED_FILES: readonly string[] = [
   'harness/processes/vinaya-strict/checks/body-bare-digits-changeset-exempt.test.ts',
@@ -948,13 +943,13 @@ describe('process-fixture coverage — O3 (#660, round 5): every real-process fi
       'harness/kernel/log/client/log-webhook-drain.test.ts',
       'harness/processes/vinaya-strict/tests/driver/gate-reading.test.ts',
       'harness/processes/vinaya-strict/integration/conformance/live-matrix/harness.ts',
-      // Issue #670, O2 — the two dispatch test files hardened by that task's
-      // own pid-capture-and-group-kill fixtures (`killLaunchedChild`) and its
-      // new host-wide process-hygiene proof (a bare `execSync` call, covered
+      // O2 — the dispatch test files hardened with their own
+      // pid-capture-and-group-kill fixtures (`killLaunchedChild`) and a
+      // host-wide process-hygiene proof (a bare `execSync` call, covered
       // by this file's own file-wide VINAYA_ strip plus its own local
       // `killSignal: 'SIGKILL'` budget) — proven compliant here, by name,
       // rather than left to the silent absence from `GRANDFATHERED_FILES`
-      // this round's review found insufficient on its own.
+      // a review found insufficient on its own.
       'harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-helpers.test.ts',
       'harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-child-process.test.ts',
       'harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-vinaya-policy.test.ts',
@@ -1090,7 +1085,7 @@ describe('process-fixture coverage — O3 (#660, round 5): every real-process fi
 
     // An unresolved receiver — never proven to be `node:child_process` — is
     // still never confused with a real spawn, the same false-positive the
-    // round 8 bare-`exec` carve-out protects against for the non-member form.
+    // bare-`exec` carve-out protects against for the non-member form.
     const unresolvedMemberExec = ['function findMatch(pattern, text) {', '  return pattern.exec(text)', '}'].join('\n')
     expect(nonCompliantCallSites(unresolvedMemberExec)).toEqual([])
   })

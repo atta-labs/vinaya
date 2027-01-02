@@ -113,7 +113,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak that once broke the in-process loop harness.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -156,7 +156,7 @@ function runDispatch(fixture: Fixture, extraArgs: string[]): { status: number; s
 }
 
 function outboxLines(home: string): unknown[] {
-  // [task-files-v1] 5, O1: the default `logs` destination is now a folder
+  // O1: the default `logs` destination is a folder
   // under this repository's own `runtimeDir` — never the machine-global
   // `~/.vinaya/outbox/` this fixture resolves to `unresolved` (no git
   // origin in the scratch `cwd`).
@@ -174,7 +174,7 @@ describe('vinaya dispatch --unattended — Claude confinement', () => {
   it.skipIf(process.platform !== 'darwin')(
     "on darwin, confines via Claude Code's own sandbox settings and still spawns the vendor binary, even with no git worktree",
     () => {
-      // Task 3 retires the OLD premise this fixture was built to exercise —
+      // This fixture was built to exercise an OLD premise, since retired:
       // that an unattended Claude start shared Codex's `repoRoot()`-dependent
       // Seatbelt boundary and so refused on a plain, non-git `cwd`. Claude's
       // own confinement (`resolveClaudeConfinement`) needs no worktree
@@ -301,15 +301,14 @@ describe('vinaya dispatch --unattended — Claude confinement', () => {
 })
 
 /**
- * `worker-isolation-v1` task 3's own O3 fixture (`buildFixture`, above)
+ * The O3 fixture above (`buildFixture`)
  * always makes the boundary itself unavailable (a plain, non-git `cwd`), so
  * every case there refuses before ever reaching O2's own credential check —
  * proving O2 needs a fixture where the boundary actually RESOLVES: a real
  * (if minimal) git repo as `cwd`, so `repoRoot()` finds it and the round-1
  * Developer bootstrap grants the confined boundary a real, if read-only,
- * launch (`harness/kernel/isolation/isolation.md` §4 item 4). This is Issue #640's
- * own fixture shape, distinct from `buildFixture`'s deliberately-unavailable
- * one above.
+ * launch (`harness/kernel/isolation/isolation.md` §4 item 4). This fixture shape is
+ * distinct from `buildFixture`'s deliberately-unavailable one above.
  */
 function buildGitFixture(opts: { homeCredential?: string } = {}): Fixture & { envCaptureFile: string } {
   const home = tempDir('vinaya-unattended-oauth-home-')
@@ -388,10 +387,10 @@ function runDispatchNoAmbientLogin(
 }
 
 describe('vinaya dispatch --unattended — task 3: Claude stages and pre-checks no credential at all', () => {
-  // Pre-task-3, an unattended Claude dispatch ran through the hand-built
+  // Formerly, an unattended Claude dispatch ran through the hand-built
   // Seatbelt boundary, which denied the real `HOME` outright — so a staged
   // COPY of the OAuth credential, and a pre-spawn refusal when none could be
-  // staged, were load-bearing (Issue #640). Claude's own native sandbox
+  // staged, were load-bearing. Claude's own native sandbox
   // never confines Claude Code's own main process (`isolation.md` §4,
   // "Claude Code itself runs unconfined") — only its tools are — so this
   // dispatch now needs neither: it never rewrites `CLAUDE_CONFIG_DIR` and

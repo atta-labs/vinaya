@@ -64,6 +64,8 @@ describe('router -> COMMANDS coverage', () => {
         'eject',
         'config list',
         'config get',
+        'config set',
+        'config unset',
         'doctor',
         'doctrine',
         'stats',

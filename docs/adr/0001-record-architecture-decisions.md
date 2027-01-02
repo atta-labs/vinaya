@@ -28,4 +28,4 @@ Contributors can find the reasons for enduring architectural choices without rec
 
 ## Where it is applied
 
-The records and their index live in `docs/adr`. The `decisionRecords.path` setting in `vinaya.config.json` enables the repository's record checks and creation command. Section 6, "Recording why," in `aeg-root/state-machine.md` defines how AEG roles use the records.
+The records and their index live in `docs/adr`. The `decisionRecords.path` setting in `vinaya.config.json` enables the repository's record checks and creation command. Section 6, "Recording why," in `harness/processes/vinaya-strict/doctrine/state-machine.md` defines how AEG roles use the records.
