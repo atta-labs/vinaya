@@ -1,5 +1,5 @@
 /**
- * Issue #884, O2 — the live half of the Codex machine-state floor: the
+ * The live half of the Codex machine-state floor: the
  * `.rules` text `buildCodexExecpolicyRules` generates is run against the
  * INSTALLED `codex` CLI's own dry-run checker (`codex execpolicy check
  * --rules <file> <command…>`), so the mechanism and syntax that refuses a

@@ -279,7 +279,7 @@ describe('vinaya pr create --validate-only — rings.ring1_forgeWriteInterceptio
 
 /**
  * `pr create` runs every registry check declaring `PR_BODY` over the body
- * before it ever reaches the forge (task 12, #387) — the same set CI's
+ * before it ever reaches the forge — the same set CI's
  * `vinaya-checks.yml` runs against the live body, so a body that opens here
  * is a body that passes there too. Run from THIS repo's own root (not a
  * synthetic tmpdir): these are real registry-check subprocesses
@@ -329,7 +329,7 @@ describe('vinaya pr create --validate-only — runs the registry PR_BODY checks 
 })
 
 /**
- * O8 (`#595`): a `Premise:` `contains:` pin must name something already
+ * A `Premise:` `contains:` pin must name something already
  * true on the base branch — never something only THIS PR's own diff adds.
  * A real git repo (not a fixture body alone): the check reads `base.ts`'s
  * content via `git show main:base.ts`, so the base branch actually has to

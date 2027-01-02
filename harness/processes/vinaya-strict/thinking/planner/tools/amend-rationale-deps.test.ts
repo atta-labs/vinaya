@@ -23,7 +23,7 @@ const RECORDED_SLUG = `${COMMENT_MARKER_PREFIX.old}-governance-hardening`
 describe('amendRationaleDeps — round-trip against real drifted bodies', () => {
   it('#429: single labeled span + bare continuations — rewrites to the requested set', () => {
     const body = readBody(429)
-    // Since #347 only the labeled span declares: #429's bare `3a`/`3b`
+    // Only the labeled span declares: this fixture's bare `3a`/`3b`
     // continuation spans are prose. The rewrite still replaces that labeled
     // span and unwraps the superseded continuations.
     expect(parseRationaleDeps(body)).toEqual({ dependsOn: ['1'], conflictsWith: [] })
@@ -86,8 +86,8 @@ describe('amendRationaleDeps — empty markers, both directions', () => {
 describe('amendRationaleDeps — invariants', () => {
   it('an old multi-span body amends into one labeled span that round-trips', () => {
     const body = readBody(383)
-    // #383's second edge lived in a bare continuation span, which #347 no
-    // longer reads; amending to the intended pair writes both into the one
+    // This fixture's second edge lived in a bare continuation span, which is no
+    // longer read; amending to the intended pair writes both into the one
     // labeled span, and THAT round-trips — the migration path for any body
     // still written in the old multi-span form.
     expect(parseRationaleDeps(body)).toEqual({ dependsOn: ['1'], conflictsWith: [] })

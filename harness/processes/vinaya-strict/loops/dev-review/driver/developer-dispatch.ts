@@ -528,8 +528,8 @@ export async function fetchDeveloperStop(
 
 /**
  * Pure: the NEWEST principal-authored `vinaya:brief:v<k>` comment among
- * `comments`, or `null` — unit-testable with no `gh` call. task
- * 4 widened this from a `v1`-only lookup to
+ * `comments`, or `null` — unit-testable with no `gh` call. The lookup covers
+ * every version, not only `v1`, through
  * `@attalabs/process-vinaya`'s `resolveNewestFrozenBrief`, the single resolver
  * every frozen-brief reader (this loop, `resolveIssueObjectives` below, and
  * `check-brief-shape.ts`'s own Issue-comment read) now shares — a
@@ -846,7 +846,7 @@ export async function fetchFrozenBrief(
   return found.content
 }
 
-/** The sentinel `fetchSourceRevision` returns for a frozen brief posted before task 4 ever rendered a `**Revision:**` line — a real fact ("this brief predates the guarantee"), never a thrown refusal: an in-flight task's loop dispatched against an older brief must keep running after this task merges, not break on its very next reviewer round. */
+/** The sentinel `fetchSourceRevision` returns for a frozen brief posted before briefs rendered a `**Revision:**` line — a real fact ("this brief predates the guarantee"), never a thrown refusal: an in-flight task's loop dispatched against an older brief must keep running, not break on its very next reviewer round. */
 export const NO_SOURCE_REVISION = '(none — pre-task-4 frozen brief)'
 
 /**
@@ -855,7 +855,7 @@ export const NO_SOURCE_REVISION = '(none — pre-task-4 frozen brief)'
  * (`extractSourceRevision`), never re-derived fresh from `git`: the loop
  * judges the developer's work against the facts the brief actually stated,
  * not a revision the tree has since moved past. `NO_SOURCE_REVISION` on a
- * pre-task-4 brief with no such line — every brief frozen from here on
+ * brief frozen before briefs carried that line — every brief frozen from here on
  * always carries one (`renderBrief`'s own missing-fact refusal), so this is
  * a migration window, not a permanent case.
  */
@@ -1082,7 +1082,7 @@ export type ObjectivesResolution = {
   version: string | null
   /** Present only when `text`/`version` came from an objectives-edit comment, not the frozen brief. */
   edit: ObjectivesEditSource | null
-  /** The parsed `id`/`text` list `text` resolves to — `[]` exactly when `text` is empty. task 4 threads this through to `buildVerdictFromReview`'s own `checkObjectiveIdCoverage` call, the same coverage rule `review post` already applies. */
+  /** The parsed `id`/`text` list `text` resolves to — `[]` exactly when `text` is empty. Threaded through to `buildVerdictFromReview`'s own `checkObjectiveIdCoverage` call, the same coverage rule `review post` already applies. */
   objectives: readonly Objective[]
 }
 
@@ -1097,7 +1097,7 @@ export type ObjectivesResolution = {
  * Issue's `## Objectives` section (same trust boundary `fetchFrozenBrief`
  * already enforces), with the version computed from it via the same
  * `objectivesOf`/`objectivesVersion` pair the gate calls. Never the live
- * Issue body directly (Traps to avoid; that same security-review finding).
+ * Issue body directly (the same trust boundary).
  *
  * One read of the Issue's comments serves both sources.
  */
@@ -1276,7 +1276,7 @@ function ignoreWorktreesFolder(): void {
  *
  * Then creates the remote branch with a commit-free REF push —
  * `origin/main:refs/heads/<branch>`, `--no-verify` — never `git -C
- * <worktree> push -u origin HEAD` (Principal ruling 1): a freshly created
+ * <worktree> push -u origin HEAD`: a freshly created
  * worktree carries no `apps/cli/dist`, which the managed pre-push hook's own
  * dispatch-readiness/typecheck/test gate requires, so that push failed
  * outright on the Principal's own Mac. The ref push moves no commits (the

@@ -864,7 +864,7 @@ export async function pollMergeableState(
 }
 
 /**
- * issue-711 O4: the forge's own three-value pull-request state (`gh pr view
+ * The forge's own three-value pull-request state (`gh pr view
  * --json state`) — `OPEN` covers every in-progress state a pause can be
  * watched through; `MERGED`/`CLOSED` are the two forge-side terminal facts
  * a watch of a published pull request polls for, alongside

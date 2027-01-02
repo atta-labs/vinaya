@@ -245,9 +245,8 @@ describe('renderBrief', () => {
   it('renders a brief that checkBriefSections accepts with zero errors', () => {
     // A doc-only surface takes the `unit-tests-only` §9 path — the shape
     // `checkTestPlan` accepts today. A runtime-file surface renders §9 as a
-    // fenced command list instead, which only `checkTestPlan` post-Part-3
-    // (this same task) accepts — see this task's own §9 self-render proof in
-    // the PR's round-1 comment for that path exercised end-to-end.
+    // fenced command list instead, which only the newer `checkTestPlan`
+    // accepts.
     const facts = baseFacts({
       surface: { in: [LEGACY_DOCTRINE_ROOT], out: [] },
       surfaceFiles: [{ path: `${LEGACY_DOCTRINE_ROOT}/roles/developer.md`, sha256: 'a'.repeat(64), packageName: null }]
@@ -512,7 +511,7 @@ describe('renderBrief', () => {
       expect(result.missing.some((m) => /Surface map/.test(m))).toBe(true)
     })
 
-    // issue-657, O3 — a Surface that resolves to a real tracked file always
+    // A Surface that resolves to a real tracked file always
     // carries at least one premise pin; refuse, naming the surface, rather
     // than render an empty `**Premise:**` block when nothing can be pinned.
     it('refuses, naming the surface, when the Boundary names zero files even though the Surface resolves to real tracked files', () => {

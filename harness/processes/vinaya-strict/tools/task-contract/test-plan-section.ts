@@ -40,8 +40,8 @@ const NEXT_SECTION_RE = /\n(?:#{1,3}[ \t]|\*\*[A-Z][^*\n]*:\*\*)/
  * heading or `**Field:**`-style section boundary. Returns `{ found: false }`
  * when neither form is present anywhere in the body.
  *
- * When the body carries an `VINAYA:TEST-PLAN` anchor pair (`anchored-region.ts`,
- * task 30), the pair IS the section: its whole content is returned verbatim,
+ * When the body carries an `VINAYA:TEST-PLAN` anchor pair (`anchored-region.ts`),
+ * the pair IS the section: its whole content is returned verbatim,
  * with no heading/inline marker required inside it — requiring a second,
  * redundant in-region marker would reintroduce the unrecognized-heading
  * failure class the anchors exist to close. Identical-looking Test

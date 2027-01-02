@@ -99,7 +99,7 @@ describe('vinaya waiver', () => {
     expect(out).not.toContain('vinaya/waiver:docs')
   })
 
-  // F2 regression (code-review REQUEST CHANGES, PR #713): a `--reason` value
+  // Regression: a `--reason` value
   // that happens to look like a kind (`docs`/`review`) or a PR number (a bare
   // digit string) must never be silently consumed by the positional kind/PR
   // scan. `positionalArgs` is the exact mechanism that excludes `--reason`

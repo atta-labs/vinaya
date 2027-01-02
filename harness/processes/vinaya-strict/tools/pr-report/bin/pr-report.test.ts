@@ -252,7 +252,7 @@ describe('buildReport — no-body checks render skipped, never pass (O3)', () =>
       outcomes: [
         // `pr-report-density` declares `PR_BODY` in its registry env and
         // exits 0 with no error when handed an empty body — the exact shape
-        // of PR #481's incident.
+        // of a real incident.
         { name: 'pr-report-density', status: 'pass', errors: [] },
         // Doesn't read PR_BODY at all — a real pass, must stay pass.
         { name: 'exec-bits', status: 'pass', errors: [] }
@@ -553,7 +553,7 @@ describe('runAgentCommand — real subprocess, no network', () => {
     })
   }
 
-  // issue-545, O5 — the budget is policy (`report.commandTimeoutMs`), and a
+  // The budget is policy (`report.commandTimeoutMs`), and a
   // command that exceeds it is recorded with the budget it exceeded.
   it('a command that exceeds an explicit timeoutMs is recorded with that exact budget, never a bare "timeout"', async () => {
     const result = await runAgentCommand('sleep 5', 50)
@@ -729,7 +729,7 @@ function initTestGitRepo(dir: string): void {
   execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: dir })
 }
 
-// Issue #707, O3 — a Test-plan command that already ran green against the
+// A Test-plan command that already ran green against the
 // exact head and working tree is reused, never run again, and the evidence
 // names the run it reused. `counterFile` (appended to by the command itself)
 // is the ground truth for "did this actually re-run", independent of
@@ -858,7 +858,7 @@ describe("bunTestFileArgs — parsing a Test-plan command's own file arguments (
   })
 })
 
-// Issue #715, O1 — `pr report` reused a pre-push result only when a
+// `pr report` reused a pre-push result only when a
 // Test-plan command's text matched the recorded run VERBATIM. A Test-plan
 // `bun test <files>` command naming a subset of a recorded green run's own
 // files never reused it, even though every file it named had already run
@@ -1027,7 +1027,7 @@ describe('runAgentCommand — per-file reuse of a recorded green run (O1, Issue 
   })
 })
 
-// Issue #715, O3 — the body `pr report --write` produces must pass every
+// The body `pr report --write` produces must pass every
 // PR-body check `pr create` runs, the first time. The stale template this
 // body starts from carried a checkbox `[agent]` Test Plan item — a shape
 // `brief-validation no agent boxes` refuses outright (Principal ruling,
@@ -1234,7 +1234,7 @@ describe('recordGreenTestRun — the pre-push hook half of O3 reuse (round-2 rev
     const records = Object.values(cacheContents)
     // Two records for one green run: the exact-command record this describe
     // block's other tests already exercise, plus the per-file coverage
-    // record `${FILE_COVERAGE_PREFIX}${stateKey}` addresses (O1, Issue #715)
+    // record `${FILE_COVERAGE_PREFIX}${stateKey}` addresses
     // — `bun test y.test.ts` parses as a file-shaped command, so
     // `recordGreenTestRun` writes both.
     expect(records).toHaveLength(2)
@@ -1545,7 +1545,7 @@ describe('testRunStateKey — large tracked diffs', () => {
   })
 })
 
-// Issue #707, O4 — an output-buffer overflow is reported as its own outcome,
+// An output-buffer overflow is reported as its own outcome,
 // never folded into a timeout. Node kills the child on either condition and
 // sets `killed: true` both times, so `code` must be checked first.
 describe('runAgentCommand — output-buffer overflow is its own outcome, never a timeout (O4, Issue #707)', () => {
@@ -2070,7 +2070,7 @@ describe('vinaya pr report --push CLI surface', () => {
   })
 })
 
-// --- O6 (#543): --push --body-file writes the WHOLE local body, not only the regenerated blocks ---
+// --- --push --body-file writes the WHOLE local body, not only the regenerated blocks ---
 
 describe('prReportCommand — --push --body-file writes the whole local body (#543 O6)', () => {
   class ExitCalled extends Error {
@@ -2111,7 +2111,7 @@ describe('prReportCommand — --push --body-file writes the whole local body (#5
 
       // Ring 1 skips `runBodyChecks` entirely — this test is about the
       // whole-body write path, not the body-validating check registry.
-      // `false` skips the ring since issue-545 O2 inverted these keys'
+      // `false` skips the ring since an inversion of these keys'
       // meaning (`true` now RUNS a ring, not skips it — config.ts's
       // `MANAGED_MANIFEST_VERSION` doc comment, version 3).
       writeFileSync(

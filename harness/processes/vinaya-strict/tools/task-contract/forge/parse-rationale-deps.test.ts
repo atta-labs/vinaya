@@ -33,9 +33,9 @@ describe('parseRationaleDeps', () => {
   })
 
   it('resolves a bare id that follows a slug-qualified one inside the SAME labeled span', () => {
-    // Issue #388's real body meant `#372` as a
-    // second sample-hardening reference, not this tranche's own #372.
-    // Since #347 that inheritance lives inside one labeled span's comma list —
+    // A real Issue body meant a bare number as a second
+    // reference into the other tranche, not one of its own tranche's.
+    // That inheritance lives inside one labeled span's comma list —
     // the form `amendRationaleDeps` writes — rather than across spans.
     const body =
       '**Dependency rationale** — `Depends-on: sample-hardening #368, #372`: both reshape the surface.\n\n**Traps to avoid** — none.'
@@ -55,7 +55,7 @@ describe('parseRationaleDeps', () => {
   })
 
   it('ignores a bare backtick span that follows a labeled span (Issue #347)', () => {
-    // The worked example from Issue #347's own body. The trailing `1` is
+    // The worked example of the labeled-span rule. The trailing `1` is
     // ordinary prose naming a task, not a second declared edge; before the
     // narrowing it was scavenged as one, and — once the Issue was itself task
     // 1 — read back as a self-dependency.
@@ -65,7 +65,7 @@ describe('parseRationaleDeps', () => {
   })
 
   it("ignores the bare continuation spans in Issue #383's real body", () => {
-    // #383 wrote its second edge as a separate bare span (`2`) with prose
+    // This real body wrote its second edge as a separate bare span (`2`) with prose
     // between. That convention is no longer read: only the labeled
     // span declares. A body needing both edges states them comma-separated in
     // the labeled span, which is what `amendRationaleDeps` emits.
@@ -87,12 +87,12 @@ describe('parseRationaleDeps', () => {
   })
 
   it("does NOT re-parse a prose-cited historical field as a live edge (Issue #509's real body)", () => {
-    // Regression for Issue #509 ([vinaya-pages-v1] 2): the `Depends-on: 1`
+    // Regression from a real body: the `Depends-on: 1`
     // labeled span is the live declaration; the LATER `Depends-on: 2` span
     // is prose citing a removed historical edge (an Amendment explaining why
     // it no longer applies), not a fresh re-declaration. Before the fix this
-    // resolved to `dependsOn: ['1', '2']`, and since #509 was renumbered to
-    // task id "2" in the same amendment, edge "2" self-referenced #509.
+    // resolved to `dependsOn: ['1', '2']`, and since that Issue was renumbered to
+    // task id "2" in the same amendment, edge "2" referenced the Issue itself.
     const body = readIssueBodyFixture(509)
     expect(parseRationaleDeps(body)).toEqual({ dependsOn: ['1'], conflictsWith: [] })
   })
@@ -124,10 +124,10 @@ describe('parseRationaleDeps', () => {
   })
 
   it('does NOT duplicate an id repeated inside one labeled span (Issue #569 regression)', () => {
-    // Regression for Issue #569 ([vinaya-pages-v1] 9): a duplicated id
+    // Regression from a real body: a duplicated id
     // propagated to a React key collision in Vinaya Brain's task table
-    // (DepList, page.tsx). #569's own body duplicated via a bare prose span,
-    // which #347 stopped reading at all; the within-span repeat below is the
+    // (DepList, page.tsx). That body duplicated via a bare prose span,
+    // which is no longer read at all; the within-span repeat below is the
     // remaining way to reach `pushUnique`.
     const body =
       '**Dependency rationale** — `Depends-on: —`. `Conflicts-with: #570, #570`. The `#570` edge is sequencing, not exclusion.\n\n**Traps to avoid** — none.'
@@ -141,7 +141,7 @@ describe('parseRationaleDeps', () => {
     })
   })
 
-  // issue-809, O1 — the grammar no longer accepts a lettered task id. The
+  // The grammar no longer accepts a lettered task id. The
   // tolerant reader drops it (the refusal lives in `findLetteredEdgeIds` + the
   // core gate); it must not be scavenged as an edge.
   it('drops a lettered task id from a labeled edge span rather than declaring it', () => {
@@ -155,7 +155,7 @@ describe('parseRationaleDeps', () => {
   })
 })
 
-// issue-809, O1 — the refusal's eyes: name a lettered edge id so a gate can
+// The refusal's eyes: name a lettered edge id so a gate can
 // refuse it, rather than leaving the tolerant reader to drop it unremarked.
 describe('findLetteredEdgeIds', () => {
   it('is empty when every declared edge id is a whole number or `#NNN`', () => {
@@ -221,7 +221,7 @@ describe('findPlainTextEdgeLabels', () => {
   })
 })
 
-// issue-545, O3 — a bare edge id is ambiguous once its Milestone holds two
+// A bare edge id is ambiguous once its Milestone holds two
 // or more tranches.
 describe('requireTrancheQualifiedEdges', () => {
   it('is a no-op for a single-tranche Milestone — the ordinary case', () => {

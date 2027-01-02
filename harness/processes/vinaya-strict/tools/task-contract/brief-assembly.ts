@@ -821,7 +821,7 @@ export function readFileAtRevision(rev: string, path: string, cwd?: string): str
  * `validateRenderedBriefForIssue`). That render asserts NO premise, for two
  * reasons. A deferred premise is not true yet by construction, so asserting it
  * would refuse the very write the deferral exists to allow (O2) — the exact
- * bypass round 2's review found, where the content gate filtered deferred
+ * bypass a review found, where the content gate filtered deferred
  * premises out and this same write re-checked them through the render. And
  * plan time already has its own premise reader, `checkIssuePremises`, which
  * runs on the same write and reads the working tree (O1); a second read here
@@ -1609,7 +1609,7 @@ export async function assembleAndRenderBriefForIssue(
   // O3 — the same premise re-assertion the tranche path runs, on the one
   // shared function and under the same scope rule; a backlog Issue's premises
   // are premises too, and a backlog Issue's plan-time render is exactly where
-  // round 2's review found the deferred-premise double-check.
+  // a review found the deferred-premise double-check.
   // O2 — a tranche draft carries its real tranche identity (slug from the
   // label, id from the title); a backlog Issue's task id is the Issue number
   // itself, as before.

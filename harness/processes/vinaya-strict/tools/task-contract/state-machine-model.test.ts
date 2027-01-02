@@ -183,7 +183,7 @@ describe('DERIVATION_RULES — reachability', () => {
     })
   }
 
-  // issue-545, O6 — the fixture proof: a closed NOT_PLANNED Issue whose task
+  // The fixture proof: a closed NOT_PLANNED Issue whose task
   // branch was never cleaned up must resolve to `dropped`, not `in-flight`.
   // Before the reorder, `branch-exists` (which never checks `issueState`)
   // matched first and this permanently misreported the task as in progress.
@@ -220,9 +220,9 @@ describe('DERIVATION_RULES — reachability', () => {
 
 describe('deriveStatusFromModel — equivalence with the pre-refactor if-chain', () => {
   // The literal chain as it stood before the model existed, WITH the
-  // issue-545/O6 fix folded in (the closed-Issue check moved ahead of the
-  // branchExists check) — this reference chain carried the exact bug O6
-  // fixes (`if (f.branchExists) return 'in-flight'` ran before the closed
+  // closed-before-branch fix folded in (the closed-Issue check moved ahead of the
+  // branchExists check) — this reference chain carried the exact bug that fix
+  // removes (`if (f.branchExists) return 'in-flight'` ran before the closed
   // check, so a closed Issue with a lingering branch read as in-flight
   // forever), and the whole point of this test is agreement with the REAL
   // model, so it must carry the same fix, not the bug it existed to prove

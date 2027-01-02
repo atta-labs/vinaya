@@ -502,8 +502,8 @@ function escapeRegExp(text: string): string {
 
 /**
  * The decision-record citation pattern for the folder `decisionRecordsPath`:
- * `ADR` followed by a number (`ADR-7`, `ADR 0007`, `ADR7`), or a path to a
- * numbered file in that folder (`docs/adr/0007-retire-locks.md`). A record's
+ * the word `ADR` followed by a number, joined by a hyphen, a space or nothing,
+ * or a path to a file in that folder whose name starts with a number. A record's
  * number means nothing to a reader without the folder in front of them, so
  * text outside the folder states the decision instead of citing it.
  */

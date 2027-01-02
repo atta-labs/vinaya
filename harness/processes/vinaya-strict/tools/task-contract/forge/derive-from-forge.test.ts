@@ -34,7 +34,7 @@ const ISSUES = [
  * The invariant the repo-wide sweep in `verify-coherence.ts` rests on: composing
  * a tranche from already-fetched halves must produce exactly what the fetching
  * entry point produces. If these two ever diverge, the sweep's speed-up would be
- * bought with a changed verdict — the one thing task 9 was forbidden to do.
+ * bought with a changed verdict, which a speed-up must never do.
  */
 describe('trancheFromIssues', () => {
   it('produces exactly what deriveTrancheFromForge produces for the same forge data', async () => {

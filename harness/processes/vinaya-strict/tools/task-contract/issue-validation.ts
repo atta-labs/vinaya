@@ -1418,7 +1418,7 @@ export function isTaskIssueBodyShaped(body: string): boolean {
 }
 
 /**
- * task 17, O2 — the Milestone-attach rule's validating half. The auto-attach
+ * The Milestone-attach rule's validating half. The auto-attach
  * ACTION (`resolveMilestoneAttachOutcome`/`resolveMilestoneTitleForCreate` in
  * `forge-write.ts`) mutates argv best-effort; this is the check that proves
  * the attach actually landed — a task Issue's live Milestone must equal the
@@ -4093,7 +4093,7 @@ function surfacesEqual(a: IssueSurface, b: IssueSurface): boolean {
 
 /**
  * True when two `## Documentation` sections carry the same sources, in the
- * same order (a round-2 HIGH security-review finding) — order-significant
+ * same order (a HIGH security-review finding) — order-significant
  * like `## Parts`, since a source's own position has no independent meaning
  * to render but a reordering is still an edit a Planner made, not a no-op.
  * `{ kind: 'none' }` only ever equals another `{ kind: 'none' }`.

@@ -1,20 +1,18 @@
 #!/usr/bin/env bun
 
 /**
- * eval-agent-compliance — offline eval harness (vinaya-verification-v1
- * task 9, #37). Replays a live sample of this repo's own closed, merged
- * `task/*` PRs through three pure Vinaya gates and reports how often each gate
+ * eval-agent-compliance — offline eval harness. Replays a live sample of this repo's
+ * own closed, merged `task/*` PRs through three pure Vinaya gates and reports how often each gate
  * would have agreed with the PR's real historical outcome.
  *
  * Read-only, never cached: the corpus (PR bodies, labels, commits, comments,
  * linked Issue bodies) is re-fetched via `gh` on every run, and the premise
  * gate replays against the PR's merge-commit tree via local `git show` — no
- * corpus file, golden set, or report is ever written to disk (Issue #37's
+ * corpus file, golden set, or report is ever written to disk (the harness's
  * "no committed report/scratch files" boundary).
  *
- * Gates replayed, all graded against the PR's FINAL merged state (Issue #37's
- * "Traps to avoid": a gate refusing an early draft is normal iteration, not
- * the signal this harness measures):
+ * Gates replayed, all graded against the PR's FINAL merged state (a gate
+ * refusing an early draft is normal iteration, not the signal this harness measures):
  *   - brief-shape    — `checkBriefSections`, the same composition
  *                       `bin/verify-brief.ts --body-file` runs, against the
  *                       PR body as merged.

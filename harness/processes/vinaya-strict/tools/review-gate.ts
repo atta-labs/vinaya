@@ -392,7 +392,7 @@ export function checkReviewGate(input: ReviewGateInput): ReviewGateResult {
   const securityPolicyClean = securityPolicyEvaluation.outcome === 'clean'
   const codeReviewClean = codeReviewTextClean && codeReviewPolicyClean
   const securityClean = securityTextClean && securityPolicyClean
-  // task 4: ONE comparison — the same `compareManifest` the
+  // ONE comparison — the same `compareManifest` the
   // loop's own publication self-check calls — behind every binding below,
   // rather than four separate hand-rolled predicates. `current` is this
   // evaluation's own manifest; each verdict's own echoed fields (read by
