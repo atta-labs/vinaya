@@ -1,4 +1,15 @@
 export {
+  type Applied,
+  type ApplyHooks,
+  applyChange,
+  type ChangeFile,
+  type ChangeOptions,
+  type ChangePlan,
+  type ChangeRequest,
+  type Planned,
+  planChange
+} from './change.js'
+export {
   type Catalogue,
   type CatalogueFiles,
   type Copy,

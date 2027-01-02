@@ -1,6 +1,6 @@
 # The settings library
 
-`packages/settings` reads and explains settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's own readers, described in [README.md](README.md), do not use it yet.
+`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's own readers, described in [README.md](README.md), do not use it yet.
 
 ## The catalogue
 
@@ -58,6 +58,38 @@ The caller passes the trusted opening its fetch of the default branch's file, wh
 - `choose`: a valid own value replaces the team's; for a group value, key by key. It does not count when `VINAYA_ROLE` or `GITHUB_ACTIONS` is set or the folder is in a linked worktree, unless the entry says `anywhere`. It never counts when git tracks the file, the file is a link or not a regular file, or git cannot say where the primary checkout is.
 - `tighten`: the own file may only move the setting to its careful value, such as adding a stop. This holds wherever a command runs. A file that cannot be trusted counts as the careful value.
 - `remove`: the own file may only keep fewer of the team's list items. It holds wherever a command runs; a file that cannot be trusted keeps none.
+
+## Changing a setting
+
+A change takes two steps.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:export function planChange( -->
+1. `planChange` takes the setting's name, the file (`team`, `own` or `machine`) and either a value or `remove: true`. It returns a plan holding the exact lines removed and added, or a refusal with its reason. It writes nothing.
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:export function applyChange( -->
+2. `applyChange` writes the plan, unless the file changed since it was planned.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:after = removing ? removeAt(after, place, name) : setAt(after, place, value, name) -->
+Only the text of that setting is edited, so the order and layout of the rest stay. A missing setting is added after the last member of its group. A removal takes the setting out of that one file, which returns it to what the other files and the default give; an emptied group stays.
+
+A change is refused when:
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:function checkWholeFile( -->
+- the value is not valid, or the whole new file would not be: a declared setting in it is invalid, or the caller's `checkFile` rejects it;
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:function checkOwnChange( -->
+- an own value is for a setting an own file cannot set or the team locked, or would be less careful than the team's: a `tighten` setting takes only its careful value, and a `remove` list only items the team's list holds. Setting an own value needs `fetchDefaultBranch` when the catalogue names a lock list, and is refused when that read fails. Removing one does not;
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:an agent never changes a setting -->
+- `VINAYA_ROLE` is set, since an agent never changes a setting;
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:setting.writtenBy === 'vinaya' && !options.vinayaCommand -->
+- the setting is written by `vinaya` and the caller does not state it is a Vinaya command (`vinayaCommand`);
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:the machine-wide file may not set it -->
+- the machine-wide file is given a setting it may not set;
+- the file is not a regular file or not valid JSON, it names a key of the setting twice, or it is an own file that is a link or that git tracks.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:renameSync(temporary, target) -->
+The new text is written beside the file and renamed over it, so a write that stops halfway leaves the old file whole. A linked team's file stays a link. Two programs applying at the same moment are not kept apart: the check that the file is unchanged comes just before the swap, not inside it.
+
+<!-- VINAYA:CLAIM: packages/settings/src/change.ts contains:function noticesOf( -->
+A plan also carries what the person should know: creating an own file that git does not ignore; changing a protected setting in the team's file, which counts only once it is on the default branch; and creating a team's file, which ends the machine-wide file's values.
 
 ## When opening stops
 

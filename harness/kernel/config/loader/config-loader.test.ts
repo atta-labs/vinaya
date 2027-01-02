@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -106,6 +117,22 @@ describe('the configuration loader', () => {
     loader.writeConfig('local', { name: 'written' }, join(root, 'repo'))
     expect(loader.readRepoConfig(join(root, 'repo'))).toEqual({ name: 'written' })
     expect(loader.readRepoConfig(root)).toBeNull()
+  })
+
+  test('the writer swaps the file in: a link stays a link, the mode stays and nothing is left beside it', () => {
+    const repo = join(root, 'repo')
+    const real = join(repo, 'real.json')
+    writeFileSync(real, '{}')
+    chmodSync(real, 0o600)
+    symlinkSync(real, join(repo, LOCAL))
+    const before = statSync(real).ino
+
+    loader.writeConfig('local', { name: 'written' }, repo)
+
+    expect(lstatSync(join(repo, LOCAL)).isSymbolicLink()).toBe(true)
+    expect(statSync(real).ino).not.toBe(before)
+    expect(statSync(real).mode & 0o777).toBe(0o600)
+    expect(readdirSync(repo).sort()).toEqual(['.git', LOCAL, 'nested', 'real.json'])
   })
 
   test('the trust-anchor read parses, falls back with the named warning, and stays silent on a missing file', () => {
