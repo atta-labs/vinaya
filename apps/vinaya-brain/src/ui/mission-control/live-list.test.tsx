@@ -1348,6 +1348,25 @@ describe('the connected list', () => {
     }
   })
 
+  it('scrolls only the rounds of the picked task, and draws its surfaces as cards', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    try {
+      const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      const rounds = container.querySelector('[aria-label="Rounds"]') as HTMLElement
+      expect(rounds.className).toContain('overflow-y-auto')
+      expect((rounds.nextElementSibling as HTMLElement).className).toContain('overflow-y-auto')
+      const surfaces = [...container.querySelectorAll('[data-slot="frame-surface"]:not([data-texture])')]
+      expect(surfaces.length).toBeGreaterThan(0)
+      expect(surfaces.every((surface) => surface.className.includes('bg-card'))).toBe(true)
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  })
+
   it('shows Line alone, with no view switch, in a narrow window that kept Console', async () => {
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
