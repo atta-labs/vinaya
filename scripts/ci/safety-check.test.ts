@@ -17,6 +17,7 @@ import {
   mutationTexts,
   reportLines,
   run,
+  summaryBlock,
   type TreeName,
   unmeasuredChange,
   vitestFailureTexts
@@ -132,32 +133,37 @@ describe('unmeasuredChange', () => {
 describe('runner reports', () => {
   const group = 'bun-suite'
   const test = 'a.test.ts'
-  const failedTests = { [group]: 'all' } as const
 
   it('blocks measurement when a runner is signaled, even if all its tests were selected', () => {
-    const run: Pick<RunResult, 'problems' | 'failedTests'> = {
-      failedTests,
+    const run: Pick<RunResult, 'problems'> = {
       problems: [{ code: 'interrupted', group, path: group, detail: 'the runner was signaled: SIGTERM' }]
     }
     expect(() => assertRunnerReports(run)).toThrow('bun-suite: the runner was signaled: SIGTERM')
   })
 
-  it('lets a trusted isolated file error reach the normal miss rules', () => {
-    const run: Pick<RunResult, 'problems' | 'outcomes' | 'failedTests'> = {
-      failedTests,
+  it('blocks measurement when a failed isolated runner has no result for its file', () => {
+    const run: Pick<RunResult, 'problems' | 'outcomes'> = {
       problems: [{ code: 'missing', group, path: test, detail: 'scheduled but not reported executed' }],
       outcomes: [
         { group, trusted: true, executed: [], failed: [], unreported: [test], confirmed: [], obligations: [test] }
       ]
     }
+    expect(() => assertRunnerReports(run)).toThrow('scheduled but not reported executed')
+  })
+
+  it('accepts a trusted runner with a report naming a failed file', () => {
+    const run: Pick<RunResult, 'problems' | 'outcomes'> = {
+      problems: [],
+      outcomes: [
+        { group, trusted: true, executed: [test], failed: [test], unreported: [], confirmed: [], obligations: [test] }
+      ]
+    }
     expect(() => assertRunnerReports(run)).not.toThrow()
-    expect(() => assertRunnerReports({ ...run, failedTests: {} })).toThrow('scheduled but not reported executed')
   })
 
   it('blocks measurement when a runner reports files but its result is untrusted', () => {
     expect(() =>
       assertRunnerReports({
-        failedTests,
         problems: [],
         outcomes: [
           {
@@ -317,6 +323,13 @@ describe('reportLines', () => {
     expect(lines.slice(1)).toEqual(['    :\\x3awarning:\\x3aexample', '  stderr\\r#\\x23[warning]example'])
   })
 
+  it('keeps links, HTML and code fences literal in the job summary', () => {
+    const lines = ['UNMEASURED change', '  [link](https://example.test)', '', '```', '<h1>diagnostic</h1>\r# text']
+    expect(summaryBlock(lines)).toBe(
+      '\n    UNMEASURED change\n      [link](https://example.test)\n    \n    ```\n    <h1>diagnostic</h1>\\r# text\n\n'
+    )
+  })
+
   it('exits successfully for measured clean changes and changes with nothing to break', () => {
     const noMutation = { ...base, unmeasured: { kind: 'no-mutation', reason: 'nothing to break' } } as const
     expect(reportLines(noMutation)[0]).toStartWith('UNMEASURED')
@@ -338,6 +351,21 @@ describe('reportLines', () => {
     expect(exitStatus([missed, failed])).toBe(1)
     expect(exitStatus([failed, missed])).toBe(1)
   })
+})
+
+it('strips both forge tokens from measurement commands and leaves the caller environment intact', () => {
+  const script = JSON.stringify(join(import.meta.dir, 'safety-check.ts'))
+  const result = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `import { run } from ${script}; console.log(run(process.cwd(), process.execPath, ['-e', 'console.log(Boolean(process.env.GH_TOKEN), Boolean(process.env.GITHUB_TOKEN))']).trim()); console.log(Boolean(process.env.GH_TOKEN), Boolean(process.env.GITHUB_TOKEN))`
+    ],
+    { encoding: 'utf8', env: { ...process.env, GH_TOKEN: 'test-gh-token', GITHUB_TOKEN: 'test-github-token' } }
+  )
+  expect(result.stderr).toBe('')
+  expect(result.status).toBe(0)
+  expect(result.stdout).toBe('false false\ntrue true\n')
 })
 
 it('reports failed commit enumeration at the CLI and exits with the unmeasured status', () => {

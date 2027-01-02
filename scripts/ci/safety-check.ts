@@ -219,9 +219,12 @@ export type ChangeResult = {
   notMisses: Judgement[]
 }
 
-function cleanEnv(): NodeJS.ProcessEnv {
+/** Read-record lookup keeps its own environment. Measurement subprocesses receive no forge tokens. */
+function measurementEnv(): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(out)) if (key.startsWith('GIT_')) delete out[key]
+  delete out.GH_TOKEN
+  delete out.GITHUB_TOKEN
   return out
 }
 
@@ -229,7 +232,7 @@ const COMMAND_TAIL_CHARS = 4096
 
 /** Runs one step, retaining the tail of each stream independently if it fails. */
 export function run(cwd: string, command: string, args: string[]): string {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: cleanEnv(), maxBuffer: 1 << 30 })
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: measurementEnv(), maxBuffer: 1 << 30 })
   if (result.status !== 0) {
     const failure = result.error?.message ?? (result.signal ? `signal ${result.signal}` : `exit ${result.status}`)
     const details = [`${[command, ...args].join(' ')} failed (${failure})`]
@@ -243,13 +246,6 @@ export function run(cwd: string, command: string, args: string[]): string {
     throw new Error(details.join('\n'))
   }
   return result.stdout
-}
-
-function runnerEnv(): NodeJS.ProcessEnv {
-  const out = cleanEnv()
-  delete out.GH_TOKEN
-  delete out.GITHUB_TOKEN
-  return out
 }
 
 const say = (line: string) => process.stderr.write(`safety-check: ${line}\n`)
@@ -272,18 +268,10 @@ function groupsFor(root: string, view: InventoryView, tests?: readonly string[])
 type Failures = { failed: string[]; messages: Map<string, string> }
 
 /** A test verdict requires a runner that finished and left a trustworthy account of the run. */
-export function assertRunnerReports(result: Pick<RunResult, 'problems' | 'outcomes' | 'failedTests'>): void {
-  const outcomes = new Map(result.outcomes?.map((outcome) => [outcome.group, outcome]))
-  const problems = result.problems.filter(({ code, group, path }) => {
-    if (code !== 'missing' || group === undefined || result.failedTests[group] !== 'all') return true
-    const outcome = outcomes.get(group)
-    // The scheduler treats a Bun isolate's reported passes as trusted even when a file threw before its tests
-    // could be reported. Preserve that failure as a candidate for the ordinary isolated rerun.
-    return !(outcome?.trusted && outcome.unreported.includes(path))
-  })
-  const details = problems.map(({ path, detail }) => `${path}: ${detail}`)
-  const groupsWithProblems = new Set(problems.map(({ group }) => group))
-  for (const outcome of outcomes.values()) {
+export function assertRunnerReports(result: Pick<RunResult, 'problems' | 'outcomes'>): void {
+  const details = result.problems.map(({ path, detail }) => `${path}: ${detail}`)
+  const groupsWithProblems = new Set(result.problems.map(({ group }) => group))
+  for (const outcome of result.outcomes ?? []) {
     if (!outcome.trusted && !groupsWithProblems.has(outcome.group))
       details.push(`${outcome.group}: the runner did not leave a trustworthy report`)
   }
@@ -295,7 +283,7 @@ async function runAndCollect(root: string, groups: NativeGroup[], concurrency: n
   const messages = new Map<string, string>()
   const result = await runGroups(root, groups, {
     // The runners execute merged-commit code: they get no forge token, which only the record fetch needs.
-    env: runnerEnv(),
+    env: measurementEnv(),
     log: () => {},
     groupTimeLimitMs: GROUP_TIME_LIMIT_MS,
     concurrency,
@@ -420,9 +408,10 @@ export async function measureChange(repoRoot: string, head: string): Promise<Cha
     }
     return result
   } finally {
-    for (const tree of trees) spawnSync('git', ['worktree', 'remove', '--force', tree], { cwd: repoRoot })
+    for (const tree of trees)
+      spawnSync('git', ['worktree', 'remove', '--force', tree], { cwd: repoRoot, env: measurementEnv() })
     if (scratch !== undefined) {
-      spawnSync('git', ['worktree', 'prune'], { cwd: repoRoot })
+      spawnSync('git', ['worktree', 'prune'], { cwd: repoRoot, env: measurementEnv() })
       rmSync(scratch, { recursive: true, force: true })
     }
   }
@@ -461,6 +450,11 @@ export function logLine(line: string): string {
   return line.replaceAll('\r', '\\r').replaceAll('\n', '\\n').replaceAll('::', ':\\x3a').replaceAll('##[', '#\\x23[')
 }
 
+/** Indent the entire report as Markdown code so child output cannot introduce markup. */
+export function summaryBlock(lines: readonly string[]): string {
+  return `\n${lines.map((line) => `    ${logLine(line)}`).join('\n')}\n\n`
+}
+
 function parseArgs(argv: readonly string[]): { count: number; only: number | null; summary: string | null } | null {
   const value = (flag: string) => {
     const at = argv.indexOf(flag)
@@ -490,9 +484,9 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const head of chosen) {
       const result = await measureChange(repoRoot, head)
       results.push(result)
-      const lines = reportLines(result).map(logLine)
-      for (const line of lines) process.stdout.write(`${line}\n`)
-      if (options.summary) appendFileSync(options.summary, `- ${lines.join('\n')}\n`)
+      const lines = reportLines(result)
+      for (const line of lines) process.stdout.write(`${logLine(line)}\n`)
+      if (options.summary) appendFileSync(options.summary, summaryBlock(lines))
     }
   } catch (error) {
     const [reason, ...details] = (error instanceof Error ? error.message : String(error)).split('\n')
