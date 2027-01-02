@@ -1,5 +1,17 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.55.0
+
+### Minor Changes
+
+- 10f5520: The Log can hold each use of the Advisor and the decision on its advice, without the words.
+
+### Patch Changes
+
+- 0ca030b: The Log SDK publishes `@attalabs/vinaya-log-sdk/settings-catalogue`: each Log setting with its help, valid values and default. Settings files are read as before.
+- 4f37f42: Only comments changed: comments state the reason itself instead of citing a batch name, an Issue or task number or a review round.
+- 1643928: A task that waits for a person says why in plain words.
+
 ## 0.54.0
 
 ### Patch Changes

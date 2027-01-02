@@ -1,6 +1,6 @@
 {
   "name": "@attalabs/vinaya-engine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Compiles Vinaya's YAML flows into a graph and runs each step as a spawned Claude Code or Codex process, with checkpoints, halt and resume.",
   "type": "module",
