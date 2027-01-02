@@ -980,7 +980,7 @@ ${surfaceMap('')}
     expect(result.status).toBe('fail')
   })
 
-  // task 17, O6 — a bare `tests`/`specs` directory reference is coverage too,
+  // A bare `tests`/`specs` directory reference is coverage too,
   // for the same shape `brief-render.ts` now renders when `boundaryNarrowsSurface`
   // hides the covering FILE from §4's own Modify list.
   it('passes when a consumer test DIRECTORY is named, not a file', () => {

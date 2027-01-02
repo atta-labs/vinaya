@@ -5378,7 +5378,7 @@ describe('a pause without a record keeps apart from the answer an earlier pause 
   const NATURAL = `${OLD_TASK}-2-abc`
 
   /** An earlier pause at the same head, answered, then a pause of now whose own record could not be written. */
-  async function scene(spent: number) {
+  async function scene(spent: number, over: Partial<PauseState> = {}) {
     const root = fixtureDir('older-answer-')
     const store = defaultControlStoreDeps(() => root)
     const facts = {
@@ -5411,7 +5411,8 @@ describe('a pause without a record keeps apart from the answer an earlier pause 
       detail: 'a hiccup of now',
       pausedAt: new Date().toISOString(),
       agent: 'claude',
-      infrastructureRetries: spent
+      infrastructureRetries: spent,
+      ...over
     }
     writePauseState(root, held)
     const claims: string[] = []
@@ -5425,6 +5426,7 @@ describe('a pause without a record keeps apart from the answer an earlier pause 
         return resolveEscalation(task, id, pr, decision, by, from, store)
       },
       infrastructureRetries: () => spent,
+      fetchPrState: () => 'OPEN',
       fetchNewestIssueRulingOrdinal: () => 0,
       fetchRulingOrdinalsAround: () => ({ atPause: 0, newest: 0 })
     }
@@ -5482,6 +5484,16 @@ describe('a pause without a record keeps apart from the answer an earlier pause 
     const run = await scene(1)
     writePauseState(run.root, { ...run.held, pausedAt: '2000-01-01T00:00:00.000Z' })
     expect(await run.watch()).toEqual({ kind: 'consumed' })
+  })
+
+  test('the older answer does not end a usage-limit wait either', async () => {
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
+    const limit = { agent: 'claude', resetAtMs: Date.now() - 60_000, message: 'limit' } as never
+    const detail = usageLimitPauseDetail(limit, Date.now(), { engine: true })
+    const run = await scene(1, { detail, prNumber: 70 })
+    expect(await run.watch()).toEqual({ kind: 'recovered', escalationId: NATURAL })
+    expect(run.claims).toEqual([])
+    expect(readResolutionRecord(OLD_TASK, NATURAL, run.store)).toEqual(run.older)
   })
 
   test('a cancel still works: the pause moves onto a record of its own', async () => {

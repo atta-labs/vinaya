@@ -18,7 +18,7 @@
  * entry points — `harness/processes/vinaya-strict/checks/standalone/verify-brief.ts` (authoring-time,
  * pre-dispatch) and `apps/cli`'s `check-brief-shape.ts` (CI) — so both share
  * ONE enumeration rather than two independently-maintained copies that can
- * silently diverge (round-2 ruling item 4).
+ * silently diverge.
  */
 
 import { resolveWorkspaceEntry } from './blast-radius-domains'

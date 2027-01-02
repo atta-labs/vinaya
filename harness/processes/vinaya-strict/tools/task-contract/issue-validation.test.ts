@@ -280,7 +280,7 @@ describe('checkIssueRationale — single-fix form', () => {
   })
 })
 
-// issue-809, O1 — a lettered edge id is refused at authoring, naming the
+// A lettered edge id is refused at authoring, naming the
 // whole-number rule, so no plan the gates accept names a task `task run` refuses.
 describe('checkEdgeIdsWholeNumbers', () => {
   it('passes edges naming only whole-number and `#NNN` ids', () => {
@@ -1175,7 +1175,7 @@ describe('frozenSectionsChanged (task-run-v1 11, review round 1, O3)', () => {
     expect(frozenSectionsChanged(noSurface, noSurface)).toEqual([])
   })
 
-  // a round-2 HIGH security-review finding — `## Documentation` is a
+  // A HIGH security-review finding — `## Documentation` is a
   // frozen-brief-locked section too, same as Surface/Parts: an ordinary
   // `issue edit` must not be able to silently drop or reword a source once
   // the brief is frozen.
@@ -1489,7 +1489,7 @@ describe('hasRationaleField — label-pattern grouping (regression, found live 2
     expect(result.status).toBe('fail')
     const depError = result.errors.find((e) => e.startsWith('issue-validation Dependency rationale'))
     expect(depError).toBeDefined()
-    // Missing (no prefix match) — not the "found but wrong form" message task 738 added.
+    // Missing (no prefix match) — not the separate "found but wrong form" message.
     expect(depError).toMatch(/rationale field not found/)
     expect(depError).not.toMatch(/rationale field found, but not in the form/)
   })

@@ -1101,6 +1101,25 @@ export function answerOfPause<T extends { consumedAt?: string }>(
 }
 
 /**
+ * The ruling ordinal a ruling must pass to answer `held`, given the one the record under its id was raised under. A
+ * pause with no record of its own shares that id with an earlier pause, whose record is older: there the rulings
+ * created before the pause began count too, so a ruling spent or posted for the earlier pause answers nothing.
+ */
+export async function rulingBaselineOfPause(
+  held: PauseState,
+  recorded: number,
+  readAround: (
+    target: { pr: number } | { issue: number },
+    pausedAt: string
+  ) => { atPause: number } | Promise<{ atPause: number }>
+): Promise<number> {
+  if (held.escalationId !== undefined) return recorded
+  const pr = escalationPrOf(held)
+  const { atPause } = await readAround(pr === null ? { issue: held.task } : { pr }, held.pausedAt)
+  return Math.max(recorded, atPause)
+}
+
+/**
  * Whether a resolution read under a held pause's id is that pause's own answer. A pause written with no escalation id
  * is read under its natural id, which an earlier pause at the same head may have been answered under.
  */
@@ -1675,7 +1694,9 @@ export function reraiseSpentEscalation(
   root: string,
   held: PauseState,
   escalationId: string,
-  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot),
+  /** For a pause with no record of its own: the ordinal its new record is raised under. */
+  rulingOrdinal?: number
 ): string | null {
   const escalation = readEscalation(deps, held.task, escalationId)
   const resolution = readResolution(deps, held.task, escalationId)
@@ -1712,7 +1733,8 @@ export function reraiseSpentEscalation(
           reason: held.reason,
           detail: held.detail,
           pr: escalationPrOf(held),
-          agent: held.agent ?? facts.agent
+          agent: held.agent ?? facts.agent,
+          ...(rulingOrdinal === undefined ? {} : { rulingOrdinal })
         }),
     escalationId,
     recordedAt: new Date().toISOString()

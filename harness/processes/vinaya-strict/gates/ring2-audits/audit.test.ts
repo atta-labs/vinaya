@@ -30,12 +30,12 @@ describe('vinaya audit — pre-flight', () => {
   })
 })
 
-// rings.ring2_asyncAudits means what it says (issue-545, O2): `true`/absent
+// rings.ring2_asyncAudits means what it says: `true`/absent
 // RUNS the async audits, so dead-branch-push's real work runs. `false` is
 // the opt-OUT that skips it.
 //
-// Deliberately scoped to dead-branch-push only (security review finding,
-// HIGH, fixed here): direct-main-push-detection is a real pass/fail that
+// Deliberately scoped to dead-branch-push only:
+// direct-main-push-detection is a real pass/fail that
 // catches a branch-protection bypass, so it is NEVER gated by this flag —
 // reading its on/off switch from ordinary, PR-reachable config would let the
 // exact actor it exists to catch silently blind it in the same push.

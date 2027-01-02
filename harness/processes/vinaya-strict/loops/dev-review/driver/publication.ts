@@ -178,8 +178,8 @@ function postPrComment(pr: number, body: string): string {
 
 /**
  * Attributed bodies only — a comment whose author does not resolve as a
- * principal is not evidence that THIS run's own post landed (a security
- * review finding: this is the same untrusted-comment class a related finding
+ * principal is not evidence that THIS run's own post landed (this is
+ * the same untrusted-comment class already
  * closed for `fetchRulings`/`fetchFrozenBrief`, reintroduced here). Reuses
  * `review-post.ts`'s `principalBodies` — the exact filter `checkReviewGate`
  * itself applies before calling either extractor — rather than a second,
@@ -202,8 +202,8 @@ export type PublishInput = {
   /** Which severities block is repository policy — the SAME resolved value `buildVerdictFromReview` derived this round's held verdicts under. */
   policy: ReviewPolicy
   /**
-   * The manifest this round was dispatched against (task 5,
-   * O3) — `compareManifest`, the SAME comparison the merge gate and
+   * The manifest this round was dispatched against —
+   * `compareManifest`, the SAME comparison the merge gate and
    * the driver's own pre-hold self-check call, is applied here too against
    * each posted verdict's echoed lines, so publication binds on EVERY field
    * (base, brief, objectives, ruling, policy), not just the head it already

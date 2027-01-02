@@ -1193,6 +1193,15 @@ describe('pause cause', () => {
         expect(observed.pauseDetails[0]).toContain('waits and resumes without a ruling. To cancel by Principal ruling')
       })
 
+  test('an Evidence write refused for the request limit waits for the reset and asks nobody', async () => {
+    const observed = await runV2('claude', {
+      evidenceResult: () => ({ ok: false, reason: 'the body could not be read', retryable: false, error: limit() })
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)[0]).toMatchObject({ cause: 'forge-rate-limit' })
+    expect(observed.pauseDetails[0]).toStartWith('GitHub rate limit:')
+  })
+
   test('a read refused as unauthorized pauses as an unreadable host', async () => {
     const observed = await runV2('claude', {
       readyTests: READY_CI,

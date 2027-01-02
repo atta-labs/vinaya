@@ -327,7 +327,7 @@ describe('resolveMilestoneToAttach (sample-tranche-v1 task 1 follow-up)', () => 
   })
 })
 
-// ---------- taskIdFromTitle (leftover-detection print, #309) -----------------
+// ---------- taskIdFromTitle (leftover-detection print) -----------------
 
 describe('taskIdFromTitle', () => {
   it('extracts the task id from a well-formed task title', () => {
@@ -344,7 +344,7 @@ describe('taskIdFromTitle', () => {
   })
 })
 
-// ---------- formatLeftoverPrint / printLeftoverStatus (edit-time leftover-detection, #309/#311) -----
+// ---------- formatLeftoverPrint / printLeftoverStatus (edit-time leftover-detection) -----
 
 describe('formatLeftoverPrint', () => {
   it('reports clean when no branch and no PR exist', () => {
@@ -434,7 +434,7 @@ describe('resolveTitleForLeftoverCheck (the create-path coverage restored on rev
   })
 })
 
-// ---------- amend-deps subcommand (Issue #481, drift class #1) ----------------
+// ---------- amend-deps subcommand (dependency-edge drift) ----------------
 
 const BODY_429 = readFileSync(join(__dirname, '../../../tools/task-contract/forge/fixtures/issue-429-body.md'), 'utf8')
 
@@ -546,8 +546,8 @@ describe('runAmendDeps', () => {
   })
 
   it('refuses on a round-trip mismatch and writes nothing (the gate, on real data)', async () => {
-    // `sample-tranche-v1 #368, 5` — the bare `5` inherits the qualifier
-    // on parse (→ `sample-tranche-v1 5`), so the read-back != requested.
+    // A slug-qualified Issue edge followed by a bare `5` — the bare `5` inherits
+    // the qualifier on parse, so the read-back != requested.
     const { deps, edited } = makeDeps()
     await expect(
       runAmendDeps(parseAmendArgs(['429', '--depends-on', 'sample-tranche-v1 #368, 5', '--note', 'x']), deps)
@@ -608,7 +608,7 @@ describe('runAmendDeps', () => {
     expect(edited).toHaveLength(1)
     expect(edited[0]?.issue).toBe('429')
     expect(edited[0]?.body).toContain('**Amendment (2026-07-13, Planner)')
-    // The before-set is what the reader declares for fixture #429: since #347
+    // The before-set is what the reader declares for this fixture:
     // that is its labeled span alone, not the bare `3a`/`3b` continuations.
     expect(logs.some((l) => l.includes('Depends-on: [1] → [2, 3]'))).toBe(true)
   })
@@ -661,8 +661,7 @@ describe('readSharedPackages', () => {
 
   it('a pnpm adopter (pnpm-workspace.yaml, no `workspaces` key in package.json) still derives packages/* domains', () => {
     // pnpm does not read a `workspaces` key from package.json at all — its
-    // real workspace glob lives only in pnpm-workspace.yaml. Review finding
-    // on this PR: reading only package.json silently zeroed this out for
+    // real workspace glob lives only in pnpm-workspace.yaml. Reading only package.json silently zeroed this out for
     // every pnpm adopter.
     const dir = makeFixtureRepo()
     try {

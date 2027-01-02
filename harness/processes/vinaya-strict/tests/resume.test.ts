@@ -800,6 +800,33 @@ describe('--resume <pr>', () => {
     expect(run.forge.claims).toEqual([])
   })
 
+  test('a pause without a record of its own goes on only past a ruling newer than it', async () => {
+    const moved: Array<number | undefined> = []
+    const run = claimFor('claude', ({ forge }) => {
+      forge.post()
+      forge.resolution = resolutionOf('resume')
+    })
+    writePauseState(run.runtimeDir, heldPause({ escalationId: undefined, pausedAt: '2026-02-01T00:00:00.000Z' }))
+    const claim = () =>
+      claimResume(
+        run.runtimeDir,
+        { pr: PR, agent: 'claude' },
+        {
+          ...run.deps,
+          fetchRulingOrdinalsAround: () => ({ atPause: 1, newest: run.forge.ordinal }),
+          reraiseSpentEscalation: (_root, _held, id, _deps, ordinal) => {
+            moved.push(ordinal)
+            return `${id}-2`
+          }
+        }
+      )
+    await expect(claim()).rejects.toThrow('is no newer than this pause')
+    expect(run.forge.claims).toEqual([])
+    run.forge.post()
+    expect(await claim()).toMatchObject({ escalationId: `${TASK}-1-abc-2`, attached: false, by: 'principal' })
+    expect(moved).toEqual([1])
+  })
+
   test('refuses when no pause is held for the task, or it names another pull request', async () => {
     const none = fakeForge()
     await expect(claimResume(fixtureDir('resume-claim-'), { pr: PR }, none.deps)).rejects.toThrow('no held pause state')

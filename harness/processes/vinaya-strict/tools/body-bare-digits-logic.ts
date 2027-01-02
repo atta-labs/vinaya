@@ -5,22 +5,22 @@
  * string fixtures alone. `check-body-bare-digits.ts` is the thin wiring that
  * reads `PR_BODY` and calls this.
  *
- * The rule, collapsed to one sentence (Principal redesign, after round 6
+ * The rule, collapsed to one sentence (Principal redesign, after review
  * confirmed the original per-shape exemption list would never converge): **a
  * digit is exempt iff it sits inside an inline code span, a fenced/indented
  * code block, or an `VINAYA:*` anchored region. Nowhere else.**
  *
- * What this replaced: five security review rounds plus three proactive
- * self-audit fixes each found a new way a digit could escape a growing list
+ * What this replaced: repeated security reviews and proactive
+ * self-audit fixes, each of which found a new way a digit could escape a growing list
  * of named identifier shapes — Issue/PR ref, ISO date, dotted version,
  * section symbol, an ordinal-word + closed-vocabulary count-noun pair, a
  * letter-led alphanumeric id, an inline `(N)` enumeration marker, a file-path
  * segment, a URL. Each fix closed exactly the reported case; the underlying
  * problem was never any one shape's regex, it was that "enumerate every
  * shape a digit can innocently take" is an open-ended, unbounded problem by
- * construction — a POS tagger (`compromise`, round 4's own fix) made the
- * open-vocabulary half more general but did not change that shape, and round
- * 6 (plus this task's own second self-audit) kept finding the next
+ * construction — a POS tagger (`compromise`) made the
+ * open-vocabulary half more general but did not change that shape, and later
+ * reviews and self-audits kept finding the next
  * uncovered one (hyphenated-word laundering, a mid-sentence token merely
  * shaped like a list marker, a URL check that only tested for a substring).
  * A closed identifier-shape list can always be beaten by a shape not yet on
@@ -174,9 +174,9 @@ type ExemptAnchorField = (typeof EXEMPT_ANCHOR_FIELDS)[number]
  * exactly the brief's own named Stop Condition — this is that call, made
  * the narrower way. An anchor pair is trusted for EXEMPTION here only when
  * its start marker falls inside the section that field is documented to
- * live in. A decoy pair placed anywhere else — the exploit shape round 6
+ * live in. A decoy pair placed anywhere else — an exploit shape a review
  * found — no longer qualifies; its content is scanned as ordinary prose
- * instead, the fail-safe direction per this task's own Constraint (flag
+ * instead, the fail-safe direction per the constraint (flag
  * when in doubt, never swallow).
  */
 const FIELD_SECTION_HEADING: Record<ExemptAnchorField, RegExp | null> = {
@@ -439,12 +439,12 @@ function blankTokenReportSection(body: string): string {
  * as a real name; a segment that doesn't (a claim disguised as an extra
  * "name") stays unmasked and gets scanned like anything else.
  *
- * `For:` used to get the same whole-line treatment `Tier:`/`Project:` had
- * before round 6. It has no `VINAYA:*` anchor to fall back to at all
+ * `For:` used to get the same whole-line treatment `Tier:`/`Project:` once
+ * had. It has no `VINAYA:*` anchor to fall back to at all
  * (`ANCHOR_FIELDS` has no `FOR` entry) and no existing hardened grammar to
  * reuse the way `Tier:`/`Project:` now do (no gate reads or validates it),
  * so a bounded-value fix isn't available for it the way it was for the
- * other two. Round 7 correctly reproduced the whole-line exemption as
+ * other two. A review correctly reproduced the whole-line exemption as
  * still live (`**For:** Sonnet 5 (…) — we actually fixed 4500 bugs` scored
  * zero) and correctly called the prior doc comment's "not a reopened gap"
  * claim inaccurate. Per the Principal's direct call: `For:` no longer gets
@@ -488,7 +488,7 @@ function blankTierField(line: string): string {
 // is lost; a fake name built specifically to smuggle a digit through the
 // shape check no longer can, the same "don't trust shape alone when shape
 // can hide a real claim" principle this file already applies everywhere
-// else (round 5's file-path fix, `TIER_FIELD`'s closed `[013]` enum).
+// else (the file-path shape check, `TIER_FIELD`'s closed `[013]` enum).
 const SEGMENT_HAS_DIGIT = /\p{Nd}/u
 
 function blankProjectField(line: string): string {
@@ -658,7 +658,7 @@ function buildScanMask(ctx: ScanContext): string {
   return masked
 }
 
-// `\p{Nd}` (Unicode "decimal digit number"), not `\d` — round 3 security
+// `\p{Nd}` (Unicode "decimal digit number"), not `\d` — a security
 // review found `\d`'s ASCII-only match let a fullwidth-digit claim
 // ("１３８ tests passed", U+FF10-FF19) bypass the scanner ENTIRELY: not an
 // exemption gap, a detection gap. This is the base candidate-detection
@@ -691,8 +691,7 @@ function isLineLeadingListMarker(line: string, matchStart: number, rawToken: str
  * Normalizes FIRST, before any masking or tokenizing — `ZERO_WIDTH`
  * stripping and named-HTML-entity decoding both need to happen once, on
  * the raw body, not per-token: a zero-width character could hide inside a
- * fence marker or an anchor tag just as easily as inside a token (round 4
- * security review, finding 2 — the most severe of that round, closing a
+ * fence marker or an anchor tag just as easily as inside a token (this closes a
  * bypass class rather than one instance of it).
  */
 export function checkBareDigits(rawBody: string): BareDigitScanResult {

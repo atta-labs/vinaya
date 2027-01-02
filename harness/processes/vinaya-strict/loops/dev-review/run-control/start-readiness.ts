@@ -4,7 +4,7 @@
  * not-ready fresh start answers with. A leaf module: it loads neither the Engine runner nor an agent package, so
  * the start path (`start.ts`, `task-run.ts`) and the run's own readiness step (`executing/actions.ts`) read one copy.
  */
-import { isGitHubConnectionFailure } from '../driver/round-assess.js'
+import { isGitHubConnectionFailure, isGitHubRateLimitError } from '../driver/round-assess.js'
 
 /**
  * Whether a not-ready readiness result failed only because a forge read did not complete: every blocking JSON
@@ -25,6 +25,26 @@ export function readinessFailedOnForgeRead(output: string): boolean {
   if (/NOT READY|gate step '[^']+' is missing/.test(output)) return false
   if (!output.includes('all required controls are active')) return false
   return blocking.every((message) => INFRA_MARK.test(message) || namesForgeConnectionFailure(message))
+}
+
+/**
+ * The request limit's refusal behind a readiness result that failed only on a forge read, or `undefined`. The checks
+ * run as programs of their own, so the refusal reaches the run as the words of a finding they print.
+ */
+export function readinessRefusedForLimit(output: string): Error | undefined {
+  if (!readinessFailedOnForgeRead(output)) return undefined
+  for (const line of output.split('\n')) {
+    let finding: { severity?: unknown; message?: unknown }
+    try {
+      finding = JSON.parse(line.trim()) as typeof finding
+    } catch {
+      continue
+    }
+    if (finding?.severity !== 'error') continue
+    const refused = new Error(String(finding.message ?? ''))
+    if (isGitHubRateLimitError(refused)) return refused
+  }
+  return undefined
 }
 
 /**

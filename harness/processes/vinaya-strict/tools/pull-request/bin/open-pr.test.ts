@@ -43,7 +43,7 @@ describe('gatePlanForBranch (task-branch gate selection)', () => {
 })
 
 /**
- * Code review, PR #199: `check-body-bare-digits.ts`'s Changesets-release
+ * `check-body-bare-digits.ts`'s Changesets-release
  * exemption is keyed solely on `PR_NUMBER` and never checks that the PR it
  * fetches is the PR whose body it was just handed. `runGate` merges this
  * object over `...process.env`, so `PR_NUMBER` must be a key here on every

@@ -41,6 +41,7 @@ import {
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
+  fetchRulingOrdinalsAround,
   fetchRulings
 } from '../driver/developer-dispatch.js'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
@@ -55,6 +56,7 @@ import {
   readEscalationRecord,
   readPauseState,
   reraiseSpentEscalation,
+  rulingBaselineOfPause,
   ReplayedResolutionError,
   resolutionPredatesPause,
   StaleEscalationError,
@@ -82,6 +84,8 @@ export type TaskCancelDeps = {
   /** The Issue-target ruling readers, for a pause recorded before any pull request existed — whose ruling was posted on the task Issue, the only place it could be. Same parser, same principal allowlist as their pull-request siblings above (`developer-dispatch.ts`'s own `fetchIssueRulings`). */
   fetchIssueRulings: (issue: number) => string[] | Promise<string[]>
   fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
+  /** The ruling ordinals around a pause's start, read for a pause with no record of its own; absent, the forge's own. */
+  fetchRulingOrdinalsAround?: typeof fetchRulingOrdinalsAround
   cancelPausedTask: (input: CancelInput) => Promise<CancelResult>
   hostname: () => string
   /** Writes this handler's command record through the run's Log handle — injectable so a fixture can capture it without writing the machine's own local copy. */
@@ -105,6 +109,7 @@ export const defaultTaskCancelDeps: TaskCancelDeps = {
   fetchNewestRulingOrdinal,
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
+  fetchRulingOrdinalsAround,
   cancelPausedTask: (input) => cancelPausedTask(input),
   hostname: osHostname,
   record: writeCommand,
@@ -235,26 +240,36 @@ export function createTaskCancelHandler(
     // (`StaleEscalationError`) regardless of what this gate decides.
     let rulings: string[]
     let newestRulingOrdinal: number
+    let baseline: number | null = null
     try {
       rulings = escalationPr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
       newestRulingOrdinal =
         escalationPr === null
           ? await deps.fetchNewestIssueRulingOrdinal(issue)
           : deps.fetchNewestRulingOrdinal(escalationPr)
+      if (peekedEscalation !== null)
+        baseline =
+          held === null
+            ? peekedEscalation.rulingOrdinal
+            : await rulingBaselineOfPause(
+                held,
+                peekedEscalation.rulingOrdinal,
+                deps.fetchRulingOrdinalsAround ?? fetchRulingOrdinalsAround
+              )
     } catch (err) {
       // Both GitHub budgets refuse: the cancel says when to try again and writes nothing — it never waits for the reset.
       if (!(err instanceof CodeHostBudgetsSpentError)) throw err
       emitOperationEvent(deps.record, issue, target, 'refused', 'infrastructure')
       return fail(taskToolError('infrastructure', err.message))
     }
-    if (rulings.length === 0 || (peekedEscalation !== null && newestRulingOrdinal <= peekedEscalation.rulingOrdinal)) {
+    if (rulings.length === 0 || (baseline !== null && newestRulingOrdinal <= baseline)) {
       emitOperationEvent(deps.record, issue, target, 'refused', 'authority')
       return fail(
         taskToolError(
           'authority',
           rulings.length === 0
             ? `${rulingSource} carries no Principal ruling comment yet — nothing authenticates this cancel`
-            : `${rulingSource}'s newest ruling (ordinal ${newestRulingOrdinal}) is no newer than the ruling this escalation was already raised under (ordinal ${peekedEscalation?.rulingOrdinal}) — nothing new authenticates cancelling this pause`
+            : `${rulingSource}'s newest ruling (ordinal ${newestRulingOrdinal}) is no newer than the ruling this escalation was already raised under (ordinal ${baseline}) — nothing new authenticates cancelling this pause`
         )
       )
     }
@@ -279,7 +294,7 @@ export function createTaskCancelHandler(
           ? {
               moveSpentEscalation: (paused, id) => {
                 try {
-                  const moved = reraiseSpentEscalation(root, paused, id, controlStoreDeps)
+                  const moved = reraiseSpentEscalation(root, paused, id, controlStoreDeps, baseline ?? undefined)
                   escalationId = moved ?? escalationId
                   return moved
                 } catch (err) {

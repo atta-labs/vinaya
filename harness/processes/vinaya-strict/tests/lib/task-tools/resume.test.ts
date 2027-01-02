@@ -208,6 +208,7 @@ function harness(
     waitingStart?: (root: string, issue: number) => RoomRunWait | null
     /** The kind of the newest ruling; `continue` unless the test says otherwise. */
     rulingKind?: TaskResumeDeps['fetchRulingKind']
+    rulingsAround?: TaskResumeDeps['fetchRulingOrdinalsAround']
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -215,6 +216,7 @@ function harness(
   const events: Array<{ operation: string; target: string; result: string; error_class: string | null }> = []
   const { store, map } = memClaimStore()
   const handler = createTaskResumeHandler({
+    ...(overrides.rulingsAround ? { fetchRulingOrdinalsAround: overrides.rulingsAround } : {}),
     ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
     ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
     ...(overrides.waitingStart ? { waitingStart: overrides.waitingStart } : {}),
@@ -900,6 +902,28 @@ describe('task_resume handler — a pause recorded before its pull request exist
     expect(result.result.outcome).toBe('started')
     expect(launches).toHaveLength(1)
     expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(`${ESCALATION_ID}-2`)
+  })
+
+  it('refuses the ruling an earlier pause used, for a pause without a record of its own', async () => {
+    writePause({ escalationId: undefined })
+    writeEscalationFixture()
+    const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'test-fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+      escalationId: ESCALATION_ID,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `${PR}-1`,
+      consumedAt: '2025-12-31T00:00:00.000Z'
+    })
+    const rulingsAround = async () => ({ atPause: 1, newest: 1 })
+    const { handler, launches } = harness({ newestRulingOrdinal: 1, rulingsAround })
+    const result = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(result.ok).toBe(false)
+    expect(launches).toHaveLength(0)
+    const ruled = harness({ newestRulingOrdinal: 2, rulingsAround })
+    expect((await ruled.handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(true)
+    expect(ruled.launches).toHaveLength(1)
   })
 
   it('refuses a second resume of the same escalation as a replay, launching nothing twice', async () => {

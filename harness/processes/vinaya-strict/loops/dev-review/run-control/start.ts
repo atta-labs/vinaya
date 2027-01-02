@@ -27,8 +27,8 @@
  *     and so two claims, and so two concurrent runs.
  *   - is idempotent per REQUEST IDENTITY — caller + repo + target + payload
  *     digest (`taskStartRequestIdentity`, `@attalabs/process-vinaya`), with the
- *     address FORM folded into that identity, so `{ issue: 729 }` and a tranche
- *     ordinal resolving to Issue 729 can never share a claim. The repo
+ *     address FORM folded into that identity, so `{ issue: n }` and a tranche
+ *     ordinal resolving to that same Issue can never share a claim. The repo
  *     component is the local checkout's git toplevel path (`repoRoot`,
  *     `../diff-evidence.js`), never a network-resolved GitHub owner/repo: a
  *     remote lookup can fail transiently and succeed on retry, which would
@@ -148,6 +148,7 @@ import {
 import {
   answersPause,
   escalationIdOfPause,
+  rulingBaselineOfPause,
   isDriverPidAlive,
   type PauseState,
   pauseStatePath,
@@ -163,6 +164,7 @@ import {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
   fetchRulingKind,
+  fetchRulingOrdinalsAround,
   fetchRulings,
   findOpenPrForBranch
 } from '../driver/developer-dispatch.js'
@@ -917,6 +919,8 @@ export type PauseRulingDeps = {
   fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   /** The kind of the ruling an identity names; absent, the forge's own (`fetchRulingKind`). */
   fetchRulingKind?: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
+  /** The ordinals around a pause's start; absent, the forge's own. */
+  fetchRulingOrdinalsAround?: typeof fetchRulingOrdinalsAround
 }
 
 export const defaultPauseRulingDeps: PauseRulingDeps = {
@@ -924,7 +928,8 @@ export const defaultPauseRulingDeps: PauseRulingDeps = {
   fetchNewestRulingOrdinal,
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
-  fetchRulingKind
+  fetchRulingKind,
+  fetchRulingOrdinalsAround
 }
 
 /**
@@ -967,8 +972,14 @@ async function assessPostedRuling(
   const rulings = pr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(pr)
   const newestOrdinal =
     pr === null ? await deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(pr)
+  const baseline = await rulingBaselineOfPause(
+    // Read where this pause's rulings are read above.
+    { ...held, prNumber: pr, boundAt: undefined },
+    escalation.rulingOrdinal,
+    deps.fetchRulingOrdinalsAround ?? fetchRulingOrdinalsAround
+  )
   return {
-    authenticated: rulingAuthenticatesResume(rulings.length, newestOrdinal, escalation.rulingOrdinal),
+    authenticated: rulingAuthenticatesResume(rulings.length, newestOrdinal, baseline),
     placement: { pr, issue, nextOrdinal: newestOrdinal + 1 }
   }
 }

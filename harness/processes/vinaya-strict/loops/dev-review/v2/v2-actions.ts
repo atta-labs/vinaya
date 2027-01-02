@@ -439,9 +439,9 @@ export interface V2Functions {
     pr: number
     head: string
   }) =>
-    | Promise<{ ok: true } | { ok: false; reason: string; retryable: boolean }>
+    | Promise<{ ok: true } | { ok: false; reason: string; retryable: boolean; error?: unknown }>
     | { ok: true }
-    | { ok: false; reason: string; retryable: boolean }
+    | { ok: false; reason: string; retryable: boolean; error?: unknown }
   /** Injectable delay before the single Evidence retry. */
   sleep?: (ms: number) => Promise<void>
   /** One line for the driver log. */
@@ -1790,14 +1790,15 @@ async function writeEvidenceFor(
   fns: V2Functions,
   pr: number,
   head: string
-): Promise<{ written: true } | { written: false; reason: string } | null> {
+): Promise<{ written: true } | { written: false; reason: string; error?: unknown } | null> {
   if (!fns.writeEvidence) return null
   const write = fns.writeEvidence
   const attempt = async () => {
     try {
       return await write({ pr, head })
     } catch (error) {
-      return { ok: false as const, reason: error instanceof Error ? error.message : String(error), retryable: true }
+      const reason = error instanceof Error ? error.message : String(error)
+      return { ok: false as const, reason, retryable: true, error }
     }
   }
   const logFailure = (reason: string) =>
@@ -1811,7 +1812,7 @@ async function writeEvidenceFor(
       if (!written.ok) logFailure(written.reason)
     }
   }
-  return written.ok ? { written: true } : { written: false, reason: written.reason }
+  return written.ok ? { written: true } : { written: false, reason: written.reason, error: written.error }
 }
 
 /**
@@ -1937,14 +1938,24 @@ export async function readCiOnce(
   // has its outcome only in the live step's result.
   const unrecorded = await writeLiveRecordFor(task, results, pr, head)
   if (unrecorded !== null) {
-    const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
+    await pauseThrough(task, 'read-ci-once', {
+      reason: 'infrastructure',
+      detail,
+      cause: 'evidence-not-written',
+      ...refusedForLimit(unrecorded.error)
+    })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const evidence = await writeEvidenceFor(fns, pr, head)
   if (evidence !== null && !evidence.written) {
     const detail = `the Evidence block for pull request #${pr} at ${head} could not be written: ${evidence.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    await pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    await pauseThrough(task, 'read-ci-once', {
+      reason: 'infrastructure',
+      detail,
+      cause: 'evidence-not-written',
+      ...refusedForLimit(evidence.error)
+    })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const step = await readCiStep(task, context, open.number)
@@ -1962,18 +1973,23 @@ export async function readCiOnce(
  * head are never written. A failed write is tried once more. Answers null once nothing is left to write, else why
  * the record could not be written.
  */
-async function writeLiveRecordFor(task: TaskInput, results: Results, pr: number, head: string): Promise<string | null> {
+async function writeLiveRecordFor(
+  task: TaskInput,
+  results: Results,
+  pr: number,
+  head: string
+): Promise<{ reason: string; error: unknown } | null> {
   const entries = liveOutcomesAt(results, head)
   if (entries.length === 0) return null
   const fns = v2Of(task)
-  const attempt = async (): Promise<string | null> => {
+  const attempt = async (): Promise<{ reason: string; error: unknown } | null> => {
     try {
       await writeLiveRecord(task, pr, entries)
       return null
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       fns.log?.(`Live record write for pull request #${pr} failed: ${reason.replace(/[\r\n]+/g, ' ')}`)
-      return reason
+      return { reason, error }
     }
   }
   if ((await attempt()) === null) return null

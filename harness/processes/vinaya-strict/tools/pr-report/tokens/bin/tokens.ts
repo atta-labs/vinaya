@@ -160,7 +160,7 @@ export type TokensDeps = MeteringCapabilityDeps & {
   runScript: (interpreter: string, scriptAbsolutePath: string, cwd: string) => string
   /**
    * Announces the exact interpreter/script about to run, to stderr,
-   * immediately before it runs. An early round of security review — kept
+   * immediately before it runs. A security review asked for this — kept
    * as a per-run audit trail even now that trust (below) is what actually
    * gates execution.
    */
@@ -177,7 +177,7 @@ export type TokensDeps = MeteringCapabilityDeps & {
   /**
    * The recorded trust entry for this exact (repo, interpreter, script)
    * triple, or `null` if never approved — `config.ts`'s
-   * `getTokensCollectTrust`. A security review, across rounds: one HIGH
+   * `getTokensCollectTrust`. Security review shaped this: one HIGH
    * finding closed "runs with no real window to react" by gating on approval
    * at all; a later BLOCKER finding closed "approval covers the STRING, not the
    * script's CONTENT" by pinning `entry.scriptBlobHash` alongside it —
@@ -303,7 +303,7 @@ function resolveDeclaredCollect(
  * script's content has since changed" — since they call for different
  * remediation-reading (a first-time declaration vs. a possibly-unreviewed
  * edit). Once past the gate, the exact interpreter/script is still
- * announced to stderr before it runs (round 1's fix, kept as a per-run
+ * announced to stderr before it runs (kept as a per-run
  * audit trail), then spawned via `execFile` — never a shell.
  */
 function runDeclaredCollect(command: string, deps: TokensDeps): TranscriptSummary {

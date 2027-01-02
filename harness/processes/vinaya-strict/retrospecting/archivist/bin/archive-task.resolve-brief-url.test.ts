@@ -2,10 +2,9 @@ import { describe, expect, it } from 'bun:test'
 import { resolveNewestFrozenBriefCommentUrl } from './archive-task'
 
 /**
- * task 4, Issue #483, O3 — `resolveNewestFrozenBriefCommentUrl` is
+ * `resolveNewestFrozenBriefCommentUrl` is
  * `archive-task`'s own frozen-brief resolution, extracted so it is
- * unit-testable without spawning `gh` (security review, PR #503 round 2,
- * BLOCKER: this previously matched only the literal `vinaya:brief:v1` marker,
+ * unit-testable without spawning `gh` (this previously matched only the literal `vinaya:brief:v1` marker,
  * so a task corrected via `--supersede` archived a link to the superseded,
  * non-authoritative version instead of the newest).
  */

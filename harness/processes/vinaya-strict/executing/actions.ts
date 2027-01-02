@@ -147,6 +147,7 @@ import {
   rerunFailedWorkflowJobs,
   type GatePoll
 } from '../loops/dev-review/driver/gate-reading'
+import { readinessRefusedForLimit } from '../loops/dev-review/run-control/start-readiness'
 import { CI_PARENT_WAIT_POLL_MS, decideStop, forgeRateLimitErrorOf } from '../loops/dev-review/driver/stop-decision'
 import {
   buildManifestRecord,
@@ -991,8 +992,8 @@ export async function judgeBeforeMechanicalGates(task: TaskInput) {
   const { check, errorClass, output, fix } = refusal.error
   const detail = `${check}: ${output}\n\n${fix}`
   if (errorClass === 'policy_refusal') return { exitCode: BACK, stdout: `${WORKTREE_POLICY_GATE_HEADER}\n\n${detail}` }
-  // The refusal carries the code host's words apart from the pause's own: a request limit is read from those.
-  const refused = forgeRateLimitErrorOf(new Error(output))
+  // The refusal's words are shortened to one line, so the request limit is read from the error behind it.
+  const refused = forgeRateLimitErrorOf(refusal.cause)
   return refuseThrough(task, 'run-mechanical-gates', {
     reason: 'infrastructure',
     detail,
@@ -3836,6 +3837,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         (r) => !r.ready && readinessWaitsForDependency(r.output),
         task.bound?.dependencyClock
       )
+      const limited = readiness.ready ? undefined : readinessRefusedForLimit(readiness.output)
+      if (limited !== undefined)
+        return refuse({
+          reason: 'infrastructure',
+          detail: `the task's readiness could not be read: ${limited.message}`,
+          cause: 'forge-unreadable',
+          error: limited
+        })
       if (!readiness.ready)
         return refuse({
           reason: 'escalation',

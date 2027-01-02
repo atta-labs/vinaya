@@ -118,7 +118,7 @@ function slugify(cell: string): string {
  *
  * Keyed by row POSITION (row 0 = ring 0, row 1 = ring 1, row 2 = ring 2),
  * not by a "0 —"/"1 —"/"2 —" text prefix on the cell — the labels
- * themselves carry no numeric prefix (round-3 fix: dropped per Issue #508),
+ * themselves carry no numeric prefix (they were dropped on purpose),
  * so a prefix match would no longer find anything. The 3-row length check
  * above is what actually guarantees the ring-0/1/2 order; position is a
  * reliable key once that's enforced. */

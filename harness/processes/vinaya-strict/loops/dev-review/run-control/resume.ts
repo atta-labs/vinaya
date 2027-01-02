@@ -78,6 +78,7 @@ import {
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
   fetchRulingKind,
+  fetchRulingOrdinalsAround,
   fetchRulings
 } from '../driver/developer-dispatch.js'
 import {
@@ -96,6 +97,7 @@ import {
   type ResolveEscalation,
   resolveEscalation,
   rulingAuthenticatesResume,
+  rulingBaselineOfPause,
   StaleEscalationError,
   WrongTargetResolutionError
 } from '../driver/pause-resume.js'
@@ -295,6 +297,8 @@ export type TaskResumeDeps = {
   fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   /** The kind of the one Principal ruling an identity (`<pr>-<k>` or `issue-<n>-<k>`) names; `null` or a throw refuses the resume, as a `cancel` does. Absent, the forge's own (`fetchRulingKind`). */
   fetchRulingKind?: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
+  /** The ruling ordinals around a pause's start, read for a pause with no record of its own; absent, the forge's own. */
+  fetchRulingOrdinalsAround?: typeof fetchRulingOrdinalsAround
   /**
    * O4: the single-consumption resolution write — used ONLY on the
    * no-pull-request path, where no pull-request continuation
@@ -333,6 +337,7 @@ export const defaultTaskResumeDeps: TaskResumeDeps = {
   fetchNewestIssueRulingAuthor,
   fetchNewestIssueRulingOrdinal,
   fetchRulingKind,
+  fetchRulingOrdinalsAround,
   resolveEscalation,
   store: defaultResumeClaimStore,
   isPidAlive: isDriverPidAlive,
@@ -605,14 +610,19 @@ export function createTaskResumeHandler(
       escalationPr === null
         ? await deps.fetchNewestIssueRulingOrdinal(issue)
         : deps.fetchNewestRulingOrdinal(escalationPr)
-    if (!rulingAuthenticatesResume(rulings.length, newestRulingOrdinal, escalation.rulingOrdinal)) {
+    const baseline = await rulingBaselineOfPause(
+      held,
+      escalation.rulingOrdinal,
+      deps.fetchRulingOrdinalsAround ?? fetchRulingOrdinalsAround
+    )
+    if (!rulingAuthenticatesResume(rulings.length, newestRulingOrdinal, baseline)) {
       emitOperationEvent(deps.record, issue, target, 'refused', 'authority')
       return fail(
         taskToolError(
           'authority',
           rulings.length === 0
             ? `${rulingSource} carries no Principal ruling comment yet — nothing authenticates this resume`
-            : `${rulingSource}'s newest ruling (ordinal ${newestRulingOrdinal}) is no newer than the ruling this escalation was already raised under (ordinal ${escalation.rulingOrdinal}) — nothing new authenticates resuming this pause`
+            : `${rulingSource}'s newest ruling (ordinal ${newestRulingOrdinal}) is no newer than the ruling this escalation was already raised under (ordinal ${baseline}) — nothing new authenticates resuming this pause`
         )
       )
     }
@@ -657,7 +667,7 @@ export function createTaskResumeHandler(
 
     if (spentBeforePause) {
       try {
-        escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps) ?? escalationId
+        escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps, baseline) ?? escalationId
       } catch (err) {
         emitOperationEvent(deps.record, issue, target, 'error', 'infrastructure')
         return fail(

@@ -466,8 +466,8 @@ describe('projectFieldFromBody — an indented code block is swallowed the same 
  * line after the label — GitHub renders `Project:\nvinaya` as the single
  * paragraph "Project: vinaya", and the tolerant-plain-form cohort the brief's
  * Traps section names is exactly this shape. `\s*` around the colon and after
- * `**` therefore MUST cross a line break; narrowing it to `[ \t]*` (a task 3
- * perf attempt, reverted) silently dropped this declaration to `declared:
+ * `**` therefore MUST cross a line break; narrowing it to `[ \t]*` (a reverted
+ * perf attempt) silently dropped this declaration to `declared:
  * false` (plain form) or a false "the field is empty" fail (bold form) — the
  * same silent-drop and vacuous-fail-open classes this whole task exists to
  * close, reintroduced one layer in. Nothing pinned this shape before; these

@@ -184,16 +184,35 @@ throws a diagnostic string when reached. The string requires no binding from
 the original function. TypeScript still checks the original body with its usual
 type narrowing and return inference, and the insertions preserve line numbers.
 
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:export function stoppingFile( -->
+A build can run the broken code of a file of the change, and stops there. When
+the output of the failed install or build names a file the check has broken,
+that file is written back as the original revision holds it and the build runs
+again, once per broken file at most. The change's report line names each file
+left unbroken. When none is left to break, the change is reported as having
+nothing to break, with that reason. A build that fails for another reason leaves
+the change unmeasured.
+
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:id: `${placement}/${group.id}` -->
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:else untrusted = untrustedRunners( -->
+The check runs every placement of the schedule in one run, so it puts the
+placement in front of each runner's name. A runner of the broken tree that ends
+without a trustworthy report naming every scheduled file does not stop the
+measurement: each of its tests that the selection left out is run alone, and the
+job's log says how many run alone and why. A test whose runner, alone on the
+broken tree, again leaves no such report counts as failing there. On the
+original revision such a runner leaves the change unmeasured, as does a run
+whose runner names cannot be trusted, such as a report for a runner nobody
+scheduled.
+
 <!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:const COMMAND_TAIL_CHARS = 4096 -->
 Each change reports how many tests the selection kept out of the suite total.
 A `MISS` names a test left out of the selection that fails alone on the broken
 tree and passes alone on the original revision. It also names the mutation
 location when the test report supplies it, or lists the mutated functions in the
 files the test read. An `UNMEASURED` line gives the reason measurement did not
-run or finish, including a refused mutation or a runner that ends without a
-trustworthy report naming every scheduled file. An isolated runner that exits
-without a result for its file also leaves the change unmeasured. If an install,
-build, or other command fails, the report
+run or finish, including a refused mutation. If an install, build, or other
+command fails and no broken file is left unbroken for it, the report
 includes up to the last 4,096 characters of each of standard output and standard
 error. Install, build, and test subprocesses receive neither `GH_TOKEN` nor
 `GITHUB_TOKEN`. Workflow command markers and carriage returns are escaped in

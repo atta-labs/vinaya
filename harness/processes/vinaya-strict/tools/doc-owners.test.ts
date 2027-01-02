@@ -522,7 +522,7 @@ describe('owedNeutralNotes — the notes a check must show', () => {
 })
 
 describe('the real manifest resolves at its configured path', () => {
-  // Review finding: a missing or misresolved `doc-owners` path returns silent
+  // A missing or misresolved `doc-owners` path returns silent
   // success ("dormant — no bindings"), so a relocation that breaks it would
   // pass every gate. The parser's subject is "a real manifest yields
   // bindings" — that claim is about the parser, not about this repo's own

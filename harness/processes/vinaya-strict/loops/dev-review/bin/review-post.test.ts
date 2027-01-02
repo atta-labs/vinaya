@@ -500,8 +500,7 @@ describe('(#184) review post refuses an unknown flag instead of posting anyway',
 // The gap `unknownFlags`/`rejectUnknownFlags`'s own unit tests above cannot
 // close: they prove the detector works in isolation, never that
 // `reviewPostCommand` actually calls it. Deleting `rejectUnknownFlags(args)`
-// from `reviewPostCommand` left every test above green (Issue #190, Finding
-// 2) — confirmed live by commenting out that one line and re-running this
+// from `reviewPostCommand` left every test above green — confirmed live by commenting out that one line and re-running this
 // file: all 53 pre-existing tests still passed. Only a real end-to-end
 // invocation of the command itself closes that gap.
 describe('(#190) the command actually calls rejectUnknownFlags — not just the function in isolation', () => {
@@ -515,8 +514,8 @@ describe('(#190) the command actually calls rejectUnknownFlags — not just the 
   })
 
   it('refuses end-to-end on a genuinely unknown flag, before touching the forge', () => {
-    // `--print-only` (task 6, #397) is now real here too — closing the exact
-    // gap this test once asserted (atta-labs/vinaya#184: a reviewer guessed
+    // `--print-only` is now real here too — closing the exact
+    // gap this test once asserted (a reviewer guessed
     // it existed and the command silently posted anyway). `--bogus-flag`
     // stands in as a flag that is still genuinely unknown. No `--pr`/`--role`
     // is supplied: `rejectUnknownFlags` is the command's first statement, so
@@ -697,7 +696,7 @@ describe('`--` is the end-of-options marker, not a flag', () => {
 describe('`--` ends the options for BOTH the refusal and the parser', () => {
   // The refusal stopped at `--` while `parseFlags` read straight past it, so
   // `--verdict X -- --verdict Y` posted Y with the refusal blind to it, and
-  // `-- --print-only` disabled the refusal wholesale — #184 behind two
+  // `-- --print-only` disabled the refusal wholesale — the silent-post gap again, behind two
   // characters. The comment asserting they agreed was the false part.
   it('does not let a token past `--` override a real flag', () => {
     const m = parseFlags(['--verdict', 'REQUEST_CHANGES', '--', '--verdict', 'APPROVE'])

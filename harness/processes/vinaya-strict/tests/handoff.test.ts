@@ -24,7 +24,8 @@ import {
   MAX_INFRASTRUCTURE_RETRIES
 } from '../loops/dev-review/driver/round-assess'
 import { renderNoPushStopComment, renderPauseComment } from '../loops/dev-review/driver/pause-resume'
-import { createActions, type TaskInput } from '../executing/actions'
+import { createActions, judgeBeforeMechanicalGates, type TaskInput } from '../executing/actions'
+import { readinessRefusedForLimit } from '../loops/dev-review/run-control/start-readiness'
 import {
   createHandoff,
   type Handoff,
@@ -1037,5 +1038,34 @@ describe('a pause whose refused read is handed on waits for the reset', () => {
     const detail = 'head abc unchanged after dispatch; failing check(s): rate limit exceeded'
     await run.handoff.pause({ reason: 'infrastructure', detail, error: new Error(detail) })
     expect(readPauseState(run.runtimeDir, TASK)?.detail).toBe(detail)
+  })
+})
+
+describe('a refusal told only in words keeps the request limit behind it', () => {
+  const limit = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+
+  test('the protected-change judgement hands on the error its shortened words came from', async () => {
+    const paused: PauseRequest[] = []
+    await judgeBeforeMechanicalGates({
+      bound: {
+        protectedChangeRefusal: async () => ({
+          error: { check: 'protected-change', errorClass: 'infrastructure', output: 'Command failed: gh api', fix: '' },
+          cause: new Error(`Command failed: gh api\n${limit}`)
+        })
+      },
+      handoff: { pause: async (request: PauseRequest) => void paused.push(request) }
+    } as unknown as TaskInput)
+    const handed = paused[0]?.error as Error | undefined
+    expect(handed?.message).toContain(limit)
+  })
+
+  test('a readiness result that failed only on forge reads is told apart from one that says not ready', () => {
+    const output = [
+      JSON.stringify({ severity: 'error', message: `severity:infra ${limit}` }),
+      'all required controls are active'
+    ].join('\n')
+    expect(readinessRefusedForLimit(output)?.message).toContain(limit)
+    expect(readinessRefusedForLimit(`${output}\nNOT READY`)).toBeUndefined()
+    expect(readinessRefusedForLimit(output.replace(limit, 'HTTP 401: Bad credentials'))).toBeUndefined()
   })
 })

@@ -5175,8 +5175,8 @@ export const liveForge: EngineForge = {
 /**
  * Loads the run's process and names, in the run's arguments, the flow it loaded. A run that names no flow takes the
  * process's default, and every later "which flow is this run?" question reads `args.flow`, so it must say what was
- * loaded: an empty `args.flow` on a default-v2 run would answer v1, and the reviewers of a run with no pull request
- * yet would get an empty pull request body instead of the one the Developer staged.
+ * loaded: an empty `args.flow` on a run whose default is v2 would answer v1, and the reviewers of a run with no
+ * pull request yet would get an empty pull request body instead of the one the Developer staged.
  */
 export function withLoadedFlow<T extends { flow?: string }>(
   args: T,
@@ -6592,11 +6592,12 @@ async function runLive(
               return {
                 ok: false,
                 reason: JSON.stringify(updated.error),
-                retryable: updated.error.errorClass === 'internal'
+                retryable: updated.error.errorClass === 'internal',
+                error: new Error(updated.error.output)
               }
             return { ok: true }
           } catch (error) {
-            return { ok: false, reason: error instanceof Error ? error.message : String(error), retryable: true }
+            return { ok: false, reason: error instanceof Error ? error.message : String(error), retryable: true, error }
           }
         },
         log: (line) => process.stderr.write(`${new Date().toISOString()}  ${line}\n`),

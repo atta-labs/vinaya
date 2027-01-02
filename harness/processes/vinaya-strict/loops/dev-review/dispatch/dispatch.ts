@@ -863,7 +863,7 @@ export const BACKGROUND_DENY_REASON =
   'Dispatched sessions cannot run shell commands in the background — run this command in the foreground instead.'
 
 /**
- * Round-2 HIGH: `run_in_background === true` is the SDK's own
+ * `run_in_background === true` is the SDK's own
  * flag for a backgrounded tool call, but a dispatched agent can background a
  * process by shell shape alone, with `run_in_background` left `false` — a
  * trailing `&` (never `&&`, a legitimate chain operator), or a command that
@@ -2055,7 +2055,7 @@ export const WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON =
  * it in a non-interactive dispatch. O4 closed this for `directory` scope (the
  * developer role's own worktree grant). **`exact-files` scope (a
  * reviewer/security dispatch's own three hand-off files) now denies the
- * same way (round 2 BLOCKER fix)** — the prior posture ("UNCHANGED, since O4
+ * same way** — the prior posture ("UNCHANGED, since O4
  * scopes this rule to 'a developer session'") left exactly the gap O4 had
  * just closed for the Developer open for the Reviewer/Security roles: a
  * reviewer/security Write/Edit outside its three named files resolved
@@ -2295,7 +2295,7 @@ export function writeDispatchSettingsAt(
       env: {
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
         ...CLAUDE_NO_PERSONAL_SETUP_ENV,
-        // O6 (issue-706): the SAME constant as the maximum, from the SAME
+        // The SAME constant as the maximum, from the SAME
         // object literal, so the two can never drift apart. Without a
         // default equal to the ceiling, a command that names no timeout of
         // its own (a `git push` whose pre-push hook runs for minutes, a long
@@ -3037,8 +3037,8 @@ export function parseCodexResumeId(stdout: string): string | null {
  * is the caller's resolved forge Issue number (`dispatchTask` passes its
  * own `issue`, never the tranche-local ordinal `n` — see its own call
  * site), and two DIFFERENT repositories can both have an Issue numbered the
- * same. Without the repo segment, tranche A's task 9 (repo X, some Issue)
- * and tranche B's task 9 (repo Y, the same Issue number) would overwrite the same
+ * same. Without the repo segment, a task of one tranche (repo X, some Issue)
+ * and the same-numbered task of another (repo Y, the same Issue number) would overwrite the same
  * `developer-claude-issue12.json`, handing an operator resuming one the
  * other's session.
  *
@@ -3376,7 +3376,7 @@ export function getProcessSnapshot(pid: number): ProcessSnapshot | null {
 }
 
 /**
- * O3 (a HIGH security-review finding): does `snapshot` (a LIVE
+ * Does `snapshot` (a LIVE
  * re-read of a pid) still match the identity `record` captured for that
  * same pid at spawn time? The one identity guard both callers that ever
  * treat a pid as this launch's own child now share — `dev-review-loop/
@@ -3453,7 +3453,7 @@ const IDENTITY_SETTLE_BUDGET_MS = 1_000
 const IDENTITY_SETTLE_POLL_MS = 20
 
 /**
- * O3 (a MAJOR code-review finding): `childCommand`/`childStartedAt`
+ * `childCommand`/`childStartedAt`
  * used to be captured from a single `getProcessSnapshot` read the instant
  * `spawn()` returned. A vendor CLI installed through a typical npm shebang
  * launcher (`#!/usr/bin/env node`) does not settle into its final image in
@@ -4409,7 +4409,7 @@ function confinedClaudeEnvExtras(scratchDir: string, pathOverride: string | unde
 }
 
 /**
- * Round 5 Principal ruling: a live Mac run found `bun install
+ * A live Mac run found `bun install
  * --frozen-lockfile` failing under Codex's own sandbox with "bun is unable
  * to write files to tempdir: EPERM" in the sandbox-conformance suite's own
  * `codexSession()` (`sandbox-launch.ts`), which rebuilds Codex's spawn env
@@ -4759,7 +4759,7 @@ export async function dispatchRole(
   const codexScratchDir = codexRequireIsolation
     ? realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-codex-sandbox-')))
     : null
-  // Round 3 Principal ruling: the driver now creates the task worktree,
+  // The driver creates the task worktree,
   // outside any sandbox, before every Developer dispatch — round 1 included
   // (the driver's `createTaskWorktree`) — so `opts.cwd` is always
   // the real worktree here, never the repo root a round-1 bootstrap used to
@@ -4775,7 +4775,7 @@ export async function dispatchRole(
   // every other optional grant in this module already takes.
   const codexGitDir = codexRequireIsolation && opts.cwd !== undefined ? resolveGitDir(opts.cwd) : null
   const codexGitCommonDir = codexRequireIsolation && opts.cwd !== undefined ? resolveGitCommonDir(opts.cwd) : null
-  // Round 4 Principal ruling: `bun install` writes its package cache under
+  // `bun install` writes its package cache under
   // the operator's real home (`resolveBunInstallCacheDir`, `worker-
   // boundary.ts`) — the same gap `codexGitCommonDir` above closes for git's
   // own metadata, now closed for bun's cache too, only when this dispatch
@@ -4866,7 +4866,7 @@ export async function dispatchRole(
       ? resolveCodexConfinement({
           role,
           agent,
-          // Round 3 Principal ruling: never a repo-root bootstrap fallback —
+          // Never a repo-root bootstrap fallback —
           // the driver always creates and passes the task worktree, round 1
           // included, before an unattended Codex dispatch starts.
           worktreeDir: opts.cwd ?? process.cwd(),
@@ -5167,8 +5167,7 @@ export async function dispatchRole(
     // no re-homable `~/.codex/auth.json` (`stageCodexPolicyHome`), or (an
     // unattended dispatch only) the auth preflight/hooks-install chain
     // failed. So the Codex child runs against the operator's own `~/.codex`
-    // with no floor. Stated honestly, never as a protected run (round 2
-    // review, Security MEDIUM F2) — an unattended dispatch never reaches this
+    // with no floor. Stated honestly, never as a protected run — an unattended dispatch never reaches this
     // branch at all, since `codexUnattendedFailureReason` below refuses it
     // before any spawn instead.
     writeLifecycle(
@@ -5232,7 +5231,7 @@ export async function dispatchRole(
   // when its own sandbox/network-proxy mechanism is unavailable, or this
   // task's own staged `CODEX_HOME` (credential, auth preflight, hooks
   // install) could not be established — named above as
-  // `codexUnattendedFailureReason`. This replaces the pre-task-4
+  // `codexUnattendedFailureReason`. This replaces the earlier
   // `resolveWorkerBoundaryLaunch`/boundary-unavailable refusal with the same
   // fail-closed shape, classified through the same `codexBoundaryFailureReason`
   // this repo's own Codex refusals have always used. The same pre-spawn
@@ -5552,7 +5551,7 @@ export async function dispatchRole(
           // from a profile this repo builds. No credential value at all:
           // the staged, COPIED `auth.json` (O7) inside `CODEX_HOME` is the
           // whole route; `TMPDIR`/`TMP`/`TEMP` are folded in by
-          // `codexEnvExtras` below too (round 5 Principal ruling), pointed
+          // `codexEnvExtras` below too, pointed
           // at the SAME scratch directory `addCodexWritableDirs` already
           // grants.
           buildWorkerEnv(process.env, {
@@ -5676,8 +5675,8 @@ export async function dispatchRole(
     // `'exit'` (below) can fire before the LAST already-in-flight `'data'`
     // chunk from the DIRECT child is delivered — the OS process-exit
     // notification and the pipe's own data delivery are two independent
-    // event sources, and nothing orders one ahead of the other (CI, round
-    // 3: observed live as an intermittent empty `usage`/`resumeId` on a
+    // event sources, and nothing orders one ahead of the other (observed live
+    // in CI as an intermittent empty `usage`/`resumeId` on a
     // vendor that had already flushed a complete line before exiting).
     // `STDOUT_DRAIN_GRACE_MS` gives that last chunk a bounded chance to
     // land before `stdoutBuf` is read for `usage`/`resumeId` — resolved
@@ -5890,7 +5889,7 @@ export async function dispatchRole(
         try {
           // Deliver ONLY this dispatch's OWN `<owner>-<repo>/<issue>.ndjson`
           // spool file — never another task's path the confined agent may
-          // have written into its writable spool (round 3 security, LOW).
+          // have written into its writable spool.
           drainLogSpool(logSpoolDir, join(runtimeDirForRepo(repo), 'logs'), repo, opts.task ?? null)
         } catch {
           // best-effort, same reasoning as the scratch cleanup below.

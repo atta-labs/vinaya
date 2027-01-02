@@ -1240,7 +1240,7 @@ describe('review post — round-two refusals (brief Part 3), end-to-end against 
     ])
     const { dir, env } = workingGhPath(stateDir, resolvedHead, 'daniboomerang')
     const findingsFile = join(repo, 'findings.txt')
-    // F1 is never mentioned at all in round two.
+    // F1 is never mentioned at all in the second review.
     writeFileSync(findingsFile, 'MINOR|src/foo.ts:5|a different nit\n')
     try {
       const r = runCli(
@@ -1571,9 +1571,8 @@ describe('self-verification refuses cross-role contamination', () => {
   const PRINCIPALS = ['daniboomerang']
   const asComment = (body: string, author: string | null = 'daniboomerang') => [{ body, author }]
 
-  // All markers are read from a comment's first FIVE lines only (round-4
-  // ruling, `#392`, widened to five by `#412`) — the contaminating line must sit inside that window to
-  // actually exercise the check; a line past it would extract as no verdict
+  // All markers are read from a comment's first FIVE lines only — the
+  // contaminating line must sit inside that window to actually exercise the check; a line past it would extract as no verdict
   // by construction, proving nothing about the cross-role check itself.
   it('a code-review post that also re-parses as a security VERDICT fails self-verification', () => {
     const body = `VERDICT: APPROVE\nVERDICT: PASS\nJudged head: ${HEAD}\n\nRuling ordinal: 0`
@@ -1669,10 +1668,9 @@ describe('checkRenderedComment — the pre-post dry run (round-4 ruling: replace
   })
 
   it('a real render whose --summary/--scope/findings happen to contain the word VERDICT is now SAFE — none of those fields ever OPEN a line inside the five-line read window', () => {
-    // The exact content the round-2/round-3 field guards used to refuse
-    // outright. Round 4 moved the fix to the extractor's read window
-    // (`verdict-extraction.ts`, later widened from three to five lines by
-    // dev-review-loop-v1 task 2), so this is no longer refused at all — and
+    // The exact content earlier field guards used to refuse
+    // outright. The fix now lives in the extractor's read window
+    // (`verdict-extraction.ts`, five lines), so this is no longer refused at all — and
     // the pre-post check here proves it still extracts cleanly.
     const body = renderCodeReviewComment({
       ...TOKENS,
@@ -1727,8 +1725,8 @@ describe('checkRenderedComment — the pre-post dry run (round-4 ruling: replace
       policyDigest: 'p'.repeat(64),
       baseSha: null
     })
-    // Brief hash:/Policy digest: (task 4, #478) and now Judged base: (`#555`,
-    // O1) all render unconditionally ahead of the summary, pushing it from
+    // Brief hash:/Policy digest: and Judged base:
+    // all render unconditionally ahead of the summary, pushing it from
     // line 7 to line 13 — still well outside every extractor's own read window.
     expect(body.split('\n')[12]).toBe('VERDICT: APPROVE')
     const result = checkRenderedComment(body, { kind: 'escalation' })
@@ -1853,11 +1851,11 @@ describe('review post — --scope-evidence-file: a fence directly below the verd
       expect(verdictLine).toBeGreaterThan(-1)
       expect(lines[verdictLine + 2]).toBe(`Judged head: ${HEAD}`)
       // Ruling ordinal:/Brief hash:/Policy digest: all render unconditionally,
-      // ahead of the scope-evidence fence (task 3, `#477`, O1; task 4, `#478`, O1/O5).
+      // ahead of the scope-evidence fence.
       expect(lines[verdictLine + 4]).toBe('Ruling ordinal: 0')
       expect(lines[verdictLine + 6]).toBe('Brief hash: (none)')
       expect(lines[verdictLine + 8]).toMatch(/^Policy digest: [0-9a-f]{64}$/)
-      // Judged base: renders last of the head lines (`#555`, O1), ahead of the
+      // Judged base: renders last of the head lines, ahead of the
       // scope-evidence fence, which shifts down by two. The judged snapshot's
       // `Manifest version:` and `Pause-bound ruling:` lines follow it.
       expect(lines[verdictLine + 10]).toMatch(/^Judged base: /)
@@ -1880,7 +1878,7 @@ describe('review post — --scope-evidence-file: a fence directly below the verd
   })
 })
 
-// ---- objectives (`#412`, O1/O2) ---------------------------------------------
+// ---- objectives ---------------------------------------------
 
 describe('parseObjectivesFile', () => {
   it('parses MET/NOT MET lines, evidence as the rest of the line after the second `|`', () => {
@@ -2052,7 +2050,7 @@ describe('renderCodeReviewComment/renderSecurityComment/renderEscalationComment 
     expect(body).not.toContain('OBJECTIVES:')
     expect(body.split('\n')[4]).toBe('Ruling ordinal: 0')
     expect(body.split('\n')[6]).toBe('Brief hash: (none)')
-    // Judged base: renders last of the head lines (`#555`, O1), pushing BRIEF
+    // Judged base: renders last of the head lines, pushing BRIEF
     // CONFORMANCE: down by two.
     expect(body.split('\n')[10]).toBe('Judged base: (none)')
     expect(body.split('\n')[12]).toBe('BRIEF CONFORMANCE: x')

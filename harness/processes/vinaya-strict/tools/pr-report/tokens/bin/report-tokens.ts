@@ -24,7 +24,7 @@
  * shared by every host. The `bin/` vs `src/` split does not mark that seam —
  * `TranscriptSummary` does.
  *
- * Historical note (misc-hardening-v1 task 1, #675): this adapter exists
+ * Historical note: this adapter exists
  * because §12 once claimed a role reports exact tokens "from `/cost`" — an
  * operator-typed slash command no unattended agent session can invoke. §12
  * records that retraction.
@@ -54,7 +54,7 @@ import { formatBreakdown, formatTokensLine } from '../report-tokens'
  * (unchanged) as the readable prefix of a pointer key and as the sole
  * derivation for a pre-migration (legacy) pointer filename — see
  * `legacyTranscriptPointerPath`. On its own it is not collision-resistant:
- * `/a/b` and `/a-b` both collapse to `-a-b` (`#315`). Exported because this
+ * `/a/b` and `/a-b` both collapse to `-a-b`. Exported because this
  * file's own tests exercise it directly.
  */
 export function sanitizeKey(value: string): string {
@@ -62,7 +62,7 @@ export function sanitizeKey(value: string): string {
 }
 
 /**
- * Collision-resistant (`#315`), matching
+ * Collision-resistant, matching
  * `../src/claude-code-transcript.ts`'s `collisionResistantKey` byte-for-byte
  * (deliberately duplicated, not imported — see `transcriptPointerPath`'s own
  * doc comment in that file for why `bin/` cannot be imported from `src/`).
@@ -75,7 +75,7 @@ function collisionResistantKey(value: string): string {
 }
 
 /**
- * The PRIMARY (post-migration, `#315`) pointer path — collision-resistant.
+ * The PRIMARY (post-migration) pointer path — collision-resistant.
  * `resolveTranscriptPath` also consults `legacyTranscriptPointerPath` as a
  * fallback, so a pointer a not-yet-upgraded `track-transcript.sh` (or one
  * written before this fix shipped) already has on disk is still found
@@ -86,7 +86,7 @@ export function transcriptPointerPath(projectDir: string, tmpDir: string): strin
 }
 
 /**
- * The pre-`#315` pointer filename — `sanitizeKey` alone, collision-prone.
+ * The legacy pointer filename — `sanitizeKey` alone, collision-prone.
  * Never the primary read target going forward; consulted only when
  * `transcriptPointerPath` is absent.
  */
@@ -138,7 +138,7 @@ export function resolveTranscriptPath(explicit: string | undefined, deps: Resolv
   const primaryPointerPath = transcriptPointerPath(projectDir, tmpDir)
   const legacyPointerPath = legacyTranscriptPointerPath(projectDir, tmpDir)
 
-  // `#315` migration: the primary (collision-resistant) path wins when both
+  // Migration to the digest-suffixed name: the primary (collision-resistant) path wins when both
   // exist. The legacy path is consulted ONLY when the primary is absent, so
   // a pointer written before this fix shipped is still found, not orphaned.
   const pointerPath = deps.exists(primaryPointerPath)

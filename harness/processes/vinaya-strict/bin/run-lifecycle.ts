@@ -98,6 +98,8 @@ import {
   answerOfPause,
   answersPause,
   escalationIdOfPause,
+  reraiseSpentEscalation,
+  rulingBaselineOfPause,
   escalationPrOf,
   fenceCancelledEffects,
   isAutomaticRecoveryPause,
@@ -698,6 +700,8 @@ export interface ResumeDeps {
     target: { pr: number } | { issue: number },
     pausedAt: string
   ) => RulingOrdinalsAround | Promise<RulingOrdinalsAround>
+  /** Moves a pause with no record of its own off an earlier pause's answer; absent, `reraiseSpentEscalation`. */
+  reraiseSpentEscalation?: typeof reraiseSpentEscalation
   /** The live driver holding the task's lock, or null. */
   liveDriver: (root: string, task: number) => LockHolder | null
   /** The infrastructure retries the control store holds for the task; `null` when it cannot be read. */
@@ -1238,6 +1242,7 @@ export async function watchForRuling(
         if (ended !== null) return ended
         if (state === 'OPEN') {
           try {
+            if (takenByEarlierPause()) return { kind: 'recovered', escalationId }
             await deps.resolveEscalation(
               task,
               escalationId,
@@ -1671,7 +1676,7 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
   if (agent === undefined) return refuse('this pause does not record an agent; retry once with --agent <claude|codex>.')
 
   const escalationPr = escalationPrOf(held)
-  const escalationId = escalationIdOfPause(held)
+  let escalationId = escalationIdOfPause(held)
   const paused = held
   const answerNow = () => answerOfPause<ResolutionRecord>(paused, (of) => deps.readResolution(of, escalationId))
   const resolved = answerNow()
@@ -1702,6 +1707,8 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
     return refuse(`${stale.message}. ${missingEscalationNextStep(held, false)}`)
   }
   const source = escalationPr === null ? `Issue #${task}` : `PR #${pr}`
+  /** Set when an earlier pause's answer stands under this pause's id: the ordinal its own record is raised under. */
+  let moveUnder: number | undefined
   if (!bare) {
     const rulings = escalationPr === null ? await deps.fetchIssueRulings(task) : deps.fetchRulings(pr)
     if (rulings.length === 0)
@@ -1737,8 +1744,25 @@ export async function claimResume(root: string, request: ResumeRequest, deps: Re
     const consumedWhileReading = answerNow()
     if (consumedWhileReading !== null)
       return refuse(new ReplayedResolutionError(task, escalationId, consumedWhileReading).message)
+    if (paused.escalationId === undefined) {
+      const readAround = deps.fetchRulingOrdinalsAround ?? fetchRulingOrdinalsAround
+      const recordedOrdinal = deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? 0
+      const baseline = await rulingBaselineOfPause(paused, recordedOrdinal, readAround)
+      const newest = await rulingOrdinalOf(deps, paused, task)
+      if (newest <= baseline)
+        return refuse(
+          `the newest Principal ruling on ${source} (ordinal ${newest}) is no newer than this pause, so nothing authenticates continuing task ${task}; post a ruling on ${source}, then run \`run-engine --resume ${pr}\`.`
+        )
+      const recorded = deps.readResolution(task, escalationId)
+      if (recorded !== null && !answersPause(paused, recorded)) moveUnder = baseline
+    }
   }
   try {
+    if (moveUnder !== undefined) {
+      const move = deps.reraiseSpentEscalation ?? reraiseSpentEscalation
+      escalationId = move(root, paused, escalationId, undefined, moveUnder) ?? escalationId
+      held = deps.readPauseState(root, task) ?? held
+    }
     await deps.resolveEscalation(task, escalationId, escalationPr, 'resume', authenticatedBy, authenticatedFrom)
     if (bindsToPr) held = deps.bindPauseToPullRequest(root, held, pr)
     return { task, agent, held, escalationId, attached: false, by: bare ? 'driver' : 'principal' }

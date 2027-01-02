@@ -9,7 +9,7 @@
  */
 
 /**
- * `'planned'` (vinaya-milestone-model-v1 task 1): a tranche whose
+ * `'planned'`: a tranche whose
  * `vinaya/tranche:<slug>` label carries zero Issues yet — the at-least-one
  * guard's third state, distinct from `'complete'` (which requires at least
  * one Issue, all closed). Unreachable via a Milestone alone (a Milestone
@@ -115,7 +115,7 @@ export type ForgeFacts = {
    * which feeds `prState`): `actor` is populated on a manual close (`gh
    * issue close`, the web UI) even though `closer` is null in that case.
    * Recognizes a hand-closed dependency as a second, narrower "done" path
-   * (task `vinaya-engine-v1` 21, #99) — never sufficient on its own; a
+   * — never sufficient on its own; a
    * consumer must also check `stateReason === 'completed'` and that this
    * login is a recognized Principal identity before treating a hand-close
    * as resolved.

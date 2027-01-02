@@ -159,7 +159,7 @@ describe('startBackgroundRun', () => {
     expect(liveness.get(handle.pid)).toBe(true)
   })
 
-  // issue-661, round 3 (O1 BLOCKER): the detached child re-parses argv from
+  // The detached child re-parses argv from
   // scratch — an explicit --model given to startBackgroundRun must reach
   // that argv, or the operator's choice is silently lost to the
   // class-mapped/vendor-default model the child resolves on its own.

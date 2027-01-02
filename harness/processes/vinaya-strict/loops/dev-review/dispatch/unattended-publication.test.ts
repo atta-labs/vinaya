@@ -15,10 +15,10 @@ import {
 import { buildWorkerEnv } from '@harness/kernel/isolation/confinement'
 
 /**
- * `worker-isolation-v1` task 3 (`#560`) — the Test Plan's "scoped
- * publication flows pass inside it" case. `broker.ts` (task 2, `#557`) runs
+ * The Test Plan's "scoped
+ * publication flows pass inside it" case. `broker.ts` runs
  * parent-side, never inside a dispatched child (its own module doc) — what
- * this task's confined environment must NOT do is strip the three
+ * the confined environment must NOT do is strip the three
  * attribution variables (`VINAYA_ROLE`/`VINAYA_TASK`/`VINAYA_RUN_ID`) a
  * legitimate Worker's later `vinaya` subcommand needs to present to
  * `authenticateWorkerInvocation` in order to be granted a scoped operation

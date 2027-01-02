@@ -23,6 +23,16 @@ A record belongs to a task by the work reference it is stamped with, or, when it
 
 A task whose run starts again on a different run (a new run of the same task) starts over: its rounds, pull request and signals are the new run's.
 
+## What a refused start gives the picture
+
+A start that is refused before its run exists writes one record, `vinaya.command.completed`, with the action `task_start`, the result `refused` and the kind of the refusal. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:function isRefusedStart( -->
+
+- **A task the picture holds nothing else of** needs a look from that record, however long it is silent: it is never running and never presumed dead. The Principal acts, with no command and no last decision, since the record does not say what starts the task again. Its reason and now line say that the start was refused, with the words of the kind; a kind with no words reads as `other`. Of two refusals the newer one gives the reason.
+- **A task held only for an agent session's records** comes on the board as refused.
+- **Any other task** keeps its row as it was: its state, line, last sign and wait. The record adds its terminal line alone. A task held for its end or for late records stays held, and one that left the board stays off it. What the picture holds of the task decides this, never the kind of the refusal. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/mission-control/reading.ts contains:function reduceRefusedStart( -->
+- **The trace of the refusal is no run.** It joins neither the task's runs nor `loops`, so the record the refused command writes of its own end, which names no task, belongs to none. A trace already held as a run of the task stays one.
+- **The next record of the task** that is not a refused start, a start that went on included, clears the refusal and the wait it opened, which counts in no total.
+
 ## What a record of the Advisor gives the picture
 
 The Advisor is a process of its own, which writes five records about a pause's question: `vinaya.advice.asked`, `not_asked`, `answered`, `checked` and `decided`. A round holds one entry for each question, found by the question's key, at most the newest `ADVICE_PER_ROUND_MAX` (16). The entry says whether the Advisor was asked, and why not; for the Advisor and for the agent that checks its answer, the state, agent, model, start, end, duration, tokens, outcome and reason; and the person's newest decision with its time. A figure no record states is `null`.
@@ -60,7 +70,7 @@ Every task is in exactly one state. Screens list them in this order:
 1. **Needs you** — a handoff to a person is open, or the loop paused for a reason or a recorded cause a person must answer.
 2. **Presumed dead** — the last sign of life is ten minutes old or more, and no exit was recorded after it.
 3. **Stopped itself** — a stop condition other than green was met, with its condition as the reason; for a vibe task, its newest review ended stopped, with why it stopped as the reason.
-4. **Needs a look** — the loop paused for a reason the reading does not recognise, or its driver exited with nothing recorded that explains why. It carries the loop's last decision word for word.
+4. **Needs a look** — the loop paused for a reason the reading does not recognise, or its driver exited with nothing recorded that explains why. It carries the loop's last decision word for word. A task whose start was refused, with nothing else held of it, needs a look too, with no decision (see "What a refused start gives the picture").
 5. **Running** — the last sign of life is under ten minutes old, and no exit was recorded after it.
 6. **Ready to merge** — the loop ended ready (a green stop, a ready journal or a finished driver; for a vibe task, its newest review ended ready), the task has a pull request, and the newest recorded read of that pull request's checks is green. The checks come from the `vinaya.checks ci` record, written by the loop and by the forge sync; new work on the task (a round, a send-back to the developer, a conflict) clears it. An approved task that lacks any of this is never ready: while its run goes on it is running, and once the run is over it needs a look. Its now line says what it waits for: the pull request, the checks, or that the checks failed, did not run or have no recorded result.
 7. **Merged** — the loop's own record says the pull request was merged. Nothing else competes with it, and nobody acts.
@@ -86,7 +96,7 @@ Wording a pause code moves no task. The codes for refused work, a confirmed bloc
 
 ## Time
 
-The driver records a heartbeat at most every five minutes, and an open run's writer records a sign of life itself after two minutes with nothing written. Every record of a run, the sign of life included, moves its task's last sign; only a tick moves silence, so a record's arrival alone never turns a task amber or dead. At a tick, a running task silent for five minutes or more shows its amber warning. Silent for ten minutes or more, twice the heartbeat interval, with no exit recorded, it is presumed dead. A picture may carry a repository's own two limits (`silence`); the states, the now line and the warnings then use those instead of five and ten minutes. Before the first tick there is no silence.
+The driver records a heartbeat at most every five minutes, and an open run's writer records a sign of life itself after two minutes with nothing written. Every record of a run, the sign of life included, moves its task's last sign (a refused start is no run, and moves none of a task shown for another reason); only a tick moves silence, so a record's arrival alone never turns a task amber or dead. At a tick, a running task silent for five minutes or more shows its amber warning. Silent for ten minutes or more, twice the heartbeat interval, with no exit recorded, it is presumed dead. A picture may carry a repository's own two limits (`silence`); the states, the now line and the warnings then use those instead of five and ten minutes. Before the first tick there is no silence.
 
 When a tick observes amber or presumed dead, the feed gets one warning at that state's threshold. Its identity comes from the task and the threshold time. The reading remembers emitted thresholds even after the feed drops their lines. While a stage stays open, the tick makes each elapsed five-minute step available as a provisional terminal line, using the shell follower's words. Its identity comes from the opening record and the step. When a stage changes or ends, the reading keeps the steps through the record's time in a cursor range. A correction to a provisional suffix changes the terminal revision, and a terminal page expands only the lines it serves.
 

@@ -12,9 +12,9 @@
  * `task/<tranche>/<id>` branch, OR the closed Issue itself carrying an
  * `vinaya/tranche:*` label (checked live via `gh issue view --json labels`).
  * Branch-name-only detection silently skipped a real task closure once
- * (#524/#530 — a tracked Issue closed by an ad-hoc `fix/*`-branch PR).
+ * (a tracked Issue closed by an ad-hoc `fix/*`-branch PR).
  *
- * Fail-loud discipline (/#305 live-fire, Planner trap 6): no step here
+ * Fail-loud discipline: no step here
  * catches and swallows a `gh`/API error into a silent success. A `gh` call
  * throwing propagates as an uncaught exception — non-zero exit, the error
  * printed. A red post-merge job on `main` is a signal; it can never block a
@@ -70,8 +70,7 @@ type PrView = {
 /**
  * The newest principal-authored frozen-brief comment's URL among a raw
  * `gh issue view --json comments` payload, or `null` — extracted so this
- * resolution is unit-testable without a spawned `gh` (security review, PR
- * #503 round 2, BLOCKER: this previously matched only the literal
+ * resolution is unit-testable without a spawned `gh` (this previously matched only the literal
  * `vinaya:brief:v1` marker, so a task corrected via `--supersede` archived a
  * link to the superseded, non-authoritative version instead of the newest).
  * `principalAllowlist` is the caller's resolved Principal list — no built-in
@@ -135,7 +134,7 @@ export function main(): void {
   }
 
   // The task Issue's frozen brief comment URL — the NEWEST version, via
-  // `resolveNewestFrozenBrief` (task 4, Issue #483, O3), never a v1-only
+  // `resolveNewestFrozenBrief`, never a v1-only
   // match: a best-effort resolution — no Issue, no such comment (a
   // pre-cutover task, or one dispatched by hand), or a failed fetch all
   // degrade to `null`, which `buildProvenanceBlock` reports as DANGLING
