@@ -23,6 +23,13 @@ export const ADVICE_AGENTS = [
   { role: 'checker', title: 'Advice check', mark: 'advice-check' }
 ] as const
 
+/** The sessions to draw. One that never ran is not drawn as unknown; a check that has not started is left out. */
+export function adviceAgents({ advisor, checker }: AdviceView) {
+  const ran = advisor.state !== 'not_started' || advisor.startedAt != null || advisor.outcome != null
+  const checked = checker.state !== 'not_started' || checker.startedAt != null || checker.outcome != null
+  return ADVICE_AGENTS.filter(({ role }) => (role === 'advisor' ? ran : checked))
+}
+
 const ADVICE_VERDICTS = {
   ruling: 'Proposed a ruling',
   person: 'Left to a person',
@@ -63,6 +70,13 @@ export function adviceVerdict(session: AdviceSessionView): string {
 
 export function adviceDecision(entry: AdviceView): string {
   return adviceWord(ADVICE_DECISIONS, entry.decision?.decision)
+}
+
+/** The decision in one word, for the right side of its row. */
+export function adviceDecisionShort({ decision }: AdviceView): string {
+  if (decision?.decision === 'accepted') return 'Accepted'
+  if (decision?.decision === 'dismissed') return 'Dismissed'
+  return 'Ruled'
 }
 
 /** The recorded session state, with a completed session's verdict expressed in the existing glyph states. */

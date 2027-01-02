@@ -78,7 +78,9 @@ Two names mislead. `Text`'s `tone='accent'` is the `ring` variable, the site's a
 | Worn, on `muted` | The footer's bar |
 | Worn, on the card colour | `Card` as `default` or `link` |
 | Worn, on the popover colour | The panel of the `compact` switch, so a pick shows on the panel itself; every `DialogContent` that does not fill the screen |
-| Never | The band of a `Frame` (plain `secondary`), `Card` in every other variant, `ChromeFrame`, `CodeWindow`, `TerminalCommand`, `CodeBlock`, `Table`, dropdown menus, dialogs that fill the screen, sheets, fields, buttons, badges |
+| Never | The band of a `Frame` (plain `secondary`, unless it is `textured`), `Card` in every other variant, `ChromeFrame`, `CodeWindow`, `TerminalCommand`, `CodeBlock`, `Table`, dropdown menus, dialogs that fill the screen, sheets, fields, buttons, badges |
+
+A `Frame` that is a whole pane may be `textured`: its band wears the material and what it holds is `plain` (`FrameSurface plain`), as the two panes of the Brain's Console are.
 
 A `FrameSurface` with `edged` has a thin line round it in dark, where its own fill barely parts it from the frame behind it. Use it for cards that stand side by side, such as the answer cards of the Brain's Statistics.
 
