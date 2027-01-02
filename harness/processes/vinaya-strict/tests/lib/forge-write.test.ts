@@ -743,7 +743,7 @@ describe('an unmerged Depends-on folds into the write gate as informational, nev
   const RATIONALE_WITH_OPEN_DEPENDENCY = [
     "## Task Issue — Planner's rationale",
     '',
-    // issue-657, O3 — the render now refuses when the Surface resolves to a
+    // The render refuses when the Surface resolves to a
     // tracked file but the Boundary names none of them; this fixture's own
     // a `## Surface` `in:` glob resolves to the fixture's own committed
     // `harness/processes/vinaya-strict/artifacts/templates/brief-template.md`, so the Boundary must name a

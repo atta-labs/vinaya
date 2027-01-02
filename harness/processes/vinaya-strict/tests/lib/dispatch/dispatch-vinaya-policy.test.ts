@@ -609,7 +609,7 @@ describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
     expect(settings.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1')
     expect(settings.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1')
     expect(Number(settings.env.BASH_MAX_TIMEOUT_MS)).toBeGreaterThan(600000)
-    // O6 (issue-706): the default equals the maximum, from the SAME written
+    // The default equals the maximum, from the SAME written
     // value, so a command naming no timeout of its own (a `git push` behind
     // a slow pre-push hook) is never killed at the client's own 2-minute
     // default and retried.

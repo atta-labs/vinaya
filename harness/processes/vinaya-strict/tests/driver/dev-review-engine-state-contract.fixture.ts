@@ -452,7 +452,7 @@ export const ENGINE_TRANSITIONS: EngineTransition[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// Terminal outcomes — never collapsed into one value (brief § 2 Traps).
+// Terminal outcomes — never collapsed into one value.
 // ---------------------------------------------------------------------------
 
 export const TERMINAL_OUTCOMES: TerminalOutcome[] = [

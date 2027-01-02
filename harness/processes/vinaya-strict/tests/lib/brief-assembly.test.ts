@@ -668,7 +668,7 @@ describe('assembleAndRenderBriefForIssue — pre-write override', () => {
   const RATIONALE = [
     "## Task Issue — Planner's rationale",
     '',
-    // issue-657, O3 — the render now refuses when the Surface resolves to a
+    // The render refuses when the Surface resolves to a
     // tracked file but the Boundary names none of them; this shared
     // fixture's own `## Surface` `in:` entry resolves to real tracked
     // files, so the Boundary must name one.

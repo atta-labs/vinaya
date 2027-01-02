@@ -156,7 +156,7 @@ describe('claude-stop-hook-emitter', () => {
   })
 
   // The actual script logic — executed for real, not asserted against as a
-  // string — proving Test Plan item 4: a written pointer, read back through
+  // string — proving that a written pointer, read back through
   // the parser's own documented algorithm, resolves correctly.
   describe('the generated script — a real Stop-hook payload, end to end', () => {
     function writeScript(dir: string): string {

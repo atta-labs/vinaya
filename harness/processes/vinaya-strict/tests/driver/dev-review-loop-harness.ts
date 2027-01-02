@@ -84,7 +84,7 @@ export type LoopWorld = {
   base: string
   mergeBase: string
   prNumber: number
-  /** issue-711 O4: the forge's own pull-request state a watch of the published pull request polls — defaults to `'OPEN'`; a fixture flips it to `'MERGED'`/`'CLOSED'` to drive the driver's own terminal `'ended'` exits. */
+  /** The forge's own pull-request state a watch of the published pull request polls — defaults to `'OPEN'`; a fixture flips it to `'MERGED'`/`'CLOSED'` to drive the driver's own terminal `'ended'` exits. */
   prState: 'OPEN' | 'MERGED' | 'CLOSED'
   /**
    * What the forge does once the watching driver publishes : `'merge'` (the default)
@@ -171,7 +171,7 @@ export type LoopWorld = {
    * A role's value may be a single `RoleOutcome` (every attempt in the round
    * gets it, the original shape) or an array — attempt `n` (1-indexed) gets
    * `array[n - 1]`, clamped to the array's last entry once attempts exceed
-   * its length. issue-711 O6: this is what lets a fixture return MISMATCHED
+   * its length. This is what lets a fixture return MISMATCHED
    * objective results on attempt 1 and covering ones on attempt 2, proving
    * the one-fresh-retry actually recovers rather than merely re-failing.
    */

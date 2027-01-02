@@ -786,7 +786,7 @@ describe('validateForgeWrite — branch grammar', () => {
   })
 })
 
-// rings.ring1_forgeWriteInterception means what it says (issue-545, O2):
+// rings.ring1_forgeWriteInterception means what it says:
 // `true`/absent RUNS forge-write interception, so this must resolve the
 // configured briefSchema sections. `false` is the opt-OUT that skips
 // brief-schema validation entirely.
