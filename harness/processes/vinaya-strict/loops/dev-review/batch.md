@@ -928,7 +928,9 @@ the block, the usual merge-wait notice names it.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:deps.recordWrite({ action: 'pr merge', -->
 The merge is a squash merge that names the published head, so the code host
-refuses a head that moved after the read. Each merge the batch makes is
+refuses a head that moved after the read. Reading a head and then merging is
+not one step, since the head can move between the two, so the code host's own
+comparison of the head is the last guard. Each merge the batch makes is
 recorded as a forge write. After a merge the same tick reads the pull request
 again and starts the dependent tasks that became ready (see Continuation).
 
