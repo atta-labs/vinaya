@@ -28,6 +28,7 @@ import { type DraftCheckReport, checkDraft } from '@harness/workflow/tools/plan-
 import {
   defaultBranchCommit,
   type DraftPreview,
+  isStandaloneTask,
   previewDraft,
   publishedIssueOf,
   standaloneTrancheSlug
@@ -49,7 +50,7 @@ import {
   type RecordState,
   renderPlanReviewRecord
 } from '@harness/workflow/tools/plan-review/record'
-import { readPlanDraft, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { keepApprovedPlan, readPlanDraft, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   type CoordinatorDeps,
   type CoordinatorFinding,
@@ -2153,6 +2154,9 @@ async function judgeTasks(
  * stored draft. A refusal or a difference at a write stops the publication at
  * its task, writes no later task and keeps the numbers already recorded, so the
  * next call completes it. Recording a number leaves the approval in force.
+ * A plan other than a single Issue is also kept on this machine
+ * (`keepApprovedPlan`), its document included, before the first Issue is
+ * written; a copy that cannot be written stops the publication.
  *
  * A draft marked as a single Issue is written as one Issue with its title as
  * written and no tranche label. Its title is no identity, so the time its
@@ -2274,12 +2278,32 @@ async function publishLockedPlan(
   const warnings: CheckError[] = []
   const stopAt = (findings: CheckError[]): PublishOutcome => ({ ok: false, findings, warnings, published })
   let openIssues: Array<LiveIssue & { number: number }> | null = null
+  // The approved plan and its document stay on this machine, in a copy no later draft replaces. It is written
+  // before the first Issue and again as each number is recorded; a plan of a single Issue keeps none.
+  const keepCopy = (): PublishOutcome | null => {
+    if (draft.tasks.every((t) => isStandaloneTask(draft, t))) return null
+    try {
+      keepApprovedPlan(runtimeDir, draft, stored.fingerprint)
+      return null
+    } catch (err) {
+      const wrote = published.some((p) => !p.alreadyPublished)
+      return stopAt([
+        makeCheckError(
+          CHECK_PUBLISH,
+          `the copy of the approved plan "${draft.tranche}" could not be written on this computer, so ${wrote ? 'the publication stopped' : 'no Issue was written'}: ${errorText(err)}`,
+          'Make the plan folder in the runtime directory writable, then call `plan_publish` again.'
+        )
+      ])
+    }
+  }
 
   for (const number of named) {
     const task = draft.tasks.find((t) => t.number === number)
     if (task === undefined) continue
     if (task.issue !== null) {
       published.push({ task: number, issue: task.issue, url: null, alreadyPublished: true })
+      const unkept = keepCopy()
+      if (unkept !== null) return unkept
       continue
     }
     const issue = publishedIssueOf(draft, task)
@@ -2371,9 +2395,13 @@ async function publishLockedPlan(
       draft = { ...draft, tasks: draft.tasks.map((t) => (t.number === number ? { ...t, issue: existing.number } : t)) }
       writePlanDraft(runtimeDir, draft)
       published.push({ task: number, issue: existing.number, url: null, alreadyPublished: true })
+      const unkept = keepCopy()
+      if (unkept !== null) return unkept
       continue
     }
 
+    const unwritable = keepCopy()
+    if (unwritable !== null) return unwritable
     const written = await writeTaskIssue(draft, issue, false, io, forge)
     if (!written.ok) {
       warnings.push(...written.warnings)
@@ -2423,6 +2451,8 @@ async function publishLockedPlan(
     draft = { ...draft, tasks: draft.tasks.map((t) => (t.number === number ? { ...t, issue: issueNumber } : t)) }
     writePlanDraft(runtimeDir, draft)
     published.push({ task: number, issue: issueNumber, url: written.url, alreadyPublished: false })
+    const unkept = keepCopy()
+    if (unkept !== null) return unkept
   }
   // A vibe draft's record names the fingerprint its whole-draft check passed at, standing in for the review
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
