@@ -4,9 +4,16 @@
  * does not answer, which the configuration's composition (`compose.ts`) decides.
  */
 import { InvalidConfigError, type TrustAnchorFetcher } from '@harness/kernel/config/loader/config-loader.js'
-import { type Settings, SettingsError, type UntrustedSettings } from '@attalabs/vinaya-settings'
+import {
+  createCatalogue,
+  openSettings,
+  openTrustedSettingsSync,
+  type Setting,
+  type Settings,
+  SettingsError,
+  type UntrustedSettings
+} from '@attalabs/vinaya-settings'
 import { openSettingsText, openTrustedSettingsText } from '@attalabs/vinaya-settings/text'
-import { PRINCIPALS_CONFIG_FIX, type ConfigPrincipalsResult } from '../../tools/task-contract/principals-config'
 import type { GateCutovers } from '../../tools/task-contract/gate-cutovers'
 import { VINAYA_CATALOGUE } from './catalogue-all.js'
 import {
@@ -16,12 +23,29 @@ import {
   loadConfigChecked,
   loadTrustAnchorConfig,
   PrincipalsUnresolvedError,
+  readTeamConfigAt,
   refuseBrokenSettings,
   repoLocalConfigDir,
   resolveTrustedPrincipals,
   type VinayaConfig
 } from './compose.js'
-import { openVinayaSettings } from './settings.js'
+import { VINAYA_CONFIG_FRAGMENT } from './vinaya-config-fragment.js'
+
+const REVIEW_POLICY = VINAYA_CONFIG_FRAGMENT.reviewPolicy.unwrap().shape
+
+/**
+ * The catalogue these openings read with. Its `reviewPolicy` entries accept what the configuration's schema accepts,
+ * not only what the review's resolver does: a value that resolver refuses stops the review, never a check that does
+ * not read it.
+ */
+const READ_CATALOGUE = createCatalogue(
+  VINAYA_CATALOGUE.files,
+  [...VINAYA_CATALOGUE.settings.values()].map((setting): Setting<any> => {
+    const [group, key] = setting.name.split('.')
+    if (group !== 'reviewPolicy') return setting
+    return { ...setting, schema: REVIEW_POLICY[key as keyof typeof REVIEW_POLICY].unwrap() }
+  })
+)
 
 /** The library's refusal in the one line every broken settings file is refused with; anything else as it is. */
 function asRefusal(error: unknown): unknown {
@@ -32,12 +56,12 @@ function asRefusal(error: unknown): unknown {
 
 function openFolder(folder: string): UntrustedSettings {
   try {
-    return openVinayaSettings({ folder })
+    return openSettings(READ_CATALOGUE, { folder })
   } catch (error) {
     if (!(error instanceof SettingsError)) throw error
     try {
       // A bad own value of a setting the team locked stops nothing, and only the default branch names the locks.
-      return openVinayaSettings({ folder, fetchDefaultBranch: fetchDefaultTrustAnchorConfig })
+      return openTrustedSettingsSync(READ_CATALOGUE, { folder, fetchDefaultBranch: fetchDefaultTrustAnchorConfig })
     } catch (again) {
       throw asRefusal(again)
     }
@@ -75,22 +99,30 @@ export function checkedCheckoutSettings(): CheckedSettings {
 
 /** The team's file alone: every default when the repository has none, whatever the machine-wide file says. */
 export function teamFileSettings(): UntrustedSettings {
-  return repoLocalConfigDir() === null ? openSettingsText(VINAYA_CATALOGUE, { team: null }) : checkoutSettings()
+  return repoLocalConfigDir() === null ? openSettingsText(READ_CATALOGUE, { team: null }) : checkoutSettings()
 }
 
 /**
- * The checkout's own copy of the two settings the catalogue reads from the default branch and some gates grade by the
- * checkout: `principals` and the `gateCutovers` group. Every other setting of this opening is its default.
+ * A copy of the team's file of the checkout that answers for every setting, those of the default branch too: for the
+ * gates that grade by the checkout.
  */
-function checkoutCopy(): Settings {
-  const config = loadConfig()
-  const text = JSON.stringify({ principals: config?.principals, gateCutovers: config?.gateCutovers })
-  return openTrustedSettingsText(VINAYA_CATALOGUE, { team: text, defaultBranch: text })
+function checkoutCopy(config: VinayaConfig | null): Settings {
+  const text = JSON.stringify(config ?? {})
+  return openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text })
+}
+
+/**
+ * `checkoutCopy` of the file in `folder` itself, never one above it nor the machine-wide one: `null` when there is
+ * none, and `InvalidConfigError` when it cannot be used.
+ */
+export function checkoutCopyAt(folder: string): Settings | null {
+  const config = readTeamConfigAt(folder)
+  return config === null ? null : checkoutCopy(config)
 }
 
 /** The gate cutovers as the checkout declares them; `null` for one it does not. */
 export function checkoutGateCutovers(): GateCutovers {
-  const settings = checkoutCopy()
+  const settings = checkoutCopy(loadConfig())
   const cutover = (name: keyof GateCutovers) => (settings.get(`gateCutovers.${name}`) as number | undefined) ?? null
   return {
     objectivesSinceIssue: cutover('objectivesSinceIssue'),
@@ -98,20 +130,6 @@ export function checkoutGateCutovers(): GateCutovers {
     documentationSinceIssue: cutover('documentationSinceIssue'),
     briefRulesSincePr: cutover('briefRulesSincePr'),
     agentBoxesRefusedSincePr: cutover('agentBoxesRefusedSincePr')
-  }
-}
-
-/** The Principal list of the repository's own file, for the scripts that read the working tree's. */
-export function checkoutPrincipals(): ConfigPrincipalsResult {
-  const refuse = (why: string): ConfigPrincipalsResult => ({ ok: false, reason: `${why} — ${PRINCIPALS_CONFIG_FIX}` })
-  try {
-    if (repoLocalConfigDir() === null) return refuse('there is no vinaya.config.json')
-    const principals = checkoutCopy().get('principals') as string[] | undefined
-    if (principals === undefined) return refuse('vinaya.config.json declares no Principal list')
-    return { ok: true, principals }
-  } catch (error) {
-    if (error instanceof InvalidConfigError) return refuse(error.message)
-    throw error
   }
 }
 
@@ -134,9 +152,11 @@ export function readDefaultBranch(
   })
   const text = config === null || !content.trim() ? null : Buffer.from(content, 'base64').toString('utf-8')
   try {
-    return { config, settings: openTrustedSettingsText(VINAYA_CATALOGUE, { team: null, defaultBranch: text }) }
+    return { config, settings: openTrustedSettingsText(READ_CATALOGUE, { team: null, defaultBranch: text }) }
   } catch (error) {
-    throw asRefusal(error)
+    const refusal = asRefusal(error)
+    if (refusal instanceof InvalidConfigError) refuseBrokenSettings(refusal)
+    throw refusal
   }
 }
 
@@ -149,7 +169,7 @@ export function trustedPrincipals(fetcher: TrustAnchorFetcher = fetchDefaultTrus
   })
   const text = Buffer.from(content, 'base64').toString('utf-8')
   try {
-    const settings = openTrustedSettingsText(VINAYA_CATALOGUE, { team: null, defaultBranch: text })
+    const settings = openTrustedSettingsText(READ_CATALOGUE, { team: null, defaultBranch: text })
     return settings.get('principals') as string[]
   } catch (error) {
     if (!(error instanceof SettingsError)) throw error

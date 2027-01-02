@@ -1,4 +1,5 @@
-import { basename } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract.js'
 import { AGENT_VENDORS, type AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
@@ -403,6 +404,18 @@ export function loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult {
 export const writeConfig: (scope: 'local' | 'global', config: VinayaConfig, repoRoot?: string) => void =
   loader.writeConfig
 
+/**
+ * The team's file of the folder `folder` itself, never one above it nor the machine-wide one: `null` when there is
+ * none, and `InvalidConfigError` when it cannot be used.
+ */
+export function readTeamConfigAt(folder: string): VinayaConfig | null {
+  const path = join(resolve(folder), VINAYA_CONFIG_FILENAME)
+  if (!existsSync(path)) return null
+  const detail = loader.fileProblem(path)
+  if (detail !== null) throw new InvalidConfigError(brokenSettingsMessage({ path, detail }), path, detail)
+  return loader.readRepoConfig(resolve(folder))
+}
+
 /** The directory holding this repo's own repo-local `vinaya.config.json`, or `null`. */
 export const repoLocalConfigDir: () => string | null = loader.repoLocalConfigDir
 
@@ -476,6 +489,12 @@ export const loadTrustAnchorConfigRead: (fetcher?: () => Promise<string>) => Pro
   loader.loadTrustAnchorConfigRead
 
 export const fetchDefaultTrustAnchorConfig: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
+
+/** `fetchDefaultTrustAnchorConfig` for a caller that can wait: the same read, ended when it does not answer. */
+export const fetchDefaultTrustAnchorConfigAsync: () => Promise<string> = loader.fetchTrustAnchorConfigAsync
+
+/** The team's file `cwd` is under, never past the enclosing repository's root, or `null`. */
+export const findTeamConfigFile: (cwd: string) => string | null = loader.findLocalConfig
 
 /** A switch as it counts on this computer. `personal` says why the personal file holds off one the team has on. */
 export type SwitchReading = { on: boolean; personal?: string }

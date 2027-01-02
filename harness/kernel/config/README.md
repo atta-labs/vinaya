@@ -6,7 +6,7 @@ Reading and validating harness configuration. Belongs to the "Any Process, One H
 - `schema/process-config-section.ts` — the interface a process's configuration section implements: its keys, its object fragment, its cross-key refinements, its machine-wide-only keys and its resolvers.
 - `loader/config-loader.ts` — the loader a process's composition creates for its composed schema: the repository-local, machine-wide, local-override and trust-anchor reads, and a writer that replaces a file in one step. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:function replaceFile(path: string, text: string): void { -->
 - `loader/config-provider.ts` — the provider kernel code reads configuration through, installed by a composition root.
-- `catalogue.ts` — one entry for each setting of the kernel's keys. Vinaya's checks, git hooks and audits ask for settings by these names; the readers here do not.
+- `catalogue.ts` — one entry for each setting of the kernel's keys. Vinaya's checks, git hooks, audits and `vinaya config` ask for settings by these names; the readers here do not.
 - `settings.md` — the catalogue, reading order, trust rules and changing of the settings library in `packages/settings`, and who reads through it.
 
 ## A broken file
@@ -20,6 +20,6 @@ A process's composition decides who stops. Vinaya's composition checks three fil
 - `vinaya doctor`, `vinaya upgrade`, `vinaya init`, help and `vinaya version` still run. The health report lists each broken file in the words a command stops with. Install and upgrade write nothing from a broken team file. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/cli-services.ts contains:function runsWithBrokenSettings(command: string, args: readonly string[]): boolean { -->
 - Log recording never throws into its host: it reads through `readConfigIfValid` and keeps its records. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:export function readConfigIfValid(): ProvidedConfig | null { -->
 
-The default branch's copy is read as before: one that cannot be used gives each resolver its own default, and the callers that must not guess read it strictly.
+The default branch's copy is read as before: one that cannot be used gives each resolver its own default, and the callers that must not guess read it strictly. `vinaya config` reads it through the settings library instead: when that copy cannot be read or used it says so, shows this checkout's values and marks them not trusted ([settings.md](settings.md), "Listing and explaining"). It also leaves a parser's words out of its refusal of a file that is not valid JSON. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config-command.ts contains:function readLocally(folder: string, reason: string): Reading { --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/cli-services.ts contains:if (command !== 'config') { -->
 
 In the person's own file, a bad value of a setting the team locked is not used and stops nothing. A file git tracks is not checked: its readers say what they make of it.

@@ -267,7 +267,13 @@ async function resolveIssueObjectives(prBody: string, isTaskBranch: boolean): Pr
     return own.ok ? own.objectives : []
   }
   const { issue } = extractIssue(prBody, REGION_PREFIXES)
-  const cutover = readConfigObjectivesSinceIssue()
+  let cutover: number | null
+  try {
+    cutover = readConfigObjectivesSinceIssue()
+  } catch (error) {
+    console.error(`\n[verify-brief] FAILED — ${(error as Error).message}`)
+    process.exit(1)
+  }
   if (issue === null || (cutover !== null && issue < cutover)) return null
   const skip = (): null => {
     console.log(`[verify-brief] Issue #${issue} does not resolve — skipping the objectives checks for this run.`)

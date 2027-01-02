@@ -79,7 +79,8 @@ import type { CheckResult, TrancheFile, TaskEntry } from '../coherence-checks'
 import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
 import { buildCollisionPeers } from '../../tools/task-contract/forge/forge-write'
 import { listTrackedFiles } from '../../tools/task-contract/brief-assembly'
-import { checkoutPrincipals, checkoutSettings } from '../../integration/config/read-settings'
+import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
+import { checkoutSettings } from '../../integration/config/read-settings'
 
 const COHERENCE_INVOCATION_CWD = process.cwd()
 const REPO_ROOT = (() => {
@@ -717,7 +718,7 @@ export async function runCoherenceChecks(
   // A1 decides who counts as a Principal; a config without a Principal list
   // refuses the run before any forge read, as a report so `--json` stdout
   // stays parseable and the exit is non-zero.
-  const principals = checkoutPrincipals()
+  const principals = readConfigPrincipals()
   if (!principals.ok) {
     return {
       results: [{ check: 'PRINCIPALS', status: 'fail', failures: [], note: principals.reason }],

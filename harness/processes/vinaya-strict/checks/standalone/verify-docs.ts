@@ -97,7 +97,8 @@ import { isCodeFile, isDocFile, isSpecFile } from '../../tools/file-classify'
 import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
 import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point'
 import { InvalidConfigError } from '@harness/kernel/config/loader/config-loader'
-import { checkoutPrincipals, teamFileSettings } from '../../integration/config/read-settings'
+import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
+import { teamFileSettings } from '../../integration/config/read-settings'
 
 const DOCS_INVOCATION_CWD = process.cwd()
 const REPO_ROOT = (() => {
@@ -178,7 +179,7 @@ function resolvePrBody(): string {
  * list refuses the run with a non-zero exit naming the fix.
  */
 function waiverActiveFromEnv(): boolean {
-  const principals = checkoutPrincipals()
+  const principals = readConfigPrincipals()
   if (!principals.ok) {
     console.error(`[verify-docs] FAILED — ${principals.reason}`)
     process.exit(1)

@@ -5,7 +5,16 @@
 
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
@@ -77,6 +86,7 @@ const prose = config?.proseGates
 const ready = branch?.prePush?.readyTests
 const required = branch?.prePush?.requiredCi ?? (ready ? { workflow: ready.workflow, check: ready.check } : null)
 const own = readConfigPrincipals('.')
+const domains = config?.blastRadius?.extraDomains
 
 const named = (opened, names) => names.map((name) => opened.get(name))
 const pattern = settings.get('commits.pattern')
@@ -95,7 +105,8 @@ const before = [
   compose.resolveReleaseActor(branch),
   ready?.mode === 'ci' ? ready : { mode: 'local' },
   required,
-  own.ok ? own.principals : null
+  config?.principals,
+  domains
 ]
 const after = [
   ...named(settings, ['doctrineRoot', 'readerFacingPrefix', 'readerFacingSuffix', 'legacySlugDir',
@@ -112,7 +123,8 @@ const after = [
   trusted.get('releaseActor'),
   readyTestsPolicyOf(trusted),
   requiredCiPolicyOf(trusted),
-  read.checkoutPrincipals().ok ? read.checkoutPrincipals().principals : null
+  own.ok ? own.principals : null,
+  read.checkoutCopyAt('.')?.get('blastRadius.extraDomains')
 ]
 const plain = (values) => JSON.parse(JSON.stringify(values, (_, value) => value ?? null))
 process.stdout.write(JSON.stringify({ before: plain(before), after: plain(after) }))
@@ -138,6 +150,7 @@ const FULL = {
   },
   decisionRecords: { path: 'decisions' },
   planning: { collisionThreshold: 7, reviewRoundLimit: 4 },
+  blastRadius: { extraDomains: ['migrations'] },
   gateCutovers: { objectivesSinceIssue: 10, briefRulesSincePr: 20 },
   prePush: { alwaysRun: ['a.test.ts'], readyTests: { mode: 'ci', ...PAIR } },
   commits: { pattern: '^\\w+: ', template: 'Chore: {summary}' },
@@ -154,7 +167,11 @@ const FIXTURES: ReadonlyArray<[string, Files]> = [
     'a locked setting with a bad own value',
     { team: FULL, branch: { ...FULL, hardSettings: ['reviewPolicy'] }, own: { reviewPolicy: { maxRounds: 'x' } } }
   ],
-  ['a default branch that differs from the checkout', { team: FULL, branch: { principals: ['bob'] } }]
+  ['a default branch that differs from the checkout', { team: FULL, branch: { principals: ['bob'] } }],
+  [
+    'review values only the review refuses',
+    { team: { ...FULL, reviewPolicy: { maxRounds: 0, maxTaskMinutes: -1, codeReviewThreshold: 'none' } } }
+  ]
 ]
 
 async function probe(files: Files) {
@@ -172,6 +189,9 @@ describe('each moved reader gets the values it got before', () => {
     expect(after).toEqual(before)
   })
 })
+
+/** Names the path in a refusal's reason, and reads it only through the library. */
+const EXCEPTIONS = ['tools/task-contract/principals-config.ts']
 
 /** The files that read settings, and the ones the task names that only could. */
 const MOVED = [
@@ -207,21 +227,38 @@ const MOVED = [
   'tools/pre-push-ready-policy.ts'
 ]
 
+/** Code that builds the path of a settings file, or reads one. */
+const FILE_READ = /\b(join|resolve|readFileSync)\([^\n]*['"`]vinaya\.config(\.local)?\.json['"`]/
+
 const DIRECT_READS = [
   /\bloadConfig(Checked)?\(\)\??\./,
   /\bloadConfigChecked\(/,
-  /\breadConfig(Principals|ObjectivesSinceIssue)\b/,
   /\bresolve(GateCutovers|TrustedPrincipals|ReleaseActor|CollisionThreshold)\(/,
-  /\b(join|resolve|readFileSync)\([^)\n]*['"]vinaya(\.config)?(\.local)?\.config\.json['"]|\b(join|readFileSync)\([^)\n]*['"]vinaya\.config(\.local)?\.json['"]/
+  FILE_READ
 ]
 
-describe('no moved file opens or parses the settings file', () => {
+const codeOf = (path: string) =>
+  readFileSync(join(PROCESS, path), 'utf-8')
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\/?\*)/.test(line))
+    .join('\n')
+
+/** Every source file of the folders holding checks, hooks, audits and the scripts they share. */
+const SWEPT = ['checks', 'gates', 'retrospecting', 'tools', 'thinking'].flatMap((folder) =>
+  (readdirSync(join(PROCESS, folder), { recursive: true }) as string[])
+    .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && !file.includes('node_modules'))
+    .map((file) => join(folder, file))
+)
+
+describe('no check, hook or audit opens or parses the settings file', () => {
   it.each(MOVED)('%s', (path) => {
-    const code = readFileSync(join(PROCESS, path), 'utf-8')
-      .split('\n')
-      .filter((line) => !/^\s*(\/\/|\/?\*)/.test(line))
-      .join('\n')
+    const code = codeOf(path)
     for (const read of DIRECT_READS) expect(code).not.toMatch(read)
+  })
+
+  it('no file of their folders reads it either', () => {
+    expect(SWEPT).toContain('checks/standalone/verify-dispatch.ts')
+    expect(SWEPT.filter((path) => FILE_READ.test(codeOf(path)))).toEqual(EXCEPTIONS)
   })
 })
 
@@ -235,7 +272,7 @@ describe('a broken file stops each moved reader with the one error', () => {
     'teamFileSettings()',
     'checkoutGateCutovers()',
     'checkedCheckoutSettings()',
-    'checkoutPrincipals()'
+    "checkoutCopyAt('.')"
   ])('%s', async (call) => {
     const w = world(broken)
     const script = join(w.base, 'reader.ts')
@@ -271,6 +308,21 @@ try { process.stdout.write(JSON.stringify(read.${call})) } catch (error) { proce
     const result = await run(w, [COMMIT_MSG, message])
     expect(result.status).not.toBe(0)
     expect(errorLines(result.stderr)).toHaveLength(1)
+  })
+
+  it.each([
+    ['principals-config', 'readConfigPrincipals', 'JSON.stringify(result)'],
+    ['objectives-cutover-config', 'readConfigObjectivesSinceIssue', 'String(result)']
+  ])('%s', async (module, reader, shown) => {
+    const w = world(broken)
+    const script = join(w.base, 'script.ts')
+    writeFileSync(
+      script,
+      `import { ${reader} } from ${source(`tools/task-contract/${module}.ts`)}
+try { const result = ${reader}('.'); process.stdout.write(${shown}) } catch (error) { process.stdout.write(error.message) }`
+    )
+    const { stdout } = await run(w, [script])
+    expect(stdout).toContain('is not a valid Vinaya configuration')
   })
 
   it('a default branch whose file cannot be used leaves no Principal', async () => {

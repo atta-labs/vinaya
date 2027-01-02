@@ -21,6 +21,8 @@
  * repo's required-section set is just one config instance.
  */
 
+import { InvalidConfigError } from '@harness/kernel/config/loader/config-loader'
+import { checkoutCopyAt } from '../../../integration/config/read-settings'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { identifyVendorFromModelShape, isAgentVendor, type AgentVendor } from '../agent-model'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
@@ -193,7 +195,6 @@ import {
 import {
   type BriefBuiltin,
   type BriefSection,
-  VinayaConfigSchema,
   loadConfig,
   loadConfigChecked,
   loadTrustAnchorConfig,
@@ -1170,10 +1171,12 @@ function listWorkspaceChildDirs(dir: string, root: string): string[] {
  */
 function readConfigExtraDomains(root: string): string[] {
   try {
-    const parsed = VinayaConfigSchema.safeParse(JSON.parse(readFileSync(join(root, 'vinaya.config.json'), 'utf8')))
-    return parsed.success ? (parsed.data.blastRadius?.extraDomains ?? []) : []
-  } catch {
-    return []
+    const settings = checkoutCopyAt(root)
+    return (settings?.get('blastRadius.extraDomains') as string[] | undefined) ?? []
+  } catch (error) {
+    // A file that cannot be used adds no domain, as before; anything else is a fault of this code.
+    if (error instanceof InvalidConfigError) return []
+    throw error
   }
 }
 
