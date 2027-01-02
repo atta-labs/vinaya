@@ -32,7 +32,7 @@
  * `reader-resolvable-prose`/`retired-vocabulary`): findings print as
  * `warning` severity, exit code always 0. A blocking check on day one would
  * fail every adopter's install before the corpus this run surfaces has ever
- * been triaged — sibling task 233 owns that cleanup; this check owns only
+ * been triaged — that cleanup is separate work; this check owns only
  * catching what gets added on top of it from here on.
  *
  * scope: full — the swept surface is the whole doctrine tree against its

@@ -162,7 +162,7 @@ function fixedGroupNames(fixed: unknown): string[] {
 function main(): void {
   const root = repoRoot() ?? process.cwd()
 
-  // O3 (found live 2026-09-04): on the default branch itself there is no
+  // Found live 2026-09-04: on the default branch itself there is no
   // diff to grade against — this is not the ambiguous-history case below,
   // it's the expected shape of every run from `main` (a managed local hook,
   // a scheduled whole-tree audit). Exit silently rather than warning that a

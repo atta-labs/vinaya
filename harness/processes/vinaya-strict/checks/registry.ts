@@ -100,7 +100,7 @@ export function resolveGateStep(
  * `tests/checks/no-privileged-api.test.ts` already guards that a core
  * `CheckSpec` object carries no field a config-derived one cannot — adding
  * `ring` as a real property on the spec would trip that guard, which is
- * exactly the invariant this task must not break. Paired here as a 2-tuple
+ * exactly the invariant that must not break. Paired here as a 2-tuple
  * instead: `REGISTRY`'s element type is `readonly [CheckSpec, 0 | 1 | 2]`, so
  * omitting the ring for a new entry is a tuple-arity type error, not a
  * silent gap — the typechecker forces completeness without the annotation
@@ -120,7 +120,7 @@ export type CoreCheckRing = 0 | 1 | 2
  * bins now read their doctrine root, reader-facing globs, and legacy-slug
  * corpus from `vinaya.config.json`'s `proseGates` key (`lib/config.ts`),
  * defaulting to this repo's own prior hardcoded shape when unset, so an
- * install that sets nothing behaves exactly as before this task. Both
+ * install that sets nothing keeps that shape. Both
  * registered report-only (`harness/processes/vinaya-strict/doctrine/enforcement.md`'s G1/G2 precedent) — a
  * `warning` finding, never a failing exit code — so registering them could
  * not newly fail any existing install's CI. `retired-vocabulary` has since
@@ -144,7 +144,7 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       // plain absence-tolerant fall-throughs. Without BRANCH declared here
       // the runner strips it before the child spawns and the non-task/
       // non-brief bypass and requireClosesN gating never fire.
-      // `PR_NUMBER` (task 10 round-2 ruling addendum 1) gates
+      // `PR_NUMBER` gates
       // BRIEF_RULES_SINCE_PR grandfathering — without it declared here the
       // runner strips it too, and every PR reads as "no PR number", which
       // this check's own logic treats as NOT grandfathered (fail-closed).
@@ -767,8 +767,7 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       // An `include` declaration on a `scope: 'full'` entry
       // is currently pinning/documentation only (`runner.ts`'s `shouldSkip`
       // returns early for any non-`'diff'` scope, before ever consulting
-      // `include`) — see this task's own PR body for that known gap and why
-      // `runner.ts` is out of this task's surface. Declared anyway so the
+      // `include`) — a known gap, left in `runner.ts`. Declared anyway so the
       // sweep's real scope is legible here, and so a future `runner.ts`
       // change that extends `--diff-only` skipping to `scope: 'full'` finds
       // this already correct.

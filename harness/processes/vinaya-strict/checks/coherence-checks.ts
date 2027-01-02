@@ -54,7 +54,7 @@ export function isGrandfathered(isoDate: string | null | undefined): boolean {
  * is an explicit number set rather than a date proxy — populated once, at
  * the time that rule was first implemented, with exactly the
  * active-tranche task Issues that failed `checkIssueRationale` against the
- * live forge (see the task's PR body for the list + counts).
+ * live forge.
  *
  * New/edited task Issues are already gated at ring 0 (`bin/open-issue.ts`,
  *) — this list is visible debt for the pre-gate stock, not a standing
@@ -97,7 +97,7 @@ function closeOutAwaitedUntil(mergedAt: string | null | undefined, now: number):
  * `d1-self-dependency` (unsatisfiable by construction, escalate) and
  * `dispatched-on-unmet-deps` (an ordinary unmet dependency, close it) under
  * the same `D1` check code — keying recovery on `check` alone told an agent
- * to close an uncloseable dependency (the live incident this task fixes).
+ * to close an uncloseable dependency (a live incident).
  * Adding a member here without a matching `case` in the consumer's switch
  * fails typecheck via that switch's exhaustiveness check.
  */
@@ -217,7 +217,7 @@ export function provenanceKey(issue: number): string {
  * premise dissolved, closed with a stated `COMPLETED` reason rather than via
  * a merge. Every condition is a real forge fact (who performed the
  * CLOSED_EVENT, GitHub's own close reason), never a prose claim in a
- * comment — the trap this task exists to avoid is "any closed Issue with a
+ * comment — the trap this rule exists to avoid is "any closed Issue with a
  * comment counts."
  * Fail class: `closed-without-merge`
  * Terminal event date: `issueClosedAt` — grandfathered when before `COHERENCE_ENFORCED_FROM`.
@@ -414,7 +414,7 @@ export function checkT2(
 }
 
 /**
- * T2 point-of-power relocation (supersedes half of an earlier task's T2-in-task-PR-CI placement).
+ * T2 point-of-power relocation (supersedes half of the earlier T2-in-task-PR-CI placement).
  * A gate may only red a PR that could cause or cure the violation it
  * reports — a live incident (2026-07-04): registering sibling Issues
  * correctly reddened a same-tranche task PR's CI, which could neither
@@ -616,7 +616,7 @@ export type { ForgeIssue }
  * `objectivesSinceIssue`: the resolved Objectives cutover
  * (`gateCutovers.objectivesSinceIssue`, resolved by the caller from
  * `vinaya.config.json` — the process package is pure), threaded into `checkIssueObjectives`.
- * `null` means NO cutover (grade every open Issue from 1, O1); `undefined`
+ * `null` means NO cutover (grade every open Issue from 1); `undefined`
  * (an omitting caller, e.g. a test) falls through to `checkIssueObjectives`'s
  * own default (this repo's historical cutover).
  */
@@ -634,7 +634,7 @@ export function checkR1(
         ...checkIssueRationale(issue.body).errors,
         ...checkProjectsRegistered(issue.body, issue.labels, registeredNames).errors,
         ...checkIssueObjectives(issue.body, issue.number, objectivesSinceIssue).errors,
-        // task 17, O2 — Parts coverage joins the sweep here: same
+        // Parts coverage joins the sweep here: same
         // dormant-when-absent posture as the other two, zero new inputs.
         ...checkPartsCiteDefinedObjectives(issue.body).errors
       ]
@@ -917,11 +917,11 @@ export function checkL4(
  *
  * **Promoted from advisory to authoritative: `status` is now `'fail'`,
  * joining A1/A2/A3/M1/M3 as CI-blocking.**
- * Before this task, "the tranche is complete" meant "its Milestone is
+ * Before that promotion, "the tranche is complete" meant "its Milestone is
  * closed" — a fact a Milestone shared by several tranches can no longer
  * carry reliably (closing it would close every tranche it holds, not just
  * the one that finished). This check's underlying signal was ALREADY the
- * correct one even before this task — per-task-Issue state from
+ * correct one before it — per-task-Issue state from
  * `entriesBySlug`, never the Milestone's own open/closed field — so
  * promoting it is a severity change, not a logic change: the signal is now
  * trustworthy enough to be the completeness answer other consumers should
@@ -963,7 +963,7 @@ export function checkL5(activeTrancheSlugs: string[], entriesBySlug: Map<string,
  * reverse directions, and by the CI wiring script that must resolve each
  * referenced Issue's task identity *before* calling `checkClosesNTopology` — one
  * grammar, not a second copy of the pattern (discipline). Honors the
- * VINAYA:CLOSES anchor pair (`anchored-region.ts`, task 30) when present: only
+ * VINAYA:CLOSES anchor pair (`anchored-region.ts`) when present: only
  * references inside the pair count, so a Closes-shaped line in a pasted
  * reference brief elsewhere in the PR body isn't picked up. The searched region
  * is additionally `stripCode`d before matching, for parity with GitHub's

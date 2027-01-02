@@ -10,7 +10,7 @@
  *
  * Tranche state is read ONLY through a `StateSource`
  * (`createForgeSource`). Forge facts come only from the two primitives this
- * task's boundary re-exports from `@attalabs/process-vinaya`: `fetchForgeFacts` and
+ * module's boundary re-exports from `@attalabs/process-vinaya`: `fetchForgeFacts` and
  * `fetchOpenIssuesByLabel`.
  *
  * Runs A1, A2, A3, T1, T2, T3, D1, R1, L1, L3 and L5 over the branch tranche,
@@ -648,9 +648,9 @@ async function main(): Promise<void> {
     })
   }
   // An absent `gateCutovers.objectivesSinceIssue` resolves to `null` (no
-  // cutover — R1 grades every open Issue's `## Objectives` from Issue 1, O1);
+  // cutover — R1 grades every open Issue's `## Objectives` from the first one);
   // this repo restates its own historical value so its pre-gate stock stays
-  // green (O2).
+  // green.
   const { objectivesSinceIssue } = checkoutGateCutovers()
   results.push(checkR1(openIssuesBySlug, R1_GRANDFATHERED_ISSUES, registeredNames, objectivesSinceIssue))
 

@@ -8,8 +8,8 @@ import { describe, expect, it, mock } from 'bun:test'
 import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
 
 /**
- * Regression coverage for the sweep's enumeration predicate (task 9, review
- * finding 1). The single-fetch rewrite keyed its Milestone fill-in on which
+ * Regression coverage for the sweep's enumeration predicate (a review
+ * finding). The single-fetch rewrite keyed its Milestone fill-in on which
  * tranches were *enumerated* rather than on which were actually *produced*,
  * which silently changed what a PR that removes a topology file does to the
  * repo-wide sweep:
@@ -34,7 +34,7 @@ import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
  * Fixtures are built with git plumbing against a throwaway `GIT_INDEX_FILE`,
  * the same technique `verify-coherence.pr-head.test.ts` established — this
  * never touches the worktree's real index or working tree. Task Issues use
- * `#999999`, which cannot exist on the real forge, so any task appearing in
+ * a number which cannot exist on the real forge, so any task appearing in
  * the result demonstrably came from the fixture content and not a forge read.
  */
 
@@ -260,7 +260,7 @@ describe('a PR that removes a topology file cannot narrow the sweep', () => {
     // The forge WAS consulted for this slug: at least one task carries a real
     // Issue number. With the fill-in keyed on enumeration, `needForge` skips
     // the slug, `trancheFromIssues` receives `[]`, and the only task left is
-    // the fixture's own unreachable `#999999` row.
+    // the fixture's own row, whose Issue number cannot exist.
     const issues = entries[0]?.tranche.tasks.map((t) => t.issue) ?? []
     expect(issues.filter((n) => n !== null && n !== 999999).length).toBeGreaterThan(0)
     expect(sweep.issuesBySlug.get(FORGE_FIXTURE_SLUG)?.length ?? 0).toBeGreaterThan(0)

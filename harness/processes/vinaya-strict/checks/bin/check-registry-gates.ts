@@ -23,7 +23,7 @@
  * six near-identical thin scripts would each redo that work. Each finding
  * still names its own G-number in BOTH `CheckError.check` (`registry-gates.G3`,
  * not just `registry-gates`) and `CheckError.message` — the hard constraint
- * from that task's own Traps-to-avoid (a Developer merging distinct
+ * of this check (a Developer merging distinct
  * failure classes into one undifferentiated report is a regression, not a
  * simplification) is met by that per-finding tagging, not by the CheckSpec
  * count.
@@ -56,15 +56,15 @@
  * (`resolveRepo()`), so pointing G1–G6 at the package's copy while still
  * resolving against the adopter's own remote would assert facts about the
  * wrong repository entirely. This check means the author repo's own tree,
- * full stop — there is no adopter-facing form of it. Before this task, an
- * absent `harness/processes/vinaya-strict/doctrine/enforcement.md` made this adapter `exit(0)` with zero
- * findings — indistinguishable, in `vinaya check --all`'s own output, from
+ * full stop — there is no adopter-facing form of it. An adapter that
+ * answered an absent `harness/processes/vinaya-strict/doctrine/enforcement.md` with `exit(0)` and zero
+ * findings would be indistinguishable, in `vinaya check --all`'s own output, from
  * a real pass that inspected a real doctrine tree (confirmed: a fresh
  * adopter fixture reported `registry-gates: pass` while the doctrine tree did
- * not exist to inspect). It now instead emits one `warning`-severity
+ * not exist to inspect). It therefore emits one `warning`-severity
  * finding announcing the dormancy and its reason before exiting 0 — the
- * `check-reader-resolvable-prose` shape (an announced no-op), applied here
- * for the first time. `--all`'s own renderer already prints every finding
+ * `check-reader-resolvable-prose` shape (an announced no-op).
+ * `--all`'s own renderer already prints every finding
  * under its check's summary line regardless of exit code
  * (`commands/check.ts`), so the dormancy notice is visible in the same
  * transcript a silent `pass` used to hide it from.
@@ -305,7 +305,7 @@ async function main(): Promise<void> {
     existsFn: existsSync
   })
 
-  // G1 and G2 (both re-graded blocking in this same wave) and
+  // G1 and G2 (both once report-only) and
   // G3/G4/G5/G6: blocking.
   emitResult(g1, true)
   emitResult(g2, true)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 /**
- * Core check: evidence-fresh (fix/pr-report-emitter). Refuses a PR body whose
+ * Core check: evidence-fresh. Refuses a PR body whose
  * `VINAYA:EVIDENCE` block does not match the head it is attached to.
  *
  * Three groups, two of them compared exactly — see `evidence-fresh-logic.ts`'s
@@ -11,18 +11,18 @@
  *     for freshness only, via the block's `Head:` line — re-running that
  *     suite here would be the recursion `vinaya pr report`'s own docstring
  *     rejects.
- *   - Group C (task 12, Principal rulings PR `open-1`/`open-2`: the Test
+ *   - Group C (the Test
  *     Plan's `[agent]` command list) is attested, like Group B — the
  *     stored block's `#### C<n>: \`<command>\`` HEADING lines must equal
  *     the body's own §9 list, in order, never re-run here. Group C is
  *     arbitrary commands, not a `git` recompute; an earlier version of this
  *     check re-ran the whole §9 list (including a full `bun run test`)
  *     inside its own timeout, deleting `dist` out from under the
- *     twenty-six sibling checks the same CI job had just built it for
- *     (`open-1`). A later version read command boundaries out of a shared
+ *     twenty-six sibling checks the same CI job had just built it for.
+ *     A later version read command boundaries out of a shared
  *     fence's `$ `-prefixed lines instead of re-running them, but a
  *     command's own output can print a line shaped like that same
- *     delimiter — `open-2` moved the boundary to a heading line no
+ *     delimiter — so the boundary is a heading line no
  *     command's OUTPUT can forge. Skipped for a region carrying no
  *     `### Group C` heading at all, which predates this group.
  *
@@ -294,7 +294,7 @@ function main(): void {
 
   // Attestation, not a re-run: the body's own §9 command list, arrow text
   // stripped — never spawned. See `evidence-fresh-logic.ts`'s module doc for
-  // why re-running Group C here was the defect this ruling closes.
+  // why re-running Group C here was a defect.
   const expectedGroupCCommandLines = extractAgentCommandLines(body).map(agentCommandText)
 
   // A verdict binds to a PATCH, not a sha (`check-review-gate.ts`'s own

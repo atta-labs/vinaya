@@ -52,7 +52,7 @@ export function taskBranchTopologyFields(branch: string): { tranche: string; tas
  * `allow`  — the topology file exists and `parseTranche` finds a Tasks-table
  *            row whose `#` column literal-equals the branch's task-id suffix.
  * `refuse` — the tranche file is missing, or no row matches
- *. Reasons are byte-identical to the hook's pre-task-32
+ *. Reasons are byte-identical to the hook's earlier
  *            inline messages, so a refused push reads exactly as before.
  */
 export function checkBranchTopology(input: BranchTopologyInput): BranchTopologyResult {

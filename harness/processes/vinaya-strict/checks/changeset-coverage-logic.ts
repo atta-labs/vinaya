@@ -9,7 +9,7 @@
  * current diff, then calls this. Mirrors `evidence-fresh-logic.ts`'s split
  * between pure decision logic and a bin's I/O.
  *
- * The predicate (brief §2, decided): a changed path counts as SHIPPED for a
+ * The predicate: a changed path counts as SHIPPED for a
  * fixed-group member iff it falls under that member's own `package.json`
  * `files` allowlist — the same "the `files` allowlist is the real ship
  * boundary" rule `vinaya-architecture` doctrine already states. A diff that
@@ -112,7 +112,7 @@ export function isShippedPath(member: FixedGroupMember, repoRelativePath: string
   return isShippedRelPath(member.files, repoRelativePath.slice(prefix.length))
 }
 
-/** `.changeset/*.md`, excluding `.changeset/README.md` — the fixed exemption the predicate names (brief §2). */
+/** `.changeset/*.md`, excluding `.changeset/README.md` — the fixed exemption the predicate names. */
 export function isChangesetFile(repoRelativePath: string): boolean {
   return /^\.changeset\/(?!README\.md$).+\.md$/s.test(repoRelativePath)
 }

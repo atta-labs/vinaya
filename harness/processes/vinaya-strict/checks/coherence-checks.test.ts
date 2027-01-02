@@ -706,7 +706,7 @@ describe('T2: orphan-task', () => {
     ])
     const topology = new Map([
       ['sample-tranche-v1', new Set([19])],
-      ['herald-hardening-v1', new Set<number>()] // genuine gap — not this PR's concern
+      ['herald-hardening-v1', new Set<number>()] // genuine gap — not the checked tranche's concern
     ])
     passesWithNoFailures(checkT2(openIssues, topology, 'sample-tranche-v1'))
   })
@@ -859,7 +859,7 @@ describe('R1: missing-rationale-field', () => {
     passesWithNoFailures(checkR1(issuesBySlug, new Set()))
   })
 
-  // task 17, O2 — Parts coverage joins the sweep.
+  // Parts coverage joins the sweep.
   it('fail — a Part citing an Objective id the Issue never defines', () => {
     const body = `${FULL_RATIONALE_BODY}\n\n## Objectives\n\nO1. Thing.\n\n## Parts\n\nPart 1 (O9) — does the thing.\n`
     const issuesBySlug = new Map([['iter-1', [makeForgeIssue(106, body)]]])
@@ -1147,8 +1147,8 @@ describe('T3: tbd-in-active-tranche', () => {
     // A #TBD task in a tranche is grandfathered as long as *some other task*
     // in the same tranche has a pre-cutoff date — even if the #TBD task
     // itself was added long after COHERENCE_ENFORCED_FROM. This is the
-    // "branch-scoping proxy" the brief calls out as a known bug to preserve,
-    // not fix (a separate task's job).
+    // "branch-scoping proxy", a known bug preserved here,
+    // not fixed (separate work).
     const freshTbd = makeEntry('mixed-iter', 'new-task', null, undefined, false)
     const oldResolved = makeEntry(
       'mixed-iter',
@@ -1248,8 +1248,8 @@ describe('D1: dispatched-on-unmet-deps', () => {
     // cross-tranche `depends-on` resolution: that is genuinely broken at BOTH
     // call sites (a `depends-on: <taskId>` naming another tranche's task
     // resolves to `undefined` and D1 silently passes it, with or without this
-    // fallback). Reported as a defect in the PR body, not fixed here — the
-    // fix belongs to `bin/`/`apps/cli`, outside this brief's surface.
+    // fallback). A known defect, not fixed here — the
+    // fix belongs to `bin/`/`apps/cli`.
     const dep = makeEntry('other-tranche', '7', 700, makeFacts({ issueState: 'open' }))
     const main = makeEntry('iter-1', '2', 200, makeFacts({ prState: 'open' }), false, ['7'])
     const r = checkD1([main, dep], new Map(), new Map([['7', dep]]))
@@ -1534,7 +1534,7 @@ describe('extractClosesReferences', () => {
     expect([...extractClosesReferences('Ships it. Closes #5\r\n')]).toEqual([5])
   })
   // Separator bound — must stay identical to `checkClosesNTopology`'s; the two gates
-  // disagreeing about what counts as a reference is the bug class this PR closes.
+  // disagreeing about what counts as a reference is the bug class closed here.
   it('accepts separators up to the bound and rejects past it', () => {
     expect([...extractClosesReferences(`Closes${' '.repeat(8)}#5`)]).toEqual([5])
     expect(extractClosesReferences(`Closes${' '.repeat(40)}#5`).size).toBe(0)

@@ -9,7 +9,7 @@
  * evaluator `checkFirstPushDispatchGate` (`checks/first-push-dispatch-gate.ts`). No
  * dispatch-readiness logic lives here — `verify-dispatch.ts`'s own
  * `checkDispatchReadiness` remains the single source of truth, wired here,
- * not re-implemented (§4 of this task's brief).
+ * not re-implemented.
  *
  * `prExists` is passed in by the caller (the hook already computed it via
  * `gh pr view "$branch" --json body` for the C5 gate) — this script never
@@ -38,12 +38,11 @@
  * a missing Issue). A single flaky `gh pr list` (rather than total
  * auth/reachability failure) remains a known, pre-existing
  * limitation of `verify-dispatch.ts` itself (its `sh()` helper's silent
- * swallow, documented in that file) and is out of this task's surface to
- * fix — see `roles/developer.md` §4 "Out of surface".
+ * swallow, documented in that file) and is not fixed here.
  *
  * Readiness is read from the `dispatch-readiness: READY|NOT READY` line
  * specifically, NOT verify-dispatch's combined exit code / final summary
- * line. Discovered live on this task's own second pre-PR push: verify-
+ * line. Discovered live on a second pre-PR push: verify-
  * dispatch's overall exit code also folds in `leftover-detection` — a
  * pre-Step-0 "is it safe to branch fresh" advisory that reports `stop` on
  * ANY branch with commits already ahead of origin/main. That is correct for

@@ -17,7 +17,7 @@
  * pure `checkReviewGate` (`tools/review-gate.ts`), and exits non-zero with a
  * clear message on failure. No check logic lives here.
  *
- * `headRefOid` (#73) is resolved from GitHub via this same `gh pr view`
+ * `headRefOid` is resolved from GitHub via this same `gh pr view`
  * call, never from local git or an env var — see `checkReviewGate`'s own
  * module comment for why an env-sourced head would reopen the self-approval
  * hole a `BASE_SHA` env var already tried and was reverted for.
@@ -90,8 +90,7 @@ export function main(prNumber: number): void {
     waiverLabelActor,
     headSha: pr.headRefOid,
     principalAllowlist: principals.principals,
-    // This shim does not resolve an Issue's objectives list (dev-review-loop-v1
-    // task 2, #412, out of this bin's brief-scoped surface) — `null` skips the
+    // This shim does not resolve an Issue's objectives list — `null` skips the
     // objectives binding entirely, the same as a pre-cutover PR.
     objectivesVersion: null,
     // Unlike objectivesVersion, this has no unconditional-skip value and needs

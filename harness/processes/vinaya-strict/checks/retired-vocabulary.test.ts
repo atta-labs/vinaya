@@ -30,7 +30,7 @@ import { LEGACY_PROJECT_DIR, LEGACY_TRANCHES_DIR } from '../tools/legacy-paths'
  * CLI-only diff never marks the process package affected, so a rule about CLI files
  * living in a process-package test never ran on that push at all).
  *
- * Five review rounds each declared the decision-log claim swept, and each time
+ * Repeated reviews each declared the decision-log claim swept, and each time
  * it resurfaced a few lines from where the previous pass fixed it — usually in
  * a more authoritative document than the last. That is the signature of a rule
  * enforced by attention rather than by a gate, which is the exact failure this
@@ -82,7 +82,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../..')
 /**
  * Legacy-style tranche slugs that predate the `-vN` naming convention.
  * The retired tranche-file archive — the archive these would normally be read
- * live from — is legitimately absent in this repo (task 4's ratified
+ * live from — is legitimately absent in this repo (a ratified
  * boundary — attalabs' operational archive, not doctrine). This suite's
  * subject is whether `LEGACY_SLUG_PATTERN` catches the class the `-vN`
  * pattern is blind to, not this repo's own archive contents, so the corpus
@@ -142,7 +142,7 @@ const RETIRED_IN_PRODUCT = [
  */
 const PATTERN_SCOPE: Record<string, string[]> = {
   [FORGE_NUMBER_PATTERN]: [...DOCTRINE_REPO_PATHS],
-  // This repo's layout (task 2's graft): `apps/vinaya/cli` -> `apps/cli`,
+  // This repo's layout: `apps/vinaya/cli` -> `apps/cli`,
   // `apps/vinaya/sources` -> `packages/sources`. The old product-umbrella
   // paths (a root `CLAUDE.md`, `apps/vinaya/CLAUDE.md`/`README.md`,
   // `apps/vinaya/specs`, and the whole `apps/vinaya/web` tree) do not exist
@@ -172,12 +172,12 @@ const PATTERN_SCOPE: Record<string, string[]> = {
  *
  * Scoped per pattern rather than added to the global list: `file-classify.ts`
  * must name the archives to exclude them, and its tests must assert the real
- * paths (round 5 proved what happens when they assert a synthetic one). None of
+ * paths (a review proved what happens when they assert a synthetic one). None of
  * that licenses those files to carry the rest of the retired vocabulary.
  */
 const PATTERN_EXEMPT: Record<string, string[]> = {
   '\\bD-[0-9]{3}\\b': [
-    // The one confirmed load-bearing exception (task-729 sweep, widening PRODUCT
+    // The one confirmed load-bearing exception (found when `PRODUCT` was widened
     // to `['.']`): a foundational architectural fact (Cetana's retirement) whose
     // D-numbers resolve to the permanent archive — not a routine build-log
     // citation like the ~300 others the same sweep stripped.
@@ -187,7 +187,7 @@ const PATTERN_EXEMPT: Record<string, string[]> = {
     // `engine/design-decisions.md` is Vāda's own live, current design-decisions
     // doc — not the retired global `decisions.md`. The pattern now skips a
     // hyphenated name like that one; these files stay listed because they
-    // may also name the retired file bare (task-729 sweep).
+    // may also name the retired file bare.
     'docs-index.md',
     'apps/vada-ai/specs/legacy/README.md',
     'apps/vada-ai/specs/vada-product-spec.md',
@@ -199,7 +199,7 @@ const PATTERN_EXEMPT: Record<string, string[]> = {
     'harness/processes/vinaya-strict/tools/file-classify.test.ts',
     'harness/processes/vinaya-strict/tools/task-contract/pr-tier.test.ts',
     // Legitimate archive-index pointers ("see X for history"), not claims that
-    // the frozen archive is a live/writable artifact (task-729 sweep).
+    // the frozen archive is a live/writable artifact.
     'docs-index.md',
     '.claude/skills/database/SKILL.md',
     '.claude/skills/vada-architecture/SKILL.md',
@@ -210,8 +210,7 @@ const PATTERN_EXEMPT: Record<string, string[]> = {
   CONTRADICTION: [
     // Vāda Reviewers' live "CONTRADICTIONS" output section — a real product
     // feature, coincidentally matching the retired decision-log's
-    // "## CONTRADICTION — <topic>" entry-shape ban. Not a citation
-    // (task-729 sweep).
+    // "## CONTRADICTION — <topic>" entry-shape ban. Not a citation.
     'apps/vada-ai/specs/vada-reviewers-spec.md'
   ]
   // No `[a-z][a-z-]+-v[0-9]` entry: that pattern is no longer a
@@ -250,14 +249,14 @@ const EXEMPT = [
   `${LEGACY_TRANCHES_DIR}/completed/`,
   'harness/processes/vinaya-strict/tools/docs/published-prose',
   'harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts',
-  // The task 7 CheckSpec adapter (see the module header above) — it
+  // The CheckSpec adapter (see the module header above) — it
   // legitimately names every retired term as pattern data, the same
   // self-reference reason this file exempts itself, one line up.
   'harness/processes/vinaya-strict/checks/retired-vocabulary.ts',
   // The shared rule module holds every retired pattern as data.
   'harness/processes/vinaya-strict/tools/prose-rules.ts',
   'harness/processes/vinaya-strict/tools/prose-rules.test.ts',
-  // The task 7 CheckSpec adapter bin, and its own pure-evaluator test —
+  // The CheckSpec adapter bin, and its own pure-evaluator test —
   // same self-reference reason: both legitimately name every retired term
   // as pattern data or a matching sample.
   'harness/processes/vinaya-strict/checks/bin/check-retired-vocabulary.ts',
@@ -309,7 +308,7 @@ const INCLUDE_EXTENSIONS = ['.md', '.ts', '.tsx', '.yml']
 const INCLUDE_BARE_NAMES = new Set(['doc-owners', 'packages'])
 
 /**
- * O11 — the files this sweep can possibly see are exactly the files `git`
+ * The files this sweep can possibly see are exactly the files `git`
  * tracks, scoped by `git ls-files -- <scope>` rather than a directory walk
  * behind a hand-maintained `--exclude-dir` list. A concurrent linked
  * worktree (`.worktrees/**`), a build output (`dist/`), or a vendored
@@ -406,7 +405,7 @@ describe('the plan-on-disk layout stays retired in the doctrine', () => {
 })
 
 describe('the JavaScript matcher distinguishes no matches from an invalid pattern', () => {
-  // The exact regression this task exists to prevent: a bare `catch { return
+  // The exact regression this test exists to prevent: a bare `catch { return
   // [] }` cannot tell grep's real "nothing found" (exit 1) apart from a
   // genuine failure (bad scope, ENOBUFS) — it silently reported both as a
   // clean repo. Pinned directly against `grep()`, not just observed as a

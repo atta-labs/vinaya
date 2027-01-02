@@ -3,13 +3,13 @@
 /**
  * Core check: token-collection-wired. Thin I/O adapter over
  * `@attalabs/process-vinaya`'s
- * `resolveMeteringCapability` (task 1's probe) and this directory's own
+ * `resolveMeteringCapability` (the metering probe) and this directory's own
  * `evaluateTokenCollectionWiring` (the pure predicate, tested independently).
  *
  * Ring 0, local, offline: `resolveMeteringCapability` touches only
  * `process.env` and a couple of `fs` stats/reads on a `TMPDIR` pointer file
  * and the transcript it names — no network, no PR body (none exists yet at
- * pre-commit; that's task 4's surface, not this one's).
+ * pre-commit, and reading one is not this check's job).
  *
  * scope: full — a property of the host's current metering wiring, not the
  * diff.

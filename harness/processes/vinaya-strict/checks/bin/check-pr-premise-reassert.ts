@@ -27,8 +27,8 @@
  *
  * `PR_BODY ?? ''` empty is the same "no PR context yet" bypass every other
  * PR-body-driven check in this registry uses (`check-brief-shape.ts`,
- * `check-pr-report-density.ts`) — not the "body unreadable" shape the brief's
- * stop condition means (a PR that exists always has a body string, even
+ * `check-pr-report-density.ts`) — not a "body unreadable" failure, which stops
+ * the check (a PR that exists always has a body string, even
  * empty; env absence here means this run has no PR to evaluate).
  *
  * scope: diff — reads the PR body alone, no live forge state.

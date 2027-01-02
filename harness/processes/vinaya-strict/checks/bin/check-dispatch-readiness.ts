@@ -8,14 +8,14 @@
  * `verify-coherence.ts` already use. That one task is either the CURRENT
  * task branch (derived from `BRANCH`/the current git branch,
  * `task/<tranche>/<n>`) or, given directly as `<tranche> <n>` positional
- * args (issue-661, O2), a task named explicitly — evaluated through the
+ * args, a task named explicitly — evaluated through the
  * exact same `runTrancheMode` assembly either way, reachable from any
  * branch, not only that task's own.
  *
 
  * Tranche state is read ONLY through a `StateSource`
  * (`createForgeSource` from `@attalabs/vinaya-sources`) — no hardcoded state
- * path (task 2's ratified corollary). Forge facts come only from the two
+ * path. Forge facts come only from the two
  * primitives `@attalabs/process-vinaya` re-exports for this purpose: `fetchForgeFacts`
  * and `fetchOpenIssuesByLabel`.
  *
@@ -32,8 +32,7 @@
  * not complete is a `severity:infra` error with exit `1`, never a pass by
  * default. Backlog-Issue mode names no project, so it passes an empty list.
  *
- * Second known gap (issue-661, O2; escalated severity:strategy — see the PR
- * body's Decisions section): off a task branch with no `<tranche> <n>`
+ * Second known gap (escalated severity:strategy): off a task branch with no `<tranche> <n>`
  * argument either, this still exits `0` rather than the runner's own
  * `status: 'skipped'`. That status exists only as `checks/runner.ts`'s
  * pre-spawn `shouldSkip` outcome, decided from static `CheckSpec` fields
@@ -52,12 +51,12 @@
  * process's cwd — the repo under check, since this bin never `chdir`s). A
  * failed pin is folded into this check's own findings, additively: it never
  * suppresses or replaces the existing forge-derived readiness predicates
- * above. Unset, behavior is byte-identical to before this task. **Inert
+ * above. Unset, it changes nothing. **Inert
  * only on the off-task-branch, no-argument bypass:** `main()`'s bypass exits
  * before `checkPremiseReassertion` is ever called, so a `PREMISE_FILE` set
  * there is silently a no-op, not an error — the same bypass every
  * forge-derived predicate above already takes. On the `<tranche> <n>`
- * argument path (issue-661, O2), `PREMISE_FILE` runs exactly as it does on
+ * argument path, `PREMISE_FILE` runs exactly as it does on
  * a real task branch — same `runTrancheMode` call, same order.
  *
  * scope: full — reads the live forge, not the local diff.
@@ -367,10 +366,10 @@ function exitWithGateVerdict(
 }
 
 /**
- * `--issue <n>` gate: O2. Same `checkDispatchReadiness`
+ * `--issue <n>` gate. Same `checkDispatchReadiness`
  * evaluation as the tranche path, sourced from a backlog Issue directly — no
  * topology row, no Milestone, `dependsOn`/`conflictsWith` parsed straight
- * off the Issue's own "Dependency rationale" field and optional (per O2)
+ * off the Issue's own "Dependency rationale" field and optional
  * rather than required. No prior-tranche-archival predicate applies (there
  * is no tranche); premise re-assertion still runs (`PREMISE_FILE`),
  * unchanged.
@@ -454,13 +453,13 @@ async function runIssueMode(issueNumber: number): Promise<void> {
 }
 
 /**
- * O2 (issue-661) — the tranche-mode predicate assembly, unchanged, now
+ * The tranche-mode predicate assembly,
  * reachable two ways: off the current branch's own `task/<tranche>/<n>`
  * identity (`main`'s default path), or off a tranche/task named directly by
  * argument (`main`'s `<tranche> <n>` positional path) — same function,
- * same predicates, same output either way, never a second copy (Traps to
- * avoid: "the check already mirrors [the standalone gate script]; add the
- * argument to the same input assembly").
+ * same predicates, same output either way, never a second copy: this check
+ * already mirrors the standalone gate script, so the argument form feeds
+ * the same input assembly.
  */
 async function runTrancheMode(trancheSlug: string, taskId: string): Promise<void> {
   const repo = resolveRepo()
@@ -590,7 +589,7 @@ async function runTrancheMode(trancheSlug: string, taskId: string): Promise<void
 }
 
 /**
- * O2 (issue-661) — a tranche and task number given directly as `<tranche>
+ * A tranche and task number given directly as `<tranche>
  * <n>` positional args, mirroring `harness/processes/vinaya-strict/checks/standalone/verify-dispatch.ts`'s
  * own `<tranche> <n>` grammar (never a second one), so a Planner parked on
  * `main` — or any branch — can still evaluate a specific task, not only
@@ -612,13 +611,12 @@ async function main(): Promise<void> {
   const branch = currentBranch()
   const ref = parseTaskBranchIdentity(branch)
   if (!ref) {
-    // O2 (issue-661): off a task branch, with no tranche/task named by
+    // Off a task branch, with no tranche/task named by
     // argument either, there is genuinely nothing to evaluate — reported as
     // a visible finding rather than the silent, unqualified pass this used
     // to print.
     //
-    // **Known gap, escalated (severity:strategy; see PR body's Decisions
-    // section):** this still exits `0`. `contract.ts`'s own documented
+    // **Known gap, escalated (severity:strategy):** this still exits `0`. `contract.ts`'s own documented
     // exit-code table (0 = pass, 1 = findings, anything else = `'error'`)
     // gives a check's own exit code no way to reach the runner's
     // `status: 'skipped'` outcome — today that status is produced ONLY by
@@ -626,10 +624,10 @@ async function main(): Promise<void> {
     // from static `CheckSpec` fields before this process is even spawned;
     // nothing lets a running check ask for it from inside its own process.
     // Manufacturing a third exit code the documented contract does not
-    // sanction is exactly what Traps to avoid forbids ("an exit code the
-    // runner treats as failure") — `checks/runner.ts` would read it as
+    // sanction would be an exit code the runner treats as failure:
+    // `checks/runner.ts` would read it as
     // `'error'`, which IS treated as a failure (`commands/check.ts`'s
-    // `isRunFailed`), the opposite of what O2 wants.
+    // `isRunFailed`), the opposite of the reported, non-failing result wanted.
     emitCheckError({
       schema: CHECK_SCHEMA_VERSION,
       check: CHECK_NAME,
@@ -641,7 +639,7 @@ async function main(): Promise<void> {
     process.exit(0)
   }
 
-  // O2: a backlog Issue with no tranche — resolved
+  // A backlog Issue with no tranche — resolved
   // straight from the Issue itself, no topology lookup.
   if (ref.kind === 'issue') {
     await runIssueMode(ref.issueNumber)
@@ -652,7 +650,7 @@ async function main(): Promise<void> {
 }
 
 /**
- * Never a wildcard `default: return 'generic advice'` — the trap this task
+ * Never a wildcard `default: return 'generic advice'` — the trap this switch
  * exists to close. `default` calls `assertNeverBlockerClass`, so
  * `DispatchBlockerClass` gaining a member with no `case` here fails
  * typecheck instead of silently routing that new blocker to the wrong

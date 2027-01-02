@@ -87,7 +87,7 @@ function isDoctrineCitation(cited: string): boolean {
 /**
  * Doctrine-relative (`roles/`, `contracts/`, `skills/`) and adopter-owned
  * (`.github/`, `.vinaya/`, `.claude/`) top segments — the two portable
- * classes measured in the task-234 corpus scan. The doctrine tree itself is
+ * classes measured in the corpus scan. The doctrine tree itself is
  * deliberately NOT a static entry here: it is always the `shipsPrefix`,
  * checked dynamically in `isPortable` below, so an adopter
  * who configures a non-default `doctrineRoot` gets that root treated as
@@ -105,7 +105,7 @@ const STATIC_PORTABLE_PREFIXES: readonly string[] = [
   '.github/',
   '.vinaya/',
   '.claude/',
-  // Not in the task-234 corpus-scan table, but verified while reading the
+  // Not in the corpus-scan table, but verified while reading the
   // corpus: `.git/hooks/*` and `.husky/*` are cited only as the pre-commit/
   // pre-push hook locations every git repo (and every husky-adopting repo)
   // genuinely has — adopter-owned by construction, the same class as
@@ -166,14 +166,14 @@ export const NON_PATH_TOP_SEGMENTS: ReadonlySet<string> = new Set(['origin', 're
  * every AI company/product/agent name this doctrine's own prose has
  * actually used, as either the shipped reference host or a peer example —
  * a real, hardcoded list for this repo's own corpus, not a growable
- * config surface (brief `fix/doctrine-vendor-neutrality` §10: ship a
- * reasonable hardcoded list, flag generalization for later). Longest
+ * config surface (a reasonable hardcoded list ships now;
+ * generalization is left for later). Longest
  * alternative first ("claude code" before "claude") so a two-word mention
  * is reported whole rather than as a truncated single-word match followed
  * by a dangling "code".
  *
  * Includes model-TIER names (`opus`/`sonnet`/`haiku`), not just
- * company/product names — a review round on this task's own PR
+ * company/product names — a review
  * found the first cut missed exactly this class: `brief-authoring/SKILL.md`
  * and `brief-template.md` named a specific model tier bare, in prose, in
  * three places the path-shape predicate could never see either. `sonnet`
@@ -292,7 +292,7 @@ function isPortable(cited: string, shipsPrefix: string): boolean {
  * Sweeps every file under `shipsPrefix` for two independent finding kinds:
  * a cited path whose top segment is not allow-listed portable (`'path'`),
  * and a vendor-name-list word used in prose outside the one fenced
- * `VINAYA:VENDOR-EXAMPLE` home (`'vendor-name'`, Issue #298). Files outside
+ * `VINAYA:VENDOR-EXAMPLE` home (`'vendor-name'`). Files outside
  * `shipsPrefix` are out of scope entirely — this check only judges what the
  * shipped doctrine tree itself cites/names, never a repo's other source.
  */

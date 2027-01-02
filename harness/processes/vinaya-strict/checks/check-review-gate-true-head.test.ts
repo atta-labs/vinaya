@@ -10,8 +10,8 @@ import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/
 const BIN = join(import.meta.dir, 'bin/check-review-gate.ts')
 
 /**
- * `check-review-gate` binds its verdict to the branch's TRUE head (Issue
- * `#402` O1), never to `gh pr view`'s `headRefOid`, which can lag a push.
+ * `check-review-gate` binds its verdict to the branch's TRUE head,
+ * never to `gh pr view`'s `headRefOid`, which can lag a push.
  * This spins up a real throwaway repo with an `origin` remote (self-
  * referential, the same trick `check-evidence-fresh`'s own tests use) so
  * `git ls-remote` resolves a genuine, newer sha than the `headRefOid` the

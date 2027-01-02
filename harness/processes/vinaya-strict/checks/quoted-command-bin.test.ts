@@ -10,7 +10,7 @@ import { QUOTES_FILE_ANCHOR } from '../tools/legacy-markers'
 // evaluator (quoted-command.ts, in the process's checks) has its own dedicated,
 // corpus-tested unit suite that only ever sees relative fixture paths; this
 // file exercises the real `fs`/path-resolution glue the pure suite can't
-// see. Review finding (this check's own first PR): the bin resolved
+// see. A review finding: the bin resolved
 // `DOCTRINE_ROOT` to an ABSOLUTE local filesystem path and reported findings
 // under that absolute path verbatim — every `file` field leaked the
 // developer's own checkout location. The pure evaluator's tests never catch

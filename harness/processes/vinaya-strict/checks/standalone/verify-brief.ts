@@ -21,7 +21,7 @@
  * bump) carries no brief and must not be forced to grow one — that is what the
  * bypass protects. But the branch name was the wrong proxy for it: a standalone
  * `fix/*` brief is a brief, and under the old branch-only rule it bypassed every
- * section check (a fix brief shipped with no §7 doc-update list and nothing
+ * section check (a fix brief shipped with no doc-update list and nothing
  * caught it). So `verify-brief` validates when the branch is `task/<tranche>/<n>`
  * **or** the body is brief-shaped (`isBriefShaped`), and bypasses only when
  * neither holds. `Closes #N` stays a task-branch-only requirement — see
@@ -90,7 +90,7 @@ function readManifest(dir: string): PackageManifest | null {
 }
 
 /**
- * `checkConsumerTests`'s consumer enumeration (task 10 round-2 ruling item 4)
+ * `checkConsumerTests`'s consumer enumeration
  * — the SAME `buildConsumersOf` `apps/cli`'s `check-brief-shape.ts` wires for
  * the CI entry point, so a brief that passes here at authoring time cannot
  * be refused for a different reason once dispatched. Reads relative to
@@ -179,8 +179,7 @@ async function fetchIssueCommentsForGrading(issueNumber: number): Promise<IssueC
 type GradedBodyResolution = { ok: true; body: string } | { ok: false; message: string }
 
 /**
- * The body `checkBriefSections` actually grades (plan-brief-v1 task 3,
- * #428 — folded in from #422). On a task branch, the brief lives on the
+ * The body `checkBriefSections` actually grades. On a task branch, the brief lives on the
  * task Issue's frozen `vinaya:brief:v1` comment posted by `dispatchTask`
  * (`vinaya task dispatch`), never in the PR body — so that comment, not
  * `PR_BODY`, is what gets graded. This is the SAME resolution
@@ -205,9 +204,9 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
     comments = await fetchIssueCommentsForGrading(issue)
   } catch (err) {
     // Same treatment `resolveIssueObjectives` already gives an unresolvable
-    // Issue number just below (a fixture's placeholder `Closes #999`, a
+    // Issue number just below (a fixture's placeholder `Closes #NNN`, a
     // deleted Issue): additive exemption, never a new hard-failure mode for
-    // a resource nothing required before this task. A DIFFERENT fetch
+    // a resource nothing else requires. A DIFFERENT fetch
     // failure (network, auth, rate-limit) still hard-fails.
     if (isMissingIssue(err)) return { ok: true, body: prBody }
     return {
@@ -227,9 +226,9 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
  * The Issue's `## Objectives` list `checkObjectivesCopy`/`checkObjectivesCoverage`
  * compare the brief's own section against — read live from the forge on a
  * task branch (`Closes #N`'s Issue), or the body's own section on a
- * standalone brief with no Issue to compare against (Traps: "the body's own
- * section when there is no Closes" is the one branch-dependent rule in this
- * task).
+ * standalone brief with no Issue to compare against ("the body's own
+ * section when there is no Closes" is the one branch-dependent rule
+ * here).
  *
  * `null` means the objectives checks do not apply at all, and `main()`
  * skips wiring `issueObjectives` in that case — never forced onto a body
@@ -238,11 +237,11 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
  *     wired separately in `checkBriefSections`, already refuses that);
  *   - a task branch whose linked Issue is below the resolved Objectives
  *     cutover (`gateCutovers.objectivesSinceIssue`, read from `vinaya.config.json`;
- *     `null` = no cutover, every Issue graded, O1) — the cutover that keeps the
+ *     `null` = no cutover, every Issue graded) — the cutover that keeps the
  *     pre-gate stock green flows down to the brief that closes it, the same as
  *     it does to the Issue itself;
  *   - a standalone (non-task) brief carrying no `## Objectives` section at
- *     all — the quick lane never had this obligation before this task, and
+ *     all — the quick lane never had this obligation, and
  *     nothing forces it to grow one now.
  * A body that DOES carry a section (a task branch's linked Issue at/above
  * the cutover, or a standalone brief that opted in) is held to it: a
@@ -251,8 +250,8 @@ async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<G
  * silently.
  *
  * An Issue number that does not resolve (a fixture's placeholder
- * `Closes #999`, a deleted Issue) returns `null`, logged but non-fatal —
- * the checks this task's cutover already exempts (an Issue below
+ * `Closes #NNN`, a deleted Issue) returns `null`, logged but non-fatal —
+ * the checks the cutover already exempts (an Issue below
  * `OBJECTIVES_SINCE_ISSUE`, a missing `Closes #N`) are proof the objectives
  * checks are additive, never a new hard-failure mode for a resource that
  * was never required before. A DIFFERENT fetch failure — network, `gh`

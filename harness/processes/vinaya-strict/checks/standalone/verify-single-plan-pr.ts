@@ -7,7 +7,7 @@
  * opened through that wrapper — a PR opened directly via the GitHub web UI
  * bypasses it entirely. This script re-runs the IDENTICAL predicate
  * (`checkSinglePlanPr`, `tools/single-plan-pr.ts`) forge-side, in CI, on every PR —
- * one implementation per fact (§11 constraint), never a second copy.
+ * one implementation per fact, never a second copy.
  *
  * No-ops (exit 0) for any PR whose diff doesn't touch a tranche topology
  * file — an ordinary task-branch PR never touches a file in the retired tranche-file directory,
