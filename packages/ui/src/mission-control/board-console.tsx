@@ -89,7 +89,8 @@ function TaskList({
                   data-task={row.task.task}
                   data-state={row.task.state}
                   onClick={() => onPick(keyOf(row))}
-                  className='flex w-full flex-col gap-1.5'
+                  // the list's box cuts at its edge, and the row stands on it: its lines are drawn inside
+                  className='flex w-full flex-col gap-1.5 -outline-offset-2 aria-pressed:ring-inset'
                 >
                   <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
                     {taskSentence(row.task.title)}

@@ -1369,7 +1369,17 @@ describe('the connected list', () => {
       expect(pane.className.split(' ')).toContain('[container:picked/size]')
       const surfaces = [...container.querySelectorAll('[data-slot="frame-surface"]:not([data-texture])')]
       expect(surfaces.length).toBeGreaterThan(0)
-      expect(surfaces.every((surface) => surface.className.includes('bg-card'))).toBe(true)
+      for (const surface of surfaces) {
+        expect(surface.className.split(' ')).toContain('bg-card')
+        expect(surface.className.split(' ')).toContain('border')
+      }
+      // the list's heading and the tabs stand on one line
+      const heading = container.querySelector('[aria-label="Task list"] [role="group"] > div') as HTMLElement
+      const bar = container.querySelector('[data-slot="frame-bar"]') as HTMLElement
+      for (const head of [heading, bar]) expect(head.className.split(' ')).toContain('h-12')
+      // the list's box cuts at its edge, so a row draws its focus and picked lines inside
+      const row = container.querySelector('[data-task-row]') as HTMLElement
+      expect(row.className.split(' ')).toContain('-outline-offset-2')
     } finally {
       await act(async () => root.unmount())
       window.localStorage.clear()
