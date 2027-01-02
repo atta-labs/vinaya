@@ -671,7 +671,7 @@ describe('the counts bar', () => {
   it('makes "needs you" the only bright block, and reads 0 in grey when none need you', () => {
     const some = html(stateOf([repo('widgets', [task(1, { state: 'needs_you' })])]))
     expect(some.match(/data-bright/g)).toHaveLength(1)
-    expect(some).toMatch(/data-count="needs_you" data-bright=""/)
+    expect(some).toMatch(/data-count="needs_you"[^>]*data-bright=""/)
     const none = html(stateOf([repo('widgets', [task(1)])]))
     expect(none).not.toContain('data-bright')
     expect(countsOf(none)).toContain('needs_you:0')

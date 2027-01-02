@@ -28,7 +28,7 @@ import { useStill } from '../brain/working-line'
 import { MERGED_SHOWN, type MergedEntry, QuietBoard, WAITING_SHOWN } from './quiet-board'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
-import { SquareTerminal, X } from 'lucide-react'
+import { Clock, PanelLeft, Rows3, SquareTerminal, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MissionControlLinks, MissionControlState, RepositoryState } from '@vinaya/mission-control'
 import {
@@ -637,6 +637,7 @@ export type LiveListProps = {
 /** How the board draws its tasks. */
 const BOARD_VIEWS = { line: 'Line', clock: 'Clock', console: 'Console' } as const
 export type BoardView = keyof typeof BOARD_VIEWS
+const BOARD_VIEW_ICONS = { line: Rows3, clock: Clock, console: PanelLeft }
 
 /** Where the browser keeps the view last picked. */
 const VIEW_KEY = 'vinaya-board-view'
@@ -853,9 +854,53 @@ export function LiveList({
         data-unlit=''
       >
         {unstarted ? <FirstTask /> : null}
-        {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
-        {unstarted || calm || view === 'console' ? null : (
-          <StateCounts counts={counted ? counts : null} picked={shown} onPickedChange={setShown} />
+        {/* one bar: the counts and, at its right, the views and the live feed; the Console's counts are not pressed */}
+        {unstarted || calm ? null : (
+          <StateCounts
+            counts={counted ? counts : null}
+            picked={view === 'console' ? null : shown}
+            onPickedChange={setShown}
+            readOnly={view === 'console'}
+            tools={
+              <>
+                {narrow || compact ? null : (
+                  <ToggleGroup
+                    type='single'
+                    variant='outline'
+                    size='sm'
+                    aria-label='Board view'
+                    value={view}
+                    onValueChange={(next) => setView(next as BoardView)}
+                  >
+                    {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => {
+                      const Icon = BOARD_VIEW_ICONS[name]
+                      return (
+                        <ToggleGroupItem
+                          key={name}
+                          value={name}
+                          aria-label={`${BOARD_VIEWS[name]} view`}
+                          title={`${BOARD_VIEWS[name]} view`}
+                        >
+                          <Icon aria-hidden />
+                        </ToggleGroupItem>
+                      )
+                    })}
+                  </ToggleGroup>
+                )}
+                <Toggle
+                  variant='outline'
+                  pressed={feedOpen}
+                  onPressedChange={setFeedOpen}
+                  aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+                  title={feedOpen ? 'Close the live feed' : 'Terminal'}
+                  data-board-control='feed'
+                  className='size-11 bg-background px-0 @min-[700px]/board:size-9'
+                >
+                  <SquareTerminal aria-hidden />
+                </Toggle>
+              </>
+            }
+          />
         )}
         <ConnectionNotice
           status={status}
@@ -913,41 +958,9 @@ export function LiveList({
           />
         ) : (
           <Frame className='flex flex-col'>
-            <div className='flex flex-wrap items-center justify-between gap-2 px-2 pt-1'>
-              <Heading level={2} variant='subtitle'>
-                Tasks
-              </Heading>
-              <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
-                {narrow || compact ? null : (
-                  <ToggleGroup
-                    type='single'
-                    variant='outline'
-                    size='sm'
-                    aria-label='Board view'
-                    value={view}
-                    onValueChange={(next) => setView(next as BoardView)}
-                  >
-                    {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
-                      <ToggleGroupItem key={name} value={name}>
-                        {BOARD_VIEWS[name]}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                )}
-                <Toggle
-                  variant='outline'
-                  pressed={feedOpen}
-                  onPressedChange={setFeedOpen}
-                  aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-                  title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-                  data-board-control='feed'
-                  className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
-                >
-                  <SquareTerminal aria-hidden />
-                  Terminal
-                </Toggle>
-              </span>
-            </div>
+            <Heading level={2} className='sr-only'>
+              Tasks
+            </Heading>
             {(view === 'console' ? allRows : rows).length === 0 ? (
               <FrameSurface className='flex flex-col'>
                 <div className='flex flex-1 flex-col' data-board-part='list'>
