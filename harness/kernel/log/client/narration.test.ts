@@ -1,7 +1,9 @@
+import { narrate as narrateRecord } from '@attalabs/vinaya-log-sdk/narration'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { buildExecution } from '../fixtures/executions'
+import { codesWrittenIn, writtenPauseCodes } from '../fixtures/pause-codes'
 import { registerRole, restoreRoleRegistry, saveRoleRegistry, type RoleRegistrySnapshot } from '../roles'
-import { NARRATION_KINDS, narrate, reasonWaitsOn } from './narration'
+import { NARRATION_KINDS, narrate, pauseWords, reasonWaitsOn } from './narration'
 
 let savedRoles: RoleRegistrySnapshot
 beforeAll(() => {
@@ -324,6 +326,69 @@ describe('reasonWaitsOn — the same table the lines read', () => {
       expect(line?.kind).toBe(waitsOn === 'person' ? 'blocked' : 'paused')
       if (waitsOn === null) expect(line?.text).toBe(`Paused: ${code}.`)
     }
+  })
+})
+
+describe('every pause code the loop writes', () => {
+  const codes = writtenPauseCodes()
+
+  it('is read from the source files, the ones written as text and the ones built', () => {
+    for (const code of [
+      'developer_refusal_cap',
+      'developer_blocked_recovery',
+      'developer_forge_outage',
+      'developer_rate_limited',
+      'developer_turn_no_adapter',
+      'halt',
+      'max_rounds',
+      'no_push'
+    ])
+      expect(codes).toContain(code)
+  })
+
+  it('is read from every way a code is written, and a way it cannot read fails', () => {
+    const read = (text: string) => codesWrittenIn('executing/new.ts', text)
+    expect(read("driverDecidedPauseEvents(id, state, round, stats, 'new_code', cause)")).toEqual(['new_code'])
+    expect(
+      read(
+        "const stop = (condition: 'first_code' | 'second_code') => pausedEvent(state, 1, 'principal_item', condition)"
+      )
+    ).toEqual(['first_code', 'second_code'])
+    expect(read("const code = 'held_code'\nlog({ reason_code: code })")).toEqual(['held_code'])
+    expect(() => read('pausedEvent(state, 1, reason, codeFor(state))')).toThrow('cannot be read')
+    expect(() => read('const write = (code: string) => log({ reason_code: code })')).toThrow('cannot be read')
+  })
+
+  it('has plain words, and its line says who acts where the code tells', () => {
+    expect(codes.filter((code) => pauseWords(code) === null)).toEqual([])
+    for (const code of codes) {
+      const line = narrate({ ...loopEvent('paused'), round: 1, reason: 'escalation', reason_code: code })
+      const who = reasonWaitsOn(code)
+      const opening =
+        who === 'person'
+          ? 'The loop paused for a person'
+          : who === 'loop'
+            ? 'The loop paused itself'
+            : 'The loop paused'
+      expect(line?.text).toBe(`${opening}: ${pauseWords(code)}.`)
+    }
+  })
+
+  it('waits on a person for refused work, and claims no one for a halt that names no reason', () => {
+    expect(reasonWaitsOn('developer_refusal_cap')).toBe('person')
+    expect(reasonWaitsOn('halt')).toBeNull()
+  })
+
+  it('a round recorded as stopped reads as stopped, not only as ended', () => {
+    const line = narrateRecord({
+      kind: 'span',
+      name: 'vinaya.round 1',
+      startTime: '1000000000',
+      time: '2000000000',
+      attributes: { 'vinaya.round.number': 1, 'vinaya.round.outcome': 'stopped' }
+    })
+    expect(line?.text).toStartWith('Round 1 ended')
+    expect(line?.text).toContain(': stopped before it was complete.')
   })
 })
 
