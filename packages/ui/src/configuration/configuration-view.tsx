@@ -86,36 +86,14 @@ function ViewSwitch({ value, onChange }: { value: 'list' | 'json'; onChange: (va
   )
 }
 
+/** What the JSON views say of what they leave out. */
+const LEFT_OUT = 'Addresses show their server alone, and “…” stands for what is not shown.'
+
 /** The team's file, or a page's lines of it. */
-function FileView({
-  title,
-  line,
-  file,
-  toggle
-}: {
-  title: string
-  line: string
-  file: Readonly<Record<string, unknown>>
-  toggle?: React.ReactNode
-}) {
-  const empty = Object.keys(file).length === 0
+function FileBody({ file }: { file: Readonly<Record<string, unknown>> }) {
   return (
-    <div data-slot='file-view' className='flex flex-col pt-4 md:pt-0'>
-      <div className='flex flex-wrap items-center gap-x-3 md:-mt-1.5 md:h-10'>
-        <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
-          {title}
-        </Heading>
-        <span className='ml-auto flex items-center gap-2'>
-          {toggle}
-          <span className='hidden md:flex'>
-            <ReadOnlySign />
-          </span>
-        </span>
-      </div>
-      <Text as='p' size='md' tone='muted' className='mt-1 mb-3'>
-        {line} Addresses show their server alone, and “…” stands for what is not shown.
-      </Text>
-      {empty ? (
+    <div data-slot='file-view' className='mt-3'>
+      {Object.keys(file).length === 0 ? (
         <Text as='p' size='md' tone='foreground' className='m-0'>
           Nothing on this page is set in the file, so the defaults apply.
         </Text>
@@ -161,18 +139,7 @@ export function ConfigurationView({
     window.addEventListener('scroll', look, { passive: true })
     return () => window.removeEventListener('scroll', look)
   }, [section.id])
-  // each view draws its own switch, so the one the keyboard was on is gone once the view changes: focus moves to its heir
-  const page = useRef<HTMLDivElement>(null)
-  const switched = useRef(false)
-  const onView = (next: string) => {
-    switched.current = true
-    onJson(next === 'json' ? 'page' : null)
-  }
-  useEffect(() => {
-    if (!switched.current) return
-    switched.current = false
-    page.current?.querySelector<HTMLElement>('[data-slot="toggle-group"] [aria-checked="true"]')?.focus()
-  }, [json])
+  const onView = (next: string) => onJson(next === 'json' ? 'page' : null)
   // a setting of another page is reached once that page is open
   const waiting = useRef<string | null>(null)
   const pick = (setting: string, to: string) => {
@@ -228,7 +195,7 @@ export function ConfigurationView({
           </div>
           {parts()}
         </div>
-        <div ref={page} className='flex min-w-0 flex-1 flex-col'>
+        <div className='flex min-w-0 flex-1 flex-col'>
           <ReadingBar
             shown={scrolled}
             title={part.name}
@@ -256,17 +223,25 @@ export function ConfigurationView({
               </span>
             </div>
             {json === 'file' ? (
-              <FileView title='The whole file' line='The team’s file, as written.' file={answer.file ?? {}} />
-            ) : json === 'page' ? (
-              <FileView
-                title={section.title}
-                line='The lines of the file that this page reads.'
-                file={linesOf(answer.file ?? {}, ids)}
-                toggle={<ViewSwitch value='json' onChange={onView} />}
-              />
+              <div className='flex flex-col pt-4 md:pt-0'>
+                <div className='flex flex-wrap items-center gap-x-3 md:-mt-1.5 md:h-10'>
+                  <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
+                    The whole file
+                  </Heading>
+                  <span className='ml-auto hidden md:flex'>
+                    <ReadOnlySign />
+                  </span>
+                </div>
+                <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
+                  The team’s file, as written. {LEFT_OUT}
+                </Text>
+                <FileBody file={answer.file ?? {}} />
+              </div>
             ) : (
               <>
-                <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
+                {json === 'page' ? null : (
+                  <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
+                )}
                 {[section].map((each) => {
                   const can = each.settings.filter((setting) => setting.own)
                   const mine = each.settings.filter((setting) => marks.has(setting.id)).length
@@ -281,7 +256,7 @@ export function ConfigurationView({
                         <Heading level={1} variant='docTitle' tone='foreground' id={`${each.id}-title`} className='m-0'>
                           {each.title}
                         </Heading>
-                        {can.length > 0 && (
+                        {can.length > 0 && json !== 'page' && (
                           <span className='flex items-center'>
                             <OwnBadge
                               state={mine > 0 ? 'yours' : can.every(({ own }) => own === 'careful') ? 'careful' : 'any'}
@@ -299,28 +274,32 @@ export function ConfigurationView({
                           </span>
                         )}
                         <span className='ml-auto flex items-center gap-2'>
-                          <ViewSwitch value='list' onChange={onView} />
+                          <ViewSwitch value={json === 'page' ? 'json' : 'list'} onChange={onView} />
                           <span className='hidden md:flex'>
                             <ReadOnlySign />
                           </span>
                         </span>
                       </div>
                       <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
-                        {each.line}
+                        {json === 'page' ? `The lines of the file that this page reads. ${LEFT_OUT}` : each.line}
                       </Text>
-                      <ul className='mt-3 mb-0 list-none p-0'>
-                        {each.settings.map((setting) => {
-                          const reading = answer.readings[setting.id]
-                          return (
-                            <SettingRow
-                              key={setting.id}
-                              setting={setting}
-                              reading={reading}
-                              onAbout={() => setAbout({ setting, section: each.id, reading })}
-                            />
-                          )
-                        })}
-                      </ul>
+                      {json === 'page' ? (
+                        <FileBody file={linesOf(answer.file ?? {}, ids)} />
+                      ) : (
+                        <ul className='mt-3 mb-0 list-none p-0'>
+                          {each.settings.map((setting) => {
+                            const reading = answer.readings[setting.id]
+                            return (
+                              <SettingRow
+                                key={setting.id}
+                                setting={setting}
+                                reading={reading}
+                                onAbout={() => setAbout({ setting, section: each.id, reading })}
+                              />
+                            )
+                          })}
+                        </ul>
+                      )}
                     </section>
                   )
                 })}
