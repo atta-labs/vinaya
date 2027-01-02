@@ -170,42 +170,40 @@ function Picked({
   )
   return (
     <div className='flex min-w-0 flex-col gap-2' data-console-task={task.task}>
-      <FrameSurface className={cn('flex items-center justify-between gap-3 px-3.5 py-2', ROW_EDGES[task.state])}>
-        <div className='flex min-w-0 flex-col'>
-          <Heading level={3} size='md' weight='semibold' tone='foreground' className='m-0 min-w-0 wrap-anywhere'>
-            {taskSentence(task.title)}
-          </Heading>
-          <Text as='p' size='sm' className='m-0'>
-            <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
-            <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
-          </Text>
-        </div>
-        {href ? (
-          <Button asChild variant='outline' size='sm'>
-            <NextLink href={href} variant='unstyled'>
-              {open}
-            </NextLink>
-          </Button>
-        ) : (
-          <Button
-            variant='outline'
-            size='sm'
-            aria-haspopup='dialog'
-            onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
-          >
-            {open}
-          </Button>
-        )}
-      </FrameSurface>
-      <Tabs defaultValue='overview' className='min-w-0'>
-        <div className='sticky top-0 z-20 bg-secondary px-1.5 pt-3'>
-          <TabsList aria-label='Task detail'>
-            <TabsTrigger value='overview'>Overview</TabsTrigger>
+      <Heading level={3} className='sr-only'>
+        {taskSentence(task.title)}
+      </Heading>
+      <Tabs defaultValue='rounds' className='min-w-0'>
+        <div className='sticky top-0 z-20 flex items-end justify-between gap-3 bg-secondary px-1.5 pt-1.5'>
+          <TabsList aria-label='Task detail' className='flex-1'>
+            <TabsTrigger value='rounds'>Rounds</TabsTrigger>
             {read ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
+            <TabsTrigger value='overview'>Overview</TabsTrigger>
           </TabsList>
+          {href ? (
+            <Button asChild variant='outline' size='xs' className='mb-2'>
+              <NextLink href={href} variant='unstyled'>
+                {open}
+              </NextLink>
+            </Button>
+          ) : (
+            <Button
+              variant='outline'
+              size='xs'
+              className='mb-2'
+              aria-haspopup='dialog'
+              onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+            >
+              {open}
+            </Button>
+          )}
         </div>
         <TabsContent value='overview' className='mt-2 flex flex-col gap-2'>
-          <FrameSurface className='px-3.5 py-4'>
+          <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
+            <Text as='p' size='md' className='m-0'>
+              <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+              <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
+            </Text>
             <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 @min-[720px]/picked:grid-cols-4'>
               {facts(row, now).map(([term, value]) => (
                 <DescriptionItem key={term} term={term} termTone='muted' stacked>
@@ -214,6 +212,8 @@ function Picked({
               ))}
             </DescriptionList>
           </FrameSurface>
+        </TabsContent>
+        <TabsContent value='rounds' className='mt-2'>
           <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
             {rounds.length === 0 ? (
               <FrameSurface className='px-5 py-4'>
