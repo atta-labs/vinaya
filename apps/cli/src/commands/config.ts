@@ -1,14 +1,35 @@
 /**
  * `vinaya config list` and `vinaya config get` — every setting with its value and where it comes from. Argument
- * parsing and rendering only: `integration/config-command.ts` reads the settings and redacts what may hold a
+ * parsing and rendering only: the reader the router hands in reads the settings and redacts what may hold a
  * credential, so nothing printed here, as text or JSON, can carry one.
  */
 import { printJson } from '@harness/kernel/effects/envelope.js'
-import {
-  readVinayaSettings,
-  type SettingReport,
-  type VinayaSettingsReport
-} from '@harness/workflow/integration/config-command.js'
+
+/** One setting as it is rendered: what may hold a credential is already replaced. */
+export type SettingReport = {
+  name: string
+  group: string
+  help: string
+  /** `null` when unset. */
+  value: unknown
+  source: string
+  file: string | null
+  default: unknown
+  changed: boolean
+  readFrom: 'checkout' | 'default-branch'
+  locked: boolean | null
+  trusted: boolean
+  ownNotUsed: readonly string[]
+  machineNotUsed: string | null
+}
+
+export type SettingsReport = {
+  defaultBranch: { read: boolean; reason: string | null }
+  settings: SettingReport[]
+}
+
+/** Reads every setting as it counts in `folder`. */
+export type SettingsReader = (folder: string) => Promise<SettingsReport>
 
 const LIST_USAGE = 'Usage: vinaya config list [--changed] [--json]'
 const GET_USAGE = 'Usage: vinaya config get <name> [--json]'
@@ -27,7 +48,7 @@ const shown = (value: unknown): string => (value === null ? '(not set)' : plain(
 
 const source = (setting: SettingReport): string => (setting.trusted ? setting.source : `${setting.source}, not trusted`)
 
-function unreadNotice({ defaultBranch }: VinayaSettingsReport): string[] {
+function unreadNotice({ defaultBranch }: SettingsReport): string[] {
   if (defaultBranch.read) return []
   return [
     `The default branch could not be read: ${plain(defaultBranch.reason ?? 'unknown error')}`,
@@ -36,7 +57,7 @@ function unreadNotice({ defaultBranch }: VinayaSettingsReport): string[] {
   ]
 }
 
-function listLines(report: VinayaSettingsReport, settings: readonly SettingReport[]): string[] {
+function listLines(report: SettingsReport, settings: readonly SettingReport[]): string[] {
   const lines = unreadNotice(report)
   let group: string | null = null
   for (const setting of settings) {
@@ -51,7 +72,7 @@ function listLines(report: VinayaSettingsReport, settings: readonly SettingRepor
   return lines
 }
 
-function getLines(report: VinayaSettingsReport, setting: SettingReport): string[] {
+function getLines(report: SettingsReport, setting: SettingReport): string[] {
   const row = (label: string, text: string) => `  ${label.padEnd(20)}${text}`
   const from = setting.file === null ? '' : ` — ${plain(setting.file)}`
   const locked =
@@ -80,19 +101,19 @@ function print(lines: readonly string[]): void {
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
-export async function configListCommand(args: string[]): Promise<void> {
+export async function configListCommand(args: string[], read: SettingsReader): Promise<void> {
   if (args.some((word) => word !== '--changed' && word !== '--json')) refuse(LIST_USAGE)
-  const report = await readVinayaSettings(process.cwd())
+  const report = await read(process.cwd())
   const settings = args.includes('--changed') ? report.settings.filter((setting) => setting.changed) : report.settings
   if (args.includes('--json')) printJson({ defaultBranch: report.defaultBranch, settings })
   else print(listLines(report, settings))
 }
 
-export async function configGetCommand(args: string[]): Promise<void> {
+export async function configGetCommand(args: string[], read: SettingsReader): Promise<void> {
   const names = args.filter((word) => word !== '--json')
   const [name] = names
   if (names.length !== 1 || name === undefined || name.startsWith('-')) refuse(GET_USAGE)
-  const report = await readVinayaSettings(process.cwd())
+  const report = await read(process.cwd())
   const setting = report.settings.find((candidate) => candidate.name === name)
   if (!setting) refuse(`vinaya config get: "${plain(name)}" is not a setting. See \`vinaya config list\`.`)
   if (args.includes('--json')) printJson({ defaultBranch: report.defaultBranch, setting })

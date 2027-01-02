@@ -127,6 +127,11 @@ export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
   const report = await run(input)
   return { ok: report.ok, text: formatVibeCheck(report) }
 }
+/** What `vinaya config` shows: every setting as it counts in `folder`, redacted. The catalogue loads here. */
+export async function readSettings(folder: string) {
+  const { readVinayaSettings } = await import('./config-command.js')
+  return readVinayaSettings(folder)
+}
 export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)

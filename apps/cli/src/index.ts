@@ -15,6 +15,7 @@ import {
   newestProposals,
   readBatchStatus,
   loadRulingRecord,
+  readSettings,
   registerOperationRecord,
   runBatch,
   runBuild,
@@ -174,9 +175,9 @@ try {
     case 'config': {
       const [subcommand, ...rest] = args
       if (subcommand === 'list') {
-        await (await import('./commands/config.js')).configListCommand(rest)
+        await (await import('./commands/config.js')).configListCommand(rest, readSettings)
       } else if (subcommand === 'get') {
-        await (await import('./commands/config.js')).configGetCommand(rest)
+        await (await import('./commands/config.js')).configGetCommand(rest, readSettings)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('config')
       } else {
