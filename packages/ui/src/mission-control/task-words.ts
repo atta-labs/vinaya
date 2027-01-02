@@ -71,6 +71,13 @@ export function adviceDecision(entry: AdviceView): string {
   return adviceWord(ADVICE_DECISIONS, entry.decision?.decision)
 }
 
+/** The decision in one word, for the right side of its row. */
+export function adviceDecisionShort({ decision }: AdviceView): string {
+  if (decision?.decision === 'accepted') return 'Accepted'
+  if (decision?.decision === 'dismissed') return 'Dismissed'
+  return 'Ruled'
+}
+
 /** The recorded session state, with a completed session's verdict expressed in the existing glyph states. */
 export function adviceGlyphState({ state, outcome }: AdviceSessionView): Seat['state'] {
   if (state !== 'done') return state

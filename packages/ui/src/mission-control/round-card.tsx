@@ -1,6 +1,7 @@
 'use client'
 
 /** One round's card: its start, length and outcome, and a row for each seat. The task page and the Console show it. */
+import { UserRound } from 'lucide-react'
 import { type ReviewerView, type RoundView, seatTitle, type TaskView } from '@vinaya/mission-control'
 import {
   ACTIVITY_GLYPH_STATE_LABELS,
@@ -23,8 +24,14 @@ import {
 } from '../lib/format'
 import { cn } from '../lib/utils'
 import { useMotion } from './motion'
-import { Details } from './task-panel'
-import { adviceAgents, adviceDecision, adviceGlyphState, adviceVerdict, seatMark } from './task-words'
+import {
+  adviceAgents,
+  adviceDecision,
+  adviceDecisionShort,
+  adviceGlyphState,
+  adviceVerdict,
+  seatMark
+} from './task-words'
 import type { TerminalTurn } from './task-terminal'
 
 export function confidenceText(round: RoundView): string {
@@ -67,6 +74,12 @@ function verdictCounts(reviewer: ReviewerView): string | null {
 
 /** One seat's row in a round, pressed or not. */
 const SEAT_ROW = 'grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 px-2 py-1.5'
+
+const ADVICE_TONES: Partial<Record<ReturnType<typeof adviceGlyphState>, 'success' | 'warning' | 'destructive'>> = {
+  done: 'success',
+  needs_you: 'warning',
+  changes_requested: 'destructive'
+}
 
 export function RoundCard({
   round,
@@ -196,45 +209,60 @@ export function RoundCard({
         })}
       </div>
       {round.advice?.map((entry, index) => (
-        <Flex
-          key={index}
-          direction='column'
-          gap={2}
-          className='border-t border-border px-3.5 py-3'
-          data-round-advice=''
-        >
+        // the same rows as the seats above: name left, result right, then the times and the detail
+        <div key={index} className='border-t border-border' data-round-advice=''>
           {adviceAgents(entry).map(({ role, title, mark }) => {
             const session = entry[role]
+            const state = adviceGlyphState(session)
             return (
-              <Flex key={role} direction='column' gap={1} data-advice-agent={role}>
-                <Flex align='center' gap={2}>
-                  <ActivityGlyph mark={mark} state={adviceGlyphState(session)} seat={title} animated={!paused} />
-                  <Text as='span' size='sm' weight='medium'>
+              <div key={role} className='border-b border-border px-1.5 py-1 last:border-b-0' data-advice-agent={role}>
+                <div className={SEAT_ROW}>
+                  <span className='row-span-3 self-start'>
+                    <ActivityGlyph mark={mark} state={state} seat={title} animated={!paused} />
+                  </span>
+                  <Text as='span' size='sm' className='truncate'>
                     {title}
                   </Text>
-                  <Text as='span' size='sm' tone='muted'>
+                  <Text
+                    as='span'
+                    size='sm'
+                    family='mono'
+                    tone={ADVICE_TONES[state] ?? 'muted'}
+                    className='self-center whitespace-nowrap'
+                  >
                     {adviceVerdict(session)}
                   </Text>
-                </Flex>
-                <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
-                  Agent {session.agent ?? UNKNOWN} · model {session.model ?? UNKNOWN}
-                </Text>
-                <Text as='span' size='xs' family='mono' tone='muted'>
-                  {clockText(session.startedAt, timeZone)} → {clockText(session.endedAt, timeZone)} ·{' '}
-                  {durationText(session.durationMs)}
-                </Text>
-              </Flex>
+                  <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
+                    {clockText(session.startedAt, timeZone)} → {clockText(session.endedAt, timeZone)} ·{' '}
+                    {durationText(session.durationMs)}
+                  </Text>
+                  <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 min-h-lh truncate'>
+                    {session.agent ?? UNKNOWN} · {session.model ?? UNKNOWN}
+                  </Text>
+                </div>
+              </div>
             )
           })}
           {entry.decision ? (
-            <Details
-              rows={[
-                ["Person's decision", adviceDecision(entry)],
-                ['Decided at', clockText(entry.decision.at, timeZone)]
-              ]}
-            />
+            <div className='px-1.5 py-1' data-advice-decision=''>
+              <div className={SEAT_ROW}>
+                <UserRound className='row-span-3 size-6 self-start text-muted-foreground' aria-hidden='true' />
+                <Text as='span' size='sm' className='truncate'>
+                  You
+                </Text>
+                <Text as='span' size='sm' family='mono' tone='success' className='self-center whitespace-nowrap'>
+                  {adviceDecisionShort(entry)}
+                </Text>
+                <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
+                  {clockText(entry.decision.at, timeZone)}
+                </Text>
+                <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 min-h-lh truncate'>
+                  {adviceDecision(entry)}
+                </Text>
+              </div>
+            </div>
           ) : null}
-        </Flex>
+        </div>
       ))}
     </FrameSurface>
   )
