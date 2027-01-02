@@ -6,7 +6,8 @@
  * then `write-tree` and `commit-tree`: tracked changes and untracked files git
  * does not ignore, never a submodule's content. Nothing in the person's
  * worktree changes — no file, index entry, branch or commit. With `committed`
- * it judges the last commit alone.
+ * it judges the last commit alone, and tells the registered checks so by setting
+ * `VINAYA_VIBE_SHIP=1` for them.
  *
  * That commit is checked out in a throwaway detached worktree with its own
  * install, never a link to the person's dependencies: a linked workspace
@@ -104,10 +105,17 @@ function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...env, ...extra }
 }
 
-/** The environment of a step's program: every `GIT_*` variable removed, as the push hook does before its tests. */
+/** Tells a registered check that the run judges the last commit alone, as every vibe ship does. */
+const VIBE_SHIP_SIGNAL = 'VINAYA_VIBE_SHIP'
+
+/**
+ * The environment of a step's program: every `GIT_*` variable removed, as the push hook does before its tests, and
+ * an inherited vibe ship signal removed, so only this run's own choice reaches a check.
+ */
 function stepEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+  delete env[VIBE_SHIP_SIGNAL]
   return { ...env, ...extra }
 }
 
@@ -341,7 +349,8 @@ async function runSteps(
   checkout: string,
   base: string | null,
   commit: string,
-  branch: string | null
+  branch: string | null,
+  committed: boolean
 ): Promise<StepReport[]> {
   const env = stepEnv(branch ? { BRANCH: branch } : {})
   const bin = (tool: string) => join(checkout, 'node_modules', '.bin', tool)
@@ -373,7 +382,9 @@ async function runSteps(
   steps.push(
     await timed(deps, 'checks', async () => {
       const program = deps.checkProgram(checkout)
-      const checks = await deps.run('bun', [program, '--all', '--local', '--json'], checkout, env)
+      // Only the checks step, and only for the last commit alone, carries the signal.
+      const checksEnv = committed ? { ...env, [VIBE_SHIP_SIGNAL]: '1' } : env
+      const checks = await deps.run('bun', [program, '--all', '--local', '--json'], checkout, checksEnv)
       const read = readCheckOutcomes(checks.stdout)
       if (read === null) return { status: 'fail', findings: [outputOf(checks)] }
       const failed = checks.status !== 0
@@ -420,7 +431,7 @@ export async function runVibeCheck(
   const throwaway = addThrowaway(deps, top, commit)
   let steps: StepReport[]
   try {
-    steps = await runSteps(deps, throwaway.path, base, commit, branch)
+    steps = await runSteps(deps, throwaway.path, base, commit, branch, committed)
   } finally {
     throwaway.remove()
   }

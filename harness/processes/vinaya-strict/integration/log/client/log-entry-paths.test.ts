@@ -279,6 +279,7 @@ const checkNames = [
   'atta-labs/no-aeg-token',
   'atta-labs/no-binary-sources',
   'atta-labs/ui-rules',
+  'atta-labs/ui-pictures',
   'atta-labs/process-version-bump',
   'atta-labs/architecture'
 ] as const
