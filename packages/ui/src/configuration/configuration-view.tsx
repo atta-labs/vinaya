@@ -1,9 +1,9 @@
 'use client'
 
 import { BAR_HEIGHT, BAR_SLIDE, BAR_HIDES } from '../brain/bar-away'
-import { Badge, Button, Heading, Sheet, SheetContent, SheetTitle, Text, ReadingBar } from '../components'
+import { Badge, Button, Heading, Sheet, SheetContent, SheetTitle, Text, ReadingBar, CodeWindow } from '../components'
 import { cn } from '../lib/utils'
-import { Eye, Info, Menu } from 'lucide-react'
+import { Braces, Eye, Info, Menu } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigurationAnswer } from '@vinaya/configuration'
 import type { ConfigurationPart, SettingSection } from '@vinaya/configuration'
@@ -35,12 +35,88 @@ function ReadOnlySign() {
   )
 }
 
+/** The lines of the file under the names of a page's settings, in the file's own shape. */
+function linesOf(file: Readonly<Record<string, unknown>>, ids: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const id of ids) {
+    const keys = id.split('.')
+    let from: unknown = file
+    for (const key of keys) from = (from as Record<string, unknown> | undefined)?.[key]
+    if (from === undefined) continue
+    let to = out
+    for (const key of keys.slice(0, -1)) {
+      to[key] ??= {}
+      to = to[key] as Record<string, unknown>
+    }
+    to[keys.at(-1)!] = from
+  }
+  return out
+}
+
+/** Switches a page between its list and its lines of the file. */
+function JsonToggle({ on, onChange }: { on: boolean; onChange: () => void }) {
+  return (
+    <Button
+      variant='ghost'
+      size='icon'
+      aria-pressed={on}
+      aria-label='Show as JSON'
+      onClick={onChange}
+      className='text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground max-lg:size-11'
+    >
+      <Braces aria-hidden />
+    </Button>
+  )
+}
+
+/** The team's file, or a page's lines of it. */
+function FileView({
+  title,
+  line,
+  file,
+  toggle
+}: {
+  title: string
+  line: string
+  file: Readonly<Record<string, unknown>>
+  toggle?: React.ReactNode
+}) {
+  const empty = Object.keys(file).length === 0
+  return (
+    <div data-slot='file-view' className='flex flex-col pt-4 md:pt-0'>
+      <div className='flex flex-wrap items-center gap-x-3 md:-mt-1.5 md:h-10'>
+        <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
+          {title}
+        </Heading>
+        <span className='ml-auto flex items-center gap-2'>
+          {toggle}
+          <span className='hidden md:flex'>
+            <ReadOnlySign />
+          </span>
+        </span>
+      </div>
+      <Text as='p' size='md' tone='muted' className='mt-1 mb-3'>
+        {line} Addresses show their server alone, and “…” stands for what is not shown.
+      </Text>
+      {empty ? (
+        <Text as='p' size='md' tone='foreground' className='m-0'>
+          Nothing on this page is set in the file, so the defaults apply.
+        </Text>
+      ) : (
+        <CodeWindow name='vinaya.config.json' code={JSON.stringify(file, null, 2)} />
+      )}
+    </div>
+  )
+}
+
 export function ConfigurationView({
   answer,
   part,
   visitor,
   open,
-  onOpen
+  onOpen,
+  json,
+  onJson
 }: {
   answer: Read
   part: ConfigurationPart
@@ -49,6 +125,9 @@ export function ConfigurationView({
   /** The section named in the address; the part's first when none is. */
   open: string | null
   onOpen: (part: string, section?: string) => void
+  /** `page` for the open section's lines of the file, `file` for the whole file, else the list. */
+  json: string | null
+  onJson: (json: string | null) => void
 }) {
   const [about, setAbout] = useState<About | null>(null)
   const [menu, setMenu] = useState(false)
@@ -92,7 +171,8 @@ export function ConfigurationView({
     return (
       <PartsNav
         at={part.id}
-        section={section.id}
+        // the whole file is no section's page
+        section={json === 'file' ? '' : section.id}
         marks={marks}
         onPart={(id) => after(() => onOpen(id))}
         onSection={(id, to) => after(() => onOpen(id, to))}
@@ -108,13 +188,32 @@ export function ConfigurationView({
             BAR_SLIDE
           )}
         >
+          {/* level with the page's title */}
+          <div className='px-4 pt-8'>
+            <div className='flex h-10 -mt-1.5 items-center'>
+              <Text as='span' size='2xl' weight='semibold' tone='foreground'>
+                Configuration
+              </Text>
+            </div>
+            <Button
+              variant='ghost'
+              size='xs'
+              aria-pressed={json === 'file'}
+              aria-label='Show the whole vinaya.config.json'
+              onClick={() => onJson(json === 'file' ? null : 'file')}
+              className='-ml-2 font-mono text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground'
+            >
+              <Braces aria-hidden />
+              vinaya.config.json
+            </Button>
+          </div>
           {parts()}
         </div>
         <div className='flex min-w-0 flex-1 flex-col'>
           <ReadingBar
             shown={scrolled}
             title={part.name}
-            section={section.title}
+            section={json === 'file' ? 'The whole file' : section.title}
             className='top-(--brain-bar,0px)'
             boxClassName='max-w-224 px-4 sm:px-8'
           />
@@ -137,61 +236,77 @@ export function ConfigurationView({
                 <ReadOnlySign />
               </span>
             </div>
-            <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
-            {[section].map((each) => {
-              const can = each.settings.filter((setting) => setting.own)
-              const mine = each.settings.filter((setting) => marks.has(setting.id)).length
-              return (
-                <section
-                  key={each.id}
-                  id={each.id}
-                  aria-labelledby={`${each.id}-title`}
-                  className='scroll-mt-4 pt-4 md:pt-0'
-                >
-                  <div className='flex flex-wrap items-center gap-x-3 md:-mt-1.5 md:h-10'>
-                    <Heading level={1} variant='docTitle' tone='foreground' id={`${each.id}-title`} className='m-0'>
-                      {each.title}
-                    </Heading>
-                    {can.length > 0 && (
-                      <span className='flex items-center'>
-                        <OwnBadge
-                          state={mine > 0 ? 'yours' : can.every(({ own }) => own === 'careful') ? 'careful' : 'any'}
-                          count={mine || can.length}
-                        />
-                        <Button
-                          variant='ghost'
-                          size='icon'
-                          aria-label={`About your own values in ${each.title}`}
-                          onClick={() => setOwn(each)}
-                          className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
-                        >
-                          <Info aria-hidden />
-                        </Button>
-                      </span>
-                    )}
-                    <span className='ml-auto hidden md:flex'>
-                      <ReadOnlySign />
-                    </span>
-                  </div>
-                  <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
-                    {each.line}
-                  </Text>
-                  <ul className='mt-3 mb-0 list-none p-0'>
-                    {each.settings.map((setting) => {
-                      const reading = answer.readings[setting.id]
-                      return (
-                        <SettingRow
-                          key={setting.id}
-                          setting={setting}
-                          reading={reading}
-                          onAbout={() => setAbout({ setting, section: each.id, reading })}
-                        />
-                      )
-                    })}
-                  </ul>
-                </section>
-              )
-            })}
+            {json === 'file' ? (
+              <FileView title='The whole file' line='The team’s file, as written.' file={answer.file ?? {}} />
+            ) : json === 'page' ? (
+              <FileView
+                title={section.title}
+                line='The lines of the file that this page reads.'
+                file={linesOf(answer.file ?? {}, ids)}
+                toggle={<JsonToggle on onChange={() => onJson(null)} />}
+              />
+            ) : (
+              <>
+                <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
+                {[section].map((each) => {
+                  const can = each.settings.filter((setting) => setting.own)
+                  const mine = each.settings.filter((setting) => marks.has(setting.id)).length
+                  return (
+                    <section
+                      key={each.id}
+                      id={each.id}
+                      aria-labelledby={`${each.id}-title`}
+                      className='scroll-mt-4 pt-4 md:pt-0'
+                    >
+                      <div className='flex flex-wrap items-center gap-x-3 md:-mt-1.5 md:h-10'>
+                        <Heading level={1} variant='docTitle' tone='foreground' id={`${each.id}-title`} className='m-0'>
+                          {each.title}
+                        </Heading>
+                        {can.length > 0 && (
+                          <span className='flex items-center'>
+                            <OwnBadge
+                              state={mine > 0 ? 'yours' : can.every(({ own }) => own === 'careful') ? 'careful' : 'any'}
+                              count={mine || can.length}
+                            />
+                            <Button
+                              variant='ghost'
+                              size='icon'
+                              aria-label={`About your own values in ${each.title}`}
+                              onClick={() => setOwn(each)}
+                              className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
+                            >
+                              <Info aria-hidden />
+                            </Button>
+                          </span>
+                        )}
+                        <span className='ml-auto flex items-center gap-2'>
+                          <JsonToggle on={false} onChange={() => onJson('page')} />
+                          <span className='hidden md:flex'>
+                            <ReadOnlySign />
+                          </span>
+                        </span>
+                      </div>
+                      <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
+                        {each.line}
+                      </Text>
+                      <ul className='mt-3 mb-0 list-none p-0'>
+                        {each.settings.map((setting) => {
+                          const reading = answer.readings[setting.id]
+                          return (
+                            <SettingRow
+                              key={setting.id}
+                              setting={setting}
+                              reading={reading}
+                              onAbout={() => setAbout({ setting, section: each.id, reading })}
+                            />
+                          )
+                        })}
+                      </ul>
+                    </section>
+                  )
+                })}
+              </>
+            )}
             <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
               {visitor ? 'These are the settings Vinaya’s own team uses' : 'These are the team’s settings'}
               {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here
@@ -204,7 +319,7 @@ export function ConfigurationView({
       </div>
       <Sheet open={menu} onOpenChange={setMenu}>
         <SheetContent side='left' data-unlit='' className='gap-0 p-0'>
-          <SheetTitle className='border-b border-border px-6 py-4'>Settings</SheetTitle>
+          <SheetTitle className='border-b border-border px-6 py-4'>Configuration</SheetTitle>
           <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>{parts(() => setMenu(false))}</div>
         </SheetContent>
       </Sheet>

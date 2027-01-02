@@ -17,6 +17,8 @@ import { ConfigurationView } from './configuration-view'
 export const PART_PARAM = 'part'
 /** The query parameter that names the open section, each a page of its own. */
 const SECTION_PARAM = 'section'
+/** Present when the file is read as written: `page` for the open section's lines, `file` for all of it. */
+const JSON_PARAM = 'json'
 
 const TITLE = 'Configuration could not be read'
 
@@ -78,8 +80,15 @@ export function LiveConfiguration({
       })}
       visitor={visitor}
       open={params.get(SECTION_PARAM)}
+      json={params.get(JSON_PARAM)}
+      onJson={(json) => {
+        router.replace(addressWith(pathname, params, { [JSON_PARAM]: json }), { scroll: false })
+        window.scrollTo(0, 0)
+      }}
       onOpen={(id, section) => {
-        const next = { [PART_PARAM]: id, [SECTION_PARAM]: section ?? null }
+        // a page stays in the form it was read in; the whole file gives way to the page picked
+        const json = params.get(JSON_PARAM) === 'page' ? 'page' : null
+        const next = { [PART_PARAM]: id, [SECTION_PARAM]: section ?? null, [JSON_PARAM]: json }
         router.replace(addressWith(pathname, params, next), { scroll: false })
         window.scrollTo(0, 0)
       }}

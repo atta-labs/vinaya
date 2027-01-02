@@ -35,7 +35,7 @@ export function PartsNav({
   className?: string
 }) {
   return (
-    <nav aria-label='Parts of Vinaya' className={cn('flex flex-col gap-4 px-2 py-8', className)}>
+    <nav aria-label='Parts of Vinaya' className={cn('flex flex-col gap-2 px-2 pt-4 pb-6', className)}>
       {CONFIGURATION_PARTS.map((part) => {
         const PartIcon = PART_ICONS[part.id]
         const open = part.id === at
@@ -47,7 +47,7 @@ export function PartsNav({
                   variant='wrap'
                   aria-current={open ? 'page' : undefined}
                   onClick={() => onPart(part.id)}
-                  className='justify-start max-md:min-h-10'
+                  className='min-h-7 justify-start py-1 max-md:min-h-10'
                 >
                   <PartIcon size='sidebar' still />
                   <Text as='span' size='md' weight='semibold' tone={open ? 'accent' : 'foreground'}>
@@ -56,7 +56,7 @@ export function PartsNav({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
-            <SidebarMenu className='mt-1 ml-4 gap-0.5 border-l border-border pl-2'>
+            <SidebarMenu className='ml-4 gap-0 border-l border-border pl-2'>
               {part.sections.map((each) => {
                 const Icon = SECTION_ICONS[each.id]!
                 const here = open && each.id === section
@@ -69,7 +69,7 @@ export function PartsNav({
                       // a sheet puts the focus here, so it opens on the section being read
                       data-autofocus={here ? 'true' : undefined}
                       onClick={() => onSection(part.id, each.id)}
-                      className='justify-start max-md:min-h-10'
+                      className='min-h-7 justify-start py-1 max-md:min-h-10'
                     >
                       <Icon size='sidebar' still />
                       <Text as='span' size='sm' weight='medium' tone={here ? 'accent' : 'foreground'}>

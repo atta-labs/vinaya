@@ -33,8 +33,8 @@ export function SettingRow({
       id={rowId(setting.id)}
       data-setting={setting.id}
       className={cn(
-        'relative flex scroll-mt-20 flex-col gap-4 border-b border-border py-5',
-        changed && 'before:absolute before:inset-y-5 before:-left-4 before:w-0.5 before:bg-ring'
+        'relative flex scroll-mt-20 flex-col gap-2 border-b border-border py-3',
+        changed && 'before:absolute before:inset-y-3 before:-left-4 before:w-0.5 before:bg-ring'
       )}
     >
       <div
@@ -82,7 +82,7 @@ export function SettingRow({
         </span>
       </div>
       {open && (
-        <ul className='m-0 flex list-none flex-col gap-3 border-l border-border p-0 pl-4'>
+        <ul className='m-0 flex list-none flex-col gap-1 border-l border-border p-0 pl-4'>
           {more.map((each, index) => (
             <li
               key={each.label}
