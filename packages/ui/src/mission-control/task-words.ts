@@ -241,10 +241,22 @@ export function roundStatus(task: TaskView, round: RoundView, latest: boolean): 
 /** A task whose work is over, or waits only for a merge, has no rounds left to speak of. */
 const OVER: ReadonlySet<TaskStateName> = new Set(['ready_to_merge', 'merged', 'closed'])
 
-/** The rounds the limit still allows, on a wide board; on a narrow one, which round of how many. */
+const latestRound = (task: TaskView): number => Math.max(0, ...task.rounds.map((round) => round.n))
+
+/** Which round the task is at, as the Clock view says it. A vibe task has no round limit, so none is named. */
+export function clockRound(task: TaskView): string {
+  const round = `Round ${latestRound(task)}`
+  return isVibeTask(task) ? round : `${round} of ${task.roundLimit ?? UNKNOWN_WORD}`
+}
+
+/**
+ * The rounds the limit still allows, on a wide board; on a narrow one, which round of how many. A vibe task has no
+ * limit, so both say which round it is at.
+ */
 export function roundBudget(task: TaskView): { left: string; of: string } | null {
   if (OVER.has(task.state)) return null
-  const last = Math.max(0, ...task.rounds.map((round) => round.n))
+  const last = latestRound(task)
+  if (isVibeTask(task)) return { left: `Round ${last}`, of: `Round ${last}` }
   const limit = task.roundLimit ?? null
   if (limit === null) return { left: 'round limit unknown', of: `Round ${last}, limit unknown` }
   const left = Math.max(0, limit - last)

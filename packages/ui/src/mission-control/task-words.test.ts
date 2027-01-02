@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { RanView, TaskView } from '@vinaya/mission-control'
-import { latestRan, roundBudget, stationOf, taskSentence } from './task-words'
+import { clockRound, latestRan, roundBudget, stationOf, taskSentence } from './task-words'
 
 const ran = (loop: string): RanView => ({ release: '1.0.0', engine: null, loop, rules: null })
 const task = (fields: Partial<TaskView>) =>
@@ -45,5 +45,22 @@ describe('the rounds left', () => {
     expect(roundBudget(task({ rounds, roundLimit: 2 }))?.left).toBe('no rounds left')
     expect(roundBudget(task({ rounds }))?.left).toBe('round limit unknown')
     expect(roundBudget(task({ rounds, state: 'merged' }))).toBeNull()
+  })
+})
+
+describe('the round text of a task with no round limit', () => {
+  const rounds = [{ n: 2 }] as never
+  const vibe = task({ rounds, ran: ran('vibe') })
+  const loop = task({ rounds, ran: ran('vinaya-dev-review-v2') })
+
+  test('never says unknown for a vibe task, in the clock or in the list', () => {
+    expect(clockRound(vibe)).toBe('Round 2')
+    expect(roundBudget(vibe)).toEqual({ left: 'Round 2', of: 'Round 2' })
+  })
+
+  test('says a loop task’s limit is unknown, and names a known one', () => {
+    expect(clockRound(loop)).toBe('Round 2 of unknown')
+    expect(roundBudget(loop)).toEqual({ left: 'round limit unknown', of: 'Round 2, limit unknown' })
+    expect(clockRound(task({ rounds, roundLimit: 3 }))).toBe('Round 2 of 3')
   })
 })

@@ -170,6 +170,17 @@ function pauseWaitsOn(code: string | null, reason: string | null, cause?: string
   return code !== null && PERSON_NEEDED_PAUSE_CODES.includes(code) ? 'person' : reasonWaitsOn(code, reason)
 }
 
+/**
+ * Pause codes the narration words that, with no recorded cause, move no task: the task is read as it is for a code that
+ * is not known.
+ */
+const WORDS_ONLY_PAUSE_CODES: ReadonlySet<string> = new Set([
+  'developer_refusal_cap',
+  'developer_blocked_recovery',
+  'developer_forge_outage',
+  'developer_rate_limited'
+])
+
 /** A record's pause cause when it is one of the closed list the narration words; any other value is left out. */
 function knownCause(value: unknown): string | undefined {
   return typeof value === 'string' && pauseWords(null, null, value) !== null ? value : undefined
@@ -226,7 +237,8 @@ export function standingOf(task: TaskPicture, now: number | null, limits: Silenc
   }
   if (waitingForReset) return { state: 'running', amber: false, reason: null, decision: null }
   if (pause) {
-    const waitsOn = pauseWaitsOn(pause.code, pause.reason, pause.cause)
+    const wordsOnly = pause.cause === undefined && WORDS_ONLY_PAUSE_CODES.has(pause.code ?? '')
+    const waitsOn = wordsOnly ? null : pauseWaitsOn(pause.code, pause.reason, pause.cause)
     const recorded = pause.code ?? pause.reason
     if (waitsOn === 'person') {
       return { state: 'needs_you', amber: false, reason: caused ?? reasonSentence(recorded), decision: null }
@@ -340,6 +352,11 @@ const REASON_SENTENCES: Record<string, string> = {
   developer_turn_rejected: 'paused: the developer turn was rejected',
   developer_turn_stale: 'paused: the developer turn was stale',
   developer_turn_no_adapter: 'paused: no adapter could run the developer',
+  developer_refusal_cap: `paused: ${pauseWords('developer_refusal_cap')}`,
+  developer_blocked_recovery: `paused: ${pauseWords('developer_blocked_recovery')}`,
+  developer_forge_outage: `paused: ${pauseWords('developer_forge_outage')}`,
+  developer_rate_limited: `paused: ${pauseWords('developer_rate_limited')}`,
+  halt: `paused: ${pauseWords('halt')}`,
   paused: 'the driver paused',
   error: 'the driver exited with an error',
   signal: 'the driver was stopped by a signal',
@@ -395,16 +412,36 @@ function stageLineOf(task: TaskPicture, latestPosition: number | null): string |
   return newer ? (STAGE_LINES[stage.stage] ?? null) : null
 }
 
-/** The story's line for a pause with a recorded cause. */
-function pauseLine(code: string | null, cause: string): string | null {
+/** The story's line for a pause, with its recorded cause when it has one. */
+function pauseLine(code: string | null, cause?: string): string | null {
   const line = narrateRecord({
     kind: 'event',
     name: E.pauseStarted,
     startTime: null,
     time: '0',
-    attributes: { [A.pauseCause]: cause, ...(code === null ? {} : { [A.pauseWhy]: code }) }
+    attributes: {
+      ...(cause === undefined ? {} : { [A.pauseCause]: cause }),
+      ...(code === null ? {} : { [A.pauseWhy]: code })
+    }
   })
   return line?.text ?? null
+}
+
+/**
+ * The line of the open pause: its cause's reason when it records one, else the narration's line for its code, which says
+ * who acts where the code tells. `null` with no open pause, or one whose code has no words.
+ */
+function openPauseLine(task: TaskPicture): string | null {
+  const { pause } = task.signals
+  if (!pause) return null
+  if (pause.cause !== undefined) return `${capital(causeReason(pause.code, pause.cause))}.`
+  return pauseWords(pause.code) === null ? null : pauseLine(pause.code)
+}
+
+/** Who acts after a vibe review's stop, where its reason tells. */
+const AFTER_REVIEW_STOP: Readonly<Record<string, string>> = {
+  review_change_requested: ' The session that made the change acts next.',
+  review_question: ' A person decides.'
 }
 
 /** A silence limit in words: the two default ones spelled out, another one as its number. */
@@ -433,9 +470,13 @@ function nowLineOf(
     case 'needs_a_look':
       if (task.signals.endedReady && task.signals.over && standing.reason?.startsWith('Approved.'))
         return standing.reason
-      return standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
-        ? `${capital(standing.reason)}.`
-        : `Stopped: ${standing.reason ?? standing.decision}.`
+      // The driver's leaving says less of why the task waits than the pause that is still open.
+      return (
+        openPauseLine(task) ??
+        (standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
+          ? `${capital(standing.reason)}.`
+          : `Stopped: ${standing.reason ?? standing.decision}.`)
+      )
     case 'running': {
       const reset = usageResetOf(task)
       if (reset !== null) {
@@ -446,25 +487,28 @@ function nowLineOf(
       }
       if (standing.amber) return `No sign of life for ${limitWords(limits.quietMs)} or more.`
       // The round's end can be recorded after the pause, so a run retrying after a pause keeps the pause's line.
-      const retried = pause?.cause === undefined ? null : pauseLine(pause.code, pause.cause)
+      const retried = pause?.cause === undefined ? openPauseLine(task) : pauseLine(pause.code, pause.cause)
       const missing = task.signals.endedReady ? readyWaitsFor(task) : null
       return retried ?? stageLineOf(task, newest?.position ?? null) ?? missing ?? latest ?? 'Running.'
     }
     case 'needs_you': {
-      // The story's newest line can say that the loop paused itself, so the cause's own reason is told.
+      // The story's newest line can be the end of a round, so the line says why the task waits.
       if (pause?.cause !== undefined && standing.reason !== null) return `${capital(standing.reason)}.`
-      // The driver leaving because it paused says nothing about why: the line says what the pause waits for.
-      const why = standing.reason?.startsWith('paused: ') ? standing.reason.slice('paused: '.length) : null
-      if (why !== null && latest?.startsWith('The driver stopped because the loop paused'))
-        return `The loop paused for a person: ${why}.`
-      return latest ?? 'Waiting for a person.'
+      // A question is open or the pause asks for a person, so a person acts whatever the code says of itself.
+      const words = pause ? pauseWords(pause.code) : null
+      if (words !== null) return `The loop paused for a person: ${words}.`
+      const { reason } = standing
+      return reason !== null && Object.values(REASON_SENTENCES).includes(reason)
+        ? `${capital(reason)}.`
+        : 'Waiting for a person.'
     }
     case 'stopped_itself':
       // A vibe review's two end records are read in either order, so the story's latest line is not the reason.
       if (task.signals.stop?.review && standing.reason !== null) {
-        return `${capital(standing.reason.slice('stopped: '.length))}.`
+        const next = AFTER_REVIEW_STOP[reviewStopCode(task) ?? ''] ?? ''
+        return `${capital(standing.reason.slice('stopped: '.length))}.${next}`
       }
-      return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
+      return openPauseLine(task) ?? latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
       // A vibe review's end writes several records, so here too the story's latest line depends on their order.
       return task.signals.reviewEnd ? 'Ready to merge.' : (latest ?? 'Ready to merge.')
@@ -669,7 +713,7 @@ function upsertReviewer(reviewers: ReviewerVerdict[], verdict: ReviewerVerdict):
 function knownCode(value: unknown): string | null {
   const code = text(value)
   if (code === null) return null
-  return reasonWaitsOn(code) !== null || PERSON_NEEDED_PAUSE_CODES.includes(code) ? code : null
+  return pauseWords(code) !== null || PERSON_NEEDED_PAUSE_CODES.includes(code) ? code : null
 }
 
 /** One role's tokens with one more turn counted: its recorded usage, or unknown when the usage is missing or partial. */
@@ -1935,7 +1979,7 @@ export function permittedNarratable(record: OtelRecord): NarratableRecord | null
       const outcome = a[A.roundOutcome]
       return keep({
         ...roundAttributes,
-        ...(outcome === 'green' || outcome === 'changes_requested' || outcome === 'escalated'
+        ...(outcome === 'green' || outcome === 'changes_requested' || outcome === 'escalated' || outcome === 'stopped'
           ? { [A.roundOutcome]: outcome }
           : {})
       })
@@ -1987,7 +2031,7 @@ export function permittedNarratable(record: OtelRecord): NarratableRecord | null
     case E.pauseStarted: {
       // A reason the narration's table does not know is not shown: the pause is told bare.
       const why = text(a[A.pauseWhy])
-      const known = why !== null && (reasonWaitsOn(why) !== null || PERSON_NEEDED_PAUSE_CODES.includes(why))
+      const known = why !== null && knownCode(why) !== null
       const cause = knownCause(a[A.pauseCause])
       return keep({
         ...roundAttributes,
