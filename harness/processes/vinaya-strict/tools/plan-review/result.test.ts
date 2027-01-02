@@ -90,6 +90,13 @@ describe('a valid answer', () => {
     expect(result.ok).toBe(true)
     expect(derivePlanVerdict(result)).toEqual({ verdict: 'approved', blocking: [] })
   })
+
+  test('the fingerprint’s value without its prefix is accepted and held as the full fingerprint', () => {
+    const value = draftFingerprint(draft).slice('sha256:'.length)
+    const result = validatePlanReview(wrap(review({ draftFingerprint: value })), binding)
+    if (!result.ok) throw new Error(result.errors.join('; '))
+    expect(result.review.draftFingerprint).toBe(draftFingerprint(draft))
+  })
 })
 
 describe('an answer that is not a review', () => {
@@ -97,6 +104,17 @@ describe('an answer that is not a review', () => {
     const result = refusal(wrap(review({ draftFingerprint: 'sha256:0000' })))
     expect(result.reason).toBe('stale')
     expect(result.errors[0]).toContain('draftFingerprint')
+  })
+
+  test('a changed, shortened or otherwise prefixed value is stale', () => {
+    const value = draftFingerprint(draft).slice('sha256:'.length)
+    const changed = `${value.startsWith('0') ? '1' : '0'}${value.slice(1)}`
+    const half = value.slice(0, value.length / 2)
+    for (const draftFingerprintGiven of [changed, half, `sha256:${half}`, `sha512:${value}`, `:${value}`]) {
+      const result = refusal(wrap(review({ draftFingerprint: draftFingerprintGiven })))
+      expect(result.reason).toBe('stale')
+      expect(result.errors[0]).toContain('draftFingerprint')
+    }
   })
 
   test('a wrong question version or revision is stale', () => {

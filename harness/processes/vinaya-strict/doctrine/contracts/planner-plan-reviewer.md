@@ -58,7 +58,7 @@ The answer is one structured value, delivered as the seat's final output; the se
 
 | Answer field | What the harness validates |
 |---|---|
-| **Draft fingerprint** | Equals the fingerprint of the draft the coordinator held for the round. |
+| **Draft fingerprint** | Equals the fingerprint of the draft the coordinator held for the round. The complete value without its algorithm prefix (`sha256:`) is accepted too, and the review is stored under the full fingerprint. Another value, a shortened value or another prefix is refused as another draft's. |
 | **Question version** | Equals the question version of that draft. |
 | **Captured revision** | Equals the draft's captured revision. |
 | **Answers** | One answer to each per-task question for every task the round judges, one answer to the plan-wide question, none repeated, none for a task outside the round, each carrying evidence. |
