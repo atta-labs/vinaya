@@ -1,67 +1,24 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { type CustomEventDeclarations, CustomEventDeclarationsSchema } from '../contract/custom.js'
+import { absolutePathSchema, LOG_SETTINGS, logsValueSchema as logsSchema } from '../settings-catalogue.js'
 
 /*
  * The settings reader mirrors the harness schema's rules for the `logs` and
  * `runtimeDir` keys without importing the harness: the package stands alone.
+ * The Log's own values and defaults are the entries of `settings-catalogue.ts`.
  */
 
-const absolutePath = (label: string) =>
-  z
-    .string()
-    .min(1)
-    .refine((v) => isAbsolute(v), { message: `${label}: must be an absolute path` })
-
 /** How many days a run's local copy is kept when the settings name no window. */
-export const DEFAULT_KEEP_DAYS = 90
-
-const keepDaysSchema = z
-  .number({ invalid_type_error: 'must be a whole number of days' })
-  .int({ message: 'must be a whole number of days' })
-  .min(1, { message: 'must be at least 1' })
+export const DEFAULT_KEEP_DAYS = LOG_SETTINGS.keepDays.default
 
 /** How many days a file holding a record not yet delivered is kept, when records are sent somewhere. */
-export const DEFAULT_KEEP_UNSENT_DAYS = 30
-const sendSecondsSchema = z
-  .number({ invalid_type_error: 'must be a number of seconds' })
-  .min(1, { message: 'must be at least 1' })
-  .max(60, { message: 'must be at most 60' })
+export const DEFAULT_KEEP_UNSENT_DAYS = LOG_SETTINGS.keepUnsentDays.default
 
-const logsObject = z
-  .object({
-    folder: absolutePath('logs.folder').optional(),
-    url: z.string().url().optional(),
-    otlp: z
-      .object({
-        url: z
-          .string()
-          .url()
-          .regex(/^https?:\/\//i),
-        headers: z.record(z.string()).optional()
-      })
-      .strict()
-      .optional(),
-    headers: z.record(z.string()).optional(),
-    readHeaders: z.record(z.string()).optional(),
-    keepDays: keepDaysSchema.optional(),
-    keepUnsentDays: keepDaysSchema.optional(),
-    sendSeconds: sendSecondsSchema.optional(),
-    events: z.unknown().optional()
-  })
-  .strict()
-  .refine((v) => [v.folder, v.url].filter((x) => x !== undefined).length <= 1, {
-    message: 'logs: set at most one of folder/url'
-  })
-  .refine((v) => v.headers === undefined || v.url !== undefined, { message: 'logs: headers requires url' })
-  .refine((v) => v.readHeaders === undefined || v.url !== undefined || v.otlp !== undefined, {
-    message: 'logs: readHeaders requires otlp or url'
-  })
-
-const logsSchema = logsObject.or(z.literal(false))
-const runtimeDirSchema = absolutePath('runtimeDir')
+const keepDaysSchema = LOG_SETTINGS.keepDays.schema
+const runtimeDirSchema = absolutePathSchema('runtimeDir')
 
 const logConfigSchema = z.object({ logs: logsSchema.optional(), runtimeDir: runtimeDirSchema.optional() }).strict()
 

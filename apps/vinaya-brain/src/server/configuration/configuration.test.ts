@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { LOG_SETTINGS } from '@attalabs/vinaya-log-sdk/settings-catalogue'
+import { COUNCIL_SETTINGS } from '@harness/kernel/config/catalogue.ts'
 import {
   CONFIG_KEY_ORDER,
   LOCAL_CHOICE_KEYS,
@@ -87,17 +89,46 @@ describe('the written-again defaults', () => {
     ['dispatchTimeoutMs', 'loops/dev-review/dispatch/dispatch.ts', 'DEFAULT_TIMEOUT_MS'],
     ['reviewerTimeoutMs', 'loops/dev-review/dispatch/dispatch.ts', 'DEFAULT_REVIEWER_TIMEOUT_MS'],
     ['commandTimeoutMs', 'tools/pr-report/pr-report-engine.ts', 'DEFAULT_COMMAND_TIMEOUT_MS'],
-    ['maxRuns', 'integration/council-command.ts', 'DEFAULT_MAX_RUNS'],
     ['batchCapacity', 'loops/dev-review/run-control/batch-start.ts', 'DEFAULT_BATCH_CAPACITY'],
-    ['maxRounds', 'tools/task-contract/review-policy.ts', 'DEFAULT_MAX_ROUNDS'],
-    ['keepDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_DAYS'],
-    ['keepUnsentDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_UNSENT_DAYS'],
-    ['sendBoundMs', '../../kernel/log/local-copy-writer.ts', 'LOCAL_COPY_SEND_BOUND_MS']
+    ['maxRounds', 'tools/task-contract/review-policy.ts', 'DEFAULT_MAX_ROUNDS']
   ]
 
   it.each(sources)('keeps %s equal to the factory’s', (key, file, name) => {
     const found = new RegExp(`export const ${name} = ([\\d_]+)`).exec(readFileSync(join(strict, file), 'utf-8'))
     expect(Number(found?.[1]?.replaceAll('_', ''))).toBe(FACTORY_DEFAULTS[key])
+  })
+
+  // The factory takes these from a catalogue entry: its source names the entry, and the screen shows the entry's.
+  const entries: [keyof typeof FACTORY_DEFAULTS, string, string, number][] = [
+    [
+      'maxRuns',
+      'integration/council-command.ts',
+      'DEFAULT_MAX_RUNS = COUNCIL_SETTINGS.maxRuns.default',
+      COUNCIL_SETTINGS.maxRuns.default
+    ],
+    [
+      'keepDays',
+      '../../../packages/log-sdk/src/writer/settings.ts',
+      'DEFAULT_KEEP_DAYS = LOG_SETTINGS.keepDays.default',
+      LOG_SETTINGS.keepDays.default
+    ],
+    [
+      'keepUnsentDays',
+      '../../../packages/log-sdk/src/writer/settings.ts',
+      'DEFAULT_KEEP_UNSENT_DAYS = LOG_SETTINGS.keepUnsentDays.default',
+      LOG_SETTINGS.keepUnsentDays.default
+    ],
+    [
+      'sendBoundMs',
+      '../../kernel/log/local-copy-writer.ts',
+      'LOCAL_COPY_SEND_BOUND_MS = LOG_SETTINGS.sendSeconds.default * 1000',
+      LOG_SETTINGS.sendSeconds.default * 1000
+    ]
+  ]
+
+  it.each(entries)('takes %s from its entry, as the factory does', (key, file, declared, value) => {
+    expect(readFileSync(join(strict, file), 'utf-8')).toContain(`export const ${declared}\n`)
+    expect(FACTORY_DEFAULTS[key]).toBe(value)
   })
 })
 

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { schemaIssueDetail } from '../../../../harness/kernel/config/loader/config-loader.ts'
 import { resolveLogsSetting } from '../../../../harness/kernel/config/schema/config-schema.ts'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
+import { MISSION_CONTROL_SETTINGS } from '@harness/kernel/config/catalogue.ts'
 import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
 import {
   GLOBAL_CONFIG_PATH,
@@ -279,7 +280,11 @@ function silenceOf(root: string): BrainRepository['silence'] {
   const read = readConfig(root)
   const set = read.ok ? read.config?.missionControl : undefined
   if (!set) return undefined
-  return { quietMs: (set.quietMinutes ?? 5) * 60_000, deadMs: (set.presumedDeadMinutes ?? 10) * 60_000 }
+  const { quietMinutes, presumedDeadMinutes } = MISSION_CONTROL_SETTINGS
+  return {
+    quietMs: (set.quietMinutes ?? quietMinutes.default) * 60_000,
+    deadMs: (set.presumedDeadMinutes ?? presumedDeadMinutes.default) * 60_000
+  }
 }
 
 /** The browser-safe view of the resolved repositories. */

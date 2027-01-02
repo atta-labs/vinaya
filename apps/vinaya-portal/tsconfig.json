@@ -46,6 +46,9 @@
       "@attalabs/vinaya-log-sdk/ids": [
         "../../packages/log-sdk/src/contract/ids.ts"
       ],
+      "@attalabs/vinaya-log-sdk/settings-catalogue": [
+        "../../packages/log-sdk/src/settings-catalogue.ts"
+      ],
       "@attalabs/vinaya-log-sdk/reader": [
         "../../packages/log-sdk/src/reader-entry.ts"
       ],

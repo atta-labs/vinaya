@@ -84,6 +84,13 @@
       "import": "./dist/forge-entry.js",
       "default": "./dist/forge-entry.js"
     },
+    "./settings-catalogue": {
+      "source": "./src/settings-catalogue.ts",
+      "bun": "./src/settings-catalogue.ts",
+      "types": "./dist/settings-catalogue.d.ts",
+      "import": "./dist/settings-catalogue.js",
+      "default": "./dist/settings-catalogue.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",

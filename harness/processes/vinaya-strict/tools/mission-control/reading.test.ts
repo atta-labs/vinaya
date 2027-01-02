@@ -1539,7 +1539,7 @@ describe('the terminal lines — one translation with the shell follower', () =>
 })
 
 describe('the reading is bundlable', () => {
-  it('imports only the log SDK, the kernel narration, the shared record translation and its own picture — no Node built-in, no I/O', () => {
+  it('imports only the log SDK, the kernel narration, the shared record translation, the silence defaults and its own picture — no Node built-in, no I/O', () => {
     for (const file of ['reading.ts', 'picture.ts']) {
       const source = readFileSync(join(import.meta.dir, file), 'utf8')
       const specifiers = [...source.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
@@ -1549,11 +1549,15 @@ describe('the reading is bundlable', () => {
           '@attalabs/vinaya-log-sdk/narration',
           '@attalabs/vinaya-log-sdk/reader',
           '@harness/kernel/log/client/narration',
+          '@harness/kernel/config/schema/mission-control-defaults',
           '../record-lines',
           './picture'
         ]).toContain(specifier as string)
       }
     }
+    // The silence defaults bring nothing with them into a bundle.
+    const defaults = join(import.meta.dir, '../../../../kernel/config/schema/mission-control-defaults.ts')
+    expect(readFileSync(defaults, 'utf8')).not.toMatch(/^(import|export .* from)\s/m)
     // The shared translation imports no Node built-in either, and nothing that reads a file or a clock.
     const shared = readFileSync(join(import.meta.dir, '..', 'record-lines.ts'), 'utf8')
     const specifiers = [...shared.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])

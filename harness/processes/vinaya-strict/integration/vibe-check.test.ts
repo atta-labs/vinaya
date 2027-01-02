@@ -254,6 +254,36 @@ describe('vibe check judges a private copy of the branch', () => {
   })
 })
 
+describe('the vibe ship signal', () => {
+  const signals = (f: ReturnType<typeof fixture>) =>
+    Object.fromEntries(f.calls.map((c) => [c.step, c.env.VINAYA_VIBE_SHIP]))
+
+  async function withInherited(work: () => Promise<void>) {
+    const saved = process.env.VINAYA_VIBE_SHIP
+    process.env.VINAYA_VIBE_SHIP = '1'
+    try {
+      await work()
+    } finally {
+      if (saved === undefined) delete process.env.VINAYA_VIBE_SHIP
+      else process.env.VINAYA_VIBE_SHIP = saved
+    }
+  }
+
+  it('reaches the checks step alone, only when the last commit is judged alone', () =>
+    withInherited(async () => {
+      const f = fixture()
+      await runVibeCheck({ cwd: f.work, committed: true }, f.deps)
+      expect(signals(f)).toEqual({ install: undefined, biome: undefined, checks: '1', turbo: undefined })
+    }))
+
+  it('is removed, inherited, from every step of a plain run', () =>
+    withInherited(async () => {
+      const f = fixture()
+      await runVibeCheck({ cwd: f.work }, f.deps)
+      expect(signals(f)).toEqual({ install: undefined, biome: undefined, checks: undefined, turbo: undefined })
+    }))
+})
+
 describe('a signal during the check', () => {
   it('removes the throwaway worktree, leaves the person’s worktree as it was, then ends the process', async () => {
     const f = fixture()

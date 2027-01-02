@@ -6,6 +6,7 @@
  */
 
 import { SEND_BACK_CAUSES, type SendBackCause } from '@attalabs/vinaya-log-sdk/contract'
+import { FINDINGS_SETTINGS } from '../../config/catalogue'
 import {
   type AdviceQuestion,
   type CheckJudged,
@@ -89,18 +90,18 @@ export type FindingsThresholds = {
 }
 
 export const DEFAULT_THRESHOLDS: FindingsThresholds = {
-  minRuns: 5,
-  refusals: 3,
-  pauses: 3,
-  rulings: 3,
+  minRuns: FINDINGS_SETTINGS.minRuns.default,
+  refusals: FINDINGS_SETTINGS.count.default,
+  pauses: FINDINGS_SETTINGS.count.default,
+  rulings: FINDINGS_SETTINGS.count.default,
   rulingTasks: 2,
-  notPassed: 3,
+  notPassed: FINDINGS_SETTINGS.count.default,
   writeRefusals: 3,
-  categoryFindings: 3,
-  advice: 3,
+  categoryFindings: FINDINGS_SETTINGS.count.default,
+  advice: FINDINGS_SETTINGS.count.default,
   adviceTasks: 2,
-  taskRounds: 5,
-  taskMinutes: 120,
+  taskRounds: FINDINGS_SETTINGS.rounds.default,
+  taskMinutes: FINDINGS_SETTINGS.minutes.default,
   expectedRuns: 5
 }
 

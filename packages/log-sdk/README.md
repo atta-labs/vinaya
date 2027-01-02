@@ -63,6 +63,7 @@ Reuse the handle for the life of a run. Call `flush()` to flush processors durin
 
 The same settings reader `connect()` and the command line use is on the public entry, so a loop that sends or follows the Log reads settings the way the SDK does:
 
+- `LOG_SETTINGS`, from `@attalabs/vinaya-log-sdk/settings-catalogue`, declares each Log setting: its name, help, valid values and default.
 - `resolveSettings({ repoRoot, repository?, vinayaHome?, passed? })` reads `log.config.json` or `vinaya.config.json` under `repoRoot`, applies the settings passed in, and returns `{ ok: true, settings, declarations }` or `{ ok: false, error }`.
 - `repoSegment(repository)` returns the `<owner>-<repo>` folder name the Log folder and the local copy key by, or `unresolved` when the repository is unknown or unsafe as a folder name.
 - `defaultRuntimeDir(repository, vinayaHome?)` returns the runtime directory used when none is set: `<vinayaHome>/runtime/<owner>-<repo>`, with `vinayaHome` defaulting to `~/.vinaya`.
