@@ -53,9 +53,9 @@ The Vinaya process's checks, git hooks and audits ask for each setting by its na
 
 <!-- VINAYA:CLAIM: harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts contains:const config = json('vinaya.config.json') -->
 <!-- VINAYA:CLAIM: harness/kernel/gates/local-gate-control.ts contains:export function installedHookDir(repoRoot: string): HookDir { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutSettings(): KernelSettings { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutSettings(): UntrustedSettings { -->
 - **A setting of the checkout** comes from `checkoutSettings`. The configuration's composition first refuses a broken file in one line, with the rules that join settings, and a check writes that line as one check error. A caller that words its own refusal takes `checkedCheckoutSettings`. A locked setting's bad value in a person's own file stops nothing: only then is the default branch asked for the locks.
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function teamFileSettings(): KernelSettings { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function teamFileSettings(): UntrustedSettings { -->
 - `teamFileSettings` reads the team's file alone, as the documentation gate does: with none, every default.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:const settings = openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutCopyAt(folder: string): CheckoutCopy | null { -->
