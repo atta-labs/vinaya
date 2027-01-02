@@ -6,7 +6,7 @@
  * ring-2 backstop for the class the ring-0 hook is fail-open/hook-dependent
  * against (a writer without the hook installed, or a hook bypass). Pure —
  * no `fs`, no `gh`/`git` shell-outs. The CLI shim (`bin/dead-branch-audit.ts`,
- * joining task 23's `daily-drift` job) gathers each branch's most recent
+ * part of the `daily-drift` job) gathers each branch's most recent
  * PR (any state) plus its resolution/latest-commit timestamps and passes
  * them in here.
  *

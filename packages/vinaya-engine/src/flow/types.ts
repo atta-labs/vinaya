@@ -2,7 +2,7 @@
  * @file types.ts
  * @description Complete TypeScript API surface for the Vāda deliberation engine.
  *
- * Spec artifact from Phase 0 — validated across 6 reviewer pressure-test rounds.
+ * Spec artifact from Phase 0 — validated by repeated reviewer pressure tests.
  * Phase 1 will move this file to packages/engine/src/types.ts and begin implementation.
  *
  * Architectural principles encoded here:

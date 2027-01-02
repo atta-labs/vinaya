@@ -484,8 +484,8 @@ export function spawnProcessLifecycle(params: ProcessLifecycleParams): ProcessLi
     // otherwise let that deadline fire first and lock in `timed-out` for a
     // run that was cancelled, chronologically first, and was already being
     // terminated for that reason. With the real defaults that is every
-    // cancellation in the last few seconds of a ten-minute step (round 3
-    // review). Disarming loses no bound: termination is now owned by
+    // cancellation in the last few seconds of a ten-minute step.
+    // Disarming loses no bound: termination is now owned by
     // `forceTimer`, which settles on its own deadline whatever the child does.
     clearTimeout(idleTimer)
     beginTermination()

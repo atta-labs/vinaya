@@ -43,7 +43,7 @@ describe('packageRoot', () => {
   })
 
   it('does not walk past the enclosing git repository to a planted package.json', () => {
-    // Security review, PR #94: same walk class as brain.ts/config.ts. When
+    // Same walk class as brain.ts/config.ts. When
     // no package.json exists inside the enclosing repo, the walk must stop
     // at the repo root rather than resolving a planted ancestor file.
     writeFileSync(join(tmpDir, 'package.json'), JSON.stringify({ name: 'planted' }))
@@ -61,7 +61,7 @@ describe('packageRoot', () => {
 })
 
 /**
- * Issue #505: inside the author repository the tree is the CLI. A fixture
+ * Inside the author repository the tree is the CLI. A fixture
  * repo (a real git toplevel, so `resolveDoctrineRootInfo`'s own `git
  * rev-parse --show-toplevel` probe resolves it) carrying its own
  * process doctrine tree and `apps/cli/src/index.ts` is the author repo; an

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 
 /**
- * Principal ruling 1, failure 2: a linked worktree's `.git` is a FILE
+ * By a Principal ruling: a linked worktree's `.git` is a FILE
  * pointing at this real directory (`<repo>/.git/worktrees/<branch>`), not a
  * directory of its own — every git operation inside the worktree (`status`,
  * `diff`, `log`, the branch-creation push's own `branch -u`) opens it, so a
@@ -13,7 +13,7 @@ import { realpathSync } from 'node:fs'
  * simply contributes nothing extra to the grant rather than widening it on a
  * guess.
  *
- * Round 3 Principal ruling: exported so `dispatch.ts` can thread the SAME
+ * Exported, by a Principal ruling, so `dispatch.ts` can thread the SAME
  * resolved grant into Codex's `sandbox_workspace_write.writable_roots`
  * (`addCodexWritableDirs`) that Claude's own `buildClaudeSandboxSettings`
  * already uses — one resolver, both vendors — in place of the narrower,

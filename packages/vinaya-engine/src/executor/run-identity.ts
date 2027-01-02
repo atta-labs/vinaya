@@ -113,7 +113,7 @@ import type {
  * text-based saver round-trips, and `:` is this module's own namespace
  * separator — allowing it would make a derived thread id ambiguous to read even
  * though the derivation stays injective. Everything an identifier actually
- * needs (UUIDs, `issue-1075`, `dispatch_42.3`) is inside this set.
+ * needs (UUIDs, names with hyphens, `dispatch_42.3`) is inside this set.
  */
 const RUN_ID_PATTERN = /^[A-Za-z0-9._-]+$/
 
@@ -248,7 +248,7 @@ export interface StartRunParams {
   checkpointer: BaseCheckpointSaver
   /**
    * Run under an identity the caller already holds — typically one built from
-   * its own identifier (`createRunIdentity('issue-1075')`). Omitted, a fresh
+   * its own identifier (`createRunIdentity(ownId)`). Omitted, a fresh
    * one is minted. This is **not** a resume handle: `startRun` always begins
    * at the Plan's entry node, and it refuses outright if this identity's
    * thread already holds a checkpoint. Resuming is the next task's surface.

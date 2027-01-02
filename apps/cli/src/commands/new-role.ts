@@ -24,7 +24,7 @@ const USAGE =
  *
  * The scaffolded contract's own `role_id` is set to the key's post-"/"
  * segment — the exact identity `../roles/resolver.ts` requires of an
- * additive entry (task 6's contract) — so the freshly-scaffolded role
+ * additive entry — so the freshly-scaffolded role
  * resolves cleanly on the first `vinaya check --plan`, no hand-editing
  * required beyond replacing the placeholder prose.
  */

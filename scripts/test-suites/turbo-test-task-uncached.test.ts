@@ -1,4 +1,4 @@
-// Issue #660, O1 — the monorepo task runner never caches the `test` task, so
+// The monorepo task runner never caches the `test` task, so
 // a push that passed the pre-push hook ran every selected test in this
 // working tree AT THIS HEAD, never a replayed result from an earlier run
 // whose input hash happened to match (the real risk: a `test` task cached by
@@ -39,7 +39,7 @@ describe('turbo.json — the test task is never cached (O1)', () => {
       mkdirSync(pkgDir, { recursive: true })
       writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: '@fixture/a', scripts: { test: RUN_SCRIPT } }))
 
-      // Issue #660, O3 round 5 (reviewer MINOR F2) — the same budget/
+      // The same budget/
       // diagnostic discipline `harness/processes/vinaya-strict/tests/commands/dispatch-task.test.ts`'s
       // `runTaskDispatch` already applies to its own `Bun.spawn` call: no
       // built-in `timeout`/`killSignal` option on this async API, so a
