@@ -53,10 +53,12 @@ import {
 } from '../loops/dev-review/v2/v2-world'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import {
+  encodeExecutionRound,
   readAgentProvenance,
   readEffectiveResumedState,
   readExecutionRound
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
+import { writeRunLifecycleEvent } from '../loops/dev-review/driver/driver-lifecycle'
 import {
   checkpointFile,
   createWorld,
@@ -8521,5 +8523,335 @@ describe('the Engine reads and writes its task through the tracker', () => {
     } finally {
       run.done()
     }
+  })
+})
+
+describe('a round is recorded as started when it starts, with its own number', () => {
+  const RUN = 'run-1'
+  const HELD_TURN = 300
+
+  type Sink = { log: (event: unknown) => void }
+  type Script = {
+    /** Runs in place of a step's stub, by step; what it returns is the step's result. */
+    steps?: Record<
+      string,
+      (sink: Sink, counter: { round: number }) => { exitCode: number; stdout?: string; stderr?: string }
+    >
+    haltAt?: string
+    runtimeDir?: string
+    /** Moves the clock while each Developer turn runs. */
+    turnMs?: number
+    /** Holds each Developer turn open for this much real time, which a span's own clock measures. */
+    heldTurnMs?: number
+    history?: number
+  }
+
+  const event = (fields: Record<string, unknown>) => ({
+    kind: 'dev_review_loop',
+    payload: {},
+    loop_id: 'loop-under-test',
+    ...fields
+  })
+  const ended = (round: number) =>
+    event({ event: 'round_ended', round, files_changed: 0, insertions: 0, deletions: 0, outcome: 'changes_requested' })
+
+  /** A repository whose `origin/main` is its one commit, so git can name the commit a round started from. */
+  function repositoryAtMain(): { dir: string; head: string } {
+    const dir = fixtureDir('engine-round-repo-')
+    fixtureGit(dir, 'init', '--quiet')
+    fixtureGit(dir, 'commit', '--quiet', '--allow-empty', '-m', 'base')
+    const head = fixtureGit(dir, 'rev-parse', 'HEAD')
+    fixtureGit(dir, 'update-ref', 'refs/remotes/origin/main', head)
+    return { dir, head }
+  }
+
+  /** One process of a run over `world`'s Log folder, through the real run function. */
+  function process_(world: ReturnType<typeof createRunLifecycleWorld>, script: Script = {}) {
+    const run = stubRun(script.runtimeDir === undefined ? {} : { runtimeDir: script.runtimeDir })
+    const base = world.process()
+    // One handle for the run, whatever repository the runner resolves from the checkout.
+    const recorder = { ...base, handle: (runId?: string) => base.handle(runId) }
+    const counter = { round: 1 }
+    const repo = repositoryAtMain()
+    const sink: Sink = {
+      log: (logged) => {
+        run.emitted.push(logged)
+        writeRunLifecycleEvent(logged as never, { runId: RUN }, { recorder, runtimeDir: () => run.runtimeDir })
+      }
+    }
+    run.options.sink = { runId: RUN, log: sink.log, drain: async () => recorder.drain() }
+    run.options.turnRecorder = recorder
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      worktreePath: repo.dir,
+      loopState: initialLoopState({
+        loopId: 'loop-under-test',
+        task: 7,
+        maxRounds: 5,
+        reviewers: ['code-reviewer', 'security'],
+        models: {},
+        maxTaskMinutes: 600
+      }),
+      reviewRound: () => counter.round,
+      seedRound: (next: number) => {
+        counter.round = Math.max(counter.round, next)
+      }
+    } as unknown as TaskInput
+    const stubs = run.options.actions!
+    run.options.actions = Object.fromEntries(
+      Object.entries(stubs).map(([name, action]) => [
+        name,
+        async (context: Parameters<typeof action>[0]) => {
+          const result = script.steps?.[context.nodeId]?.(sink, counter) ?? (await action(context))
+          if (script.haltAt === context.nodeId) run.options.control!.halt('stop here')
+          return result
+        }
+      ])
+    )
+    const spawn = run.options.spawnFn!
+    run.options.spawnFn = (command, args, options) => {
+      const child = spawn(command, args, options)
+      if (run.calls.at(-1) !== 'spawn:develop') return child
+      world.advance(script.turnMs ?? 0)
+      const { stdin } = child
+      if (script.heldTurnMs === undefined || !stdin) return child
+      return {
+        ...child,
+        stdin: { write: () => {}, end: () => void setTimeout(() => stdin.end(), script.heldTurnMs) }
+      } as SpawnedProcessLike
+    }
+    if (script.history !== undefined)
+      run.options.lifecycle = {
+        recovery: {
+          prNumber: () => 70,
+          fetchLoopHistory: () => ({
+            rounds: Array.from({ length: script.history! }, (_, i) => ({
+              round: i + 1,
+              countsBySeverity: {},
+              confidence: null,
+              outcome: 'changes_requested'
+            })),
+            totalWallMs: 0,
+            totalFilesChanged: 0,
+            summaryUrl: null,
+            reviewGate: 'unknown'
+          }),
+          loopState: () => run.options.taskInput!.loopState,
+          readLaunch: () => ({ status: 'absent' }),
+          launchDeps: {} as never,
+          heldVerdict: () => null,
+          currentManifest: () => null
+        }
+      } as never
+    return { ...run, recorder, counter, head: repo.head }
+  }
+
+  const named = (world: ReturnType<typeof createRunLifecycleWorld>, name: string) =>
+    world
+      .events()
+      .filter((record) => eventNameOf(record) === name)
+      .sort((a, b) => Number(attributeOf(a, 'vinaya.seq')) - Number(attributeOf(b, 'vinaya.seq')))
+  const roundStarts = (world: ReturnType<typeof createRunLifecycleWorld>) =>
+    named(world, 'vinaya.round.started').map((record) => Number(attributeOf(record, 'vinaya.round.number')))
+  const developerTurns = (world: ReturnType<typeof createRunLifecycleWorld>) =>
+    named(world, 'vinaya.agent.started').filter((record) => attributeOf(record, 'vinaya.seat') === 'developer')
+
+  /** Round 1 is assessed, ends and asks for changes: the counter moves to 2, as the real handoff records it. */
+  const revision = (): Script['steps'] => {
+    let asked = false
+    return {
+      'assess-round': (sink, counter) => {
+        if (asked) return { exitCode: 0 }
+        asked = true
+        sink.log(ended(counter.round))
+        return { exitCode: 1 }
+      },
+      'build-revision-handoff': (_sink, counter) => {
+        if (counter.round > 1 || !asked) return { exitCode: 0 }
+        counter.round = 2
+        return { exitCode: 0, stderr: encodeExecutionRound({ round: 2, advancedBy: 'build-revision-handoff' }) }
+      }
+    }
+  }
+
+  test('a run paused in round 2 is continued with no second start of round 1, and its records carry round 2', async () => {
+    const world = createRunLifecycleWorld()
+    const first = process_(world, { steps: revision(), haltAt: 'build-revision-handoff' })
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    expect(roundStarts(world)).toEqual([1])
+    const recordsBefore = new Set(world.events().map((record) => attributeOf(record, 'vinaya.event.id')))
+
+    const second = process_(world, { runtimeDir: first.runtimeDir, turnMs: 121_000 })
+    await runEngine(second.options)
+    await second.recorder.drain()
+
+    expect(roundStarts(world).sort()).toEqual([1, 2])
+    const later = world.events().filter((record) => !recordsBefore.has(attributeOf(record, 'vinaya.event.id')))
+    const startedAt = later.findIndex((record) => eventNameOf(record) === 'vinaya.round.started')
+    expect(startedAt).toBeGreaterThanOrEqual(0)
+    const startSeq = Number(attributeOf(later[startedAt], 'vinaya.seq'))
+    const afterStart = later.filter(
+      (record) =>
+        attributeOf(record, 'vinaya.writer.id') === attributeOf(later[startedAt], 'vinaya.writer.id') &&
+        Number(attributeOf(record, 'vinaya.seq')) > startSeq &&
+        attributeOf(record, 'vinaya.round.number') !== undefined
+    )
+    expect(afterStart.length).toBeGreaterThan(0)
+    expect(new Set(afterStart.map((record) => attributeOf(record, 'vinaya.round.number')))).toEqual(new Set([2]))
+    // No record the continuing process wrote names round 1.
+    expect(later.filter((record) => attributeOf(record, 'vinaya.round.number') === 1)).toEqual([])
+  })
+
+  test('two rounds in one run: round 2 starts before its Developer turn, holds its starting commit and spans it', async () => {
+    const world = createRunLifecycleWorld()
+    const steps = revision()!
+    let assessments = 0
+    const run = process_(world, {
+      heldTurnMs: HELD_TURN,
+      steps: {
+        ...steps,
+        'assess-round': (sink, counter) => {
+          assessments += 1
+          // As the real assessment does: it names the round after the Developer's turn in it.
+          sink.log(event({ event: 'round_started', round: counter.round, base_head: run.head }))
+          if (assessments === 2) sink.log(ended(counter.round))
+          return steps['assess-round']!(sink, counter)
+        }
+      }
+    })
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    await run.recorder.drain()
+
+    expect(roundStarts(world)).toEqual([1, 2])
+    const second = named(world, 'vinaya.round.started')[1]
+    expect(attributeOf(second, 'vinaya.round.start_commit')).toBe(run.head)
+    const turns = developerTurns(world)
+    expect(turns).toHaveLength(2)
+    expect(Number(attributeOf(second, 'vinaya.seq'))).toBeLessThan(Number(attributeOf(turns[1], 'vinaya.seq')))
+    const milliseconds = (span: { startTimeUnixNano: string; endTimeUnixNano: string }) =>
+      Number((BigInt(span.endTimeUnixNano) - BigInt(span.startTimeUnixNano)) / 1_000_000n)
+    const turn = world
+      .spans()
+      .filter((s) => s.name === 'invoke_agent developer')
+      .sort((a, b) => Number(BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano)))[1]
+    expect(milliseconds(turn)).toBeGreaterThanOrEqual(HELD_TURN - 5)
+    expect(milliseconds(world.spans().find((s) => s.name === 'vinaya.round 2'))).toBeGreaterThanOrEqual(
+      milliseconds(turn)
+    )
+  })
+
+  test('a round that ended and goes back under its own number is started again when the Developer gets it', async () => {
+    const world = createRunLifecycleWorld()
+    let failed = false
+    const run = process_(world, {
+      steps: {
+        'run-live-checks': (sink, counter) => {
+          if (failed) return { exitCode: 0 }
+          failed = true
+          sink.log(ended(counter.round))
+          return { exitCode: 1 }
+        }
+      }
+    })
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    await run.recorder.drain()
+    expect(developerTurns(world)).toHaveLength(2)
+    expect(roundStarts(world)).toEqual([1, 1])
+  })
+
+  test('two Developer turns in a row within one open round give one start', async () => {
+    const world = createRunLifecycleWorld()
+    let sentBack = false
+    const run = process_(world, {
+      steps: {
+        'validate-developer-output': () => {
+          if (sentBack) return { exitCode: 0 }
+          sentBack = true
+          return { exitCode: 1 }
+        }
+      }
+    })
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    await run.recorder.drain()
+    expect(developerTurns(world)).toHaveLength(2)
+    expect(roundStarts(world)).toEqual([1])
+  })
+
+  test('a run continued after an approved round goes through to the ready push and starts no round at any step', async () => {
+    const world = createRunLifecycleWorld()
+    const state = initialLoopState({
+      loopId: 'loop-under-test',
+      task: 7,
+      maxRounds: 5,
+      reviewers: ['code-reviewer', 'security'],
+      models: {},
+      maxTaskMinutes: 600
+    })
+    const first = process_(world, {
+      haltAt: 'validate-reviewer-outputs',
+      steps: {
+        // The counter has already moved past the round the reviewers approved.
+        'validate-reviewer-outputs': (sink, counter) => {
+          sink.log(ended(counter.round))
+          counter.round = 2
+          return { exitCode: 0, stderr: encodeExecutionRound({ round: 2, advancedBy: 'build-revision-handoff' }) }
+        }
+      }
+    })
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    expect(roundStarts(world)).toEqual([1])
+
+    const second = process_(world, {
+      runtimeDir: first.runtimeDir,
+      steps: {
+        'assess-round': () => ({
+          exitCode: 0,
+          stdout: JSON.stringify({
+            seq: 1,
+            state: JSON.parse(executingActions.encodeLoopState(state)),
+            decision: { type: 'revise' },
+            events: [event({ event: 'stop_condition_met', round: 1, condition: 'green' })]
+          })
+        })
+      }
+    })
+    expect((await runEngine(second.options)).exitCode).toBe(0)
+    await second.recorder.drain()
+
+    expect(second.calls).not.toContain('spawn:develop')
+    // The continued leg restated its round for its readers, and the handle started none from it.
+    expect(second.emitted.filter((e) => (e as { event?: string }).event === 'round_started')).toHaveLength(1)
+    expect(roundStarts(world)).toEqual([1])
+  })
+
+  test('a new run has round 1 open before any turn, once, and a long first turn is alive in round 1', async () => {
+    const world = createRunLifecycleWorld()
+    const seenBeforeTurn: number[][] = []
+    const run = process_(world, {
+      turnMs: 121_000,
+      steps: {
+        'choose-start': () => {
+          seenBeforeTurn.push(roundStarts(world))
+          return { exitCode: 0 }
+        }
+      }
+    })
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    await run.recorder.drain()
+    expect(seenBeforeTurn).toEqual([[1]])
+    expect(roundStarts(world)).toEqual([1])
+    expect(attributeOf(named(world, 'vinaya.round.started')[0], 'vinaya.round.start_commit')).toBe(run.head)
+    const alive = named(world, 'vinaya.run.alive')
+    expect(alive.length).toBeGreaterThan(0)
+    expect(attributeOf(alive[0], 'vinaya.round.number')).toBe(1)
+  })
+
+  test('a new run numbered after two earlier rounds records no round 1: its first start is round 3', async () => {
+    const world = createRunLifecycleWorld()
+    const run = process_(world, { history: 2 })
+    await runEngine(run.options)
+    await run.recorder.drain()
+    expect(run.calls).toContain('spawn:develop')
+    expect(roundStarts(world)).toEqual([3])
   })
 })
