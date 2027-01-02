@@ -267,7 +267,7 @@ export { ToggleGroup, ToggleGroupItem, type ToggleGroupItemProps, type ToggleGro
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 export { Logo, type LogoProps } from './display/logo'
 export { Flex, type FlexProps } from './layout/flex'
-export { FRAME_BAND, Frame, FrameSurface, type FrameSize } from './frame'
+export { FRAME_BAND, Frame, FrameBar, FrameSurface, type FrameSize } from './frame'
 export { Heading } from './typography/heading'
 export {
   closeNavigationMenus,

@@ -11,7 +11,7 @@ export function askedAdvice(round: RoundView): Advice[] {
   return round.advice?.filter((entry) => entry.asked) ?? []
 }
 
-/** Trial: the Advisor, its check when one ran, and you, in plain words on one line. */
+/** The Advisor, its check when one ran, and the recorded decision, in plain words on one line. */
 export function AdviceTrail({
   advice,
   animated,
@@ -76,7 +76,7 @@ export function AdviceTrail({
   )
 }
 
-/** Trial: the same, cut to fit a round's box on the Clock view; the full words are its tooltip. */
+/** The same, cut to fit a round's box on the Clock view; the full words are its tooltip. */
 export function AdviceMark({
   advice,
   animated,

@@ -13,6 +13,7 @@ import {
   DescriptionItem,
   DescriptionList,
   Frame,
+  FrameBar,
   FrameSurface,
   Heading,
   STATUS_TABLE,
@@ -28,7 +29,6 @@ import { NextLink } from '../lib/next-link'
 import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 import type { BoardRow } from './board-clock'
-import { CONTAINER_MATERIAL, PLATE_TONE, textureClass } from '../lib/texture'
 import { RoundCard } from './round-card'
 import { countedTo, roundLasted, runningMs, taskTokens, tokenWords, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
@@ -175,12 +175,7 @@ function Picked({
         {taskSentence(task.title)}
       </Heading>
       <Tabs defaultValue='overview' className='flex min-w-0 flex-1 flex-col'>
-        <div
-          className={cn(
-            'sticky top-0 z-20 flex items-end justify-between gap-3 px-1.5 pt-1.5',
-            textureClass(CONTAINER_MATERIAL, PLATE_TONE)
-          )}
-        >
+        <FrameBar className='flex items-end justify-between gap-3 px-1.5 pt-1.5'>
           <TabsList aria-label='Task detail' className='flex-1'>
             <TabsTrigger value='overview'>Overview</TabsTrigger>
             {read ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
@@ -202,7 +197,7 @@ function Picked({
               {open}
             </Button>
           )}
-        </div>
+        </FrameBar>
         <TabsContent value='overview' className='mt-2 flex flex-col gap-2'>
           {/* the rounds, and beside them everything said about the task */}
           <div className='grid grid-cols-1 items-start gap-2 @min-[720px]/picked:grid-cols-[minmax(0,1fr)_21rem]'>
@@ -251,7 +246,7 @@ function Picked({
           </div>
         </TabsContent>
         {read ? (
-          <TabsContent value='terminal' className='mt-2 [&_[data-test-count]]:top-12'>
+          <TabsContent value='terminal' className='mt-2'>
             <FrameSurface plain className='min-w-0 p-3'>
               <TaskTerminal
                 repository={repository}
@@ -259,6 +254,7 @@ function Picked({
                 read={read}
                 embedded
                 flow
+                underBar
                 timeZone={task.timeZone}
               />
             </FrameSurface>

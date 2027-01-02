@@ -68,6 +68,18 @@ export function Frame({
   )
 }
 
+/** A row pinned to the top of a `textured` frame's scroll: it wears the band's material, so what scrolls under it is hidden. */
+export function FrameBar({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div
+      data-slot='frame-bar'
+      className={cn('sticky top-0 z-20', textureClass(CONTAINER_MATERIAL, PLATE_TONE), className)}
+    >
+      {children}
+    </div>
+  )
+}
+
 /**
  * A surface on a frame's band, for contents that bring none of their own: the container's material
  * (`CONTAINER_MATERIAL`), its corners running parallel to the frame's. A frame's band is plain, so what it holds is

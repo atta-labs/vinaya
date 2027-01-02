@@ -74,7 +74,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | Items with texts of very different length | `RowPanel` | `items`, `level` | `packages/ui/src/components/shared-lines.tsx` |
 | Separate cards in a row | `FootedCards` | `cards` (`fact` at the foot, `href` makes the card a link), `level` | `packages/ui/src/components/shared-lines.tsx` |
 | Several features at a glance | `ShowcaseGrid`, `ShowcaseTile` | `alive` on the grid; `size`, `href` on a tile | `packages/ui/src/components/showcase.tsx` |
-| Several surfaces read as one object | `Frame`, `FrameSurface` | `size` (`xs`, or the default) | `packages/ui/src/components/frame.tsx` |
+| Several surfaces read as one object | `Frame`, `FrameSurface`, `FrameBar` | `size` (`xs`, or the default); `textured` on a frame that is a whole pane, with `plain` surfaces and a `FrameBar` for a row pinned to its top | `packages/ui/src/components/frame.tsx` |
 | A command to run in a terminal | `TerminalCommand` | `command`, `size` | `packages/ui/src/components/terminal-command.tsx` |
 | One or more commands to copy, with a line of explanation | `CommandBand` | `commands` (`does` is the line), `heading`, `level`, `lead`, `link`, `aside` | `packages/ui/src/components/command-band.tsx` |
 | Code in a sentence, code in a block | `Code`, `CodeBlock` | — | `packages/ui/src/components/code.tsx` |
