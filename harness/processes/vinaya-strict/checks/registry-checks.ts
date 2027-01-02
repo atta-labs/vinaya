@@ -12,13 +12,13 @@
  * Rollout policy: G1 was report-only through its own rollout window; it
  * was flipped to blocking once the orphan backlog it existed to surface was
  * clean (0 findings against the real `enforcement.md` at the time of the
- * flip). G2 was report-only until its
- * entire remaining backlog was found not to be orphans at all — fourteen files were the
- * second physical form of an already-documented mechanism (`claimedCheckNames`
- * twin-form recognition, see `checkG2`'s own doc comment), and two more were
- * already `NON_GATE_BINS`-listed non-gate tooling — and flipped it to
- * blocking in the same task, on the same reasoning: a permanent `'info'`
- * finding on every run trains its readers to ignore it. G3–G6 are blocking
+ * flip). G2 was report-only until its backlog was closed: none of the
+ * remaining entries was an orphan. Fourteen files were the second physical
+ * form of an already-documented mechanism (`claimedCheckNames` twin-form
+ * recognition, see `checkG2`'s own doc comment), and two more were already
+ * `NON_GATE_BINS`-listed non-gate tooling. G2 was then flipped to blocking on
+ * the same reasoning: a permanent `'info'` finding on every run trains its
+ * readers to ignore it. G3–G6 are blocking
  * (`'fail'` on any violation). G7 is blocking too, and dormant (`'info'`, no
  * findings) when the caller has no enforcement map to hand it.
  */

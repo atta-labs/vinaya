@@ -211,8 +211,8 @@ describe('checkG2 + scaffold integration: a stub-bearing table stays loud', () =
 
     const result = checkG2(reparsed, candidateFiles)
     // The orphan half is now silent (implementation is present) — the
-    // placeholder half is what still reports it. G2 is blocking as of
-    // like G1 (was report-only/'info').
+    // placeholder half is what still reports it. G2 is blocking, like G1
+    // (it was report-only/'info').
     expect(result.status).toBe('fail')
     expect(result.findings.some((f) => f.reason.includes('placeholder'))).toBe(true)
   })
