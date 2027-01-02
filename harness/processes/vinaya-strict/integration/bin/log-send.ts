@@ -23,12 +23,8 @@ import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point.js'
 import { existsSync, readFileSync, readdirSync, realpathSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import {
-  assertSettingsValid,
-  loadConfig,
-  loadTrustAnchorConfigAsync,
-  resolveCiTrustAnchorProbeRef
-} from '../config/compose.js'
+import { assertSettingsValid, loadConfig, resolveCiTrustAnchorProbeRef } from '../config/compose.js'
+import { loadDefaultBranchSettingsAsync, logsOf, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { defaultRuntimeDir, repoSegment as sdkRepoSegment, resolveSettings } from '@attalabs/vinaya-log-sdk/writer'
 import { sendLocalCopy } from '@attalabs/vinaya-log-sdk/sender'
 import { printJson } from '@harness/kernel/effects/envelope.js'
@@ -141,23 +137,19 @@ export async function logSendCommand(args: string[]): Promise<void> {
   // `logs.url` is honoured directly; an unattended invocation (a script, CI)
   // goes through the trust-anchor gate, bounded by the identical deadline the
   // sink uses so the two can never disagree about where events go.
-  const localConfig = loadConfig()
+  const localSettings = settingsFrom(loadConfig())
   const unattended = isUnattendedProcess(process.env)
   const otlpAnchored = unattended || Boolean(process.env.GITHUB_ACTIONS || process.env.CI)
   const probe = resolveCiTrustAnchorProbeRef()
-  const trustAnchorConfig =
+  const trustAnchorSettings =
     unattended || (otlpAnchored && !probe)
-      ? await withDeadline(
-          loadTrustAnchorConfigAsync(undefined, { quiet: true }),
-          LOG_DESTINATION_ANCHOR_DEADLINE_MS,
-          null
-        )
+      ? await withDeadline(loadDefaultBranchSettingsAsync({ quiet: true }), LOG_DESTINATION_ANCHOR_DEADLINE_MS, null)
       : null
   const defaultFolder = join(await runtimeDirForRepoAsync(repo), 'logs')
   const repoRoot = repoRootSync()
   const destination = resolveLogDestinationFrom({
-    localConfig,
-    trustAnchorConfig: unattended ? trustAnchorConfig : null,
+    localSettings,
+    trustAnchorSettings: unattended ? trustAnchorSettings : null,
     unattended,
     env: process.env,
     defaultFolder,
@@ -185,8 +177,8 @@ export async function logSendCommand(args: string[]): Promise<void> {
           : 'this repository is configured to write log events to a local folder, not a server'
   const reason = serverReason ? `vinaya log send: no server destination to deliver to — ${serverReason}.` : undefined
   const address = resolveOtlpAddress({
-    localConfig,
-    trustAnchorConfig: probe ? null : trustAnchorConfig,
+    localSettings,
+    trustAnchorSettings: probe ? null : trustAnchorSettings,
     unattended,
     env: process.env
   })
@@ -195,9 +187,10 @@ export async function logSendCommand(args: string[]): Promise<void> {
     try {
       const sdk = !otlpAnchored && repoRoot ? resolveSettings({ repoRoot, repository }) : undefined
       if (sdk && !sdk.ok) throw new Error('SDK settings unavailable')
-      const settings = otlpAnchored ? trustAnchorConfig?.logs : (sdk?.settings.logs ?? localConfig?.logs)
+      const anchorLogs = trustAnchorSettings === null ? undefined : logsOf(trustAnchorSettings).logs
+      const settings = otlpAnchored ? anchorLogs : (sdk?.settings.logs ?? logsOf(localSettings).logs)
       const runtime = otlpAnchored
-        ? (trustAnchorConfig?.runtimeDir ?? defaultRuntimeDir(repository))
+        ? ((trustAnchorSettings?.get('runtimeDir') as string | undefined) ?? defaultRuntimeDir(repository))
         : sdk?.settings.runtimeDir
       const folder = localCopyFolder(
         (settings || undefined)?.folder,

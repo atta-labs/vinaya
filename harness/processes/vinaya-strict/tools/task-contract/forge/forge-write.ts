@@ -184,6 +184,7 @@ import {
 import { COMMANDS } from '@harness/workflow/integration/commands.js'
 import { CONFIG_REFERENCE } from '@harness/workflow/integration/config-reference.js'
 import { CORE_CHECK_RING, coreCheckRegistry } from '@harness/workflow/checks/registry'
+import { settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveChecks } from '@harness/kernel/gates/checks/resolver'
 import { defaultParallelism, runChecks } from '@harness/kernel/gates/checks/runner'
 import {
@@ -890,8 +891,8 @@ function checkForgeWrite(input: ForgeValidationInput): CheckError[] {
 
 function resolvedRegistry(): CheckSpec[] {
   const result = loadConfigChecked()
-  const configChecks = result.ok ? result.config?.checks : undefined
-  return resolveChecks(coreCheckRegistry(), configChecks).resolved.map((rc) => rc.spec)
+  const settings = result.ok ? settingsFrom(result.config) : undefined
+  return resolveChecks(coreCheckRegistry(), settings).resolved.map((rc) => rc.spec)
 }
 
 /**

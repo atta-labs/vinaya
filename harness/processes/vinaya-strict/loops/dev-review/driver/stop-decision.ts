@@ -201,6 +201,22 @@ export function classifyDriverError(err: unknown): DriverErrorClass {
   return 'other'
 }
 
+/**
+ * The error in `error`'s chain that is the code host refusing a request for its request limit, or `undefined`. A
+ * wrapper that names a failed read keeps the refusal as its `cause`, so the chain is read and not the outer error
+ * alone; an error another classifier names first (a sign-in, an agent's limit, a lost connection) ends the reading.
+ */
+export function forgeRateLimitErrorOf(error: unknown): Error | undefined {
+  let current = error
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    const errorClass = classifyDriverError(current)
+    if (errorClass === 'rate_limit') return current
+    if (errorClass !== 'other') return undefined
+    current = current.cause
+  }
+  return undefined
+}
+
 /** The pause a driver error ends a round with when no rule resolves it — today's row for every class. */
 export function pauseForDriverError(
   event: Extract<StopEvent, { kind: 'driver_error' }>

@@ -131,10 +131,9 @@ export function readConfig(root: string): ConfigRead {
 
 /** The runtime folder the repository's settings give it. */
 function runtimeDirOf(repository: LaunchRepository, team: TeamSettings, deps: ResolveDeps): string {
-  const runtimeDir = team.settings.get('runtimeDir') as string | undefined
   return resolveRuntimeDir({
     repo: repository.remote,
-    localConfig: { runtimeDir },
+    localSettings: team.settings,
     unattended: false,
     home: deps.home,
     repoRoot: repository.root

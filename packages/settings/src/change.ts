@@ -14,7 +14,9 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { applyEdits, findNodeAtLocation, type Node, parseTree } from 'jsonc-parser'
+// The package's `main` is a UMD file that asks for its own parts at run time, which a bundle no longer has: name the
+// ES module files, so that any bundle carries them.
+import { applyEdits, findNodeAtLocation, type Node, parseTree } from 'jsonc-parser/lib/esm/main.js'
 import type { Catalogue, Setting } from './entry.js'
 import { machineFilePath, type OpenOptions } from './open.js'
 import { isIgnoredByGit, isTrackedByGit, ownFileRoot } from './own-file.js'

@@ -161,15 +161,15 @@ function normalizeExecutable(outFile: string): void {
 }
 
 /**
- * `jsonc-parser`, the settings library's parser, names a UMD file as its `main`: that file asks for its own parts at
- * run time, which a bundle no longer has. Its ES module files are bundled instead.
+ * `jsonc-parser`, the settings library's parser, is a declared dependency, which would leave it external. The library
+ * imports its ES module files, which Node cannot load by themselves, so they are bundled.
  */
 const jsoncParserAsModules: Bun.BunPlugin = {
   name: 'jsonc-parser-as-modules',
   setup(builder) {
     const fromSettings = createRequire(join(pkgRoot, '..', '..', 'packages', 'settings', 'package.json'))
-    const entry = fromSettings.resolve('jsonc-parser').replace(/([\\/])umd([\\/])/, '$1esm$2')
-    builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({ path: entry }))
+    const entry = fromSettings.resolve('jsonc-parser/lib/esm/main.js')
+    builder.onResolve({ filter: /^jsonc-parser\/lib\/esm\/main\.js$/ }, () => ({ path: entry }))
   }
 }
 

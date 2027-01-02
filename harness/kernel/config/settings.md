@@ -1,6 +1,6 @@
 # The settings library
 
-`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's checks, git hooks and audits read through it ([below](#checks-git-hooks-and-audits)), and so do `vinaya config` and the Configuration screen ([below](#the-brain-and-the-website)); the readers described in [README.md](README.md) do not use it.
+`packages/settings` reads, explains and changes settings from a catalogue. It knows no setting of its own, depends only on `zod` and `jsonc-parser`, and never reads the current directory: a caller declares the settings and names the folder. Vinaya's checks, git hooks and audits read through it ([below](#checks-git-hooks-and-audits)), and so do `vinaya config`, the Configuration screen ([below](#the-brain-and-the-website)) and the Log, telemetry, run folders and check running ([below](#the-log-telemetry-run-folders-and-check-running)).
 
 ## The catalogue
 
@@ -71,6 +71,28 @@ The Vinaya process's checks, git hooks and audits ask for each setting by its na
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:if (group !== 'reviewPolicy') return setting -->
 These openings accept for a `reviewPolicy` setting what the configuration's schema accepts. A value only the review refuses stops the review, never a check that does not read it.
 
+## The Log, telemetry, run folders and check running
+
+<!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:export function settingsFrom(config: object | null): KernelSettings { -->
+The kernel knows only the harness and Log settings. `loader/config-provider.ts` opens the configuration the installed provider loaded, from its text, against those entries: `loadSettings`, `readSettingsIfValid` for Log recording, and `loadDefaultBranchSettings` with its asynchronous form. The log sink and its commands, the statistics place, the runtime folder and `resolveChecks` ask the result for each setting by name, and a function that took a loaded configuration takes such settings.
+
+<!-- VINAYA:CLAIM: harness/kernel/config/loader/config-provider.ts contains:}).map((setting) => ({ ...setting, schema: z.unknown() })) -->
+- The provider's loader has already chosen the file, refused a broken one and checked it against the process's composed schema, so these openings check no value again.
+- They read no file themselves and apply no own value, as these readers never did.
+- A default-branch read that gives nothing stays `null`, so it is never taken for a file with no settings.
+
+<!-- VINAYA:CLAIM: harness/kernel/log/run-recorder.ts contains:const SETTINGS_FILE = 'vinaya.config.json' -->
+<!-- VINAYA:CLAIM: harness/kernel/log/local-copy-writer.ts contains:resolveSettings -->
+`settings-readers.test.ts` scans these sources. Two still open the file themselves, to hash it: the pre-push failed-tests step and the run recorder.
+
+The Log SDK reads the settings for itself, with its own `resolveSettings`, because it is a package that works without the harness. Two of these sources use it, for `logs` and its parts and for `runtimeDir`: `local-copy-writer.ts`, which decides where records are written, and `log-send.ts`, which sends them from there. The scan fails if a third one does. Its answer can differ from the library's:
+
+- It reads `log.config.json` first. When that file exists, it does not read `vinaya.config.json`. The library does not read `log.config.json`.
+- It looks only in the repository root it is given, and searches no parent folder.
+- It has no machine-wide file.
+
+The process's `tools/follow-view.ts`, which is outside these sources, calls it too, to find the records it shows.
+
 ## The Brain and the website
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function openTeamText( -->
@@ -101,9 +123,9 @@ The caller passes the trusted opening its fetch of the default branch's file, wh
 
 ### How Vinaya fetches that copy
 
-<!-- VINAYA:CLAIM: harness/kernel/config/loader/default-branch-copy.ts contains:const args = ['api', endpoint, '--include', '-H', `If-None-Match: "${fingerprint}"`] -->
-<!-- VINAYA:CLAIM: harness/kernel/config/loader/default-branch-copy.ts contains:return answer?.status === 304 && answer.etag === fingerprint -->
-Vinaya's own fetches read through [default-branch-copy.ts](loader/default-branch-copy.ts), so that a file that has not changed is not downloaded again and does not count against the forge's hourly limit. This computer's copy is the file at `refs/remotes/origin/HEAD`, else the file in the checkout's root; there is none when the repository asked about is not that folder's `origin`, or git cannot say. The request names git's fingerprint of the copy's own bytes (`If-None-Match`), and the copy is returned only when the forge answers 304 with that same fingerprint as its `ETag`. An answer with the whole file gives that file. Any other answer, and having no copy, leads to the plain request, whose result and failures are the forge client's own.
+<!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:const args = ['api', endpoint, '--include', '-H', `If-None-Match: "${fingerprint}"`] -->
+<!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:return answer?.status === 304 && answer.etag === fingerprint -->
+Vinaya's own fetches read through `readDefaultBranchFile` in [config-loader.ts](loader/config-loader.ts), so that a file that has not changed is not downloaded again and does not count against the forge's hourly limit. This computer's copy is the file at `refs/remotes/origin/HEAD`, else the file in the checkout's root; there is none when the repository asked about is not that folder's `origin`, or git cannot say. The request names git's fingerprint of the copy's own bytes (`If-None-Match`), and the copy is returned only when the forge answers 304 with that same fingerprint as its `ETag`. An answer with the whole file gives that file. Any other answer, and having no copy, leads to the plain request, whose result and failures are the forge client's own.
 
 A local copy cannot stand in for that answer: a branch under review, a stale fetch or an edited file can each hold other content, and only the forge knows what its default branch holds now. Nothing about an answer is stored between reads. The pre-merge probe of one continuous-integration job reads a local ref instead, as before.
 

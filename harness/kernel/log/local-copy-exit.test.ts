@@ -1,3 +1,4 @@
+import { settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,7 +32,7 @@ function setup(extra: Partial<LogSinkOverrides> = {}) {
     outboxRoot: () => join(dir, 'outbox'),
     resolveLogDestination: () => ({ kind: 'folder', folder }),
     unresolvedLogDestination: () => ({ kind: 'folder', folder }),
-    readConfig: () => null,
+    readSettings: () => settingsFrom(null),
     home: () => dir,
     hostname: () => 'test-host',
     cwd: () => dir,

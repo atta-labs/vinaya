@@ -1086,6 +1086,39 @@ export function readPauseState(root: string, task: number): PauseState | null {
   }
 }
 
+/** The id a held pause's answer is looked up under: its own, else the natural id of its task, round and head. */
+export function escalationIdOfPause(held: Pick<PauseState, 'task' | 'round' | 'head' | 'escalationId'>): string {
+  return held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
+}
+
+/** The held pause's own answer as `read` finds it, or null: none recorded, or only one an earlier pause was given. */
+export function answerOfPause<T extends { consumedAt?: string }>(
+  held: PauseState,
+  read: (task: number, escalationId: string) => T | null
+): T | null {
+  const answer = read(held.task, escalationIdOfPause(held))
+  return answer !== null && answersPause(held, answer) ? answer : null
+}
+
+/**
+ * The ruling ordinal a ruling must pass to answer `held`, given the one the record under its id was raised under. A
+ * pause with no record of its own shares that id with an earlier pause, whose record is older: there the rulings
+ * created before the pause began count too, so a ruling spent or posted for the earlier pause answers nothing.
+ */
+export async function rulingBaselineOfPause(
+  held: PauseState,
+  recorded: number,
+  readAround: (
+    target: { pr: number } | { issue: number },
+    pausedAt: string
+  ) => { atPause: number } | Promise<{ atPause: number }>
+): Promise<number> {
+  if (held.escalationId !== undefined) return recorded
+  const pr = escalationPrOf(held)
+  const { atPause } = await readAround(pr === null ? { issue: held.task } : { pr }, held.pausedAt)
+  return Math.max(recorded, atPause)
+}
+
 /**
  * Whether a resolution read under a held pause's id is that pause's own answer. A pause written with no escalation id
  * is read under its natural id, which an earlier pause at the same head may have been answered under.
@@ -1661,12 +1694,16 @@ export function reraiseSpentEscalation(
   root: string,
   held: PauseState,
   escalationId: string,
-  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot),
+  /** For a pause with no record of its own: the ordinal its new record is raised under. */
+  rulingOrdinal?: number
 ): string | null {
   const escalation = readEscalation(deps, held.task, escalationId)
   const resolution = readResolution(deps, held.task, escalationId)
   if (escalation.status !== 'ok' || resolution.status !== 'ok') return null
-  if (!resolutionPredatesPause(escalation.value, resolution.value)) return null
+  // A pause with no record of its own stands under an earlier pause's id, whose record is older than that answer.
+  const ownRecord = answersPause(held, resolution.value)
+  if (ownRecord && !resolutionPredatesPause(escalation.value, resolution.value)) return null
   // Claimed before the pause is read, so the read and the replacement stand under one claim: a caller that claimed
   // earlier can no longer write under its own, and one that claims later refuses the write below.
   const acquired = acquireOwnership(deps, held.task, `dev-review-loop:${held.task}:escalation:${escalationId}`)
@@ -1689,6 +1726,16 @@ export function reraiseSpentEscalation(
   const { version: _version, kind: _kind, task: _task, ...facts } = escalation.value
   const record = writeEscalation(deps, held.task, acquired.epoch, {
     ...facts,
+    // The earlier pause's record names its own facts; a pause with no record takes the held ones.
+    ...(ownRecord
+      ? {}
+      : {
+          reason: held.reason,
+          detail: held.detail,
+          pr: escalationPrOf(held),
+          agent: held.agent ?? facts.agent,
+          ...(rulingOrdinal === undefined ? {} : { rulingOrdinal })
+        }),
     escalationId,
     recordedAt: new Date().toISOString()
   })

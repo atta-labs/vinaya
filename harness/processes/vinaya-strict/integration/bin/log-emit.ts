@@ -26,7 +26,8 @@ import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point.js'
 import { EMIT_USAGE, readFields } from '@attalabs/vinaya-log-sdk'
 import { join } from 'node:path'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { loadConfig, loadTrustAnchorConfigAsync } from '../config/compose.js'
+import { loadDefaultBranchSettingsAsync, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
+import { loadConfig } from '../config/compose.js'
 import { emitCustomEvent, type EmitCustomEventResult } from '@harness/kernel/log/client/log-custom.js'
 import {
   LOG_DESTINATION_ANCHOR_DEADLINE_MS,
@@ -73,19 +74,15 @@ async function resolveDestinationKindReal(): Promise<ResolvedLogDestination['kin
   // Recording off writes nothing, whatever the settings name as a destination.
   if (processLocalCopyPlace(await repositoryReal()) === undefined) return 'none'
   const repo = await resolveRepo()
-  const localConfig = loadConfig()
+  const localSettings = settingsFrom(loadConfig())
   const unattended = isUnattendedProcess(process.env)
-  const trustAnchorConfig = unattended
-    ? await withDeadline(
-        loadTrustAnchorConfigAsync(undefined, { quiet: true }),
-        LOG_DESTINATION_ANCHOR_DEADLINE_MS,
-        null
-      )
+  const trustAnchorSettings = unattended
+    ? await withDeadline(loadDefaultBranchSettingsAsync({ quiet: true }), LOG_DESTINATION_ANCHOR_DEADLINE_MS, null)
     : null
   const defaultFolder = join(await runtimeDirForRepoAsync(repo), 'logs')
   return resolveLogDestinationFrom({
-    localConfig,
-    trustAnchorConfig,
+    localSettings,
+    trustAnchorSettings,
     unattended,
     env: process.env,
     defaultFolder,

@@ -17,7 +17,7 @@ import { repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { ghApiGetAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { type AsyncForgeRunner, timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
-import { readDefaultBranchFile } from '@harness/kernel/config/loader/default-branch-copy'
+import { readDefaultBranchFile } from '@harness/kernel/config/loader/config-loader'
 import { readPullRequestConversation } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'

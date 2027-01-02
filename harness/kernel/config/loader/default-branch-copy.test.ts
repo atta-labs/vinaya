@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readDefaultBranchFile, readDefaultBranchFileAsync } from './default-branch-copy'
+import { readDefaultBranchFile, readDefaultBranchFileAsync } from './config-loader'
 import { answer, defaultBranchWorld, encode, fingerprint, REPO } from './default-branch-copy-world'
 
 const FILE = 'vinaya.config.json'
