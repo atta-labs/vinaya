@@ -48,7 +48,7 @@ Checks run **together**. The runner keeps at most as many running as the machine
 
 ### Time limit
 
-A check that declares no `timeoutMs` has **30 seconds**. At its limit the runner sends SIGTERM to the check's whole process group, and SIGKILL two seconds later to whatever is left. The two dispatch checks declare a longer limit, `PRIOR_TRANCHE_CHECK_TIMEOUT_MS`, because they may read the forge twice with a wait between.
+A check that declares no `timeoutMs` has **30 seconds**. At its limit the runner sends SIGTERM to the check's whole process group, and SIGKILL two seconds later to whatever is left. The two dispatch checks declare a longer limit, `PRIOR_TRANCHE_CHECK_TIMEOUT_MS`, because they may read the forge twice with a wait between. `surface-scope` declares a far longer one, `GENERATED_OUTPUT_REPLAY_BUDGET_MS` (65 minutes), because it runs the repository's generators again.
 
 ### What each outcome means
 
@@ -86,9 +86,9 @@ A variable outside this list is absent, even when the check reads it. `VINAYA_CO
 5. **Add its name to the tests that list every check:** `registry-env.test.ts` and `repo-root-resolution.test.ts` in `../integration/gates/checks/`, and `log-entry-paths.test.ts` in `../integration/log/client/`.
 6. **Update the tests that pin a kind of check,** when yours is one: `own-workflow.test.ts` for `ownWorkflow`; `sweeps-declare-include.test.ts` for a `scope: 'full'` check that reads the doctrine folder, which must also declare `include`.
 7. **Add a row to the enforcement map,** with `product` as its audience and the program's path as its implementation. Raise the row counts in `../tools/registry-parse.test.ts`, `../integration/gates/checks/markdown-table.test.ts` and, for a ring 0 row, `../artifacts/docs/node-route.test.ts`.
-8. **For a ring 0 row, add the program to `.vinaya/g7-exemptions.json`** with its reason, unless it writes to the Log itself.
+8. **For a ring 0 row, add the program to `.vinaya/g7-exemptions.json`** with its reason, unless it writes to the Log itself. Then update `registry-gates.test.ts`, which pins the number of ring 0 programs, the number of them that reach the Log, the number of exemptions and every exemption with its reason.
 9. **Update the package snapshot:** `bun scripts/package-compat/facts.ts --write`. The CLI build bundles every file in `bin/` without being told.
-10. **Update the public pages:** `apps/vinaya-portal/src/content/checks.ts`, the gate pages under `apps/vinaya-portal/src/content/docs-tree/`, and the check counts they and the checks page state.
+10. **Update the public site** under `apps/vinaya-portal/src/`: the row in `content/checks.ts` and the gate pages in `content/docs-tree/`. The counts are written by hand, both the total and the count of each group, in those pages and also in `app/(site)/docs/_lib/portal-docs.ts`, `app/(site)/docs/(guide)/process/checks/` (`page.tsx`, `ChecksCatalog.tsx`) and `app/(site)/harness/dev-review-loop/page.tsx`. Search the folder for the old number.
 11. **Change `../loops/dev-review/loop.md` in the same branch.** `.vinaya/doc-owners` binds `registry.ts` to it.
 12. **Write a changeset.** The check ships in the published CLI. The `changeset-coverage` check does not ask for one, because these files sit outside the package's own folder.
 
