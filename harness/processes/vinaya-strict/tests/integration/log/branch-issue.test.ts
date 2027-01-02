@@ -350,7 +350,7 @@ describe('log-sink — the task of a tranche branch', () => {
     writeFileSync(
       probe,
       `import { resolveBranchIssue } from ${JSON.stringify(BRANCH_ISSUE_MODULE)}\n` +
-        "console.log(JSON.stringify(await resolveBranchIssue(process.argv[2] as string, {}, 'acme/widget')))\n"
+        "console.log(JSON.stringify(await resolveBranchIssue(process.argv[2] as string, {}, 'acme/widget', 30_000)))\n"
     )
     const run = spawnSyncBudgeted(
       'bun',

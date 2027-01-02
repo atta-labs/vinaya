@@ -75,7 +75,8 @@ async function issueForTrancheTask(
   tranche: string,
   taskId: string,
   cwd: string,
-  repo: string | null
+  repo: string | null,
+  deadlineMs: number
 ): Promise<number | null> {
   let stdout: string
   try {
@@ -89,7 +90,7 @@ async function issueForTrancheTask(
     stdout = await queryBranchTasksByLabel(`vinaya/tranche:${tranche}`, TRANCHE_ISSUE_LIST_LIMIT, {
       cwd,
       repo,
-      timeoutMs: LOG_CONTEXT_LOOKUP_DEADLINE_MS
+      timeoutMs: deadlineMs
     })
   } catch {
     return null
@@ -137,10 +138,15 @@ async function issueForTrancheTask(
  */
 type BacklogConfirmation = 'confirmed' | 'denied' | 'unknown'
 
-async function confirmBacklogIssue(issue: number, cwd: string, repo: string | null): Promise<BacklogConfirmation> {
+async function confirmBacklogIssue(
+  issue: number,
+  cwd: string,
+  repo: string | null,
+  deadlineMs: number
+): Promise<BacklogConfirmation> {
   let stdout: string
   try {
-    stdout = await queryBranchTaskNumber(issue, { cwd, repo, timeoutMs: LOG_CONTEXT_LOOKUP_DEADLINE_MS })
+    stdout = await queryBranchTaskNumber(issue, { cwd, repo, timeoutMs: deadlineMs })
   } catch (err) {
     // `gh` exits non-zero for both "no such Issue" and "I could not ask" —
     // only its own message tells them apart, and only the first is a denial.
@@ -172,11 +178,16 @@ async function confirmBacklogIssue(issue: number, cwd: string, repo: string | nu
  * none. Async throughout (`execFileAsync`, never `execFileSync`) — the same
  * no-synchronous-spawn rule the sink's shared context already holds
  * (`tests/lib/log-sink-no-sync-spawn.test.ts`).
+ *
+ * `deadlineMs` bounds each child and defaults to the sink's own deadline; a
+ * test of what is asked and answered passes a longer one, so a loaded machine
+ * does not turn its answer into `null`.
  */
 export async function resolveBranchIssue(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
-  repo: string | null = null
+  repo: string | null = null,
+  deadlineMs: number = LOG_CONTEXT_LOOKUP_DEADLINE_MS
 ): Promise<number | null> {
   let branch: string
   try {
@@ -185,7 +196,7 @@ export async function resolveBranchIssue(
         encoding: 'utf8',
         // Same rule as the `gh` read below: the child dies with the
         // deadline rather than outliving the answer.
-        timeout: LOG_CONTEXT_LOOKUP_DEADLINE_MS,
+        timeout: deadlineMs,
         killSignal: 'SIGKILL'
       })
     ).stdout.trim()
@@ -207,7 +218,7 @@ export async function resolveBranchIssue(
   const named = branch === 'HEAD' ? (env.GITHUB_HEAD_REF ?? '') : branch
   const ref = taskRefFromBranch(named)
   if (ref === null) return null
-  if (ref.kind === 'tranche') return await issueForTrancheTask(ref.tranche, ref.taskId, cwd, repo)
+  if (ref.kind === 'tranche') return await issueForTrancheTask(ref.tranche, ref.taskId, cwd, repo, deadlineMs)
   // `'unknown'` keeps the branch's own number: see `confirmBacklogIssue`.
-  return (await confirmBacklogIssue(ref.issue, cwd, repo)) === 'denied' ? null : ref.issue
+  return (await confirmBacklogIssue(ref.issue, cwd, repo, deadlineMs)) === 'denied' ? null : ref.issue
 }
