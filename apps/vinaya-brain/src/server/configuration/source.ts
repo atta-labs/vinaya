@@ -14,7 +14,7 @@ import {
   resolveLocalStop
 } from '@harness/workflow/integration/config/compose.ts'
 import { createGitHubConfigReader, type SourceDeps, type TeamSettings } from '@vinaya/configuration/reading'
-import { openRootSettings } from '../../../../../harness/processes/vinaya-strict/integration/config/read-settings.ts'
+import { openRootSettings } from '@harness/workflow/integration/config/read-settings.ts'
 import type { LaunchRepository } from '../repositories.ts'
 
 /**

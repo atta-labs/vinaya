@@ -117,7 +117,7 @@ import {
   readCodexTurnOutput
 } from '../driver/turn-result.js'
 import { assertSettingsValid, loadConfig } from '@harness/workflow/integration/config/compose.js'
-import { VINAYA_SETTINGS } from '../../../integration/config/catalogue.js'
+import { VINAYA_SETTINGS } from '@harness/workflow/integration/config/catalogue.js'
 import { DISPATCHED_SESSION_MARKERS } from '../run-control/planner-seat.js'
 import {
   RUN_AREA_DIRNAMES,

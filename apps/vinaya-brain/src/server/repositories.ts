@@ -2,10 +2,7 @@ import { join } from 'node:path'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
 import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
 import { GLOBAL_CONFIG_PATH } from '../../../../harness/processes/vinaya-strict/integration/config/compose.ts'
-import {
-  openRootSettings,
-  type TeamSettings
-} from '../../../../harness/processes/vinaya-strict/integration/config/read-settings.ts'
+import { openRootSettings, type TeamSettings } from '@harness/workflow/integration/config/read-settings.ts'
 import {
   credentialVarNames,
   type LaunchRepository,

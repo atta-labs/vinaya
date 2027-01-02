@@ -1,5 +1,5 @@
 import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
-import { VINAYA_SETTINGS } from '../../../integration/config/catalogue'
+import { VINAYA_SETTINGS } from '@harness/workflow/integration/config/catalogue'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { cycleFindings, type IssueReading } from '@harness/workflow/tools/plan-draft/check'
 import { deriveTranche } from '@harness/workflow/tools/task-contract/derive-tranche'

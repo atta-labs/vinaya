@@ -8,20 +8,42 @@ import { createCatalogue, defineSetting } from '@attalabs/vinaya-settings'
 import { VINAYA_CATALOGUE } from '@harness/workflow/integration/config/catalogue-all'
 import { readVinayaSettings } from '@harness/workflow/integration/config-command'
 import { z } from 'zod'
-import { createConfigurationRoute } from '../../../apps/vinaya-brain/src/server/configuration/route'
-import { createTeamConfigReader } from '../../../apps/vinaya-brain/src/server/configuration/source'
-import {
-  findingsPlaceOf,
-  readConfig,
-  resolveBrainRepositories,
-  statisticsPlaceOf
-} from '../../../apps/vinaya-brain/src/server/repositories'
-import { createLiveConfiguration } from '../../../apps/vinaya-portal/src/lib/live/configuration'
 import type { ConfigurationAnswer, SettingValue } from './answer'
 import { createGitHubConfigReader, openTeamText, readingsOf } from './reading'
 import { configurationParts } from './settings'
 
 const REPOSITORY = resolve(import.meta.dir, '../../..')
+
+// The two web apps' readers, named as the tests run: a package does not depend on an app that depends on it.
+type Repository = { root: string; remote: { owner: string; repo: string } }
+type Fetching = { fetch: () => Promise<Response> }
+type Brain = {
+  createConfigurationRoute: (deps: object) => (req: IncomingMessage, res: ServerResponse) => Promise<void>
+  createTeamConfigReader: (deps: Fetching) => (repository: Repository) => Promise<unknown>
+  readConfig: (root: string) => { ok: boolean; message?: string }
+  resolveBrainRepositories: (repositories: Repository[]) => { source: unknown }[]
+  statisticsPlaceOf: (repository: Repository) => unknown
+  findingsPlaceOf: (repository: Repository) => unknown
+}
+type Website = {
+  createLiveConfiguration: (deps: Fetching) => () => Promise<ConfigurationAnswer>
+  recordsBase: (server: undefined, team: string) => string
+}
+
+const load = async <T>(...files: string[]): Promise<T> =>
+  Object.assign({}, ...(await Promise.all(files.map((file) => import(join(REPOSITORY, 'apps', file))))))
+const brain = await load<Brain>(
+  'vinaya-brain/src/server/configuration/route',
+  'vinaya-brain/src/server/configuration/source',
+  'vinaya-brain/src/server/repositories'
+)
+const website = await load<Website>(
+  'vinaya-portal/src/lib/live/configuration',
+  'vinaya-portal/src/lib/live/log-reading'
+)
+const { createConfigurationRoute, createTeamConfigReader, readConfig, resolveBrainRepositories } = brain
+const { statisticsPlaceOf, findingsPlaceOf } = brain
+const { createLiveConfiguration } = website
 const TEAM = {
   factoryMode: true,
   batch: { maxCapacity: 3 },
@@ -200,10 +222,7 @@ describe('a broken file', () => {
   })
 
   it('stops the website', async () => {
-    // named as it runs: the page's build maps one of its imports, which this package's types do not
-    const page = '../../../apps/vinaya-portal/src/lib/live/log-reading'
-    const { recordsBase } = (await import(page)) as { recordsBase: (server: undefined, team: string) => string }
     expect((await createLiveConfiguration({ fetch: answering(BROKEN) })()).state).toBe('not-read')
-    expect(() => recordsBase(undefined, BROKEN)).toThrow('not valid JSON')
+    expect(() => website.recordsBase(undefined, BROKEN)).toThrow('not valid JSON')
   })
 })
