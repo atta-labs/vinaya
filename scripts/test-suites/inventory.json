@@ -549,6 +549,33 @@
       "reason": "The preview test starts the ignored-build script and the preview program as their own processes, outside any import."
     },
     {
+      "id": "selection-safety-workflow",
+      "kind": "config",
+      "paths": [".github/workflows/selection-safety.yml"],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": [
+            "scripts/test-suites/independence-check.test.ts",
+            "harness/processes/vinaya-strict/integration/log/client/log-entry-paths.test.ts"
+          ]
+        }
+      ],
+      "reason": "Each reads the nightly selection safety workflow from disk and asserts its jobs and steps."
+    },
+    {
+      "id": "nightly-report-program",
+      "kind": "spawn",
+      "paths": ["scripts/ci/nightly-report.ts"],
+      "readers": [
+        {
+          "kind": "code",
+          "tests": ["scripts/test-suites/independence-check.test.ts"]
+        }
+      ],
+      "reason": "The nightly report cases start the reporter as its own process against a scripted gh."
+    },
+    {
       "id": "test-independence-workflow",
       "kind": "config",
       "paths": [".github/workflows/test-independence.yml"],
