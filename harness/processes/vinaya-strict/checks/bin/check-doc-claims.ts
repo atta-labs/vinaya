@@ -33,13 +33,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { checkDocClaims } from '../../tools/doc-claim'
 import { DOCTRINE_REPO_PATHS } from '../../tools/doctrine/doctrine-map'
-import { loadConfig } from '../../integration/config/compose'
+import { checkoutSettings } from '../../integration/config/read-settings'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 
 const CHECK_NAME = 'doc-claims'
 
 /** The configured doctrine folder, swept in full; unset, the sweep is the doctrine map's source paths. */
-const DOCTRINE_ROOT = loadConfig()?.proseGates?.doctrineRoot
+const DOCTRINE_ROOT = checkoutSettings().get('proseGates.doctrineRoot') as string | undefined
 
 /** The apps and packages pathspecs the standalone documentation verifier sweeps for its doc-claim bindings. */
 const SOURCE_PATHSPECS = ['apps/*.ts', 'apps/*.md', 'harness/*.ts', 'harness/*.md', 'packages/*.ts', 'packages/*.md']

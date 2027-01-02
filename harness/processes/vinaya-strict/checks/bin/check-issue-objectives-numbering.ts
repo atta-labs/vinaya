@@ -16,7 +16,7 @@
 
 import { checkIssueObjectives } from '../../tools/task-contract/issue-validation'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
-import { loadConfig, resolveGateCutovers } from '../../integration/config/compose'
+import { checkoutGateCutovers } from '../../integration/config/read-settings'
 import { readIssueCheckEnv } from '../issue-check-env'
 
 const CHECK_NAME = 'issue-objectives-numbering'
@@ -27,7 +27,7 @@ function main(): void {
 
   // An absent `gateCutovers.objectivesSinceIssue` resolves to `null` (no
   // cutover — grade every Issue from 1, O1); this repo restates its own (O2).
-  const { objectivesSinceIssue } = resolveGateCutovers(loadConfig())
+  const { objectivesSinceIssue } = checkoutGateCutovers()
   const result = checkIssueObjectives(body, issueNumber, objectivesSinceIssue)
   if (result.status === 'pass') process.exit(0)
 
