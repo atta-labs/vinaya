@@ -57,12 +57,7 @@ export function ConfigurationNote({
             <ul className='m-0 list-none p-0'>
               {mine.map((setting) => (
                 <li key={setting.id} className='flex flex-wrap items-center gap-x-2'>
-                  <Button
-                    variant='link'
-                    size='sm'
-                    className='h-auto px-0 py-1 underline underline-offset-4 max-lg:min-h-11'
-                    onClick={() => onPick(setting.id)}
-                  >
+                  <Button variant='link-underlined' size='text' onClick={() => onPick(setting.id)}>
                     {setting.name}
                   </Button>
                   <Text as='span' size='sm' tone='foreground'>

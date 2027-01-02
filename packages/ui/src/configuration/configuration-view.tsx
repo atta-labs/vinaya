@@ -161,6 +161,18 @@ export function ConfigurationView({
     window.addEventListener('scroll', look, { passive: true })
     return () => window.removeEventListener('scroll', look)
   }, [section.id])
+  // each view draws its own switch, so the one the keyboard was on is gone once the view changes: focus moves to its heir
+  const page = useRef<HTMLDivElement>(null)
+  const switched = useRef(false)
+  const onView = (next: string) => {
+    switched.current = true
+    onJson(next === 'json' ? 'page' : null)
+  }
+  useEffect(() => {
+    if (!switched.current) return
+    switched.current = false
+    page.current?.querySelector<HTMLElement>('[data-slot="toggle-group"] [aria-checked="true"]')?.focus()
+  }, [json])
   // a setting of another page is reached once that page is open
   const waiting = useRef<string | null>(null)
   const pick = (setting: string, to: string) => {
@@ -216,7 +228,7 @@ export function ConfigurationView({
           </div>
           {parts()}
         </div>
-        <div className='flex min-w-0 flex-1 flex-col'>
+        <div ref={page} className='flex min-w-0 flex-1 flex-col'>
           <ReadingBar
             shown={scrolled}
             title={part.name}
@@ -250,7 +262,7 @@ export function ConfigurationView({
                 title={section.title}
                 line='The lines of the file that this page reads.'
                 file={linesOf(answer.file ?? {}, ids)}
-                toggle={<ViewSwitch value='json' onChange={(next) => onJson(next === 'json' ? 'page' : null)} />}
+                toggle={<ViewSwitch value='json' onChange={onView} />}
               />
             ) : (
               <>
@@ -276,18 +288,18 @@ export function ConfigurationView({
                               count={mine || can.length}
                             />
                             <Button
-                              variant='ghost'
-                              size='icon'
+                              variant='quiet'
+                              size='icon-touch'
                               aria-label={`About your own values in ${each.title}`}
                               onClick={() => setOwn(each)}
-                              className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
+                              className='-my-3 shrink-0'
                             >
                               <Info aria-hidden />
                             </Button>
                           </span>
                         )}
                         <span className='ml-auto flex items-center gap-2'>
-                          <ViewSwitch value='list' onChange={(next) => onJson(next === 'json' ? 'page' : null)} />
+                          <ViewSwitch value='list' onChange={onView} />
                           <span className='hidden md:flex'>
                             <ReadOnlySign />
                           </span>
@@ -326,7 +338,7 @@ export function ConfigurationView({
       </div>
       <Sheet open={menu} onOpenChange={setMenu}>
         <SheetContent side='left' data-unlit='' className='gap-0 p-0'>
-          <SheetTitle className='border-b border-border px-6 py-4'>Configuration</SheetTitle>
+          <SheetTitle variant='bar'>Configuration</SheetTitle>
           <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>{parts(() => setMenu(false))}</div>
         </SheetContent>
       </Sheet>

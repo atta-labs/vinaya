@@ -50,11 +50,11 @@ export function SettingRow({
                 {setting.name}
               </Text>
               <Button
-                variant='ghost'
-                size='icon'
+                variant='quiet'
+                size='icon-touch'
                 aria-label={`About: ${setting.name}`}
                 onClick={onAbout}
-                className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
+                className='-my-3 shrink-0'
               >
                 <Info aria-hidden />
               </Button>

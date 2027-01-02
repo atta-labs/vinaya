@@ -59,13 +59,24 @@ function SheetHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return <div data-slot='sheet-header' className={cn('flex flex-col gap-0.5 p-4', className)} {...props} />
 }
 
-function SheetTitle({ className, ...props }: Ariakit.DialogHeadingProps) {
+function SheetTitle({
+  className,
+  variant = 'default',
+  ...props
+}: Ariakit.DialogHeadingProps & {
+  /** `bar`: the title stands on its own line over a rule, above a list that scrolls. */
+  variant?: 'default' | 'bar'
+}) {
   return (
     <Ariakit.DialogHeading
       data-slot='sheet-title'
       // biome-ignore lint/a11y/useHeadingContent: Ariakit renders the children into this element
       render={<h2 />}
-      className={cn('font-serif text-base font-medium text-foreground', className)}
+      className={cn(
+        'font-serif text-base font-medium text-foreground',
+        variant === 'bar' && 'border-b border-border px-6 py-4',
+        className
+      )}
       {...props}
     />
   )
