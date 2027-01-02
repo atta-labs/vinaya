@@ -117,7 +117,7 @@ interface ReasonedPath {
 }
 interface Inventory {
   schemaVersion: number
-  normativeDesign: { title: string; revision: number; url: string; sections: string[] }
+  normativeDesign: { title: string; revision: number; authority: string; sections: string[] }
   loopSpec: string
   baseline: {
     revision: string
@@ -783,6 +783,13 @@ describe('standalone dev-review loop invariant map (O3: every behavior classifie
 const specText = (rel: string) => readFileSync(join(REPO_ROOT, rel), 'utf8')
 
 describe('standalone dev-review loop invariant map (one normative revision, everywhere)', () => {
+  it('the register names the state-machine specification in the repository as the design authority', () => {
+    expect(inventory.normativeDesign.authority).toBe(
+      'harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md'
+    )
+    expect(existsSync(join(REPO_ROOT, inventory.normativeDesign.authority))).toBe(true)
+  })
+
   it('the register and the invariant, state-machine and capability-matrix specifications state the same revision', () => {
     const specs = Object.fromEntries(DESIGN_SPECS.map((p) => [p, specText(p)]))
     expect(revisionDisagreements(inventory.normativeDesign.revision, specs)).toEqual([])

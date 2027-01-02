@@ -4,6 +4,8 @@ Status: draft
 
 The evaluation program (`harness/kernel/evals/dev-review-evaluation-program.md`) defines four harness ports — Task, Trial, Grader, Report — and the statistics reported over them (its §3, §7, §8, §9 and §11). This file describes the code that implements those contracts and estimators, `harness/kernel/evals/contracts.ts` and `harness/kernel/evals/estimators.ts`, the module registry the program's §6 requires, `harness/kernel/evals/registry.ts`, and the trial staging and contamination test its §11 requires, `harness/kernel/evals/staging.ts` and `harness/kernel/evals/contamination.ts`, and the process-neutral layer G — `neutral-case.ts`, `neutral-outcomes.ts`, `generic-graders.ts` and `banned-terms.ts` in the same directory, with `vinaya-renderer.ts` mapping it to and from the Vinaya process. Vocabulary is the evaluation program's §3, used exactly.
 
+That file is the authority for the evaluation program. `harness/kernel/evals/dev-review-evaluation-program.provenance.json` names it as such and keeps the earlier source title and revision as history, and `harness/kernel/evals/dev-review-evaluation-program-mirror.test.ts` checks the name, the byte count and the digests.
+
 Nothing here runs an agent or decides acceptance. Those come later; this layer gives them typed values to exchange, pure functions to compute what a report shows, and a clean, proven-isolated workspace for each trial.
 
 ## Not shipped

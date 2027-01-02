@@ -226,7 +226,8 @@ export function parsePlanReview(value: unknown): PlanReviewValidation {
 export function bindingErrors(review: PlanReview, binding: PlanReviewBinding): string[] {
   const errors: string[] = []
   const fingerprint = draftFingerprint(binding.draft)
-  if (review.draftFingerprint !== fingerprint) {
+  const value = fingerprint.slice(fingerprint.indexOf(':') + 1)
+  if (review.draftFingerprint !== fingerprint && review.draftFingerprint !== value) {
     errors.push(
       `draftFingerprint: the answer is bound to ${review.draftFingerprint}, the judged draft is ${fingerprint}`
     )
@@ -403,7 +404,7 @@ export function findingErrors(review: PlanReview, binding: PlanReviewBinding): s
 /**
  * The controller's whole acceptance check, in order: the shape (a finding about a question outside the
  * six is a shape failure), the binding, the findings' references, completeness, then every piece of evidence.
- * Only `ok: true` is a review.
+ * Only `ok: true` is a review, and it holds the draft's full fingerprint even when the answer left out the prefix.
  */
 export function validatePlanReview(value: unknown, binding: PlanReviewBinding): PlanReviewValidation {
   const parsed = parsePlanReview(value)
@@ -417,7 +418,7 @@ export function validatePlanReview(value: unknown, binding: PlanReviewBinding): 
   if (incomplete.length > 0) return { ok: false, reason: 'incomplete', errors: incomplete }
   const unverified = evidenceSetErrors(review, binding)
   if (unverified.length > 0) return { ok: false, reason: 'unverified', errors: unverified }
-  return { ok: true, review }
+  return { ok: true, review: { ...review, draftFingerprint: draftFingerprint(binding.draft) } }
 }
 
 export type PlanVerdict = 'approved' | 'not_approved'

@@ -7,8 +7,8 @@ const mirrorPath = join(import.meta.dir, 'dev-review-evaluation-program.md')
 const manifestPath = join(import.meta.dir, 'dev-review-evaluation-program.provenance.json')
 
 type Manifest = {
-  sourceUrl: string
-  sourceDocumentId: string
+  authorityFile: string
+  sourceTitle: string
   revision: number
   chunks: { commentId: number; bytes: number; sha256: string }[]
   totalBytes: number
@@ -21,11 +21,10 @@ const mirror = readFileSync(mirrorPath)
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 describe('developer-review evaluation program mirror', () => {
-  it('pins the source identity and revision', () => {
-    expect(manifest.sourceUrl).toBe(
-      'https://linear.app/attalabs/document/tech-spec-developer-review-evaluation-program-768283062392'
-    )
-    expect(manifest.sourceDocumentId).toBe('535a4392-b658-4c92-835a-4b8f2d2830d4')
+  it('names the repository file as the authority and keeps the source title and revision', () => {
+    expect(manifest.authorityFile).toBe('harness/kernel/evals/dev-review-evaluation-program.md')
+    expect(join(import.meta.dir, '..', '..', '..', manifest.authorityFile)).toBe(mirrorPath)
+    expect(manifest.sourceTitle).toBe('Tech spec — Developer-review evaluation program')
     expect(manifest.revision).toBe(16)
   })
 

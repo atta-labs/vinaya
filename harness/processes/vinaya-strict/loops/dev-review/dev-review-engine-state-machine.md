@@ -4,8 +4,10 @@ Status: draft
 
 Scope: the final, provider-neutral state model, transitions, terminal
 outcomes, node contracts, human-handoff contract, cancellation behavior, and
-effect-once boundaries for the Engine-backed developer-review workflow (Linear
-"Tech spec — Developer-review on Vinaya Engine", revision 17, section 16). This
+effect-once boundaries for the Engine-backed developer-review workflow. This
+file is the authority for the Engine design; it carries forward revision 17,
+section 16, of the earlier "Tech spec — Developer-review on Vinaya Engine",
+named here as history. This
 is the TARGET contract production execution must satisfy. It does not
 implement that execution, does not assess provider or runtime capabilities,
 and does not alter the loop — `harness/processes/vinaya-strict/loops/dev-review/loop.md` remains the
