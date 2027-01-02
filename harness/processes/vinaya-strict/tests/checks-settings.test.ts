@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { plannerExtraDomains } from '../integration/config/read-settings'
 
 const PROCESS = join(import.meta.dir, '..')
 const CHECKS = join(PROCESS, 'checks')
@@ -336,4 +337,27 @@ try { read.trustedPrincipals() } catch (error) { process.stdout.write(error.name
     const { stdout } = await run(w, [script])
     expect(stdout).toContain('PrincipalsUnresolvedError')
   })
+})
+
+describe('the planner takes the extra domains as written', () => {
+  const domainsOf = (text: string | null) => {
+    const folder = mkdtempSync(join(tmpdir(), 'vinaya-planner-domains-'))
+    try {
+      if (text !== null) writeFileSync(join(folder, 'vinaya.config.json'), text)
+      return plannerExtraDomains(folder)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }
+
+  it('keeps them when another setting is not valid', () => {
+    expect(domainsOf('{"principals":5,"blastRadius":{"extraDomains":["migrations",1]}}')).toEqual(['migrations'])
+  })
+
+  it.each([null, '{', '[]', '{"blastRadius":3}', '{"blastRadius":{"extraDomains":"x"}}'])(
+    'adds none for %s',
+    (text) => {
+      expect(domainsOf(text)).toEqual([])
+    }
+  )
 })

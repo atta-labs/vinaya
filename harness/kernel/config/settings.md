@@ -49,15 +49,19 @@ The five `reviewPolicy` entries accept only what `resolveReviewPolicy` accepts, 
 
 ## Checks, git hooks and audits
 
-The Vinaya process's checks, git hooks and audits ask for each setting by its name, through the openings of `integration/config/read-settings.ts`. None of them opens or parses the settings file itself. `scripts/ci/base-guard.ts` and `scripts/ci/config-probe.ts` stay as they are. The generated-output proof still parses the copy of the file that git holds at a ref.
+The Vinaya process's checks, git hooks and audits ask for each setting by its name, through the openings of `integration/config/read-settings.ts`. None of them opens or parses the settings file itself, apart from two kernel helpers they call, which read it as written: `computeVerificationContext` hashes its `prePush` group to decide whether a test result can be reused, and `installedHookDir` reads `managed` to find the hook folder. `scripts/ci/base-guard.ts` and `scripts/ci/config-probe.ts` stay as they are. The generated-output proof still parses the copy of the file that git holds at a ref.
 
+<!-- VINAYA:CLAIM: harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts contains:const config = json('vinaya.config.json') -->
+<!-- VINAYA:CLAIM: harness/kernel/gates/local-gate-control.ts contains:export function installedHookDir(repoRoot: string): HookDir { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutSettings(): UntrustedSettings { -->
 - **A setting of the checkout** comes from `checkoutSettings`. The configuration's composition first refuses a broken file in one line, with the rules that join settings, and a check writes that line as one check error. A caller that words its own refusal takes `checkedCheckoutSettings`. A locked setting's bad value in a person's own file stops nothing: only then is the default branch asked for the locks.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function teamFileSettings(): UntrustedSettings { -->
 - `teamFileSettings` reads the team's file alone, as the documentation gate does: with none, every default.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:return openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text }) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutCopyAt(folder: string): Settings | null { -->
-- **The checkout's copy of a protected setting.** Some gates grade by the checkout's `gateCutovers`, and some scripts by its `principals`. `checkoutGateCutovers` and `checkoutCopyAt` give them that copy. `checkoutCopyAt` reads the file of one folder, never one above it nor the machine-wide one; the scripts' `principals` and `blastRadius.extraDomains` come through it.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function checkoutCopyAt(folder: string): CheckoutCopy | null { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function plannerExtraDomains(folder: string): string[] { -->
+- **The checkout's copy of a protected setting.** Some gates grade by the checkout's `gateCutovers`, and some scripts by its `principals`. `checkoutGateCutovers` and `checkoutCopyAt` give them that copy. `checkoutCopyAt` reads the file of one folder, never one above it nor the machine-wide one; the scripts' `principals` and the extra collision domains of a forge write come through it. The copy answers only those names and is not a `Settings`, so no caller that decides a merge can take it.
+- **The planner's extra collision domains** come from `plannerExtraDomains`, which takes the list as written: a bad value elsewhere in the file does not remove them.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function readDefaultBranch( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/read-settings.ts contains:export function trustedPrincipals( -->
 - **A setting of the default branch** comes from `readDefaultBranch`, or `trustedPrincipals` for `principals`. Each keeps what its caller does when the read fails: a fallback to the defaults, a refusal, or, for `principals`, no answer at all.

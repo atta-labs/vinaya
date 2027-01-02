@@ -3,6 +3,8 @@
  * openings gives. Each keeps what its caller does today with a missing file, a broken one and a default branch that
  * does not answer, which the configuration's composition (`compose.ts`) decides.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { InvalidConfigError, type TrustAnchorFetcher } from '@harness/kernel/config/loader/config-loader.js'
 import {
   createCatalogue,
@@ -14,6 +16,7 @@ import {
   type UntrustedSettings
 } from '@attalabs/vinaya-settings'
 import { openSettingsText, openTrustedSettingsText } from '@attalabs/vinaya-settings/text'
+import { z } from 'zod'
 import type { GateCutovers } from '../../tools/task-contract/gate-cutovers'
 import { VINAYA_CATALOGUE } from './catalogue-all.js'
 import {
@@ -102,22 +105,56 @@ export function teamFileSettings(): UntrustedSettings {
   return repoLocalConfigDir() === null ? openSettingsText(READ_CATALOGUE, { team: null }) : checkoutSettings()
 }
 
+/** The settings the gates and scripts grade by the checkout. */
+type CheckoutCopyName = 'principals' | 'blastRadius.extraDomains' | `gateCutovers.${keyof GateCutovers}`
+
 /**
- * A copy of the team's file of the checkout that answers for every setting, those of the default branch too: for the
- * gates that grade by the checkout.
+ * What the checkout's copy answers. It is not `Settings`: a pull request controls the checkout, so the copy cannot be
+ * handed to a caller that decides a merge.
  */
-function checkoutCopy(config: VinayaConfig | null): Settings {
+export type CheckoutCopy = { get: (name: CheckoutCopyName) => unknown }
+
+/** A copy of the team's file of the checkout, for the gates that grade by the checkout. */
+function checkoutCopy(config: VinayaConfig | null): CheckoutCopy {
   const text = JSON.stringify(config ?? {})
-  return openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text })
+  const settings = openTrustedSettingsText(READ_CATALOGUE, { team: text, defaultBranch: text })
+  return { get: (name) => settings.get(name) }
 }
 
 /**
  * `checkoutCopy` of the file in `folder` itself, never one above it nor the machine-wide one: `null` when there is
  * none, and `InvalidConfigError` when it cannot be used.
  */
-export function checkoutCopyAt(folder: string): Settings | null {
+export function checkoutCopyAt(folder: string): CheckoutCopy | null {
   const config = readTeamConfigAt(folder)
   return config === null ? null : checkoutCopy(config)
+}
+
+const EXTRA_DOMAINS = 'blastRadius.extraDomains'
+
+/** The one setting the planner reads, taken as written: nothing else in the file can refuse it. */
+const EXTRA_DOMAINS_CATALOGUE = createCatalogue({ ...VINAYA_CATALOGUE.files, lockList: undefined }, [
+  { ...(VINAYA_CATALOGUE.settings.get(EXTRA_DOMAINS) as Setting), schema: z.unknown() }
+])
+
+/**
+ * The planner's extra collision domains: the strings of the list in `folder`'s own file, whatever the rest of that file
+ * holds. A file that is missing, cannot be read or is not JSON adds none.
+ */
+export function plannerExtraDomains(folder: string): string[] {
+  let text: string
+  try {
+    text = readFileSync(join(folder, EXTRA_DOMAINS_CATALOGUE.files.teamFile), 'utf-8')
+  } catch {
+    return []
+  }
+  try {
+    const extra = openSettingsText(EXTRA_DOMAINS_CATALOGUE, { team: text }).get(EXTRA_DOMAINS)
+    return Array.isArray(extra) ? extra.filter((domain): domain is string => typeof domain === 'string') : []
+  } catch (error) {
+    if (error instanceof SettingsError) return []
+    throw error
+  }
 }
 
 /** The gate cutovers as the checkout declares them; `null` for one it does not. */
