@@ -200,6 +200,8 @@ export type RanView = {
 export type TaskView = {
   task: number
   title: string | null
+  /** Set while nothing has run the task: it is starting, or its start failed. Absent for every other task. */
+  start?: 'starting' | 'failed'
   /** Start-record fields, optional on earlier version-one frames. */
   trackerUrl?: string | null
   tracker?: string | null
@@ -468,6 +470,7 @@ function isTask(v: unknown): v is TaskView {
     isRecord(v) &&
     isInt(v.task) &&
     isNullableText(v.title) &&
+    (v.start === undefined || v.start === 'starting' || v.start === 'failed') &&
     (v.trackerUrl === undefined || isNullableText(v.trackerUrl)) &&
     (v.tracker === undefined || isNullableText(v.tracker)) &&
     (v.group === undefined || isNullableText(v.group)) &&

@@ -42,7 +42,7 @@ describe('vinaya new role (scaffold round-trip)', () => {
     expect(validation.contract.title.length).toBeGreaterThan(0)
     expect(typeof validation.contract.order).toBe('number')
 
-    // The scaffold must resolve as ADDITIVE, not just parse — task 6's real
+    // The scaffold must resolve as ADDITIVE, not just parse — the resolver's real
     // contract, not a copy of it.
     const result = resolveRoles([], { 'acme/qa-lead': { key: 'acme/qa-lead', validation } })
     expect(result.failures).toEqual([])

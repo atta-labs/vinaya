@@ -25,10 +25,10 @@ const commandsFor = (settings: Settings, event: string): string[] =>
 const TRANSCRIPT = `$CLAUDE_PROJECT_DIR/${CLAUDE_STOP_HOOK_SCRIPT_PATH}`
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 
-// Task 3 (#397): a repo that ran `vinaya init` before the Claude Code Stop
+// A repo that ran `vinaya init` before the Claude Code Stop
 // hook existed has a `claude`-selected manifest with no record of either
 // Stop-hook artifact and neither file on disk — exactly the shape that made
-// PR #396's token rows read `—/—/—` (`resolveMeteringCapability` had no
+// a PR report's token rows read `—/—/—` (`resolveMeteringCapability` had no
 // transcript pointer to find because nothing ever wrote one). `vinaya
 // upgrade` must retrofit both artifacts the same way `init` would on a
 // fresh install, and record them so a second run — and `doctor` — see them

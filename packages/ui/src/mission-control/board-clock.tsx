@@ -241,7 +241,7 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
 /** The facts of one task beside its track: what the Line view's row says. */
 function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; onOpen: Open }) {
   const { task, repository, repositoryId } = row
-  const title = taskSentence(task.title)
+  const title = taskSentence(task.title, task.task)
   const sources = task.sources ?? []
   return (
     <div className='grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3'>

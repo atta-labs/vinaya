@@ -61,7 +61,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true })
 })
 
-/** A runtime directory holding task 7's run directory and its progress directory. */
+/** A runtime directory holding a task's run directory and its progress directory. */
 function runtimeWithProgress(): { runtime: string; dir: string } {
   const runtime = join(base, 'runtime')
   const dir = join(runtime, 'engine-runs', '7', 'progress')

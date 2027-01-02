@@ -1670,6 +1670,42 @@ describe('runTask: the record of a start', () => {
     expect(records).toEqual([[{ tranche: 'plan', n: 2, issue: 480 }, null]])
   })
 
+  it.each([
+    ['a task of a plan', { tranche: 'plan', n: 2, agent: 'claude' } as const, { tranche: 'plan', n: 2, issue: 480 }],
+    ['a single task', { issue: 480, agent: 'claude' } as const, { issue: 480 }]
+  ])('hands the title the read of the branch gives to the record, for %s', async (_name, input, subject) => {
+    const records: unknown[] = []
+    let reads = 0
+    await runTask(
+      input,
+      deps({
+        ...prepared,
+        prepareIssueTask: prepared.prepareTask,
+        taskHold: () => null,
+        developerBranchFor: () => {
+          reads += 1
+          return { branch: 'task/issue-480', title: 'A task with a title' }
+        },
+        recordStart: (of, refusal) => void records.push([of, refusal])
+      })
+    )
+    expect(records).toEqual([[{ ...subject, title: 'A task with a title' }, null]])
+    expect(reads).toBe(1)
+  })
+
+  it('records a start without a title when the read of the branch gives none', async () => {
+    const records: unknown[] = []
+    await runTask(
+      { tranche: 'plan', n: 2, agent: 'claude' },
+      deps({
+        ...prepared,
+        developerBranchFor: async () => ({ branch: 'task/plan/2' }),
+        recordStart: (subject, refusal) => void records.push([subject, refusal])
+      })
+    )
+    expect(records).toEqual([[{ tranche: 'plan', n: 2, issue: 480 }, null]])
+  })
+
   it('a record that cannot be written changes nothing about the run', async () => {
     const result = await runTask(
       { tranche: 'plan', n: 2, agent: 'claude' },

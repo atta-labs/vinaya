@@ -22,7 +22,7 @@ type Issue = { key: string; reviews: RunSummary[]; work: RunSummary[]; firstMs: 
 export const isVibeWork = (run: RunSummary): boolean =>
   run.seats.length > 0 && run.seats.every((seat) => seat.seat === 'developer')
 
-/** The Issue number a reference names: a review names `owner/repo#12`, a merge `12`. */
+/** The Issue number a reference names: a review names it with the repository in front, a merge by the number alone. */
 const issueOf = (workRef: string): string => /(\d+)$/.exec(workRef)?.[1] ?? workRef
 
 const startOf = (run: RunSummary): number => (run.startedAt.known ? Date.parse(run.startedAt.value) : Number.NaN)
