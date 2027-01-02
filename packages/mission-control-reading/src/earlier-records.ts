@@ -73,22 +73,26 @@ function namesTask(record: OtelRecord): boolean {
   return typeof reference === 'string' && TASK_REFERENCE.test(reference) && !isSessionRecord(record)
 }
 
-/** The traces to read, the one with the newest record first. */
+/**
+ * The traces to read, the one with the newest record first. A run whose newest records are merge records alone is not
+ * one: the job that records a merge writes it on a run of its own, which has no earlier record and never a start.
+ */
 function unstartedRuns(newest: readonly unknown[], decode: Decode): string[] {
-  const runs = new Map<string, { last: number; started: boolean; named: boolean }>()
+  const runs = new Map<string, { last: number; started: boolean; named: boolean; worked: boolean }>()
   newest.forEach((document, index) => {
     for (const record of decode(document)) {
       const trace = record.traceId.toLowerCase()
       if (!TRACE_ID.test(trace)) continue
-      const run = runs.get(trace) ?? { last: index, started: false, named: false }
+      const run = runs.get(trace) ?? { last: index, started: false, named: false, worked: false }
       run.last = index
       run.started ||= record.name === E.runStarted
       run.named ||= namesTask(record)
+      run.worked ||= record.name !== E.changeMerged
       runs.set(trace, run)
     }
   })
   return [...runs]
-    .filter(([, run]) => run.named && !run.started)
+    .filter(([, run]) => run.named && run.worked && !run.started)
     .sort(([, a], [, b]) => b.last - a.last)
     .map(([trace]) => trace)
 }
@@ -140,7 +144,6 @@ export async function readEarlierRecords(options: {
   const results: (RunRead | undefined)[] = []
   let next = 0
   let ignored = false
-  let understood = false
 
   async function readNext(): Promise<void> {
     const index = next++
@@ -150,11 +153,10 @@ export async function readEarlierRecords(options: {
     const result = await readRun(selected[index] as string).catch((): RunRead => ({ kind: 'failed' }))
     results[index] = result
     if (result.kind === 'ignored') ignored = true
-    else if (result.kind !== 'failed') understood = true
   }
 
-  // One run at a time until an answer shows that the server takes the parameter, so a server that does not is asked once.
-  while (next < selected.length && !ignored && !understood) await readNext()
+  // The first run is asked for alone, so a server that answers it without knowing the parameter is asked once.
+  if (selected.length > 0) await readNext()
   await Promise.all(
     Array.from({ length: EARLIER_AT_ONCE }, async () => {
       while (next < selected.length && !ignored) await readNext()

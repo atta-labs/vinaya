@@ -417,28 +417,74 @@ describe('a task whose run started before the newest records', () => {
   })
 
   test('is read the same by two feeds, whatever order the answers arrive in', async () => {
-    const { documents, stretch } = await threeLongRuns()
-    const feedWith = (delay: (call: number) => number) => {
+    const long: string[][] = []
+    for (const task of [31, 32, 33, 34]) long.push(await runOf(task, twoRounds))
+    const started = await runOf(35)
+    const documents = [...long.flatMap((run) => run.slice(0, -2)), ...started, ...long.flatMap((run) => run.slice(-2))]
+    const feedWith = async (delays: number[]) => {
       let calls = 0
+      const answered: string[] = []
       const route = recordsRoute(documents, undefined, {
         before: async (trace) => {
-          if (trace !== null) await Bun.sleep(delay(calls++))
+          if (trace === null) return undefined
+          await Bun.sleep(delays[calls++] ?? 0)
+          answered.push(trace)
           return undefined
         }
       })
-      return createServerFeed({
+      const opening = await createServerFeed({
         url: URL_OF_LOG,
         readHeaders: {},
         env: {},
         fetchImpl: route.fetchImpl,
-        stretch,
-        earlier: { runs: 2 }
+        stretch: started.length + 8,
+        earlier: { runs: 3 }
       }).open()
+      return { opening, answered }
     }
-    const first = await feedWith((call) => call * 10)
-    const second = await feedWith((call) => (3 - call) * 10)
-    expect(second.records).toEqual(first.records)
-    expect(second.limits).toEqual(first.limits)
+    // The first run is asked for alone; the other two are open together and answer in opposite orders.
+    const first = await feedWith([0, 5, 60])
+    const second = await feedWith([0, 60, 5])
+    const [alone, early, late] = first.answered as [string, string, string]
+    expect(second.answered).toEqual([alone, late, early])
+    expect(second.opening.records).toEqual(first.opening.records)
+    expect(second.opening.limits).toEqual(first.opening.limits)
+  })
+
+  test('costs no request for the run that only records its merge', async () => {
+    const mergeOf = async (task: number) =>
+      (await runOf(task, (log) => log.change.merged())).filter((document) => document.includes('vinaya.change.merged'))
+    const long = await runOf(41, twoRounds)
+    const started = await runOf(42)
+    const documents = [
+      ...long.slice(0, -2),
+      ...started,
+      ...long.slice(-2),
+      ...(await mergeOf(41)),
+      ...(await mergeOf(42))
+    ]
+    const over = await opened(documents, { stretch: started.length + 4, earlier: { runs: 1 } })
+    expect(over.route.traced.map((request) => request.trace)).toEqual([traceOf(long[0] as string)])
+    expect(over.snapshot().partialTasks).toEqual([])
+    expect(kindsOf(over)).toEqual(['opening-limited'])
+  })
+
+  test('whose first request fails has the others asked for several at a time', async () => {
+    const { documents, stretch, traces } = await threeLongRuns()
+    let open = 0
+    let most = 0
+    const route = recordsRoute(documents, undefined, {
+      before: async (trace) => {
+        if (trace === null) return undefined
+        most = Math.max(most, ++open)
+        await Bun.sleep(5)
+        open -= 1
+        return trace === traces[2] ? 500 : undefined
+      }
+    })
+    const over = await opened(documents, { stretch, route })
+    expect(most).toBe(2)
+    expect(over.snapshot().partialTasks).toEqual([23])
   })
 })
 
