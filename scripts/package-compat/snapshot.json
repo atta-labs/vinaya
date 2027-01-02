@@ -870,7 +870,7 @@
             "CustomEventSchema": ["sha256:69bde04441976c520bd265e5e47561cb01d0d84e4ea1325719cfc7e6d4fbb44e"],
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
-            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: number"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
             "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
@@ -2047,6 +2047,37 @@
             "sendLocalCopy": ["function sendLocalCopy(options: SendLocalCopyOptions): Promise<LocalCopyReport>;"]
           }
         },
+        "./settings-catalogue": {
+          "symbols": [
+            "LOG_SETTINGS",
+            "LogSetting",
+            "absolutePathSchema",
+            "isAbsolutePath",
+            "logsValueSchema",
+            "otlpUrlSchema"
+          ],
+          "runtimeExports": [
+            "LOG_SETTINGS",
+            "absolutePathSchema",
+            "isAbsolutePath",
+            "logsValueSchema",
+            "otlpUrlSchema"
+          ],
+          "declarations": {
+            "LOG_SETTINGS": [
+              "const LOG_SETTINGS: { readonly folder: LogSetting<string | undefined>; readonly url: LogSetting<string | undefined>; readonly otlpUrl: LogSetting<string | undefined>; readonly otlpHeaders: LogSetting<Record<string, string> | undefined>; readonly headers: LogSetting<Record<string, string> | undefined>; readonly readHeaders: LogSetting<Record<string, string> | undefined>; readonly keepDays: LogSetting<number>; readonly keepUnsentDays: LogSetting<number>; readonly sendSeconds: LogSetting<number>; readonly events: LogSetting<CustomEventDeclarations | undefined>; readonly logs: LogSetting<false | { url?: string | undefined; otlp?: { url: string; headers?: Record<string, string> | undefined; } | undefined; events?: unknown; headers?: Record<string, string> | undefined; folder?: string | undefined; readHeaders?: Record<string, string> | undefined; keepDays?: number | undefined; keepUnsentDays?: number | undefined; sendSeconds?: number | undefined; } | undefined>; }"
+            ],
+            "LogSetting": [
+              "type LogSetting<T> = { /** The dotted path of the setting inside a settings file. */ name: string; help: string; group: string; schema: z.ZodType<T, z.ZodTypeDef, unknown>; /** The value when no file sets one; `undefined` when there is none. */ default: T; /** * The team's file in the checkout. A caller that runs unattended also reads the default branch's copy and honours a * destination, or a header, only as both copies give it. */ readFrom: 'checkout'; machineFile: 'may-set'; ownFile: { may: 'nothing'; }; writtenBy: 'team'; public: boolean; };"
+            ],
+            "absolutePathSchema": [
+              "const absolutePathSchema: (label: string) => z.ZodEffects<z.ZodString, string, string>"
+            ],
+            "isAbsolutePath": ["function isAbsolutePath(path: string): boolean;"],
+            "logsValueSchema": ["sha256:707ebbe2ae483471e3a102359381cdd1896e6350a4951bdcdaef15d220844da6"],
+            "otlpUrlSchema": ["const otlpUrlSchema: z.ZodString"]
+          }
+        },
         "./writer": {
           "symbols": [
             "ActionVerified",
@@ -2187,7 +2218,7 @@
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
             "ConnectOptions": ["sha256:430997fa83ac5fac4fc8b2dc8f00a547b35e4a8dc2a65c150aa7c32061a17155"],
-            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: number"],
             "EndRound": [
               "type EndRound = EndOptions & { filesChanged?: number; linesAdded?: number; linesRemoved?: number; outcome?: string; };"
             ],
@@ -2391,6 +2422,8 @@
         "dist/sender-entry.js",
         "dist/sender/send.d.ts",
         "dist/sender/send.js",
+        "dist/settings-catalogue.d.ts",
+        "dist/settings-catalogue.js",
         "dist/writer-entry.d.ts",
         "dist/writer-entry.js",
         "dist/writer/agent.d.ts",
@@ -2471,6 +2504,7 @@
         "src/reader/trust.ts",
         "src/sender-entry.ts",
         "src/sender/send.ts",
+        "src/settings-catalogue.ts",
         "src/writer-entry.ts",
         "src/writer/agent.ts",
         "src/writer/attributes.ts",
