@@ -150,6 +150,7 @@
         "scripts/ci/mutate-changes.test.ts",
         "scripts/ci/safety-check.test.ts",
         "scripts/ci/site-preview.test.ts",
+        "scripts/ci/site-publish.test.ts",
         "scripts/test-suites/real-replay.test.ts",
         "scripts/test-suites/alias-readers.test.ts",
         "scripts/marker-rewrite/rewrite-open-threads.test.ts",
@@ -547,6 +548,18 @@
         }
       ],
       "reason": "The preview test starts the ignored-build script and the preview program as their own processes, outside any import."
+    },
+    {
+      "id": "site-publish-files",
+      "kind": "config",
+      "paths": [".github/workflows/site-publish.yml"],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": ["scripts/ci/site-publish.test.ts"]
+        }
+      ],
+      "reason": "The publication test reads the publication workflow from disk."
     },
     {
       "id": "selection-safety-workflow",

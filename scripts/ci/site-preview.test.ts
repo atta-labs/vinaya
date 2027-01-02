@@ -241,9 +241,9 @@ describe('which branches Vercel builds', () => {
     return matched.length === 0 || matched.some(([, on]) => on)
   }
 
-  it('builds main and preview branches, and no other', () => {
-    expect(['main', 'preview/12'].filter(builds)).toEqual(['main', 'preview/12'])
-    expect(['task/a/1', 'task/issue-5', 'changeset-release/main'].filter(builds)).toEqual([])
+  it('builds the branch site and preview branches, and not the default branch or any other', () => {
+    expect(['site', 'preview/12'].filter(builds)).toEqual(['site', 'preview/12'])
+    expect(['main', 'task/a/1', 'task/issue-5', 'changeset-release/main'].filter(builds)).toEqual([])
   })
 })
 
@@ -265,7 +265,11 @@ describe("Vercel's ignored-build script", () => {
     expect(ignored('preview/12')).toEqual({ exitCode: 1, asked: null })
   })
 
-  it('asks the same program as before for main', () => {
+  it('always builds the branch site, without asking anything else', () => {
+    expect(ignored('site')).toEqual({ exitCode: 1, asked: null })
+  })
+
+  it('asks the same program as before for any other branch', () => {
     expect(ignored('main')).toEqual({
       exitCode: 7,
       asked: 'VERCEL=1 --yes turbo-ignore@2.11.9 @vinaya/portal --fallback=HEAD^'

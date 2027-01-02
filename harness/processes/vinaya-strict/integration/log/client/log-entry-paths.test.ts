@@ -238,7 +238,9 @@ const workflowWithoutProducers = [
   'workflow:test-independence.yml:report:Install dependencies',
   "workflow:test-independence.yml:report:Report the night on the check's Issue",
   'workflow:statistics-read-ahead.yml:read:Ask until the figures are whole',
-  'workflow:site-preview.yml:preview:Start a preview when the change is visible'
+  'workflow:site-preview.yml:preview:Start a preview when the change is visible',
+  'workflow:site-publish.yml:publish:Install dependencies',
+  'workflow:site-publish.yml:publish:Publish the site when it changed'
 ] as const
 
 const checkNames = [
@@ -456,9 +458,9 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    // The site's preview step and the two nightly report jobs' steps hold GitHub's token only, so they reach no Log
-    // server.
-    expect(noProducer).toHaveLength(151)
+    // The site's preview and publication steps and the two nightly report jobs' steps hold GitHub's token only, so
+    // they reach no Log server.
+    expect(noProducer).toHaveLength(153)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })

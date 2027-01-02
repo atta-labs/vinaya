@@ -11,6 +11,18 @@ Two more files hold that start. Read both before designing, drawing or building 
 
 For design work handed to a helper, Claude Code has the `portal-designer` agent, which starts with three skills loaded. Any other agent starts by reading the same three skills, in this order: `ui-design-page`, `ui-use-library`, `ui-new-component`. The last two are linked below.
 
+## When a merge reaches the site
+
+A push to `main` deploys nothing by itself. The job `.github/workflows/site-publish.yml` pushes the branch `site`, which Vercel builds as the public site, when a file the site is built from changed since the commit the site shows: a visible file (below), a file the site's code imports directly or through others, or the root's lockfile or build configuration. Never push `site` by hand. Any other merge deploys nothing.
+
+A publication that Vercel refuses, cancels, fails or leaves without an end is tried again by the next merge and once an hour. The first one opens an Issue labelled `site-publish-failed` with the commit and Vercel's words; the publication that succeeds is noted there, and closing it is a person's act. When the Issue says Vercel made a preview, the Vercel project's production branch is not `site`.
+
+To publish the newest commit of `main` by hand, whatever changed:
+
+```
+gh workflow run site-publish.yml
+```
+
 ## Previews
 
 A push to a pull request's branch deploys nothing. The job `.github/workflows/site-preview.yml` starts a preview of the newest commit when the pull request is not a draft, comes from this repository and changes a visible file: one below `apps/vinaya-portal/src`, `apps/vinaya-portal/public` or the `src` folder of `@vinaya/cms`, `configuration`, `mission-control`, `mission-control-reading`, `statistics`, `statistics-reading` or `ui`; this app's `next.config.ts`, `package.json`, `postcss.config.js`, `tsconfig.json` or `vercel.json`; or the command list and the configuration keys the documentation prints. Tests, fixtures (also `src/process/fixtures`), scripts and notes for agents do not count, and neither does any other harness file, also one whose sentences or figures a live page shows.
