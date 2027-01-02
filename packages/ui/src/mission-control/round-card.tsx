@@ -7,7 +7,6 @@ import {
   ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
   Button,
-  Flex,
   FrameSurface,
   Heading,
   StatusMark,
