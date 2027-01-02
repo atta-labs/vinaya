@@ -12,6 +12,7 @@ import {
   Button,
   DescriptionItem,
   DescriptionList,
+  Frame,
   FrameSurface,
   Heading,
   STATUS_TABLE,
@@ -66,80 +67,91 @@ function TaskList({
   onPick: (key: string) => void
 }) {
   return (
-    <FrameSurface className='flex min-h-full min-w-0 flex-col gap-1 p-2'>
-      {TASK_STATE_NAMES.map((state) => {
-        const held = rows.filter((row) => row.task.state === state)
-        if (held.length === 0) return null
-        return (
-          <div key={state} role='group' aria-label={STATUS_TABLE.task[state].word} className='flex flex-col'>
-            <div className='flex items-center justify-between gap-2 px-3 pt-2 pb-1'>
-              <StatusMark kind='task' state={state} animated={false} />
-              <Text as='span' size='sm' weight='bold' tone='foreground'>
-                {held.length}
-              </Text>
-            </div>
-            {held.map((row) => {
-              const on = keyOf(row) === picked
-              return (
-                <Button
-                  key={keyOf(row)}
-                  variant='ghost'
-                  size='block'
-                  aria-pressed={on}
-                  data-task-row=''
-                  data-task={row.task.task}
-                  data-state={row.task.state}
-                  onClick={() => onPick(keyOf(row))}
-                  className={cn(
-                    'flex w-full flex-col items-stretch gap-1.5 whitespace-normal rounded-lg border border-transparent px-3 py-2 text-left -outline-offset-2',
-                    on && 'border-input bg-accent'
-                  )}
-                >
-                  <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
-                    {taskSentence(row.task.title)}
-                  </Text>
-                  <span className='flex items-center gap-2'>
-                    <span className='flex gap-0.5'>
-                      {latestSeats(row.task).map((seat) => (
-                        <ActivityGlyph
-                          key={seat.seat}
-                          mark={seatMark(seat.seat)}
-                          state={seat.state}
-                          seat={seat.seat}
-                          animated={false}
-                        />
-                      ))}
+    <Frame className='flex min-h-full min-w-0 flex-col'>
+      <FrameSurface className='flex flex-1 min-w-0 flex-col gap-1 p-2'>
+        {TASK_STATE_NAMES.map((state) => {
+          const held = rows.filter((row) => row.task.state === state)
+          if (held.length === 0) return null
+          return (
+            <div key={state} role='group' aria-label={STATUS_TABLE.task[state].word} className='flex flex-col'>
+              <div className='flex items-center justify-between gap-2 px-3 pt-2 pb-1'>
+                <StatusMark kind='task' state={state} animated={false} />
+                <Text as='span' size='sm' weight='bold' tone='foreground'>
+                  {held.length}
+                </Text>
+              </div>
+              {held.map((row) => {
+                const on = keyOf(row) === picked
+                return (
+                  <Button
+                    key={keyOf(row)}
+                    variant='ghost'
+                    size='block'
+                    aria-pressed={on}
+                    data-task-row=''
+                    data-task={row.task.task}
+                    data-state={row.task.state}
+                    onClick={() => onPick(keyOf(row))}
+                    className={cn(
+                      'flex w-full flex-col items-stretch gap-1.5 whitespace-normal rounded-lg border border-transparent px-3 py-2 text-left -outline-offset-2',
+                      on && 'border-input bg-accent'
+                    )}
+                  >
+                    <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
+                      {taskSentence(row.task.title)}
+                    </Text>
+                    <span className='flex items-center gap-2'>
+                      <span className='flex gap-0.5'>
+                        {latestSeats(row.task).map((seat) => (
+                          <ActivityGlyph
+                            key={seat.seat}
+                            mark={seatMark(seat.seat)}
+                            state={seat.state}
+                            seat={seat.seat}
+                            animated={false}
+                          />
+                        ))}
+                      </span>
+                      <span className='flex-1' />
+                      <Text as='span' size='xs' family='mono' tone='muted'>
+                        #{row.task.task}
+                      </Text>
+                      <Text as='span' size='xs' family='mono' className={lastSignClass(row.task)}>
+                        {lastSignText(now, row.task)}
+                      </Text>
                     </span>
-                    <span className='flex-1' />
-                    <Text as='span' size='xs' family='mono' tone='muted'>
-                      #{row.task.task}
-                    </Text>
-                    <Text as='span' size='xs' family='mono' className={lastSignClass(row.task)}>
-                      {lastSignText(now, row.task)}
-                    </Text>
-                  </span>
-                </Button>
-              )
-            })}
-          </div>
-        )
-      })}
-      {zeroStates.length > 0 ? (
-        <ul aria-label='States with no task' className='m-0 mt-1 list-none border-t border-border p-0 pt-2'>
-          {zeroStates.map((state) => (
-            <li key={state} className='flex items-center gap-2 px-3 py-1 text-muted-foreground'>
-              <TaskStateIcon state={state} animated={false} size='md' className='text-current' />
-              <Text as='span' size='sm' tone='muted' className='flex-1'>
-                {STATUS_TABLE.task[state].word}
-              </Text>
-              <Text as='span' size='sm' tone='muted'>
-                0
-              </Text>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </FrameSurface>
+                  </Button>
+                )
+              })}
+            </div>
+          )
+        })}
+        {zeroStates.length > 0 ? (
+          <ul aria-label='States with no task' className='m-0 mt-1 list-none border-t border-border p-0 pt-2'>
+            {zeroStates.map((state) => (
+              <li key={state} className='flex items-center gap-2 px-3 py-1 text-muted-foreground'>
+                <TaskStateIcon state={state} animated={false} size='md' className='text-current' />
+                <Text as='span' size='sm' tone='muted' className='flex-1'>
+                  {STATUS_TABLE.task[state].word}
+                </Text>
+                <Text as='span' size='sm' tone='muted'>
+                  0
+                </Text>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </FrameSurface>
+    </Frame>
+  )
+}
+
+/** What a part of the picked task is, on its band. */
+function PartName({ children }: { children: ReactNode }) {
+  return (
+    <Text as='span' size='lg' weight='semibold' tone='foreground' className='px-4 pt-1 pb-0.5'>
+      {children}
+    </Text>
   )
 }
 
@@ -293,67 +305,81 @@ function Picked({
     </>
   )
   return (
-    <div className='flex min-w-0 flex-col gap-2' data-console-task={task.task}>
-      <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
-        <div className='flex flex-wrap items-start justify-between gap-3'>
-          <Heading level={3} size='xl' weight='semibold' tone='foreground' className='m-0 min-w-0 flex-1 wrap-anywhere'>
-            {taskSentence(task.title)}
-          </Heading>
-          {href ? (
-            <Button asChild variant='outline' size='sm'>
-              <NextLink href={href} variant='unstyled'>
-                {open}
-              </NextLink>
-            </Button>
-          ) : (
-            <Button
-              variant='outline'
-              size='sm'
-              aria-haspopup='dialog'
-              onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+    <div className='flex min-w-0 flex-col gap-4' data-console-task={task.task}>
+      <Frame>
+        <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
+          <div className='flex flex-wrap items-start justify-between gap-3'>
+            <Heading
+              level={3}
+              size='xl'
+              weight='semibold'
+              tone='foreground'
+              className='m-0 min-w-0 flex-1 wrap-anywhere'
             >
-              {open}
-            </Button>
+              {taskSentence(task.title)}
+            </Heading>
+            {href ? (
+              <Button asChild variant='outline' size='sm'>
+                <NextLink href={href} variant='unstyled'>
+                  {open}
+                </NextLink>
+              </Button>
+            ) : (
+              <Button
+                variant='outline'
+                size='sm'
+                aria-haspopup='dialog'
+                onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+              >
+                {open}
+              </Button>
+            )}
+          </div>
+          <Text as='p' size='md' className='m-0'>
+            <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+            <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
+          </Text>
+          <Stations task={task} now={now} animated={animated} />
+          <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 @min-[720px]/picked:grid-cols-4'>
+            {facts(row, now).map(([term, value]) => (
+              <DescriptionItem key={term} term={term} termTone='muted' stacked>
+                {value}
+              </DescriptionItem>
+            ))}
+          </DescriptionList>
+        </FrameSurface>
+      </Frame>
+      <Frame className='flex min-w-0 flex-col'>
+        <PartName>Rounds</PartName>
+        <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
+          {rounds.length === 0 ? (
+            <FrameSurface className='px-5 py-4'>
+              <Text size='sm' tone='muted' className='m-0'>
+                No rounds recorded.
+              </Text>
+            </FrameSurface>
+          ) : (
+            rounds.map((round) => (
+              <RoundCard
+                key={round.n}
+                wide
+                round={round}
+                lasted={roundLasted(task, round, now)}
+                now={countedTo(task, now)}
+                runStartedAt={task.startedAt}
+                timeZone={task.timeZone}
+              />
+            ))
           )}
         </div>
-        <Text as='p' size='md' className='m-0'>
-          <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
-          <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
-        </Text>
-        <Stations task={task} now={now} animated={animated} />
-        <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 @min-[720px]/picked:grid-cols-4'>
-          {facts(row, now).map(([term, value]) => (
-            <DescriptionItem key={term} term={term} termTone='muted' stacked>
-              {value}
-            </DescriptionItem>
-          ))}
-        </DescriptionList>
-      </FrameSurface>
-      <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
-        {rounds.length === 0 ? (
-          <FrameSurface className='px-5 py-4'>
-            <Text size='sm' tone='muted' className='m-0'>
-              No rounds recorded.
-            </Text>
-          </FrameSurface>
-        ) : (
-          rounds.map((round) => (
-            <RoundCard
-              key={round.n}
-              wide
-              round={round}
-              lasted={roundLasted(task, round, now)}
-              now={countedTo(task, now)}
-              runStartedAt={task.startedAt}
-              timeZone={task.timeZone}
-            />
-          ))
-        )}
-      </div>
+      </Frame>
       {read ? (
-        <FrameSurface className='min-w-0 p-3'>
-          <TaskTerminal repository={repository} task={task.task} read={read} embedded flow timeZone={task.timeZone} />
-        </FrameSurface>
+        <Frame className='flex min-w-0 flex-col'>
+          <PartName>Terminal</PartName>
+          <FrameSurface className='min-w-0 p-3'>
+            <TaskTerminal repository={repository} task={task.task} read={read} embedded flow timeZone={task.timeZone} />
+          </FrameSurface>
+        </Frame>
       ) : null}
     </div>
   )
@@ -382,7 +408,7 @@ export function ConsoleView({
     <div
       ref={box}
       // in a window too short for the two columns they keep a height to read in, and the page scrolls to the rest
-      className='grid min-h-120 grid-cols-[300px_minmax(0,1fr)] grid-rows-1 gap-2'
+      className='grid min-h-120 grid-cols-[300px_minmax(0,1fr)] grid-rows-1 gap-4'
       style={{ height }}
       data-board-part='console'
     >

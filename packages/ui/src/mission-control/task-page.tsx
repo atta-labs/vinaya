@@ -4,12 +4,6 @@ import { isPullRequestUrl, seatTitle, type TaskView, type TerminalFetch } from '
 import { ArrowLeft, ArrowUpRight, Info } from 'lucide-react'
 import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
   Button,
   Dialog,
   DialogBody,
@@ -116,7 +110,7 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
   return (
     <div
       role='group'
-      className='flex flex-wrap items-baseline gap-x-5.5 gap-y-2 font-mono text-sm text-muted-foreground'
+      className='flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-sm text-muted-foreground'
       aria-label='Task facts'
     >
       <Text as='span' size='sm' family='mono'>
@@ -359,37 +353,22 @@ function TaskPageBody({
     <KeepPlace pending={reconnect.retrying} role='group' aria-label={`Task ${taskNumber}`} className='flex-initial'>
       <div data-unlit='' className='flex flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:pt-5 sm:pb-7'>
         <Frame>
-          <FrameSurface className='flex flex-col gap-2.5 px-5 py-4'>
-            <div className='flex items-start justify-between gap-3'>
-              <Text as='div' size='sm' family='mono' className='min-w-0'>
-                <Breadcrumb>
-                  <BreadcrumbList>
-                    <BreadcrumbItem>
-                      <BreadcrumbLink asChild>
-                        <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
-                          <ArrowLeft aria-hidden className='size-3.5' />
-                          Mission Control
-                        </NextLink>
-                      </BreadcrumbLink>
-                    </BreadcrumbItem>
-                    <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-                    <BreadcrumbItem>{repository}</BreadcrumbItem>
-                    <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-                    <BreadcrumbItem>
-                      <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
-                    </BreadcrumbItem>
-                  </BreadcrumbList>
-                </Breadcrumb>
-              </Text>
-              {task && <TaskDetails repository={repository} task={task} now={now} />}
+          <FrameSurface className='flex items-start gap-2 px-3 py-2.5'>
+            <Button asChild variant='quiet' size='icon-touch' className='shrink-0'>
+              <NextLink href={backHref} variant='unstyled' aria-label='Back to Mission Control' data-task-back=''>
+                <ArrowLeft aria-hidden />
+              </NextLink>
+            </Button>
+            <div className='flex min-w-0 flex-1 flex-col gap-1'>
+              <div className='flex flex-wrap items-center gap-x-4 gap-y-1'>
+                <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
+                  {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
+                </PageHeading>
+                {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
+              </div>
+              {task && <TaskFactsLine repository={repository} task={task} now={now} />}
             </div>
-            <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
-              <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
-                {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
-              </PageHeading>
-              {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
-            </div>
-            {task && <TaskFactsLine repository={repository} task={task} now={now} />}
+            {task && <TaskDetails repository={repository} task={task} now={now} />}
           </FrameSurface>
         </Frame>
         {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}

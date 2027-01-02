@@ -3,6 +3,7 @@
 import * as Ariakit from '@ariakit/react'
 import type * as React from 'react'
 import { LAYER } from '../lib/layers'
+import { WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import { CloseButton, Dialog, DialogClose, DialogTrigger, overlayClasses } from './dialog'
 
@@ -63,7 +64,8 @@ function SheetContent({
         'fixed flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground outline-none',
         'opacity-0 transition-[opacity,translate] duration-200 ease-in data-enter:opacity-100 data-enter:duration-300 data-enter:ease-out motion-reduce:transition-opacity',
         sideClasses,
-        within === 'content' && contentClasses,
+        // and it is made of what every window is made of
+        within === 'content' && [contentClasses, WINDOW_SURFACE],
         className
       )}
       {...props}
