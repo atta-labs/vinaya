@@ -532,6 +532,17 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "productPaths": ["src", "README.md"] }`
   },
   {
+    key: 'proseGates.productExceptions',
+    type: '({ path, reason } | { text, reason })[] (optional)',
+    semantics: [
+      "What `reader-resolvable-prose`'s product class leaves alone. Each entry has a `reason` and exactly one of `path` or `text`; an entry with no reason, with both or with neither, or with any other key, is refused when the configuration loads, naming the key.",
+      '`path` is a repository-relative file, folder, or pattern (`*` within one path segment, `**` across segments). A matching file is not read by the product rules. The comment rules and the specification rules still read it, and a file that `productPaths` names by its own full path is read anyway.',
+      '`text` drops a product finding whose whole cited text equals it, and no other finding.',
+      'An entry that matches nothing — a path that matches no file the product paths hold, or a text cited in none of them — gives one warning naming the key and the entry. The same warning is given for an entry of `productPaths`, `sourceComments.globs`, `sourceComments.allowlist` or `specPaths` that matches nothing. A warning never fails the run.'
+    ],
+    example: `{ "productExceptions": [{ "path": "src/**/fixtures/*", "reason": "sample data quoting old names" }] }`
+  },
+  {
     key: 'proseGates.published',
     type: 'object (optional)',
     semantics: [

@@ -1,5 +1,6 @@
 import type { OwnFilePolicy, Setting } from '@attalabs/vinaya-settings'
 import { z } from 'zod'
+import type { ProductException } from '../../tools/reader-resolvable-prose'
 import { DEFAULT_COLLISION_THRESHOLD } from '../../tools/task-contract/collision-threshold'
 import { DEFAULT_RELEASE_ACTOR } from '../../tools/task-contract/release-actor'
 import {
@@ -190,6 +191,11 @@ export const VINAYA_SETTINGS = {
     'productPaths',
     'The product code that may not cite planning names.',
     proseGates.productPaths
+  ),
+  'proseGates.productExceptions': proseKey<ProductException[] | undefined>(
+    'productExceptions',
+    'Files and cited texts the product code rules leave alone.',
+    proseGates.productExceptions
   ),
   'proseGates.published.allow': proseKey<string[] | undefined>(
     'published.allow',
