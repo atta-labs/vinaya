@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 
 /**
- * A linked worktree's `.git` is a FILE
+ * By a Principal ruling: a linked worktree's `.git` is a FILE
  * pointing at this real directory (`<repo>/.git/worktrees/<branch>`), not a
  * directory of its own — every git operation inside the worktree (`status`,
  * `diff`, `log`, the branch-creation push's own `branch -u`) opens it, so a
