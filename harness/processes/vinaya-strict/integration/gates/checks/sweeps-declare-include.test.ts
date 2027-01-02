@@ -5,7 +5,7 @@ import { coreCheckRegistry } from '@harness/workflow/checks/registry'
 import { DOCTRINE_REPO_PATHS } from '@harness/workflow/tools/doctrine/doctrine-map'
 
 /**
- * Pins task 12's (#387) cost-savings claim: every `scope: 'full'` registry
+ * Pins the cost-savings claim that every `scope: 'full'` registry
  * entry whose bin reads `<doctrineRoot>` declares an `include` — the
  * report-only sweeps (`reader-resolvable-prose`, `doctrine-portability`,
  * `workspace-escape`) plus the blocking `retired-vocabulary` and
@@ -17,7 +17,7 @@ import { DOCTRINE_REPO_PATHS } from '@harness/workflow/tools/doctrine/doctrine-m
  *
  * `include`'s current effect on a `scope: 'full'` entry is still
  * documentation/pinning only — `runner.ts`'s `shouldSkip` never consults it
- * for a non-`'diff'` scope, `--skip-full` (#397 round 2) included: that flag
+ * for a non-`'diff'` scope, `--skip-full` included: that flag
  * is a blanket "defer every full-scope check" switch, orthogonal to any one
  * check's own `include` globs — so this test asserts the DECLARATION, not a
  * runtime skip.
@@ -59,7 +59,7 @@ describe('sweeps declare include (task 12, #387)', () => {
 
   it('the seven named sweeps (the six doctrine-root readers, plus workspace-escape) all declare the include', () => {
     const specs = coreCheckRegistry()
-    // `reader-resolvable-prose` alone widened its `include` (Issue #435): its
+    // `reader-resolvable-prose` alone widened its `include`: its
     // one blocking class, `product`, sweeps `PRODUCT_SLUG_SCOPE` alongside
     // the doctrine tree, so its declared globs grew past the bare
     // doctrine map source paths every other row here still declares.

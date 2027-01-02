@@ -32,7 +32,7 @@ import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture
 import { PROGRAMS } from '@harness/workflow/tools/programs'
 
 /**
- * Part 2 (O2): the nine two-runtime fixture scenarios shared verbatim by
+ * O2: the nine two-runtime fixture scenarios shared verbatim by
  * `claude.test.ts` and `codex.test.ts` — the SAME assertions run against
  * each adapter's own registered invocation, so "same expectations on both
  * adapters" is a property of shared code, not two hand-copied files that
@@ -78,7 +78,7 @@ export class SpawnRpcClient {
   private nextId = 1
 
   constructor(invocation: ServerInvocation, env: Record<string, string>, cwd: string) {
-    // `pipe`, not `ignore` (Issue #660, O3 round 4, security MEDIUM) — a
+    // `pipe`, not `ignore` (O3, a security finding) — a
     // hung/crashed server's own stderr is the diagnostic a bare request
     // timeout otherwise discards entirely. `env` arrives already stripped
     // AND deliberately re-populated by the caller (`buildSandbox` strips
@@ -257,7 +257,7 @@ exit 1
   chmodSync(gh, 0o755)
 
   // The recording launcher for `conformance/1` also writes that task's own
-  // driver lock (Issue #9301, the fake `gh` above's own mapping) and stays
+  // driver lock (the Issue number the fake `gh` above maps it to) and stays
   // alive briefly under the SAME pid (`exec`, not a backgrounded subshell) —
   // the observable `task_start`'s own confirm-wait polls for before it will
   // ever report `started: true`.

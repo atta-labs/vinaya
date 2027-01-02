@@ -1,5 +1,5 @@
-// task-run-v1 20, O6/Part 5 — the file-level test selector, proved against
-// real fixtures on disk (never mocked import resolution). The literal Part 5
+// O6 — the file-level test selector, proved against
+// real fixtures on disk (never mocked import resolution). The literal
 // shape — two packages, three test files, one changed file selects exactly
 // one — is `minimalTwoPackageFixture` below; a richer fixture covers
 // transitive chains and cross-package bare-specifier resolution.
@@ -71,7 +71,7 @@ function fixtureRepo(): string {
 }
 
 /**
- * The Part 5 literal fixture shape: two packages, three test files total,
+ * The literal fixture shape: two packages, three test files total,
  * one changed file, exactly one test selected. `a/unrelated.test.ts` is the
  * folder-mate that must NOT be selected — it lives next to the changed file
  * but imports nothing from it; `b/other.test.ts` is in a package that
@@ -104,14 +104,14 @@ function minimalTwoPackageFixture(): string {
   return root
 }
 
-// Issue #660, O2 — two real 2026-09-19 pushes passed the pre-push hook and
+// O2 — two real 2026-09-19 pushes passed the pre-push hook and
 // then failed CI on `log-callers — O2` (harness/processes/vinaya-strict/integration/log/client/log-callers.test.ts):
 // a repo-wide invariant test that walks every source file directly, so no
 // import edge from a changed file ever reaches it — reachability alone can
 // never select it, which is exactly the case `alwaysRun` exists for. Each
 // change set below is the REAL repo-root-relative file list from that push
 // (`git diff --name-only <fork-point>...<head>` at the actual commits:
-// task-operator-v1/5's 93e25534 and task-files-v1/1's first push a6d9640c),
+// commit 93e25534 and the first push of another change, a6d9640c),
 // reproduced live against these commits to confirm log-callers — O2 does
 // fail on the unmodified tree (`bun test harness/processes/vinaya-strict/integration/log/client/log-callers.test.ts`
 // at each sha, offenders: `harness/kernel/connectors/checkpoint/control-store/local.ts`).
@@ -176,7 +176,7 @@ const INCIDENT_CHANGE_SETS: Record<string, string[]> = {
   ]
 }
 
-// symbol-aware-test-selection-v1 1, Part 3 — real on-disk fixtures for every
+// Real on-disk fixtures for every
 // import/export shape the refinement must resolve precisely or fall back on:
 // aliases and `type` imports, nested and cross-package re-exports, unambiguous
 // vs. ambiguous `export *`, cyclic re-exports, namespace/default/dynamic/unknown
@@ -1571,7 +1571,7 @@ describe('`import x = require(...)` degrades to the coarse edge under BOTH resol
   })
 })
 
-// Issue #702 — a test that spawns the built CLI as a subprocess names no
+// A test that spawns the built CLI as a subprocess names no
 // import of the code it exercises, so it was invisible to reachability
 // regardless of what changed: a change to `harness/kernel/log/log-sink.ts`
 // alone made `vinaya check --all` print a warning twenty-five times instead

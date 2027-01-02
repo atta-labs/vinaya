@@ -120,7 +120,7 @@ describe('anchoredRegion — grammar', () => {
 //
 // The fixture is the verbatim body of a real, merged,
 // recent, anchor-free task PR. The expected values below were captured by
-// running the UNMODIFIED pre-task-30 parsers over this exact fixture
+// running the UNMODIFIED pre-anchor parsers over this exact fixture
 // (scratch capture, 2026-07-05) — so equality here proves the anchor change
 // is a byte-identical no-op for every already-merged freeform body.
 
@@ -180,8 +180,8 @@ describe('anchor recognition is additive — PR #407 freeform round-trip', () =>
     // block assembly; this change was deliberate.
     //
     // Re-pinned again by the iteration → tranche rename. The block's only
-    // rendered change is its task label: `task 31 (iteration <slug>)` became
-    // `task 31 (tranche <slug>)`.
+    // rendered change is its task label, whose word `iteration` became
+    // `tranche`.
     //
     // Re-pinned again: the `- Brief:` line now
     // names the Issue's `vinaya:brief:v1` comment URL (DANGLING here — this
@@ -254,7 +254,7 @@ describe('anchor vs decoy — Closes #N', () => {
   it('checkClosesNTopology counts only references inside the pair', () => {
     const files = [makeTrancheFile(SAMPLE_SLUG, [makeTask('31', 395)])]
     expect(checkClosesNTopology(`task/${SAMPLE_SLUG}/31`, body, files).ok).toBe(true)
-    // …and the decoy alone would NOT satisfy the gate for issue 999:
+    // …and the decoy does NOT satisfy the gate, even for a task whose Issue it names:
     const files999 = [makeTrancheFile(SAMPLE_SLUG, [makeTask('31', 999)])]
     expect(checkClosesNTopology(`task/${SAMPLE_SLUG}/31`, body, files999).ok).toBe(false)
   })

@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * Issue #663, O2 — the bounded, authorized live proof that the permission
+ * O2 — the bounded, authorized live proof that the permission
  * policy `writeDispatchSettings`/`buildRolePermissions` (`../../src/lib/
  * dispatch.ts`) write actually changes what a REAL, non-interactive `claude`
  * session does — not merely what the generated JSON says. `dispatch.test.ts`'s
  * own fixtures (`buildRolePermissions`/`writeDispatchSettings` describe
  * blocks) prove the JSON shape; this script is the "do not test the policy
  * by reading the file only" half the brief's own Traps name, following the
- * SAME precedent `live-smoke.ts` set for the O1 task in this same directory:
+ * SAME precedent `live-smoke.ts` set in this same directory:
  * a `.ts` file `bun test` never discovers, meant to be re-run by hand, not on
  * every CI push — because unlike that script, THIS one spends real, small
  * amounts of real model tokens (a handful of cheap Haiku calls, a few cents
@@ -41,7 +41,7 @@
  *   2. A fetch (`git fetch origin`) resolves the same way.
  *   3. A named test-file run (`bun test <file>`) resolves the same way —
  *      the ONE Bash shape this task's sibling deny rule (`SUITE_RUN_DENY_
- *      REASON`, task #543) would ALSO refuse if the file argument were
+ *      REASON`) would ALSO refuse if the file argument were
  *      dropped; naming a real file here proves this task's OWN allow rule
  *      independent of that older, unrelated hook.
  *   4. A forge read (`gh issue view`, against a fake `gh` on `PATH` that
@@ -141,7 +141,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak that once broke the in-process loop harness.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -153,7 +153,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * for why this cannot be an in-process import.
  *
  * **Extracted with `cwd: repoDir` — the SAME directory the live `claude`
- * calls below actually run in.** Round 2 found this live, the hard way:
+ * calls below actually run in.** Found live, the hard way:
  * extracting the settings file from a SEPARATE scratch directory (never the
  * sandbox repo the live Write/Bash checks run against) resolves the
  * developer's own `allowedDir` (`opts.cwd ?? repoRoot() ?? process.cwd()`,
@@ -215,7 +215,7 @@ type ClaudeResult = { permissionDenials: PermissionDenial[]; result: string }
 /**
  * The `write-access.mjs` hook (and the pre-existing documentation hooks)
  * only ever look up their own per-run file under `process.env.VINAYA_RUN_ID`
- * — round 2 found this live: the Write check below denied even a genuinely
+ * — found live: the Write check below denied even a genuinely
  * in-scope path until this env var was threaded through, since `runClaude`'s
  * own env has no reason to carry the extraction dispatch's `runId` unless
  * told to. Read back from the write-access scope file's own name (the one

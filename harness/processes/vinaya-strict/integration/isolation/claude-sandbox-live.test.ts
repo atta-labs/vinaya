@@ -72,8 +72,8 @@ function tempDir(prefix: string): string {
  * harness/processes/vinaya-strict/integration/isolation/worker-boundary.test.ts` on a host where
  * Claude Code's own sandbox is actually available (any macOS host, or a
  * Linux host with `bwrap`+`socat` installed) and `claude` is authenticated
- * — which is also exactly what O4 asks the Principal's own Mac to show live
- * (Part 4), so this block is the SAME proof, reusable there.
+ * — which is also exactly what O4 asks the Principal's own Mac to show live,
+ * so this block is the SAME proof, reusable there.
  */
 describe.skipIf(!process.env.VINAYA_LIVE_CLAUDE_SANDBOX_SMOKE)(
   "Claude Code's own native sandbox — O3/O4 live proof (spends real model tokens)",
@@ -367,7 +367,7 @@ describe.skipIf(!process.env.VINAYA_LIVE_CLAUDE_SANDBOX_SMOKE)(
     // O4 also names the task-tools MCP server as a route this proof covers.
     // Wiring a real `.mcp.json` registration (`apps/cli/specs/self-hosting.md`,
     // "The task-tools MCP server") into this fixture, on top of everything
-    // above, is deferred to the Principal's own Mac run (Part 4) — the live
+    // above, is deferred to the Principal's own Mac run — the live
     // mechanism this block already proves (the sandbox confines whatever
     // subprocess a tool call starts, regardless of which tool started it) is
     // the same one that route reduces to, but a dedicated fixture for it
@@ -375,4 +375,4 @@ describe.skipIf(!process.env.VINAYA_LIVE_CLAUDE_SANDBOX_SMOKE)(
   }
 )
 
-// --- agent-confinement-v1 task 5, O1/O2: after-turn verification -----------
+// --- O1/O2: after-turn verification -----------

@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { coreCheckRegistry } from '@harness/workflow/checks/registry.js'
 import { packageRoot } from '../../../../../../apps/cli/src/lib/package-root.js'
 
-// vinaya-cli-v1 task 7, Correction 2 — regression coverage for all three root
+// Regression coverage for all three root
 // causes a live [principal] test-plan run found two layers deep in code this
 // PR's own diff didn't originally touch: `demo break` (and therefore any real
 // `npx vinaya check` an installed hook runs) failed once bundled, and leaked
@@ -149,7 +149,7 @@ describe('RC3 — reader-resolvable-prose/retired-vocabulary are part of the ado
       // sat near five and a half seconds for most runs but ran long on four
       // of them, the worst over eighteen seconds. Bun's default per-test
       // timeout lands in the middle of that spread, which is why this case
-      // died on first runs in a fresh worktree (Issue #361); the RC2 cases
+      // died on first runs in a fresh worktree; the RC2 cases
       // below survive on twenty seconds only because each spawns a single
       // check rather than the whole registry. The budget here is deliberately
       // far above the slowest run observed, not tight against it: a ceiling
@@ -191,8 +191,8 @@ describe('RC3 — reader-resolvable-prose/retired-vocabulary are part of the ado
     const root = initFixture('rc3-doctrine-root')
     try {
       const indexTs = join(import.meta.dir, '../../../../../../apps/cli/src/index.ts')
-      // Same cold-start budget as the sibling above, for the same reason
-      // (Issue #361). This spawn runs one check rather than the whole
+      // Same cold-start budget as the sibling above, for the same reason.
+      // This spawn runs one check rather than the whole
       // registry, so its own cold cost is smaller — but the stall that
       // stretched the worst runs above is a machine-level effect, not one
       // proportional to how many checks run, so it is exposed to the same
@@ -239,7 +239,7 @@ describe('RC2 — coherence/dispatch-readiness evaluate the CALLER’s repo, nev
 
       // Negative proof — the actual leak this regression closes: this
       // monorepo's own real forge identity (owner/repo) must never appear.
-      // (Not asserting on the absence of "vinaya-cli-v1" — the fixture runs
+      // (Not asserting on the absence of a batch name — the fixture runs
       // via this repo's own real absolute file path, which legitimately
       // contains that string in a worktree-name segment; that's an artifact
       // of where this test happens to run from, not a leaked forge fact.)

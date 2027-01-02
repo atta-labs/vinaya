@@ -59,32 +59,14 @@ describe('enforcement.md Ring 0/1/2 tables (implementation column)', () => {
 
   it('parses one record per gate row, matching the known row count per ring', async () => {
     const { ring0, ring1, ring2 } = await loadRingTables()
-    // fix/true-head-and-stale-sites moved the "Writing to pull
-    // requests or Issues through the raw API" row from ring 0 to ring 1 —
-    // its real enforcement is the ring-1 CI re-run, not anything at ring 0.
+    // The "Writing to pull requests or Issues through the raw API" row is counted
+    // in ring 1, not ring 0: its real enforcement is the ring-1 CI re-run, not
+    // anything at ring 0.
     expect(ring0.rows).toHaveLength(18)
-    // task 7 added the `retired-vocabulary` row alongside the
-    // existing `reader-resolvable-prose` one. task 8 added the
-    // G6 doctrine-registry-parity row. task 234 added the
-    // `doctrine-portability` row alongside them. task 17 added
-    // the `workspace-escape` row. task 9 added the
-    // `main-branch-refusal` row. fix/changeset-coverage-check
-    // added the `changeset-coverage` row. fix/quoted-command-staleness
-    // added the `quoted-command` row.
-    // fix/pr-body-density-check added the `PR-report density` row.
-    // A later task added the `doctrine-no-procedures` row.
-    // fix/unfreeze-and-rerun removed the `pr-body-frozen` row
-    // (ring 1) and the `pr refreeze` row (ring 0).
-    // fix/true-head-and-stale-sites moved the raw-API row in
-    // from ring 0. This same wave added four rows: body-bare-digits,
-    // evidence-fresh, doc-coverage (PR open/edit), and surface-scope.
-    // A later task added the `PR-body premise
-    // reassertion` row.
-    // A later task added the `Principal Test Plan wait` row.
-    // The `token-report` row was retired with the PR-body token table it
-    // policed — token use is recorded as the Vinaya log's own `usage` event.
-    // The G7 log-producer row joined the other G rows.
-    // The `doc-claims` row joined the doctrine sweeps.
+    // The count pins ring 1 as a whole, so adding or removing a row is a
+    // deliberate edit here. No `token-report` row: the PR-body token table it
+    // policed was retired, since token use is recorded as the Vinaya log's own
+    // `usage` event.
     expect(ring1.rows).toHaveLength(34)
 
     // (2026-07-13) removed the "Daily drift check — stuck row-adjacent

@@ -112,10 +112,10 @@ describe('authenticateWorkerInvocation', () => {
   })
 
   it("refuses a forged task claim — the real run's own launch record names a DIFFERENT task than the one presented (security finding: a Worker dispatched for one task claiming another)", () => {
-    // The real, controller-written record for run-abc says task 2. A
-    // compromised Worker's own env could still set VINAYA_TASK=99 — the
+    // The real, controller-written record for run-abc names one task. A
+    // compromised Worker's own env could still claim another — the
     // cross-check must catch that no launch record names (run-abc,
-    // developer, 99), not merely that SOME record exists for run-abc.
+    // developer, that other task), not merely that SOME record exists for run-abc.
     expect(() =>
       authenticateWorkerInvocation(
         { VINAYA_ROLE: 'developer', VINAYA_TASK: '99', VINAYA_RUN_ID: 'run-abc' },

@@ -7,7 +7,7 @@ import { VinayaConfigSchema } from '../../config/compose'
 import { FORGE_SNAPSHOT_DIR_ENV, forgeSnapshotDir } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
 
 /**
- * Proves the task 2 (#775) audit actually landed: every registered core
+ * Proves the `env` audit actually landed: every registered core
  * check carries an `env` declaration, and every declaration is valid
  * against the exact same `CheckEntrySchema` an adopter's
  * `vinaya.config.json` entry would be parsed with — the no-privileged-API
@@ -218,10 +218,10 @@ describe('registry env declarations', () => {
       // Expressible in config (CheckEntrySchema) and documented in
       // CONFIG_REFERENCE, so it is not a privileged core-only field.
       'ownWorkflow',
-      // Same reason (review-validity-v1 11, O1): expressible in config
+      // Same reason: expressible in config
       // (CheckEntrySchema) exactly like `ownWorkflow`.
       'principalOwed',
-      // Same reason (review-validity-v1 17, O1/O2): expressible in config
+      // Same reason: expressible in config
       // (CheckEntrySchema) exactly like `ownWorkflow`/`principalOwed`.
       'validates',
       // Same reason: expressible in config (CheckEntrySchema) and documented
@@ -278,9 +278,9 @@ describe('registry env declarations', () => {
     })
   }
 
-  // Security regression, PR #862 rounds 2-3. Round 2 added a `BASE_SHA` env
+  // Security regression. One earlier fix added a `BASE_SHA` env
   // declaration to review-gate, forwarding an attacker-steerable ref into the
-  // trust-anchor read; round 3 hardcoded a local `origin/main`, which the PR's
+  // trust-anchor read; the next hardcoded a local `origin/main`, which the PR's
   // own workflow YAML could still `git update-ref`. `review-gate` must never
   // regain a ref-shaped env knob, and no bin may resolve `principals` from
   // any local/env source — only `resolveTrustedPrincipals()`, which reads the
@@ -353,7 +353,7 @@ describe('registry env declarations', () => {
     expect(src, 'the bin reaches the gate input through the one shared assembly').toContain('assembleReviewGateInput')
   })
 
-  // Perf regression, PR #862 round 4: the waiver check is an eagerly
+  // Perf regression: the waiver check is an eagerly
   // evaluated ARGUMENT to `evaluateC5(...)`, so without an early return every
   // local pre-commit/pre-push paid a real ~0.5s `gh api` round-trip for a
   // waiver that cannot possibly be active outside a PR.
@@ -365,7 +365,7 @@ describe('registry env declarations', () => {
     expect(guardAt, 'label guard must come BEFORE the trust-anchor fetch').toBeLessThan(fetchAt)
   })
 
-  // Perf regression, PR #169 round 1: `resolveReleaseActor(loadTrustAnchorConfig())`
+  // Perf regression: `resolveReleaseActor(loadTrustAnchorConfig())`
   // was inlined as a direct argument to `isChangesetsReleasePr`, so JS's
   // eager argument evaluation ran the trust-anchor fetch on every ordinary
   // PR, not just release-branch ones — the exact anti-pattern the
@@ -378,9 +378,9 @@ describe('registry env declarations', () => {
     expect(guardAt, 'branch guard must come BEFORE the trust-anchor fetch').toBeLessThan(fetchAt)
   })
 
-  // doc-coverage resolves labels live via `gh` (task 4, atta-labs/attalabs#948
-  // — the env-injected PR_LABELS/WAIVER_LABEL_ACTOR it used to read were never
-  // set by any generated workflow), so its short-circuit is on PR_NUMBER
+  // doc-coverage resolves labels live via `gh` (the env-injected
+  // PR_LABELS/WAIVER_LABEL_ACTOR it used to read were never set by any
+  // generated workflow), so its short-circuit is on PR_NUMBER
   // absence instead: no PR means no waiver can be active, and every
   // network-bound call — `fetchPrLabels`, `fetchWaiverLabelActor`,
   // `resolveTrustedPrincipals` — must sit after that guard.
@@ -511,9 +511,9 @@ describe('registry env declarations', () => {
   // triggered workflow runs the PR's OWN copy of its YAML, so any env var it
   // sets — however it's computed — can be replaced with a hardcoded literal
   // by the PR being evaluated. `review-gate.ts`'s own module comment
-  // documents three real rounds closing this exact hole for `principals`;
-  // `check-body-bare-digits.ts` reopened it once already (security review,
-  // PR #165 round 2) by trusting this exact variable before switching to a
+  // documents the successive fixes that closed this exact hole for `principals`;
+  // `check-body-bare-digits.ts` reopened it once already (a security review
+  // finding) by trusting this exact variable before switching to a
   // live `gh pr view` fetch. This is the mechanical guard that should have
   // caught that the first time — no check bin may read this variable, full
   // stop; an identity/author decision must be fetched live, every time — from

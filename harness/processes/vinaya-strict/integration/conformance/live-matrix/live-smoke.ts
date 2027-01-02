@@ -17,10 +17,10 @@
  * open a PR, or touch the real forge.
  *
  * Isolation: reuses `harness.ts`'s own `buildSandbox()` verbatim (isolated
- * `HOME`, fake `gh`, isolated `VINAYA_RUNTIME_DIR`) — the SAME sandbox task
- * 5's own tests already run safely, not a second isolation mechanism. The
+ * `HOME`, fake `gh`, isolated `VINAYA_RUNTIME_DIR`) — the SAME sandbox the
+ * conformance tests already run safely, not a second isolation mechanism. The
  * real `log()` chokepoint (`log-sink.ts`) resolves its default destination
- * from `sb.runtimeDir` ([task-files-v1] 5's own default folder, `<runtimeDir>/logs/`)
+ * from `sb.runtimeDir` (the default folder, `<runtimeDir>/logs/`)
  * — handed down via the sandboxed `VINAYA_RUNTIME_DIR`, which
  * `runtimeDirForRepo` honours ahead of any repo lookup — so the sandbox also
  * isolates the ONE real event this script writes: it lands under
@@ -43,7 +43,7 @@
  * plainly rather than papering over the gap.
  *
  * Codex: no `codex` binary exists on this authoring host (confirmed twice —
- * task 5's own `adapters.ts` already recorded `verifiedLiveOnAuthoringHost:
+ * `adapters.ts` already records `verifiedLiveOnAuthoringHost:
  * false` for the identical reason). This script only exercises the shared
  * server + the Claude-side `.mcp.json` shape; there is no live Codex
  * evidence to capture here, or anywhere on this host.
@@ -149,7 +149,7 @@ async function main(): Promise<void> {
     // is whatever that fixture resolves to, not this repo's real
     // `atta-labs-vinaya` slug — found live authoring this script. Searched
     // for, never hardcoded. `sb.runtimeDir` is handed down via the
-    // sandboxed `VINAYA_RUNTIME_DIR` ([task-files-v1] 5), so the default
+    // sandboxed `VINAYA_RUNTIME_DIR`, so the default
     // `logs` folder sits directly under it, never under `HOME`.
     const outboxRoot = sandboxLogsFolder
     const eventFile = existsSync(outboxRoot)
