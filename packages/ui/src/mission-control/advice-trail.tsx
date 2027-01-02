@@ -31,7 +31,7 @@ export function AdviceTrail({
       : advisor.outcome === 'ruling'
         ? 'has an answer'
         : advisor.outcome === 'person'
-          ? 'left it to you'
+          ? 'proposed no ruling'
           : advisor.state === 'not_started'
             ? 'was asked'
             : 'gave no answer'
@@ -64,7 +64,7 @@ export function AdviceTrail({
       ) : null}
       {decision ? (
         <Text as='span' size='xs' tone='success'>
-          You {adviceDecisionShort(advice).toLowerCase()} ✓
+          {adviceDecisionShort(advice)} ✓
         </Text>
       ) : null}
       {advisor.startedAt !== null ? (
@@ -93,7 +93,7 @@ export function AdviceMark({
       : advisor.outcome === 'ruling'
         ? 'answered'
         : advisor.outcome === 'person'
-          ? 'left to you'
+          ? 'no ruling'
           : advisor.state === 'not_started'
             ? 'asked'
             : 'no answer'

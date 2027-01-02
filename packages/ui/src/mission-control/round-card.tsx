@@ -249,7 +249,7 @@ export function RoundCard({
               <div className={SEAT_ROW}>
                 <UserRound className='row-span-3 size-6 self-start text-muted-foreground' aria-hidden='true' />
                 <Text as='span' size='sm' className='truncate'>
-                  You
+                  Decision
                 </Text>
                 <Text as='span' size='sm' family='mono' tone='success' className='self-center whitespace-nowrap'>
                   {adviceDecisionShort(entry)}

@@ -89,7 +89,7 @@ The board follows the repository About picks: the counts bar, the rows and the f
 
 A task's link, group, milestone and sources are shown as the run recorded them at its start, never as the task's current state.
 
-Every question asked of the Advisor stands where it happened, in the three views. Its line holds the Advisor's glyph and what it did — left it to you, has an answer, gave no answer or is working — then the Advice check's glyph and result when a check ran, then the person's decision once there is one, then the time the Advisor was asked. The Line view puts the lines under their round, and no station moves. The Clock view puts a shorter line inside the box of its round, on a lane below the seats; the full words are its tooltip, and every box of a row keeps the same number of such lanes. Console puts one line for each question, with its round number, under the stations.
+Every question asked of the Advisor stands where it happened, in the three views. Its line holds the Advisor's glyph and what it did — proposed no ruling, has an answer, gave no answer or is working — then the Advice check's glyph and result when a check ran, then the person's decision once there is one, then the time the Advisor was asked. The Line view puts the lines under their round, and no station moves. The Clock view puts a shorter line inside the box of its round, on a lane below the seats; the full words are its tooltip, and every box of a row keeps the same number of such lanes. Console puts one line for each question, with its round number, under the stations.
 
 ## Agent glyphs
 

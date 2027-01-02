@@ -322,7 +322,7 @@ it('keeps earlier questions and leaves out a pause that did not ask the Advisor'
   )
   expect(out.match(/data-advice-trail/g)).toHaveLength(2)
   expect(out).toContain('Advisor gave no answer')
-  expect(out).toContain('Advisor left it to you')
+  expect(out).toContain('Advisor proposed no ruling')
   expect(out).not.toContain('data-mark="advice-check"')
 })
 

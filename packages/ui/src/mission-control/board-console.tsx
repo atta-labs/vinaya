@@ -128,15 +128,6 @@ function TaskList({
   )
 }
 
-/** What a part of the picked task is, on its band. */
-function PartName({ children }: { children: ReactNode }) {
-  return (
-    <Text as='span' size='lg' weight='semibold' tone='foreground' className='px-4 pt-1 pb-0.5'>
-      {children}
-    </Text>
-  )
-}
-
 /** One step of the line: its tile, the wire to the next, its name and where it stands. */
 function Step({
   name,
@@ -299,62 +290,54 @@ function Picked({
     </>
   )
   return (
-    <div className='flex min-w-0 flex-col gap-4' data-console-task={task.task}>
-      <Frame>
-        <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
-          <div className='flex flex-wrap items-start justify-between gap-3'>
-            <Heading
-              level={3}
-              size='xl'
-              weight='semibold'
-              tone='foreground'
-              className='m-0 min-w-0 flex-1 wrap-anywhere'
-            >
-              {taskSentence(task.title)}
-            </Heading>
-            {href ? (
-              <Button asChild variant='outline' size='sm'>
-                <NextLink href={href} variant='unstyled'>
-                  {open}
-                </NextLink>
-              </Button>
-            ) : (
-              <Button
-                variant='outline'
-                size='sm'
-                aria-haspopup='dialog'
-                onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
-              >
+    <div className='flex min-w-0 flex-col gap-2' data-console-task={task.task}>
+      <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
+        <div className='flex flex-wrap items-start justify-between gap-3'>
+          <Heading level={3} size='xl' weight='semibold' tone='foreground' className='m-0 min-w-0 flex-1 wrap-anywhere'>
+            {taskSentence(task.title)}
+          </Heading>
+          {href ? (
+            <Button asChild variant='outline' size='sm'>
+              <NextLink href={href} variant='unstyled'>
                 {open}
-              </Button>
-            )}
-          </div>
-          <Text as='p' size='md' className='m-0'>
-            <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
-            <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
-          </Text>
-          <Stations task={task} now={now} animated={animated} />
-          {[...task.rounds]
-            .sort((x, y) => x.n - y.n)
-            .flatMap((round) => askedAdvice(round).map((entry) => ({ n: round.n, entry })))
-            .map(({ n, entry }, index) => (
-              <span key={index} className='flex items-center gap-2'>
-                <Text as='span' size='xs' weight='medium' tone='foreground'>
-                  Round {n}
-                </Text>
-                <AdviceTrail advice={entry} animated={animated} timeZone={task.timeZone} />
-              </span>
-            ))}
-        </FrameSurface>
-      </Frame>
+              </NextLink>
+            </Button>
+          ) : (
+            <Button
+              variant='outline'
+              size='sm'
+              aria-haspopup='dialog'
+              onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+            >
+              {open}
+            </Button>
+          )}
+        </div>
+        <Text as='p' size='md' className='m-0'>
+          <span className={nowClass(task)}>{task.nowLine || UNKNOWN}</span>{' '}
+          <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
+        </Text>
+        <Stations task={task} now={now} animated={animated} />
+        {[...task.rounds]
+          .sort((x, y) => x.n - y.n)
+          .flatMap((round) => askedAdvice(round).map((entry) => ({ n: round.n, entry })))
+          .map(({ n, entry }, index) => (
+            <span key={index} className='flex items-center gap-2'>
+              <Text as='span' size='xs' weight='medium' tone='foreground'>
+                Round {n}
+              </Text>
+              <AdviceTrail advice={entry} animated={animated} timeZone={task.timeZone} />
+            </span>
+          ))}
+      </FrameSurface>
       <Tabs defaultValue='overview' className='min-w-0'>
-        <div className='sticky top-0 z-20 bg-background'>
+        <div className='sticky top-0 z-20 bg-secondary px-1.5 pt-3'>
           <TabsList aria-label='Task detail'>
             <TabsTrigger value='overview'>Overview</TabsTrigger>
             {read ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
           </TabsList>
         </div>
-        <TabsContent value='overview' className='mt-3 flex flex-col gap-4'>
+        <TabsContent value='overview' className='mt-2 flex flex-col gap-2'>
           <FrameSurface className='px-3.5 py-4'>
             <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 @min-[720px]/picked:grid-cols-4'>
               {facts(row, now).map(([term, value]) => (
@@ -364,33 +347,30 @@ function Picked({
               ))}
             </DescriptionList>
           </FrameSurface>
-          <Frame className='flex min-w-0 flex-col'>
-            <PartName>Rounds</PartName>
-            <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
-              {rounds.length === 0 ? (
-                <FrameSurface className='px-5 py-4'>
-                  <Text size='sm' tone='muted' className='m-0'>
-                    No rounds recorded.
-                  </Text>
-                </FrameSurface>
-              ) : (
-                rounds.map((round) => (
-                  <RoundCard
-                    key={round.n}
-                    wide
-                    round={round}
-                    lasted={roundLasted(task, round, now)}
-                    now={countedTo(task, now)}
-                    runStartedAt={task.startedAt}
-                    timeZone={task.timeZone}
-                  />
-                ))
-              )}
-            </div>
-          </Frame>
+          <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
+            {rounds.length === 0 ? (
+              <FrameSurface className='px-5 py-4'>
+                <Text size='sm' tone='muted' className='m-0'>
+                  No rounds recorded.
+                </Text>
+              </FrameSurface>
+            ) : (
+              rounds.map((round) => (
+                <RoundCard
+                  key={round.n}
+                  wide
+                  round={round}
+                  lasted={roundLasted(task, round, now)}
+                  now={countedTo(task, now)}
+                  runStartedAt={task.startedAt}
+                  timeZone={task.timeZone}
+                />
+              ))
+            )}
+          </div>
         </TabsContent>
         {read ? (
-          <TabsContent value='terminal' className='mt-3 [&_[data-test-count]]:top-9'>
+          <TabsContent value='terminal' className='mt-2 [&_[data-test-count]]:top-12'>
             <FrameSurface className='min-w-0 p-3'>
               <TaskTerminal
                 repository={repository}

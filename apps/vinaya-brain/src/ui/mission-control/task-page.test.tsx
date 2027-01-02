@@ -430,7 +430,7 @@ test('shows the Advisor and the advice check, their recorded facts and every dec
   expect(cards[5]?.textContent).toContain('Advisorunknownunknown → unknown · unknownunknown · unknown')
   // a check that never ran and a decision not made are left out, not written as unknown
   expect(cards[5]?.textContent).not.toContain('Advice check')
-  expect(cards[5]?.textContent).not.toContain('You')
+  expect(cards[5]?.textContent).not.toContain('Decision')
   expect(root.textContent).not.toContain('PRIVATE QUESTION TEXT')
   expect(root.textContent).not.toContain('PRIVATE ANSWER TEXT')
 })
