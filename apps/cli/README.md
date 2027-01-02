@@ -74,7 +74,8 @@ Hierarchical, file-level precedence:
 
 Whichever file resolves first is used in full — there is no field-by-field merge across the two files.
 
-Today the schema carries one surface:
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/compose.ts contains:export const VinayaConfigSchema = VinayaConfigObjectSchema.superRefine( -->
+The file has many top-level keys, and every one is optional. [The file and its keys](https://vinaya.attalabs.dev/docs/features/configuration/the-file-and-its-keys) lists them, and `vinaya config list` prints every setting with its value. `rings` is one of those keys:
 
 ```json
 {
@@ -85,7 +86,7 @@ Today the schema carries one surface:
 }
 ```
 
-Both `rings` fields are plain booleans — no conditional logic. Ring 0 (git hooks) and the CI/branch-protection guarantee are never represented in this schema, by design — they are not configurable.
+Both `rings` fields are plain booleans — no conditional logic. Ring 0 (git hooks) and the CI/branch-protection guarantee are never represented in `rings`, by design — they are not configurable.
 
 `ring1_forgeWriteInterception` is the opt-out: `true` (the default, and this repo's value) runs `pr`/`task_issue_create/task_issue_edit`'s `briefSchema` validation and `false` skips it entirely. `ring2_asyncAudits` is the opt-out for the async audits: `true` (the default, and an absent key resolves the same way) runs `vinaya-archive`'s post-merge task archive and `vinaya-audit`'s dead-branch-push notification, and `false` skips both, exiting `0` without doing anything for those two — it does **not** gate `vinaya-audit`'s direct-main-push detection, which stays unconditional on purpose: that check is a real pass/fail catching a branch-protection bypass, and gating a security-relevant detection behind a flag readable from ordinary PR content would let the bypass silently disable the check that catches it.
 
