@@ -226,7 +226,19 @@ function Stations({ task, now, animated }: { task: TaskView; now: number; animat
         done={reviewersAt === 'done'}
       >
         <StationTile at={reviewersAt} size='lg' pulse={false} className='w-28 max-w-full'>
-          {glyphs(reviewers)}
+          {/* nobody has started: the two who will, drawn waiting, so the station is never an empty box */}
+          {reviewers.length > 0
+            ? glyphs(reviewers)
+            : (['code-reviewer', 'security'] as const).map((seat) => (
+                <ActivityGlyph
+                  key={seat}
+                  size='lg'
+                  mark={seatMark(seat)}
+                  state='not_started'
+                  seat={seat}
+                  animated={animated}
+                />
+              ))}
         </StationTile>
       </Step>
       <Step
