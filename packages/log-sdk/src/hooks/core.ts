@@ -54,7 +54,7 @@ export const SUPERPOWERS_PROCESS = 'superpowers'
 /** The workflow a GSD phase's run belongs to: its process, whichever coding agent ran it. */
 export const GSD_PROCESS = 'gsd'
 
-/** A work reference a session run can be marked with: one line of printable text, such as `owner/repo#12`. */
+/** A work reference a session run can be marked with: one line of printable text, such as a repository's name and an Issue number. */
 export const WORK_REF = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,200}$/u
 
 /** A workflow name a session run can be marked with, such as `vibe` or `superpowers`. */

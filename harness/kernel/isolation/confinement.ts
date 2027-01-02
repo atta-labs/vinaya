@@ -188,7 +188,7 @@ export function resolveGitFirstPath(
 }
 
 /**
- * Principal ruling (round 4): a live Mac probe found `bun install
+ * A Principal ruling: a live Mac probe found `bun install
  * --frozen-lockfile` failing under BOTH agents' sandboxes with "bun is
  * unable to write files to tempdir: EPERM" — `bun install` writes its
  * package cache under the operator's real home (`bun pm cache`), a path

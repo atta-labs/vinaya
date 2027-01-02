@@ -11,8 +11,8 @@ function closesRefs(text: string): number[] {
  * flagged — but always fence-stripped, so example text like a Test Plan's
  * `Closes #NNN` fixture never counts (a real regression).
  *
- * When the body carries a `CLOSES` anchor pair (`anchored-region.ts`,
- * task 30), the pair replaces the header block as the canonical placement:
+ * When the body carries a `CLOSES` anchor pair (`anchored-region.ts`),
+ * the pair replaces the header block as the canonical placement:
  * the primary Issue is the first `Closes #N` inside the pair (never flagged
  * `outsideHeader` — anchored IS canonical), and extras are still scanned
  * body-wide so stray closing references stay flagged. Bodies without the

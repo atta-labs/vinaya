@@ -58,7 +58,7 @@ import { LEGACY_PUBLISHED_DOCTRINE_LAYOUT } from '@harness/workflow/tools/legacy
 // discipline this script already applies to the command coverage set.
 import { coreCheckRegistry } from '@harness/workflow/checks/registry.js'
 import { runsUnderAll } from '@harness/kernel/gates/checks/registry'
-// Same discipline again for the `init` exercise below (Issue #183): the
+// Same discipline again for the `init` exercise below: the
 // core-artifact expectation is read back from the manifest `init` itself
 // writes, via the same schema and filename `init.ts` uses, rather than a
 // hand-maintained list that can silently fall behind what `init` grows to
@@ -381,7 +381,7 @@ const PROJECTS_REGISTRY_PATH_LOCAL = '.vinaya/projects.md'
 // require, each named with its reason — the excluded set stays as legible as
 // the included one.
 const CORE_INIT_EXCLUSIONS = new Set<string>([
-  // The known, tracked gap (published predates #665) — checked separately
+  // The known, tracked gap (the published version predates the doc-owners starter) — checked separately
   // below (`docOwnersWritten`), never a blocker for the rest of the
   // lifecycle proof.
   DOC_OWNERS_PATH
@@ -398,7 +398,7 @@ const CORE_INIT_EXCLUSIONS = new Set<string>([
  * set) — a prose count is the one place that discipline had not yet been
  * applied, and it went stale twice: one comment here said "five of six", the
  * array held four entries, and the assertion text printed "all 6" — three
- * disagreeing answers to one question, in one file (Issue #183). Must be
+ * disagreeing answers to one question, in one file. Must be
  * called AFTER `init --yes` has run against `fixtureDir`; called once inside
  * the `init` exercise and again by the outer gate that follows it, so
  * neither can disagree with the other or with what is actually on disk.

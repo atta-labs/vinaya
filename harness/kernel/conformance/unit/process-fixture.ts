@@ -1,10 +1,10 @@
 /**
- * Issue #660, O3 — the shared implementation of both isolation halves every
+ * The shared implementation of both isolation halves every
  * real-process test fixture under `apps/cli/tests` needs: this process's own
  * `VINAYA_*` environment (most importantly `VINAYA_RUNTIME_DIR`, checked
  * first, unconditionally, by `resolveRuntimeDirUncached`, ahead of `$HOME`
  * entirely) must never leak into a spawned child no matter how carefully the
- * child's own `$HOME` is isolated — the exact incident this task closes: a
+ * child's own `$HOME` is isolated — the exact incident this module closes: a
  * dispatched Developer/Reviewer session's own environment redirecting every
  * fixture's driver subprocess to this MACHINE's real, shared runtime
  * directory, racing its driver lock and control-store files against every
@@ -16,7 +16,7 @@
  *
  * First landed inline, duplicated per file (`dev-review-loop.test.ts`,
  * `dispatch.test.ts`, and siblings); this is the one shared module those
- * duplicates were always meant to become. Round 5's architecture test
+ * duplicates were always meant to become. An architecture test
  * (`harness/processes/vinaya-strict/integration/conformance/unit/process-fixture-coverage.test.ts`) is the mechanical
  * backstop: a file that spawns a real process and neither imports from here
  * nor appears on that test's grandfather list fails the build.
@@ -35,7 +35,7 @@ import { join } from 'node:path'
  * `resolveLogDestination`), so a fixture that spawns a real subprocess and
  * then polls its outbox for a landed log line times out on a CI runner
  * (this process's real `GITHUB_ACTIONS` leaking into the child) while
- * passing on a laptop. The same leak #721 fixed for the in-process loop
+ * passing on a laptop. The same leak already fixed for the in-process loop
  * harness's `withWorldEnv`, here for every real-subprocess fixture that
  * shares this helper. `VINAYA_REPO`/`GITHUB_REPOSITORY` are deliberately left
  * alone — unlike the in-process harness, these subprocess fixtures run with

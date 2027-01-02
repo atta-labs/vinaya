@@ -28,7 +28,7 @@ export const SERVER_SOURCE_TIMEOUT_MS = 10_000
 /** The narrow slice of `fetch` this source needs — a fake implementing it proves every behaviour with no network. */
 export type ServerSourceFetch = (input: string, init?: RequestInit) => Promise<Response>
 
-/** The read/stats/rejected routes share the ingest path with only the tail swapped: `.../events` → `.../<tail>`. Shared here (moved from `log-selftest.ts`, issue-924) so the derivation lives once. */
+/** The read/stats/rejected routes share the ingest path with only the tail swapped: `.../events` → `.../<tail>`. Shared here (moved from `log-selftest.ts`) so the derivation lives once. */
 function swapEventsTail(eventsUrl: string, tail: string): string {
   return eventsUrl.replace(/\/events(\?|$)/, `/${tail}$1`)
 }

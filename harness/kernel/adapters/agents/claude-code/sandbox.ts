@@ -156,7 +156,7 @@ function claudeCredentialDenyFiles(realHome: string): ReadonlyArray<{ path: stri
  *   except the dedicated driver-tool socket root, which `denyRead` hides
  *   even when Unix-socket seccomp is unavailable. `allowRead` stays empty.
  * - **Writes** are granted on the worktree, this dispatch's own scratch
- *   directory, — round 4 Principal ruling, below — bun's own resolved
+ *   directory, — a Principal ruling, below — bun's own resolved
  *   install cache (`resolveBunInstallCacheDir`), and the output directories
  *   the caller names in `request.extraWritableDirs` (a reviewer's own work
  *   directory), never another path and never the real `HOME`. `filesystem.allowWrite` no longer also names the worktree's own git

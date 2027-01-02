@@ -11,8 +11,8 @@
  *
  * Reuses the checks resolver's namespace grammar (`isValidNamespacedKey`)
  * verbatim: same shape, same reserved `vinaya` prefix, one definition. What
- * differs from `resolveChecks` is deliberate and reviewed (frozen spec,
- * rounds 6–9): NO grace period — roles config is wholly new, with no legacy
+ * differs from `resolveChecks` is deliberate and reviewed (frozen
+ * spec): NO grace period — roles config is wholly new, with no legacy
  * population to keep warm during a warn window, so a malformed entry fails
  * closed from day one rather than degrading gracefully first. The identity
  * decoupling is also new: `name` (the registry key — what a `roles.<key>`
