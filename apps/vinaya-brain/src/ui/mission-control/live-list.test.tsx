@@ -1356,8 +1356,17 @@ describe('the connected list', () => {
       const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
       await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
       const rounds = container.querySelector('[aria-label="Rounds"]') as HTMLElement
-      expect(rounds.className).toContain('overflow-y-auto')
-      expect((rounds.nextElementSibling as HTMLElement).className).toContain('overflow-y-auto')
+      // only where there is room for two columns: there the overview takes the pane's height, and each column scrolls
+      const wide = '@min-[720px]/picked:'
+      for (const column of [rounds, rounds.nextElementSibling as HTMLElement]) {
+        expect(column.className.split(' ')).toContain(`${wide}overflow-y-auto`)
+        expect(column.className.split(' ')).not.toContain('overflow-y-auto')
+      }
+      const grid = rounds.parentElement as HTMLElement
+      expect(grid.className).toContain(`${wide}h-[calc(100cqh-`)
+      expect(grid.className.split(' ')).toContain(`${wide}grid-rows-1`)
+      const pane = container.querySelector('[aria-label="Picked task"]') as HTMLElement
+      expect(pane.className.split(' ')).toContain('[container:picked/size]')
       const surfaces = [...container.querySelectorAll('[data-slot="frame-surface"]:not([data-texture])')]
       expect(surfaces.length).toBeGreaterThan(0)
       expect(surfaces.every((surface) => surface.className.includes('bg-card'))).toBe(true)
