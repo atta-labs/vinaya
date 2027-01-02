@@ -157,7 +157,9 @@ function movedSources(): string[] {
 const READS_BY_ITSELF = [
   /(['"`])vinaya\.config\.json\1/,
   /(?<!settingsFrom\()\b(loadConfig|readConfigIfValid|loadTrustAnchorConfig(Async)?)\(/,
-  /\b[cC]onfig\??\.(logs|runtimeDir|checks)\b/
+  /\b[cC]onfig\??\.(logs|runtimeDir|checks)\b/,
+  // The Log SDK's own reader, which opens and parses the file itself.
+  /\b(resolveSettings|sdkResolveSettings)\b/
 ]
 
 test('a source scan finds only the named exceptions', () => {
@@ -170,7 +172,10 @@ test('a source scan finds only the named exceptions', () => {
   })
   expect(found.map((file) => relative(ROOT, file)).sort()).toEqual([
     'harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts',
-    'harness/kernel/log/run-recorder.ts'
+    // The next two read through the Log SDK's reader, as the SDK's writer of the same records does.
+    'harness/kernel/log/local-copy-writer.ts',
+    'harness/kernel/log/run-recorder.ts',
+    'harness/processes/vinaya-strict/integration/bin/log-send.ts'
   ])
 })
 

@@ -81,7 +81,7 @@ The kernel knows only the harness and Log settings. `loader/config-provider.ts` 
 
 <!-- VINAYA:CLAIM: harness/kernel/log/run-recorder.ts contains:const SETTINGS_FILE = 'vinaya.config.json' -->
 <!-- VINAYA:CLAIM: harness/kernel/log/local-copy-writer.ts contains:resolveSettings -->
-`settings-readers.test.ts` scans these sources. Two still open the file themselves, to hash it: the pre-push failed-tests step and the run recorder. The local copy's folder follows the Log SDK's own settings reader, `resolveSettings`, as the published writer does.
+`settings-readers.test.ts` scans these sources. Two still open the file themselves, to hash it: the pre-push failed-tests step and the run recorder. The scan also finds `local-copy-writer.ts` and `log-send.ts`, which read through the Log SDK's own settings reader, `resolveSettings`, as the published writer of the same records does.
 
 ## Listing and explaining
 

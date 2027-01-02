@@ -1,4 +1,6 @@
-import { getLocation, type ParseError, parse as parseJsonc } from 'jsonc-parser'
+// The package's `main` is a UMD file that asks for its own parts at run time, which a bundle no longer has: name the
+// ES module files, so that any bundle carries them.
+import { getLocation, type ParseError, parse as parseJsonc } from 'jsonc-parser/lib/esm/main.js'
 import type { Catalogue, Setting } from './entry.js'
 
 // A settings file's text turned into the values it gives the declared settings.
