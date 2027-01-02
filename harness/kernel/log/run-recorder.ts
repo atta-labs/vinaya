@@ -246,7 +246,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
     runId: string,
     repository?: string,
     workRefOverride?: string,
-    inputs?: InputVersions
+    inputs?: InputVersions,
+    title?: string
   ): { log: LogHandle; place: LocalCopyPlace } | undefined {
     const repo = repository ?? bound.repository ?? deps.repository()
     const place = deps.place(repo)
@@ -255,7 +256,7 @@ export function createRunRecorder(deps: RunRecorderDeps) {
     // which the SDK writes on every record of a handle: a turn with versions gets a handle of its own on the run.
     const trust = trustNow()
     const versions = inputsKey(inputs)
-    const key = `${runId}\0${place.folder}\0${repo ?? ''}\0${workRefOverride ?? ''}\0${trust}\0${versions}`
+    const key = `${runId}\0${place.folder}\0${repo ?? ''}\0${workRefOverride ?? ''}\0${trust}\0${versions}\0${title ?? ''}`
     const known = handles.get(key)
     if (known !== undefined) return known
     const home = deps.home()
@@ -286,6 +287,7 @@ export function createRunRecorder(deps: RunRecorderDeps) {
       identity: runIdentity,
       ...(identity === undefined ? {} : { processName: identity.name, serviceVersion: identity.version }),
       ...(workRef === undefined ? {} : { workRef }),
+      ...(title === undefined ? {} : { work: { title } }),
       ...(versions === '' || inputs === undefined ? {} : { inputs }),
       // The agent's records are narrated as the handle writes them: the started event, and the span's end.
       spanProcessors: [
@@ -400,10 +402,10 @@ export function createRunRecorder(deps: RunRecorderDeps) {
     },
     /** Whether this process wrote the run's start, so the run is new: a run its local copy already held is carried on. */
     startedHere: (runId: string = runIdNow()): boolean => startedRuns.has(runId),
-    /** The run's handle, for every subject the harness writes through it; `undefined` while recording is off. A work reference names the task the records belong to when it is not the process's own. */
-    handle(runId: string = runIdNow(), repository?: string, workRef?: string): LogHandle | undefined {
+    /** The run's handle, for every subject the harness writes through it; `undefined` while recording is off. A work reference names the task the records belong to when it is not the process's own, and a title is carried on every record of the handle. */
+    handle(runId: string = runIdNow(), repository?: string, workRef?: string, title?: string): LogHandle | undefined {
       try {
-        return open(runId, repository, workRef)?.log
+        return open(runId, repository, workRef, undefined, title)?.log
       } catch (error) {
         report(error)
         return undefined

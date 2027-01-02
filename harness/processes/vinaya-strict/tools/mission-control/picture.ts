@@ -320,10 +320,10 @@ export type TaskSignals = {
   /** The newest record that ended a pause: a record of the Advisor made before it belongs to a pause that has ended. */
   pauseEndedAt?: RecordTime
   /**
-   * A refused start, while the picture holds nothing else of the task: the recorded kind of the newest one and that
-   * record's time. Any later record of the task that is not a refused start clears it.
+   * What the task's start says while nothing else of it is known: refused (with its kind), starting, or failed before
+   * the first round. `trace` is the start record's own, which the failed end of its command shares.
    */
-  refusal?: { kind: string; at: RecordTime }
+  start?: { at: RecordTime } & ({ as: 'refused'; kind: string } | { as: 'starting' | 'failed'; trace: string })
   /** An open pause: its code and three-value reason, as recorded, and its cause when it is one of the known causes. */
   pause: { code: string | null; reason: string | null; cause?: string } | null
   /** An open handoff to a person, apart from the infrastructure question. */
