@@ -42,7 +42,7 @@ export type PublishedIssue = { title: string; body: string; labels: string[] }
 export const standaloneTrancheSlug = (issue: number): string => `issue-${issue}`
 
 /** Whether `task` is the one task of a draft built from a single Issue outside any tranche. */
-function isStandaloneTask(draft: PlanDraft, task: DraftTask): boolean {
+export function isStandaloneTask(draft: PlanDraft, task: DraftTask): boolean {
   if (draft.singleIssue === true) return draft.tasks.length === 1 && task.number === 1
   return (
     task.issue !== null &&
