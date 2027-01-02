@@ -9,6 +9,10 @@ One command is one function, published and tested. `apps/cli/tests/surface-index
 <!-- VINAYA:CLAIM: apps/cli/src/index.ts contains:case 'batch': -->
 The command line exposes only person-typed install, inspection, scaffolding, batch, task and ruling commands, plus the Brain. Planner Issue/brief operations and Architect/Tranche Archivist Milestone operations are role tools, with no command fallback.
 
+<!-- VINAYA:CLAIM: apps/cli/src/index.ts contains:case 'config': { -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/config.ts contains:const report = await read(process.cwd()) -->
+Reading the settings is inspection: `config list` and `config get` take their reader from the router, as `readSettings`, which hands back values already redacted, so the command file only parses words and renders.
+
 A command is a function with argument parsing in front. Commands never call commands. One capability is one function.
 
 A change that adds or removes no exported function/const/class (a new field on an already-exported type, a new CLI flag on an already-listed command, a behavioral change inside an already-exported function) needs no documentation update anywhere — this file included — under this rule.

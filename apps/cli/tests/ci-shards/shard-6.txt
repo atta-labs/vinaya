@@ -4,3 +4,4 @@ tests/surface-index.test.ts
 tests/commands-router-coverage.test.ts
 tests/commands/bun-needed.test.ts
 tests/unanswered-question.test.ts
+src/commands/config.test.ts
