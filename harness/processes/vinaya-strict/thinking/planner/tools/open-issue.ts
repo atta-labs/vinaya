@@ -44,6 +44,7 @@
  *   bun harness/processes/vinaya-strict/thinking/planner/tools/open-issue.ts --validate-only --body-file <path> --label "vinaya/tranche:x"
  */
 
+import { plannerExtraDomains } from '@harness/workflow/integration/config/read-settings.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -623,21 +624,11 @@ function listWorkspaceChildDirs(dir: string, repoRoot: string = REPO_ROOT): stri
 /**
  * `vinaya.config.json`'s `blastRadius.extraDomains` — the sanctioned path for
  * an adopter to declare a collision domain beyond live derivation and the
- * built-in defaults (a `migrations/` folder, a codegen output dir). Read as
- * plain JSON, not through `apps/cli`'s zod schema: the process package cannot depend
- * on `apps/cli` (the dependency runs the other way), and this is a single
- * optional field, not full config validation.
+ * built-in defaults (a `migrations/` folder, a codegen output dir). Asked of the
+ * settings library by name, of `root`'s own file alone.
  */
-function readConfigExtraDomains(repoRoot: string = REPO_ROOT): string[] {
-  try {
-    const raw = JSON.parse(readFileSync(join(repoRoot, 'vinaya.config.json'), 'utf8')) as {
-      blastRadius?: { extraDomains?: unknown }
-    }
-    const extra = raw.blastRadius?.extraDomains
-    return Array.isArray(extra) ? extra.filter((d): d is string => typeof d === 'string') : []
-  } catch {
-    return []
-  }
+function readConfigExtraDomains(root: string = REPO_ROOT): string[] {
+  return plannerExtraDomains(root)
 }
 
 /**

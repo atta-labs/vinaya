@@ -4,7 +4,8 @@ import { isIssueNotFoundError } from '../tools/task-contract/objectives'
 import { isTaskBranch, resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
 import { parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
 import type { LiveGateInputs } from './test-plan-gate'
-import { PrincipalsUnresolvedError, resolveTrustedPrincipals } from '../integration/config/compose'
+import { PrincipalsUnresolvedError } from '../integration/config/compose'
+import { trustedPrincipals } from '../integration/config/read-settings'
 import { isForgeReadOversize, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { incompleteForgeSnapshot } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
 
@@ -94,7 +95,7 @@ export type LiveCheckDeps = {
 
 export const defaultLiveCheckDeps: LiveCheckDeps = {
   fetchIssueComments: (issue) => readIssueComments(issue, `Issue #${issue}`),
-  principalAllowlist: () => resolveTrustedPrincipals()
+  principalAllowlist: () => trustedPrincipals()
 }
 
 /**

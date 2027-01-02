@@ -27,7 +27,7 @@ import {
   type DeadBranchPush
 } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
 import { label } from '../../tools/task-contract/forge/labels'
-import { loadConfig } from '../../integration/config/compose.js'
+import { checkoutSettings } from '../../integration/config/read-settings.js'
 import { detectGitRepo, type RepoInfo } from '@harness/kernel/connectors/git/detect.js'
 import { printJson } from '@harness/kernel/effects/envelope.js'
 
@@ -53,7 +53,7 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 // stays unconditional here, same treatment `checkMilestoneShape` already
 // gets — a config flag never gates a security-relevant detection check.
 function ring2AsyncAuditsDisabled(): boolean {
-  return loadConfig()?.rings?.ring2_asyncAudits === false
+  return checkoutSettings().get('rings.ring2_asyncAudits') === false
 }
 
 export type AuditDeps = {

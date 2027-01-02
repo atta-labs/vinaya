@@ -96,7 +96,7 @@ export type InitContext = {
   /**
    * The `--agents` vendor selection — which of the three
    * agent-native emitters (`.agents/skills/`, `.claude/commands/`,
-   * `.gemini/commands/`; tasks 2/3/4) `buildInitOps` includes. `vinaya init`
+   * `.gemini/commands/`) `buildInitOps` includes. `vinaya init`
    * computes this from its own `--agents` flag (default: all three);
    * `upgrade`/`doctor` read it back from the persisted `managed.agents`
    * manifest key (`resolveAgentVendors`, lib/config.ts) rather than
@@ -1758,8 +1758,8 @@ ${adopterReadyTests()}`
   //
   // 1. O5: Biome lint+format on the files changed since the remote base —
   //    literally the hook's first step, before the doctrine gate and
-  //    everything else, so a formatting slip never even reaches it (round-5
-  //    ruling: "before anything else" is the hook's own first line, not
+  //    everything else, so a formatting slip never even reaches it ("before
+  //    anything else" is the hook's own first line, not
   //    merely first among the new O5/O6/O7 steps). Report-only (no
   //    `--write`): a push can't safely rewrite-and-restage the way the
   //    pre-commit hook's own staged-file fix does, since the commits are
@@ -2301,7 +2301,7 @@ function starterDocOwners(): string {
 // creation path in `harness/processes/vinaya-strict/thinking/planner/tools/open-issue.ts` instead. Metadata
 // is a `Record` keyed by every literal `LabelKey`, so a future addition to
 // `LABELS` fails to typecheck here until it is given a color + description —
-// the exact 6-of-16 gap this task closes cannot silently reopen.
+// so no label can silently ship without them.
 // ---------------------------------------------------------------------------
 type LabelMeta = { color: string; description: string }
 

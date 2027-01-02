@@ -52,6 +52,7 @@
       "dependencies": {
         "@attalabs/vinaya-log-sdk": "0.54.0",
         "gray-matter": "^4.0.3",
+        "jsonc-parser": "3.3.1",
         "safe-regex2": "5.1.1",
         "zod": "3.25.76",
       },

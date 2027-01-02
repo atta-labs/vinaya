@@ -107,7 +107,7 @@ const SH_PREAMBLE = '#!/usr/bin/env sh\n'
  * blocked `Stop` — `exit 0` unconditionally at the end, matching the
  * pre-existing hand-rolled `track-transcript.sh` this mirrors.
  *
- * Symlink-attack hardening (CWE-59, security review on this task's own PR):
+ * Symlink-attack hardening (CWE-59):
  * the pointer path is fully predictable — a pure function of
  * `CLAUDE_PROJECT_DIR`/cwd and `TMPDIR` — in a directory (`/tmp` or
  * `TMPDIR`) other local users/processes on the same machine can typically

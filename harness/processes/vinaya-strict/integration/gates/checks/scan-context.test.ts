@@ -1,9 +1,9 @@
 /**
- * Issue #189 — the evidence-region coupling, closed by construction.
+ * The evidence-region coupling, closed by construction.
  *
  * These tests deliberately do NOT read `scan-context.ts` as source text and
- * assert what identifiers appear in it. That is the shape twelve review rounds
- * on `#188` already tried: a pinned entry expression, a blacklist of stage
+ * assert what identifiers appear in it. That shape was already tried, through
+ * many reviews: a pinned entry expression, a blacklist of stage
  * names, a two-entry list of consumers. Each one was defeated by writing the
  * same divergence a different way, because a guard over source text enumerates
  * spellings of a mistake and there is always another spelling.

@@ -47,12 +47,8 @@ import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-r
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { confirmTaskMissing, ghNamedRepository, readTaskOnce } from '../../tools/task-issue-read'
-import {
-  loadConfig,
-  PrincipalsUnresolvedError,
-  resolveGateCutovers,
-  resolveTrustedPrincipals
-} from '../../integration/config/compose'
+import { PrincipalsUnresolvedError } from '../../integration/config/compose'
+import { checkoutGateCutovers, trustedPrincipals } from '../../integration/config/read-settings'
 
 const CHECK_NAME = 'brief-shape'
 
@@ -72,7 +68,7 @@ type GradedBodyResolution = { ok: true; body: string } | { ok: false; message: s
  */
 async function resolveGradedBody(prBody: string, taskBranch: boolean): Promise<GradedBodyResolution> {
   if (!taskBranch) return { ok: true, body: prBody }
-  const principals = () => resolveTrustedPrincipals()
+  const principals = () => trustedPrincipals()
 
   // With no repository to name there is no task to read. The Principal list
   // cannot resolve either then, and its refusal names the fix.
@@ -274,7 +270,7 @@ async function main(): Promise<void> {
   // apply from Issue/PR 1, O1); this repo restates its own historical values
   // (O2). Read from `loadConfig`, not the trust anchor, for the reason in
   // `resolveGateCutovers`'s own doc comment.
-  const gateCutovers = resolveGateCutovers(loadConfig())
+  const gateCutovers = checkoutGateCutovers()
 
   // A non-task branch whose body isn't brief-shaped has no brief to grade —
   // an ordinary one-line dependency-bump PR must not be forced to grow one

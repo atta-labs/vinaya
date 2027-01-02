@@ -141,6 +141,11 @@ export async function readSettings(folder: string) {
   const { readVinayaSettings } = await import('./config-command.js')
   return readVinayaSettings(folder)
 }
+/** What `vinaya config set` and `unset` would write, and the writing of it. The catalogue loads here. */
+export async function planSettingChange(folder: string, request: import('./config-command.js').SettingChangeRequest) {
+  const { planVinayaSettingChange } = await import('./config-command.js')
+  return planVinayaSettingChange(folder, request)
+}
 export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)

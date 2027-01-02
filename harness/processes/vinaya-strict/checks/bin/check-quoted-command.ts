@@ -51,20 +51,20 @@ import {
 } from '../../tools/quoted-command'
 import { resolveDoctrineRoot } from '../../tools/doctrine/resolve-doctrine'
 import { DOCTRINE_MAP, DOCTRINE_TREE } from '../../tools/doctrine/doctrine-map'
-import { loadConfig } from '../../integration/config/compose'
+import { checkoutSettings } from '../../integration/config/read-settings'
 import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
 import { repoRoot } from '@harness/kernel/connectors/git/diff-evidence'
 
 const CHECK_NAME = 'quoted-command'
 
-const proseGates = loadConfig()?.proseGates
+const settings = checkoutSettings()
 
 /** Same default as `check-reader-resolvable-prose.ts`: the resolved doctrine root (the repository's process folder, or the package's bundled copy), falling back to the doctrine map's tree. Unconfigured, only the doctrine map's source paths under it are swept. */
-const CONFIGURED_ROOT = proseGates?.doctrineRoot
+const CONFIGURED_ROOT = settings.get('proseGates.doctrineRoot') as string | undefined
 const DOCTRINE_ROOT = CONFIGURED_ROOT ?? resolveDoctrineRoot() ?? DOCTRINE_TREE
 
-const READER_FACING_PREFIX = proseGates?.readerFacingPrefix ?? null
-const READER_FACING_SUFFIX = proseGates?.readerFacingSuffix ?? null
+const READER_FACING_PREFIX = (settings.get('proseGates.readerFacingPrefix') as string | undefined) ?? null
+const READER_FACING_SUFFIX = (settings.get('proseGates.readerFacingSuffix') as string | undefined) ?? null
 const READER_FACING_ACTIVE = READER_FACING_PREFIX !== null && READER_FACING_SUFFIX !== null
 
 /** Recursively collects repo-relative paths under `dir`. Missing/unreadable `dir` degrades to `[]`, matching `check-reader-resolvable-prose.ts`'s own dormancy discipline. */

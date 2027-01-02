@@ -1924,3 +1924,103 @@ describe('the words of a return are kept', () => {
     expect(events?.map((event) => event.event)).toEqual(['sent_back'])
   })
 })
+
+// ---------------------------------------------------------------------------
+// The outcome a round ends with
+
+const roundOutcomes = (events: readonly { event: string }[]) =>
+  events.flatMap((event) => (event.event === 'round_ended' ? [(event as unknown as { outcome: string }).outcome] : []))
+
+/** The loop events schema-checked as the Log takes them, so an outcome the schema lacks fails here. */
+const roundEndedValid = (events: readonly { event: string }[]) =>
+  events
+    .filter((event) => event.event === 'round_ended')
+    .every((event) => DevReviewLoopEventSchema.safeParse({ ...envelope(1), ...event }).success)
+
+describe('a round a pause of the loop ends is recorded as stopped', () => {
+  test.each([
+    ['a Developer turn the loop cannot accept', 'no_push', undefined],
+    ['a Developer that stalled while a check was red', 'infrastructure', { siteCause: 'developer-stalled' }],
+    ['checks red only because the default branch is red', 'infrastructure', { defaultBranchRed: true }],
+    ['a conflict the Developer did not resolve', 'infrastructure', { siteCause: 'conflict-unresolved' }],
+    ['review inputs that changed under the reviewers', 'objectives_changed', undefined],
+    ['a reviewer that delivered no review', 'infrastructure', { error: new Error('no review') }]
+  ] as const)('%s', (_what, reason, facts) => {
+    const cause = facts === undefined ? undefined : pauseCauseOf(facts)
+    const events = driverDecidedPauseEvents('loop-test', initialLoopState(config), 1, stats(1), reason, cause)
+    expect(roundOutcomes(events)).toEqual(['stopped'])
+    expect(roundEndedValid(events)).toBe(true)
+  })
+})
+
+describe('a judged round keeps its outcome', () => {
+  const gate = (round: number, green: boolean, failure?: string): Observations => ({
+    kind: 'gate',
+    round,
+    green,
+    stats: stats(round),
+    ...(round > 1 ? { confidence: { value: 90 } } : {}),
+    ...(failure === undefined ? {} : { failure })
+  })
+  const verdictsAt = (round: number, approve: boolean) => ({ ...verdicts(approve), round }) as Observations
+  const escalated = (round: number): Observations => ({
+    kind: 'verdicts',
+    round,
+    verdicts: [{ role: 'reviewer', verdict: 'ESCALATE', objectives: [], findings: [] }]
+  })
+
+  test.each([
+    ['requested changes', config, [gate(1, true), verdictsAt(1, false)], 'changes_requested'],
+    ['failed checks', config, [gate(1, false, 'check test failed')], 'changes_requested'],
+    ['approved', config, [gate(1, true), verdictsAt(1, true)], 'green'],
+    ['escalated', config, [gate(1, true), escalated(1)], 'escalated'],
+    ['the round limit', { ...config, maxRounds: 1 }, [gate(1, true), verdictsAt(1, false)], 'changes_requested']
+  ] as const)('%s', (_what, loopConfig, observations, outcome) => {
+    let state: LoopState = initialLoopState({ ...loopConfig })
+    const events = observations.flatMap((observation) => {
+      const assessed = assessRound(state, observation)
+      state = assessed.state
+      return assessed.events
+    })
+    expect(roundOutcomes(events)).toEqual([outcome])
+    expect(roundEndedValid(events)).toBe(true)
+  })
+})
+
+describe('a paused and resumed run counts its rounds as before', () => {
+  test('the pause changes no loop state, and the resumed run takes the same round again', () => {
+    let state: LoopState = initialLoopState(config)
+    for (const observation of [
+      { kind: 'gate', round: 1, green: true, stats: stats(1) },
+      { ...verdicts(false), round: 1 }
+    ] as Observations[])
+      state = assessRound(state, observation).state
+    const before = encodeLoopState(state)
+
+    const pause = driverDecidedPauseEvents('loop-test', state, 2, stats(2), 'infrastructure')
+    expect(encodeLoopState(state)).toBe(before)
+    expect(pause.find((event) => event.event === 'journal_finalized')).toMatchObject({ rounds: 2 })
+
+    const run = createVinayaLogProducers(config)
+    const steps = {
+      'assess-round': {
+        exitCode: 1,
+        stdout: JSON.stringify({ decision: { type: 'pause', reason: 'infrastructure' }, events: pause }),
+        stderr: ''
+      }
+    }
+    const logged = run.nodeCompleted?.({ nodeId: 'assess-round', runId: 'r', attempt: 1, steps }) ?? []
+    expect(logged.find((event) => event.event === 'journal_finalized')).toMatchObject({ rounds: 2 })
+
+    const resumed = assessRound(state, {
+      kind: 'gate',
+      round: 2,
+      green: true,
+      confidence: { value: 90 },
+      stats: stats(2)
+    })
+    expect(resumed.decision).toEqual({ type: 'dispatch_reviewers' })
+    expect(resumed.state.rounds).toHaveLength(1)
+    expect(resumed.events.find((event) => event.event === 'round_started')).toMatchObject({ round: 2 })
+  })
+})

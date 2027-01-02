@@ -42,7 +42,8 @@ import { deriveTrancheFromForge } from '../../tools/task-contract/forge/derive-f
 import { hasTrancheIntentsSection } from '../../tools/task-contract/forge/fetch-milestone'
 import { detectGitRepo, type RepoInfo } from '@harness/kernel/connectors/git/detect.js'
 import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
-import { loadConfig, PrincipalsUnresolvedError, resolveTrustedPrincipals } from '../../integration/config/compose.js'
+import { PrincipalsUnresolvedError, type VinayaConfig } from '../../integration/config/compose.js'
+import { checkoutSettings, trustedPrincipals } from '../../integration/config/read-settings.js'
 import { declaredTranches, milestoneCloseDecision, type TrancheLifecycle } from '../archivist/milestone-close-hold.js'
 import { realDeps as meteringRealDeps } from '../../tools/pr-report/tokens/bin/tokens.js'
 import { runRecorder, type RunRecorder } from '@harness/kernel/log/run-recorder.js'
@@ -56,7 +57,7 @@ import { resolveProcessOtlpAddress } from '@harness/kernel/log/log-sink.js'
 // (This boolean's sense used to be inverted; `vinaya upgrade`
 // migrates a config still holding the old values.)
 function ring2AsyncAuditsDisabled(): boolean {
-  return loadConfig()?.rings?.ring2_asyncAudits === false
+  return checkoutSettings().get('rings.ring2_asyncAudits') === false
 }
 
 export type ArchiveDeps = {
@@ -158,8 +159,12 @@ function realDeps(): ArchiveDeps {
     tracker: archiveTracker,
     meteringCapability: () => resolveMeteringCapability(meteringRealDeps()),
     trancheLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle,
-    principalAllowlist: () => resolveTrustedPrincipals(),
-    resolveLogAddress: () => resolveProcessOtlpAddress({ readConfig: () => loadConfig(), env: () => process.env }),
+    principalAllowlist: () => trustedPrincipals(),
+    resolveLogAddress: () =>
+      resolveProcessOtlpAddress({
+        readConfig: () => ({ logs: checkoutSettings().get('logs') as VinayaConfig['logs'] }),
+        env: () => process.env
+      }),
     recorder: () => runRecorder(),
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }

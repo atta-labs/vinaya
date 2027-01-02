@@ -96,7 +96,9 @@ import { hasStatusBlock } from '../status-block'
 import { isCodeFile, isDocFile, isSpecFile } from '../../tools/file-classify'
 import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
 import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point'
+import { InvalidConfigError } from '@harness/kernel/config/loader/config-loader'
 import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
+import { teamFileSettings } from '../../integration/config/read-settings'
 
 const DOCS_INVOCATION_CWD = process.cwd()
 const REPO_ROOT = (() => {
@@ -392,38 +394,14 @@ function runC6(): void {
   for (const n of result.notes) notes.push(n)
 }
 
-/**
- * `proseGates.published.allow` from this repository's `vinaya.config.json`,
- * or `undefined` (the shipped list) when the file or the key is absent. The
- * CLI's configuration loader validates the key; this gate only reads it,
- * and a list it cannot read as strings is the shipped one.
- */
+/** `proseGates.published.allow` of this repository's own file, or `undefined` (the shipped list) when it has none. */
 function configuredPublishedAllow(): readonly string[] | undefined {
-  const path = join(REPO_ROOT, 'vinaya.config.json')
-  if (!existsSync(path)) return undefined
-  try {
-    const allow = JSON.parse(readFileSync(path, 'utf8'))?.proseGates?.published?.allow
-    return Array.isArray(allow) && allow.every((entry) => typeof entry === 'string') ? allow : undefined
-  } catch {
-    return undefined
-  }
+  return teamFileSettings().get('proseGates.published.allow') as string[] | undefined
 }
 
-/**
- * `decisionRecords.path` from this repository's `vinaya.config.json`, or
- * `undefined` when the file or the key is absent — and then the
- * decision-record citation rule does not run in the published pass. The
- * CLI's configuration loader validates the key; this gate only reads it.
- */
+/** `decisionRecords.path` of this repository's own file; without it the decision-record citation rule does not run. */
 function configuredDecisionRecordsPath(): string | undefined {
-  const path = join(REPO_ROOT, 'vinaya.config.json')
-  if (!existsSync(path)) return undefined
-  try {
-    const value = JSON.parse(readFileSync(path, 'utf8'))?.decisionRecords?.path
-    return typeof value === 'string' && value.length > 0 ? value : undefined
-  } catch {
-    return undefined
-  }
+  return (teamFileSettings().get('decisionRecords.path') as string | undefined) || undefined
 }
 
 /**
@@ -628,9 +606,15 @@ function finish(): void {
 // ---- run -------------------------------------------------------------------
 
 if (isEntryPoint(import.meta.url, 'verify-docs')) {
-  if (mode === 'pr') runPrMode()
-  else if (mode === 'push') runPushMode()
-  else runFullMode()
+  try {
+    if (mode === 'pr') runPrMode()
+    else if (mode === 'push') runPushMode()
+    else runFullMode()
+  } catch (error) {
+    if (!(error instanceof InvalidConfigError)) throw error
+    console.error(`[verify-docs] FAILED — ${error.message}`)
+    process.exit(1)
+  }
 
   finish()
 }

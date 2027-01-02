@@ -13,7 +13,7 @@
  */
 import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
 import { existsSync } from 'node:fs'
-import { loadConfig } from './config/compose.js'
+import { checkoutSettings } from './config/read-settings.js'
 import {
   changedBetween,
   computeVerificationContext,
@@ -49,7 +49,7 @@ function main(): void {
   // selection — which is computed only then.
   const head = currentHead(repoRoot)
   const branch = currentBranch(repoRoot)
-  const alwaysRun = (loadConfig()?.prePush?.alwaysRun ?? []).map(globToRegex)
+  const alwaysRun = ((checkoutSettings().get('prePush.alwaysRun') as string[] | undefined) ?? []).map(globToRegex)
   let sinceGreen: SelectionResult | null = null
   const { note, full } = decideSelection({
     repoRoot,

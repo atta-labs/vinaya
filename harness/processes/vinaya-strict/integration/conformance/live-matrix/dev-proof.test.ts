@@ -124,7 +124,7 @@ describe('parseCodexProofStream', () => {
     expect(parsed.codex.mcpToolCalls).toHaveLength(0)
   })
   it('reports no call and a null stamp when the agent answered without calling the tool', () => {
-    // The round-2 symptom: exit 0, a final message, but no mcp_tool_call item.
+    // The symptom seen live: exit 0, a final message, but no mcp_tool_call item.
     const lines = [
       JSON.stringify({ type: 'thread.started', thread_id: 't2' }),
       JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } }),

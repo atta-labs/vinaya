@@ -1,5 +1,5 @@
-// task-run-v1 20, O6/Part 5 — the file-level test selector, proved against
-// real fixtures on disk (never mocked import resolution). The literal Part 5
+// O6 — the file-level test selector, proved against
+// real fixtures on disk (never mocked import resolution). The literal
 // shape — two packages, three test files, one changed file selects exactly
 // one — is `minimalTwoPackageFixture` below; a richer fixture covers
 // transitive chains and cross-package bare-specifier resolution.
@@ -73,7 +73,7 @@ function fixtureRepo(): string {
 }
 
 /**
- * The Part 5 literal fixture shape: two packages, three test files total,
+ * The literal fixture shape: two packages, three test files total,
  * one changed file, exactly one test selected. `a/unrelated.test.ts` is the
  * folder-mate that must NOT be selected — it lives next to the changed file
  * but imports nothing from it; `b/other.test.ts` is in a package that
@@ -106,14 +106,14 @@ function minimalTwoPackageFixture(): string {
   return root
 }
 
-// Issue #660, O2 — two real 2026-09-19 pushes passed the pre-push hook and
+// O2 — two real 2026-09-19 pushes passed the pre-push hook and
 // then failed CI on `log-callers — O2` (harness/processes/vinaya-strict/integration/log/client/log-callers.test.ts):
 // a repo-wide invariant test that walks every source file directly, so no
 // import edge from a changed file ever reaches it — reachability alone can
 // never select it, which is exactly the case `alwaysRun` exists for. Each
 // change set below is the REAL repo-root-relative file list from that push
 // (`git diff --name-only <fork-point>...<head>` at the actual commits:
-// task-operator-v1/5's 93e25534 and task-files-v1/1's first push a6d9640c),
+// commit 93e25534 and the first push of another change, a6d9640c),
 // reproduced live against these commits to confirm log-callers — O2 does
 // fail on the unmodified tree (`bun test harness/processes/vinaya-strict/integration/log/client/log-callers.test.ts`
 // at each sha, offenders: `harness/kernel/connectors/checkpoint/control-store/local.ts`).
@@ -178,7 +178,7 @@ const INCIDENT_CHANGE_SETS: Record<string, string[]> = {
   ]
 }
 
-// symbol-aware-test-selection-v1 1, Part 3 — real on-disk fixtures for every
+// Real on-disk fixtures for every
 // import/export shape the refinement must resolve precisely or fall back on:
 // aliases and `type` imports, nested and cross-package re-exports, unambiguous
 // vs. ambiguous `export *`, cyclic re-exports, namespace/default/dynamic/unknown
@@ -349,8 +349,7 @@ describe('selectAffectedTestFiles replayed against the two recorded 2026-09-19 i
 })
 
 // The a6d9640c change set above also failed a SECOND CI shard, one a fixture
-// checking only the first would miss: GitHub Actions run
-// 35434611919, shard 3, failed 6 assertions in
+// checking only the first would miss: shard 3 failed 6 assertions in
 // harness/processes/vinaya-strict/tests/commands/task-status.test.ts (reproduced live at that sha).
 // This was a DIFFERENT class of gap than log-callers — O2's: this file has no
 // import edge to walk at all. It drives the real CLI end-to-end
@@ -358,14 +357,14 @@ describe('selectAffectedTestFiles replayed against the two recorded 2026-09-19 i
 // static `import` of any `src/` file), so reachability alone could never
 // reach it regardless of what changed — confirmed by grep: this file's own
 // import list is `node:child_process`/`node:fs`/`node:os`/`node:path`/
-// `node:url`/`bun:test` only. `alwaysRun` was the escape hatch this task's
-// own fix carried at the time, for a structurally different reason than
+// `node:url`/`bun:test` only. `alwaysRun` was the escape hatch the
+// fix carried at the time, for a structurally different reason than
 // log-callers (no edge existed to walk, rather than an edge that
 // deliberately isn't one) — and it explicitly escalated "a broader audit of
 // every CLI end-to-end test sharing this same blind spot" as out of its own
 // bounded surface, future work rather than attempted there.
 //
-// Issue #702 is that escalated future work: `cli-spawn-tests.ts` gives
+// That escalated work is done: `cli-spawn-tests.ts` gives
 // exactly this shape (`execFileSync('bun', [INDEX, ...])`) a real edge, so
 // reachability alone now reaches it — no `alwaysRun` entry required — the
 // same way it reaches every other file that imports the entrypoint directly.
@@ -551,10 +550,10 @@ describe('Issue #702, O2 — the exact regression: a log-sink.ts-only change now
 })
 
 describe('Issue #702, O2 — every test file the Origin’s own grep identifies is now selected', () => {
-  // Re-run live, never special-cased by path (the retired doctrine-root trap for this task):
+  // Re-run live, never special-cased by path (the retired doctrine-root trap):
   // the same pattern the Origin's own grep used, so this test still passes
   // when a new spawning test is added tomorrow and still fails honestly if
-  // this task's own edge regresses.
+  // the spawn edge regresses.
   const ORIGIN_PATTERN =
     'Bun\\.spawn(Sync)?\\(\\[[^]]*[\'"]bun[\'"]|execFileSync\\([\'"]bun[\'"]|spawnSync\\([\'"]bun[\'"]'
 
