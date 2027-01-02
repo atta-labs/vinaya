@@ -1,7 +1,7 @@
 import { narrate as narrateRecord } from '@attalabs/vinaya-log-sdk/narration'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { buildExecution } from '../fixtures/executions'
-import { writtenPauseCodes } from '../fixtures/pause-codes'
+import { codesWrittenIn, writtenPauseCodes } from '../fixtures/pause-codes'
 import { registerRole, restoreRoleRegistry, saveRoleRegistry, type RoleRegistrySnapshot } from '../roles'
 import { NARRATION_KINDS, narrate, pauseWords, reasonWaitsOn } from './narration'
 
@@ -344,6 +344,19 @@ describe('every pause code the loop writes', () => {
       'no_push'
     ])
       expect(codes).toContain(code)
+  })
+
+  it('is read from every way a code is written, and a way it cannot read fails', () => {
+    const read = (text: string) => codesWrittenIn('executing/new.ts', text)
+    expect(read("driverDecidedPauseEvents(id, state, round, stats, 'new_code', cause)")).toEqual(['new_code'])
+    expect(
+      read(
+        "const stop = (condition: 'first_code' | 'second_code') => pausedEvent(state, 1, 'principal_item', condition)"
+      )
+    ).toEqual(['first_code', 'second_code'])
+    expect(read("const code = 'held_code'\nlog({ reason_code: code })")).toEqual(['held_code'])
+    expect(() => read('pausedEvent(state, 1, reason, codeFor(state))')).toThrow('cannot be read')
+    expect(() => read('const write = (code: string) => log({ reason_code: code })')).toThrow('cannot be read')
   })
 
   it('has plain words, and its line says who acts where the code tells', () => {

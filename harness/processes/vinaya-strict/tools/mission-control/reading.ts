@@ -429,11 +429,13 @@ function pauseLine(code: string | null, cause?: string): string | null {
 
 /**
  * The line of the open pause: its cause's reason when it records one, else the narration's line for its code, which says
- * who acts where the code tells. `null` with no open pause, or one whose code has no words.
+ * who acts where the code tells. `null` with no open pause, one whose code has no words, or one left to the loop after
+ * the driver has gone, since nothing will resume it then.
  */
 function openPauseLine(task: TaskPicture): string | null {
   const { pause } = task.signals
   if (!pause) return null
+  if (driverLeft(task.signals.exit) && reasonWaitsOn(pause.code, null, pause.cause) === 'loop') return null
   if (pause.cause !== undefined) return `${capital(causeReason(pause.code, pause.cause))}.`
   return pauseWords(pause.code) === null ? null : pauseLine(pause.code)
 }
@@ -508,6 +510,8 @@ function nowLineOf(
         const next = AFTER_REVIEW_STOP[reviewStopCode(task) ?? ''] ?? ''
         return `${capital(standing.reason.slice('stopped: '.length))}.${next}`
       }
+      // A pause the driver left behind gives no line, and the story's newest one can be the end of a round.
+      if (pause && driverLeft(task.signals.exit) && standing.reason !== null) return `${capital(standing.reason)}.`
       return openPauseLine(task) ?? latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
       // A vibe review's end writes several records, so here too the story's latest line depends on their order.

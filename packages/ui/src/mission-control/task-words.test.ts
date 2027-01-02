@@ -58,6 +58,12 @@ describe('the round text of a task with no round limit', () => {
     expect(roundBudget(vibe)).toEqual({ left: 'Round 2', of: 'Round 2' })
   })
 
+  test('names no round zero for a vibe task before its first round', () => {
+    const unstarted = task({ ran: ran('vibe') })
+    expect(clockRound(unstarted)).toBe('No round yet')
+    expect(roundBudget(unstarted)).toBeNull()
+  })
+
   test('says a loop task’s limit is unknown, and names a known one', () => {
     expect(clockRound(loop)).toBe('Round 2 of unknown')
     expect(roundBudget(loop)).toEqual({ left: 'round limit unknown', of: 'Round 2, limit unknown' })

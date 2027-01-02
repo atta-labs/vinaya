@@ -245,18 +245,19 @@ const latestRound = (task: TaskView): number => Math.max(0, ...task.rounds.map((
 
 /** Which round the task is at, as the Clock view says it. A vibe task has no round limit, so none is named. */
 export function clockRound(task: TaskView): string {
-  const round = `Round ${latestRound(task)}`
-  return isVibeTask(task) ? round : `${round} of ${task.roundLimit ?? UNKNOWN_WORD}`
+  const last = latestRound(task)
+  if (isVibeTask(task)) return last === 0 ? 'No round yet' : `Round ${last}`
+  return `Round ${last} of ${task.roundLimit ?? UNKNOWN_WORD}`
 }
 
 /**
  * The rounds the limit still allows, on a wide board; on a narrow one, which round of how many. A vibe task has no
- * limit, so both say which round it is at.
+ * limit, so both say which round it is at, and neither says anything before its first round.
  */
 export function roundBudget(task: TaskView): { left: string; of: string } | null {
   if (OVER.has(task.state)) return null
   const last = latestRound(task)
-  if (isVibeTask(task)) return { left: `Round ${last}`, of: `Round ${last}` }
+  if (isVibeTask(task)) return last === 0 ? null : { left: `Round ${last}`, of: `Round ${last}` }
   const limit = task.roundLimit ?? null
   if (limit === null) return { left: 'round limit unknown', of: `Round ${last}, limit unknown` }
   const left = Math.max(0, limit - last)

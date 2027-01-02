@@ -205,6 +205,18 @@ describe('the record reading — the line of a waiting task', () => {
     expect(only(await readRun(runId)).nowLine).toContain('refused too many times')
   })
 
+  it.each([
+    ['signal', 'The driver was stopped by a signal.'],
+    ['error', 'The driver exited with an error.']
+  ] as const)('does not say the loop goes on by itself once the driver left on %s', async (kind, line) => {
+    const { runId, log } = startRun(953)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'ruling_posted' })
+    log.round.ended({ outcome: 'changes_requested' })
+    log.run.exited({ kind, code: 1 })
+    expect(only(await readRun(runId))).toMatchObject({ state: 'needs_a_look', nowLine: line })
+  })
+
   it('tells a round recorded as stopped as stopped in the story', async () => {
     const { runId, log } = startRun(952)
     log.round.started({ number: 1 })
