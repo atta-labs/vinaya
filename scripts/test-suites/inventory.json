@@ -125,6 +125,7 @@
       "preload": "harness/processes/vinaya-strict/integration/test-preload.ts",
       "tests": [
         "scripts/vinaya-checks/ui-rules.test.ts",
+        "scripts/vinaya-checks/ui-pictures.test.ts",
         "scripts/vinaya-checks/process-version-bump.test.ts",
         "scripts/vinaya-checks/no-aeg-token.test.ts",
         "scripts/vinaya-checks/no-binary-sources.test.ts",

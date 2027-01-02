@@ -74,6 +74,25 @@
               }
             }
           },
+          "atta-labs/ui-pictures": {
+            "run": "./scripts/vinaya-checks/ui-pictures.ts",
+            "scope": "diff",
+            "include": [
+              "apps/vinaya-brain/src/**",
+              "apps/vinaya-brain/public/**",
+              "apps/vinaya-portal/src/**",
+              "apps/vinaya-portal/public/**",
+              "packages/ui/src/**"
+            ],
+            "env": {
+              "VINAYA_VIBE_SHIP": {
+                "optional": true
+              },
+              "BASE_SHA": {
+                "optional": true
+              }
+            }
+          },
           "atta-labs/process-version-bump": {
             "run": "./scripts/vinaya-checks/process-version-bump.ts",
             "scope": "diff",
@@ -1079,6 +1098,25 @@
                     "scripts/vinaya-checks/ui-rules.baseline.json"
                   ],
                   "env": {
+                    "BASE_SHA": {
+                      "optional": true
+                    }
+                  }
+                },
+                "atta-labs/ui-pictures": {
+                  "run": "./scripts/vinaya-checks/ui-pictures.ts",
+                  "scope": "diff",
+                  "include": [
+                    "apps/vinaya-brain/src/**",
+                    "apps/vinaya-brain/public/**",
+                    "apps/vinaya-portal/src/**",
+                    "apps/vinaya-portal/public/**",
+                    "packages/ui/src/**"
+                  ],
+                  "env": {
+                    "VINAYA_VIBE_SHIP": {
+                      "optional": true
+                    },
                     "BASE_SHA": {
                       "optional": true
                     }
