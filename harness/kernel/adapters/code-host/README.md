@@ -44,7 +44,8 @@ The answer is kept for the life of the process, whatever directory or environmen
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:arg.replaceAll('{owner}/{repo}', repository) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/pull-request-rest.ts contains:const REPO_API = 'repos/{owner}/{repo}' -->
-`VINAYA_REPO` steers only code that calls `resolveRepo`. The other requests take the repository from their caller, or leave it to `gh`: a `{owner}/{repo}` path or a command without `--repo` goes wherever `gh` decides.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/checks/bin/check-closes-n.ts contains:const fromEnv = process.env.VINAYA_REPO -->
+Inside this folder only `resolveRepo` reads `VINAYA_REPO`. Code outside may read it itself, as several checks do, and pass the repository it names into a request here. A request here takes the repository from its caller, or leaves it to `gh`: a `{owner}/{repo}` path or a command without `--repo` goes wherever `gh` decides.
 
 ## Which token
 
@@ -77,10 +78,13 @@ A **silent** limit returns a short list with no error.
 | `queryClosingPullRequestStates` | 20 closing pull requests | **silent** |
 | `queryBranchTasksByLabel` | the caller's count (the branch lookup passes 200) and deadline; 8 MiB | **silent** for the count |
 | `listOpenPullRequests` | the caller's count | **silent**; the collision check, which passes 50, reports that it reached it |
-| `task-read.ts` | 10 MiB; labels of a pull request read over GraphQL, first 100 | throws; **silent** for labels |
+| Files of each pull request (`listOpenPullRequests`) | first 100, set by `gh`'s own query, not by this code | **silent** |
+| `assertTaskRepositoryReadable` | the caller's deadline, 10 MiB | throws |
+| `pullRequestCapture` | the caller's deadline and buffer; labels of a pull request read over GraphQL, first 100 | throws; **silent** for labels |
 | `milestone-pull-requests.ts` | 30 seconds for a whole paged read, 16 MiB | throws |
 | Rate-limit reset question | 4 questions of 10 seconds each | no reset reported |
 | `queryIssueStates`, `queryClosingPullRequestStates`, `viewIssueWithClosingPullRequests`, both `viewTaskComments…` reads, `queryBranchTaskNumber`, `listOpenPullRequests`, `readPullRequest`, `viewPullRequestWithComments`, `readPullRequestTimeline` | the runtime's default output buffer (1 MiB in Node) | throws; `queryIssueStates` returns `''` |
+| `readPullRequestComments` | the caller's `maxBuffer` (the merge-wait notice passes 64 MiB); with none, as in `upsertPullRequestComment` and `reconcilePullRequestComment`, the default buffer | throws; for what those two then do, see the failure table below |
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/gh.ts contains:export const LABELED_ISSUE_LIMIT = 200 -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/gh.ts contains:const LARGE_READ_MAX_BYTES = 16 * 1024 * 1024 -->
@@ -93,7 +97,8 @@ A **silent** limit returns a short list with no error.
 Apart from the deadlines named above, `forge-read.ts`'s `timedGhRunner` and the timeouts a caller passes, a request here has no deadline.
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-snapshot.ts contains:if (env.GITHUB_ACTIONS !== 'true') return null -->
-In GitHub Actions, a step that sets `VINAYA_FORGE_SNAPSHOT_DIR` is answered from the snapshot for the numbers it was written for; other numbers are read live. A missing snapshot file is an error.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:if (fromSnapshot?.every((comment) => comment.createdAt && Number.isFinite(Date.parse(comment.createdAt)))) -->
+In GitHub Actions, a step may set `VINAYA_FORGE_SNAPSHOT_DIR`. Only `readIssueBody`, `readIssueComments`, `readIssueCommentsAsync` (and so `readPullRequestConversation`), `readIssueBodyFromSnapshot` and the `snapshot…` functions of `forge-snapshot.ts` use the snapshot, for the numbers it was written for. Every other read, such as `readPullRequest` or `readPullRequestComments`, stays live. `readIssueCommentsAsync` also reads live when a captured comment has no posting time. When a read names a repository that is not `GITHUB_REPOSITORY`, it is live. A missing snapshot file is an error.
 
 ## What goes through the tracker
 
@@ -127,6 +132,11 @@ Nothing in this folder retries a failed request or waits for a budget to reset. 
 | `listMilestoneItems` | throws; `unreadable` or `unnumbered` for an answer it cannot use |
 | `reconcilePullRequestComment` | `ambiguous` |
 | `upsertPullRequestComment` | reports the failed read, then posts a new comment anyway |
+| `readRateLimitReset` | `null` |
+| `rateLimitMessage` | `resets in a few minutes` |
+| `describeTokenBudgets` | returns text saying the token budget could not be read |
+| `writeForgeSnapshot` | a 404 on the task Issue is recorded as not found; any other failed read throws |
+| `forgeSnapshotCommand` | prints the error and exits with code 1 |
 | the others that send a request | throws or rejects |
 
 Some callers turn a rejection into an empty answer: `fetchForgeTasksByLabel` returns `[]`, and the provenance and task-reference reads return an empty map, also when there is no token.
@@ -143,4 +153,4 @@ A spent budget is an ordinary failure to these functions. `github-rate-limit.ts`
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/developer-dispatch.ts contains:export class CodeHostBudgetsSpentError extends Error -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:both GitHub budgets refused the read -->
-Callers decide what follows. The review loop's own reads try the other budget and throw `CodeHostBudgetsSpentError` when both refuse. Through the tracker, a task or comment read moves from REST to GraphQL on a spent budget, both refusing is `GitHubTrackerBudgetsSpentError`, and a write is sent once; [the GitHub tracker's note](../tracker/github-issues/README.md#deadlines-budgets-and-the-ci-snapshot) has the whole rule.
+Callers decide what follows. Some of the review loop's reads, those in `developer-dispatch.ts` that use its `readThroughEitherBudget`, try the other budget and throw `CodeHostBudgetsSpentError` when both refuse; others, such as the `readIssueComments` call in `review-gate-input.ts`, have no second route. Through the tracker, a task or comment read moves from REST to GraphQL on a spent budget, both refusing is `GitHubTrackerBudgetsSpentError`, and a write is sent once; [the GitHub tracker's note](../tracker/github-issues/README.md#deadlines-budgets-and-the-ci-snapshot) has the whole rule.
