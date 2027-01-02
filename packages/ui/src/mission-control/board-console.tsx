@@ -259,19 +259,6 @@ function Picked({
               </DescriptionList>
             </FrameSurface>
           </div>
-          {read ? (
-            // the latest lines take whatever height the tiles above leave, and scroll in their own box
-            <FrameSurface className='flex min-h-48 min-w-0 flex-1 basis-0 flex-col p-3'>
-              <TaskTerminal
-                repository={repository}
-                task={task.task}
-                read={read}
-                embedded
-                fill
-                timeZone={task.timeZone}
-              />
-            </FrameSurface>
-          ) : null}
         </TabsContent>
         {read ? (
           <TabsContent value='terminal' className='mt-2 [&_[data-test-count]]:top-12'>

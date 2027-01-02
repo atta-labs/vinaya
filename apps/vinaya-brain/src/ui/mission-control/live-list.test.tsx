@@ -1272,7 +1272,8 @@ describe('the connected list', () => {
         [...console.children].map((pane) => pane.querySelector('[aria-label]')?.getAttribute('aria-label'))
       ).toEqual(['Task list', 'Picked task'])
       expect(console.children).toHaveLength(2)
-      expect(console.parentElement?.closest('[data-board-part]')).toBeNull()
+      expect(console.parentElement?.closest('[data-slot="frame"]')).toBeNull()
+      expect([...console.children].every((pane) => pane.getAttribute('data-slot') === 'frame')).toBe(true)
       expect(container.querySelector('[data-board-part="feed"]')).toBeNull()
       expect(container.querySelector('[aria-label="Open the live feed"]')).not.toBeNull()
     } finally {
