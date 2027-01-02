@@ -1,5 +1,5 @@
 import type { Catalogue } from './entry.js'
-import { type OpenOptions, readLocalFiles } from './open.js'
+import { type OpenOptions, readLocalFiles, readSharedFiles } from './open.js'
 import { defaultBranchFile, type Layers, resolveSettings, type Settings } from './resolve.js'
 import { type Layer, readLayer, SettingsError } from './values.js'
 
@@ -72,14 +72,22 @@ export async function openTrustedSettings(catalogue: Catalogue, options: Trusted
   return finish(catalogue, options, local, fetched)
 }
 
+function fetchSync(fetch: DefaultBranchFetch): Fetched {
+  try {
+    return { content: fetch() }
+  } catch (error) {
+    return { error }
+  }
+}
+
 /** `openTrustedSettings` for a synchronous caller: the same answers, and the same failures thrown. */
 export function openTrustedSettingsSync(catalogue: Catalogue, options: TrustedOptions): Settings {
   const local = readLocalFiles(catalogue, options)
-  let fetched: Fetched
-  try {
-    fetched = { content: options.fetchDefaultBranch() }
-  } catch (error) {
-    fetched = { error }
-  }
-  return finish(catalogue, options, local, fetched)
+  return finish(catalogue, options, local, fetchSync(options.fetchDefaultBranch))
+}
+
+/** The trusted answers before any own file: what a change to one is measured against. */
+export function openTeamSettings(catalogue: Catalogue, options: TrustedOptions): Settings {
+  const shared = readSharedFiles(catalogue, options)
+  return finish(catalogue, options, shared, fetchSync(options.fetchDefaultBranch))
 }

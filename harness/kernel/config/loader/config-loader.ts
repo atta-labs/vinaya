@@ -1,5 +1,17 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { z } from 'zod'
@@ -401,6 +413,23 @@ export function schemaIssueDetail(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
 }
 
+/**
+ * Replaces the file at `path` in one step: the text is written beside it and renamed over, so a write that stops
+ * halfway leaves the old file whole. A linked file stays a link, and an existing file keeps its mode.
+ */
+function replaceFile(path: string, text: string): void {
+  const old = statSync(path, { throwIfNoEntry: false })
+  const target = old ? realpathSync(path) : path
+  const temporary = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.tmp`)
+  try {
+    writeFileSync(temporary, text, { encoding: 'utf-8', flag: 'wx', flush: true })
+    if (old) chmodSync(temporary, old.mode)
+    renameSync(temporary, target)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
 /** One process's configuration loader, bound to its schema and its files. */
 export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigLoaderOptions<Schema>) {
   type Config = z.infer<Schema>
@@ -533,7 +562,7 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
       }
       targetPath = globalConfigPath
     }
-    writeFileSync(targetPath, JSON.stringify(config, null, 2), 'utf-8')
+    replaceFile(targetPath, JSON.stringify(config, null, 2))
   }
 
   // ── The trust-anchor read ────────────────────────────────────────────────
