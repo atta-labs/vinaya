@@ -2048,21 +2048,8 @@
           }
         },
         "./settings-catalogue": {
-          "symbols": [
-            "LOG_SETTINGS",
-            "LogSetting",
-            "absolutePathSchema",
-            "isAbsolutePath",
-            "logsValueSchema",
-            "otlpUrlSchema"
-          ],
-          "runtimeExports": [
-            "LOG_SETTINGS",
-            "absolutePathSchema",
-            "isAbsolutePath",
-            "logsValueSchema",
-            "otlpUrlSchema"
-          ],
+          "symbols": ["LOG_SETTINGS", "LogSetting", "absolutePathSchema", "logsValueSchema"],
+          "runtimeExports": ["LOG_SETTINGS", "absolutePathSchema", "logsValueSchema"],
           "declarations": {
             "LOG_SETTINGS": ["sha256:22969b9640bf73640856bfd42607d74078bbb9339c66e0e37768940e1bcc6557"],
             "LogSetting": [
@@ -2071,9 +2058,7 @@
             "absolutePathSchema": [
               "const absolutePathSchema: (label: string) => z.ZodEffects<z.ZodString, string, string>"
             ],
-            "isAbsolutePath": ["function isAbsolutePath(path: string): boolean;"],
-            "logsValueSchema": ["sha256:707ebbe2ae483471e3a102359381cdd1896e6350a4951bdcdaef15d220844da6"],
-            "otlpUrlSchema": ["const otlpUrlSchema: z.ZodString"]
+            "logsValueSchema": ["sha256:707ebbe2ae483471e3a102359381cdd1896e6350a4951bdcdaef15d220844da6"]
           }
         },
         "./writer": {
