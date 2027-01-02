@@ -1,4 +1,3 @@
-import { absolutePathSchema, LOG_SETTINGS, otlpUrlSchema } from '@attalabs/vinaya-log-sdk/settings-catalogue'
 import { z } from 'zod'
 
 // The kernel's configuration keys: the ones that name no process — checks and
@@ -31,6 +30,12 @@ const EnvEntrySchema = z.union([
  * (`checkEntrySchema`), so the order an entry's issues are reported in stays one
  * fixed sequence.
  */
+
+/** `path.isAbsolute` of the platform the program runs on, without `node:path`, so a website can load this file. */
+function isAbsolutePath(path: string): boolean {
+  const windows = (globalThis as { process?: { platform?: string } }).process?.platform === 'win32'
+  return windows ? /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path) : path.startsWith('/')
+}
 
 /** The Engine runner's name before it was renamed; still accepted wherever a runner name is read. */
 export const LEGACY_ENGINE_RUNNER = 'atta-engine'
@@ -229,39 +234,60 @@ export function resolveAgentVendors<Vendor extends string>(
   return new Set(manifest.agents)
 }
 
-/**
- * The `logs` key's schema for one log-event grammar. Each key's valid values are its entry's, beside the Log's own
- * code (`@attalabs/vinaya-log-sdk/settings-catalogue`).
- */
+/** The keys of the `logs` object, each with its valid values, for one log-event grammar. */
+export function logsKeys<Events extends z.ZodTypeAny>(events: Events) {
+  return {
+    // Must be absolute: each process would otherwise resolve a relative
+    // folder against its own working directory.
+    folder: z
+      .string()
+      .min(1)
+      .refine((v) => isAbsolutePath(v), { message: 'logs.folder: must be an absolute path' })
+      .optional(),
+    url: z.string().url().optional(),
+    otlp: z
+      .object({
+        url: z
+          .string()
+          .url()
+          .regex(/^https?:\/\//i),
+        headers: z.record(z.string()).optional()
+      })
+      .strict()
+      .optional(),
+    // Header values may reference `${VAR_NAME}`, resolved at delivery time
+    // (`resolveLogsHeaderValues`), so a credential never sits in the file.
+    headers: z.record(z.string()).optional(),
+    // The read credential, distinct from the write-only ingest `headers`;
+    // the same `${VAR_NAME}` resolution.
+    readHeaders: z.record(z.string()).optional(),
+    // Whole days a run's local copy is kept after its last write; 90 when absent.
+    keepDays: z
+      .number({ invalid_type_error: 'must be a whole number of days' })
+      .int({ message: 'must be a whole number of days' })
+      .min(1, { message: 'must be at least 1' })
+      .optional(),
+    // Days a file with a record not yet delivered is kept, when records are sent; 30 when absent.
+    keepUnsentDays: z
+      .number({ invalid_type_error: 'must be a whole number of days' })
+      .int({ message: 'must be a whole number of days' })
+      .min(1, { message: 'must be at least 1' })
+      .optional(),
+    // Seconds a process's exit waits on sending the local copy; 3 when absent.
+    sendSeconds: z
+      .number({ invalid_type_error: 'must be a number of seconds' })
+      .min(1, { message: 'must be at least 1' })
+      .max(60, { message: 'must be at most 60' })
+      .optional(),
+    // The repository's own log events, declared by name.
+    events: events.optional()
+  }
+}
+
+/** The `logs` key's schema for one log-event grammar. */
 export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
   return z
-    .object({
-      // Must be absolute: each process would otherwise resolve a relative
-      // folder against its own working directory.
-      folder: LOG_SETTINGS.folder.schema,
-      url: LOG_SETTINGS.url.schema,
-      otlp: z
-        .object({
-          url: otlpUrlSchema,
-          headers: LOG_SETTINGS.otlpHeaders.schema
-        })
-        .strict()
-        .optional(),
-      // Header values may reference `${VAR_NAME}`, resolved at delivery time
-      // (`resolveLogsHeaderValues`), so a credential never sits in the file.
-      headers: LOG_SETTINGS.headers.schema,
-      // The read credential, distinct from the write-only ingest `headers`;
-      // the same `${VAR_NAME}` resolution.
-      readHeaders: LOG_SETTINGS.readHeaders.schema,
-      // Whole days a run's local copy is kept after its last write.
-      keepDays: LOG_SETTINGS.keepDays.schema.optional(),
-      // Days a file with a record not yet delivered is kept, when records are sent.
-      keepUnsentDays: LOG_SETTINGS.keepUnsentDays.schema.optional(),
-      // Seconds a process's exit waits on sending the local copy.
-      sendSeconds: LOG_SETTINGS.sendSeconds.schema.optional(),
-      // The repository's own log events, declared by name.
-      events: events.optional()
-    })
+    .object(logsKeys(events))
     .refine((v) => [v.folder, v.url].filter((x) => x !== undefined).length <= 1, {
       message: 'logs: set at most one of folder/url'
     })
@@ -422,7 +448,11 @@ export function fixedKernelFragment() {
     // The one folder every file a task's run writes lives under. Must be
     // absolute; read only from the default branch by an unattended caller
     // (`resolveTrustAnchorRuntimeDir`).
-    runtimeDir: absolutePathSchema('runtimeDir').optional(),
+    runtimeDir: z
+      .string()
+      .min(1)
+      .refine((v) => isAbsolutePath(v), { message: 'runtimeDir: must be an absolute path' })
+      .optional(),
     // The Engine is the only runner; the removed runner's name is refused with what to do instead.
     runner: z
       .enum(['vinaya-engine', LEGACY_ENGINE_RUNNER], {

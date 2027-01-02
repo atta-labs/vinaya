@@ -298,7 +298,7 @@ The package declares twelve public entries: the root entry, the contract entry, 
 
 `connect()` reads `log.config.json` in `repoRoot` (the working directory by default) or, when that is absent, the `logs` and `runtimeDir` keys of `vinaya.config.json`; what the caller passes overrides both. The same reader is public as `resolveSettings`.
 
-Each Log setting is declared once in `@attalabs/vinaya-log-sdk/settings-catalogue` as `LOG_SETTINGS`: its name, help, valid values and default. The reader takes its values and defaults from there, and so does the Vinaya harness. The entries are plain data typed in this package, and the module loads `zod` and the event declaration rules alone, so a website can load it.
+Each Log setting is declared once in `@attalabs/vinaya-log-sdk/settings-catalogue` as `LOG_SETTINGS`: its name, help, valid values and default. The reader takes its values and defaults from there. The Vinaya harness takes the names and defaults, and gives each entry the valid values of its own schema. The entries are plain data typed in this package, and the module loads `zod` and the event declaration rules alone, so a website can load it.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/settings-catalogue.ts contains:export const LOG_SETTINGS = { -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/settings.ts contains:export const DEFAULT_KEEP_DAYS = LOG_SETTINGS.keepDays.default -->

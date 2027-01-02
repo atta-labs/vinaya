@@ -29,7 +29,7 @@ export type LogSetting<T> = {
 }
 
 /** `path.isAbsolute` of the platform the program runs on, without loading `node:path`. */
-export function isAbsolutePath(path: string): boolean {
+function isAbsolutePath(path: string): boolean {
   const windows = (globalThis as { process?: { platform?: string } }).process?.platform === 'win32'
   return windows ? /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path) : path.startsWith('/')
 }
@@ -41,7 +41,7 @@ export const absolutePathSchema = (label: string) =>
     .refine((v) => isAbsolutePath(v), { message: `${label}: must be an absolute path` })
 
 const urlSchema = z.string().url()
-export const otlpUrlSchema = z
+const otlpUrlSchema = z
   .string()
   .url()
   .regex(/^https?:\/\//i)

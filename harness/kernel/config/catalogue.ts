@@ -7,13 +7,14 @@ import {
   fixedKernelFragment,
   type KernelConfigLeaves,
   kernelConfigFragment,
+  logsKeys,
   MISSION_CONTROL_DEFAULT_MINUTES,
   type TaskRunner
 } from './schema/config-schema.js'
 
 /*
- * The settings of the kernel's keys, one entry each. Valid values are the schema's own (`schema/config-schema.ts`);
- * the Log's entries lie beside the Log's code. A website can load this file: it and what it imports need `zod` alone.
+ * The settings of the kernel's keys, one entry each. Valid values are the schema's own (`schema/config-schema.ts`),
+ * for the Log's entries too, whose names and defaults lie beside the Log's code. A website can load this file: it and what it imports need `zod` alone.
  */
 
 type Facts<T> = Pick<Setting<T>, 'name' | 'help' | 'group' | 'default'> & {
@@ -163,6 +164,32 @@ export const COUNCIL_SETTINGS = {
   advisor: councilStart<Advisor>('advisor', 'Turns `vinaya council advise` on.')
 } as const
 
+/**
+ * The Log's entries as the harness accepts them: names, help and defaults are the Log's, the valid values this
+ * schema's. `logs` stays last, so a bad value is reported under the key that holds it.
+ */
+function logEntries<Events extends z.ZodTypeAny>(events: Events, logs: z.ZodTypeAny): Setting<any>[] {
+  const keys = logsKeys(events)
+  const otlp = keys.otlp.unwrap().shape
+  const schemas: Record<keyof typeof LOG_SETTINGS, z.ZodTypeAny> = {
+    folder: keys.folder,
+    url: keys.url,
+    otlpUrl: otlp.url.optional(),
+    otlpHeaders: otlp.headers,
+    headers: keys.headers,
+    readHeaders: keys.readHeaders,
+    keepDays: keys.keepDays.unwrap(),
+    keepUnsentDays: keys.keepUnsentDays.unwrap(),
+    sendSeconds: keys.sendSeconds.unwrap(),
+    events: keys.events,
+    logs
+  }
+  return (Object.keys(LOG_SETTINGS) as (keyof typeof LOG_SETTINGS)[]).map((key) => ({
+    ...LOG_SETTINGS[key],
+    schema: schemas[key]
+  }))
+}
+
 /** Every setting of the kernel's keys, for the names a process supplies to `kernelConfigFragment`. */
 export function kernelSettings<
   Vendors extends Readonly<[string, ...string[]]>,
@@ -201,12 +228,7 @@ export function kernelSettings<
     LOG_PUBLISH_SETTING,
     RUNTIME_DIR_SETTING,
     RUNNER_SETTING,
-    // The process's own event grammar and accepted `logs` object replace the Log's; `logs` stays last.
-    ...Object.values({
-      ...LOG_SETTINGS,
-      events: { ...LOG_SETTINGS.events, schema: leaves.logEvents.optional() },
-      logs: { ...LOG_SETTINGS.logs, schema: named.logs }
-    }),
+    ...logEntries(leaves.logEvents, named.logs),
     ...Object.values(FINDINGS_SETTINGS),
     ...Object.values(MISSION_CONTROL_SETTINGS),
     ...Object.values(COUNCIL_SETTINGS)

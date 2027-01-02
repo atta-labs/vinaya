@@ -29,7 +29,7 @@ A group may be a setting itself, beside the settings inside it, as `logs` is. It
 ## The harness and Log settings
 
 <!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:export function kernelSettings< -->
-`kernelSettings` in [catalogue.ts](catalogue.ts) gives the entries of the kernel's keys. A process passes it the same names it passes `kernelConfigFragment`, and the valid values are that schema's own. The Log's entries are `LOG_SETTINGS` of `@attalabs/vinaya-log-sdk/settings-catalogue`, beside the Log's code. A key of the schema with no entry fails `catalogue.test.ts`.
+`kernelSettings` in [catalogue.ts](catalogue.ts) gives the entries of the kernel's keys. A process passes it the same names it passes `kernelConfigFragment`, and the valid values are that schema's own. The Log's entries are `LOG_SETTINGS` of `@attalabs/vinaya-log-sdk/settings-catalogue`, beside the Log's code; `kernelSettings` gives each of them the schema's valid values. A key of the schema with no entry fails `catalogue.test.ts`.
 
 <!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:const checkout = <T>(facts: Facts<T>) => entry<T, 'checkout'>('checkout', facts) -->
 <!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:entry<T | boolean | undefined, 'default-branch'>('default-branch', { -->

@@ -475,7 +475,7 @@ It prints `PASS` and exits `0` only when the event round-trips. Otherwise it pri
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/bin/log-selftest.ts contains:export async function runLogSelftest( -->
 <!-- VINAYA:CLAIM: harness/kernel/log/client/log-schema-digest.ts contains:export function schemaDigestMismatch( -->
-<!-- VINAYA:CLAIM: harness/kernel/config/schema/config-schema.ts contains:readHeaders: LOG_SETTINGS.readHeaders.schema, -->
+<!-- VINAYA:CLAIM: harness/kernel/config/schema/config-schema.ts contains:readHeaders: z.record(z.string()).optional() -->
 <!-- VINAYA:CLAIM: harness/kernel/config/schema/config-schema.ts contains:export function resolveLogsReadHeadersFor( -->
 <!-- VINAYA:CLAIM: harness/kernel/log/log-sink.ts contains:export function recordFolderFallback( -->
 
