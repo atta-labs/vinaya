@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { createCatalogue, defineSetting } from './entry.js'
-import { type DefaultBranchRead, type OpenOptions, openSettings, SettingsError } from './open.js'
+import { openTrustedSettingsSync, type TrustedOptions } from './trusted.js'
+import { SettingsError } from './values.js'
 
 const FILES = { teamFile: 'team.json', machineFile: 'config.json', ownFile: 'own.json', lockList: 'locked' }
 
@@ -106,17 +107,20 @@ function repository() {
   return { root, home }
 }
 
-const branch = (content: unknown) => (): DefaultBranchRead => ({
-  kind: 'text',
-  text: typeof content === 'string' ? content : JSON.stringify(content)
-})
+const branch = (content: unknown) => (): string =>
+  Buffer.from(typeof content === 'string' ? content : JSON.stringify(content)).toString('base64')
 
-function open(repo: { root: string; home: string }, options: Partial<OpenOptions> = {}) {
-  return openSettings(catalogue, {
+/** The fetch of a default branch that holds no team file, as the forge client reports it. */
+const missing = (): string => {
+  throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Not Found (HTTP 404)' })
+}
+
+function open(repo: { root: string; home: string }, options: Partial<TrustedOptions> = {}) {
+  return openTrustedSettingsSync(catalogue, {
     folder: repo.root,
     home: repo.home,
     env: {},
-    defaultBranch: () => ({ kind: 'missing' }),
+    fetchDefaultBranch: missing,
     ...options
   })
 }
@@ -183,7 +187,7 @@ describe('reading and explaining', () => {
     const repo = repository()
     write(repo.root, 'team.json', { plan: { auto: true } })
     expect(open(repo).get(auto)).toBe(false)
-    expect(open(repo, { defaultBranch: branch({ plan: { auto: true } }) }).explain(auto)).toMatchObject({
+    expect(open(repo, { fetchDefaultBranch: branch({ plan: { auto: true } }) }).explain(auto)).toMatchObject({
       value: true,
       source: 'team'
     })
@@ -233,11 +237,11 @@ describe('reading and explaining', () => {
     const repo = repository()
     const team = branch({ plan: { auto: true } })
     write(repo.root, 'own.json', { 'plan.auto': false })
-    const stopped = open(repo, { defaultBranch: team, env: { VINAYA_ROLE: 'developer' } })
+    const stopped = open(repo, { fetchDefaultBranch: team, env: { VINAYA_ROLE: 'developer' } })
     expect(stopped.explain(auto)).toMatchObject({ value: false, source: 'own', ownNotUsed: [] })
 
     write(repo.root, 'own.json', { plan: { auto: true } })
-    expect(open(repo, { defaultBranch: team }).explain(auto)).toMatchObject({ value: true, source: 'team' })
+    expect(open(repo, { fetchDefaultBranch: team }).explain(auto)).toMatchObject({ value: true, source: 'team' })
     expect(open(repo).explain(auto)).toMatchObject({ value: false, source: 'default' })
   })
 
@@ -251,7 +255,7 @@ describe('reading and explaining', () => {
         write(repo.root, 'own.json', '{')
         git(repo.root, 'add', 'own.json')
       }
-      const settings = open(repo, { defaultBranch })
+      const settings = open(repo, { fetchDefaultBranch: defaultBranch })
       expect(settings.get(size)).toBe(3)
       expect(settings.get(auto)).toBe(false)
       expect(settings.get(servers)).toEqual([])
@@ -263,7 +267,7 @@ describe('reading and explaining', () => {
     const repo = repository()
     const team = branch({ servers: ['A.example', 'b.example'] })
     write(repo.root, 'own.json', { servers: ['a.EXAMPLE', 'c.example'] })
-    const found = open(repo, { defaultBranch: team }).explain(servers)
+    const found = open(repo, { fetchDefaultBranch: team }).explain(servers)
     expect(found).toMatchObject({ value: ['a.example'], source: 'own' })
     expect(found.ownNotUsed).toEqual(["c.example: the team's list does not hold it, and an own file can only remove"])
   })
@@ -272,7 +276,7 @@ describe('reading and explaining', () => {
     const repo = repository()
     const team = branch({ locked: ['run', 'plan.auto', 'plan.models.a'], plan: { auto: true } })
     write(repo.root, 'own.json', { run: { size: 2 }, plan: { auto: false, models: { a: 'x', b: 'y' } } })
-    const settings = open(repo, { defaultBranch: team })
+    const settings = open(repo, { fetchDefaultBranch: team })
     expect(settings.explain(size)).toMatchObject({ value: 3, ownNotUsed: ['the team locked it'] })
     expect(settings.explain(auto)).toMatchObject({ value: true, ownNotUsed: ['the team locked it'] })
     expect(settings.explain(models)).toMatchObject({ value: { b: 'y' }, ownNotUsed: ['a: the team locked it'] })
@@ -318,13 +322,15 @@ describe('a file that cannot be used', () => {
     chmodSync(path, 0o600)
   })
 
-  it('stops when the default branch cannot be read, or nothing reads it', () => {
+  it('stops when the default branch cannot be read', () => {
     const repo = repository()
-    const error = failure(() => open(repo, { defaultBranch: () => ({ kind: 'unreadable', reason: 'no answer' }) }))
+    const unanswered = () => {
+      throw new Error('no answer')
+    }
+    const error = failure(() => open(repo, { fetchDefaultBranch: unanswered }))
     expect(error.settings).toEqual(['plan.auto', 'servers', 'locked'])
     expect(error.message).toContain('no answer')
-    expect(failure(() => open(repo, { defaultBranch: undefined })).reason).toContain('no reader')
-    expect(failure(() => open(repo, { defaultBranch: branch({ servers: 'x' }) })).settings).toEqual(['servers'])
+    expect(failure(() => open(repo, { fetchDefaultBranch: branch({ servers: 'x' }) })).settings).toEqual(['servers'])
   })
 
   it('stops on a broken machine-wide file even beside a team file', () => {
@@ -363,7 +369,7 @@ describe('a file that cannot be used', () => {
     const repo = repository()
     write(repo.root, 'own.json', { run: { size: 'big' }, plan: 'off', unknown: 1 })
     const defaultBranch = branch({ locked: ['run', 'plan'] })
-    expect(open(repo, { defaultBranch }).get(size)).toBe(3)
+    expect(open(repo, { fetchDefaultBranch: defaultBranch }).get(size)).toBe(3)
     git(repo.root, 'add', 'own.json')
     expect(open(repo).get(size)).toBe(3)
   })

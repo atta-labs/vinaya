@@ -7,12 +7,14 @@ export {
   type OwnFilePolicy,
   type Setting
 } from './entry.js'
+export { type OpenOptions, openSettings } from './open.js'
+export type { Explanation, Settings, UntrustedSettings } from './resolve.js'
+export { openSettingsText, openTrustedSettingsText } from './text.js'
 export {
-  type DefaultBranchRead,
-  type Explanation,
-  type OpenOptions,
-  openSettings,
-  type Settings,
-  SettingsError,
-  type Source
-} from './open.js'
+  type DefaultBranchFetch,
+  openTrustedSettings,
+  openTrustedSettingsSync,
+  type TrustedAsyncOptions,
+  type TrustedOptions
+} from './trusted.js'
+export { SettingsError, type Source } from './values.js'
