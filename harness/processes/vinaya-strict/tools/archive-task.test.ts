@@ -363,3 +363,29 @@ describe('buildProvenanceBlock', () => {
     for (const reason of dangling) expect(trailing[0]).toContain(reason)
   })
 })
+
+describe('a merged body that opens with a summary', () => {
+  const report = FULL_BODY.replace('## Summary\n\nShips the thing.\n\n', '')
+  const opened = `Project: decoy. For: nobody, \`Closes #999\`.\n\n# Details for the agents\n${report}`
+  const read = (body: string) => buildProvenanceBlock(facts({ body }))
+
+  it('gives the Issue, Project and model the earlier layout gives, and reads none from the summary', () => {
+    const { block, issue } = read(opened)
+    expect(issue).toBe(309)
+    expect(block).toBe(read(report).block)
+    expect(block).toContain('- Project(s):   app, core')
+    expect(block).not.toContain('decoy')
+    expect(block).not.toContain('999')
+  })
+
+  it('leaves a field found only in the summary missing', () => {
+    const body = opened.replace('Project: app, core\n', '').replace('Project: decoy.', 'Project: decoy')
+    expect(read(body).block).toContain('- Project(s):   DANGLING — no Project field in PR body')
+  })
+
+  it('flags a second real closing reference and closes only the first', () => {
+    const { issue, dangling } = read(`${opened}\nCloses #400\n`)
+    expect(issue).toBe(309)
+    expect(dangling.some((d) => d.includes('additional Issues') && d.includes('#400'))).toBe(true)
+  })
+})

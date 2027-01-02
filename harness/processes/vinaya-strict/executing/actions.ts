@@ -59,8 +59,12 @@ import {
   fetchSourceRevision,
   findOpenPrForBranch,
   findOpenPrForBranchStrict,
+  readTask,
   type reviewPolicyForLoop
 } from '../loops/dev-review/driver/developer-dispatch'
+import { findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary'
+import { validatePrBodyForCreate } from '../tools/pull-request/bin/pr'
+import { completedForWrite, isEarlierLayout, type LinkedTask } from '../loops/dev-review/v2/pull-request-summary'
 import { waitForDependencies, type DependencyWaitClock } from '../tools/task-contract/plan-repair'
 import {
   developerRoundMarker,
@@ -492,6 +496,10 @@ export interface BoundFunctions {
   /** The pull request's body. */
   fetchPrBody: (prNumber: number) => string
   updatePrBody: typeof defaultUpdatePrBody
+  /** The linked task's title and body; throws when it cannot be read. */
+  readLinkedTask: (issueNumber: number) => Promise<{ title: string; body?: string | null }>
+  /** What the body checks refuse in a converted live body, or `null`. */
+  validateLiveBody: (task: TaskInput, body: string, linked: LinkedTask) => Promise<string | null>
   runLiveCommand: LiveRunner
   liveVendorSignedIn: (vendor: Parameters<typeof vendorSignedIn>[0]) => boolean
   liveRunTimeoutMs: number
@@ -4195,6 +4203,21 @@ async function runLiveGate(
   return { failures: result.failures, entries: result.entries }
 }
 
+/** What the body checks refuse in `body`, a converted live body about to be written, or `null`. */
+async function liveBodyRefusal(task: TaskInput, body: string, linked: LinkedTask): Promise<string | null> {
+  const credentials = findCredentialPatterns(body, 'the proposed PR body')
+  if (credentials.length > 0)
+    return `credential-scan: recognized credential pattern(s): ${credentials.map((finding) => finding.pattern).join(', ')}`
+  const errors = await validatePrBodyForCreate({
+    body,
+    title: linked.title,
+    changedFiles: [...worktreeChangedPaths(task.worktreePath)],
+    branch: task.branch,
+    baseBranch: 'main'
+  })
+  return errors.length === 0 ? null : errors.map((e) => `${e.check}: ${e.message}`).join('; ')
+}
+
 /**
  * Writes `entries` into the live record of pull request `prNumber`, from the body read now, changing only the
  * record's region. An unverified line keeps the tick the body holds for the same command at the same head.
@@ -4207,9 +4230,22 @@ export async function writeLiveRecord(
 ): Promise<void> {
   if (entries.length === 0) return
   const current = (task.bound?.fetchPrBody ?? fetchPrBody)(prNumber)
+  // A body of the earlier layout is converted first, through the same checks as any whole write.
+  const base = isEarlierLayout(current)
+    ? await completedForWrite(
+        current,
+        async () => {
+          if (task.bound?.readLinkedTask) return task.bound.readLinkedTask(task.issueNumber)
+          // The tracker answers a `null` body for an Issue with none, which is a read that succeeded.
+          const linked = await readTask(task.issueNumber)
+          return { title: linked.title, body: linked.body ?? '' }
+        },
+        (completed, linked) => (task.bound?.validateLiveBody ?? liveBodyRefusal)(task, completed, linked)
+      )
+    : current
   const recorded = readLiveRecord(current)
   const next = withLiveRecord(
-    current,
+    base,
     entries.map((entry) => {
       if (entry.outcome !== 'unverified') return entry
       const held = recorded.find(

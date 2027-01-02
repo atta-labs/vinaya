@@ -15,14 +15,14 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { REGION_PREFIX, REGION_PREFIXES } from '../../tools/legacy-markers'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildPrincipalTestPlanWaitErrors } from '../../checks/bin/check-principal-test-plan-wait'
 import { compareEvidenceBlock, EVIDENCE_PLACEHOLDER_TEXT } from '../../checks/evidence-fresh-logic'
 import { resolveAnchoredRegion, ScanContext } from '@harness/kernel/gates/checks/scan-context'
-import { agentCommandText, extractAgentCommandLines } from '../../tools/pr-report/bin/pr-report'
+import { agentCommandText, extractAgentCommandLines, prReportCommand } from '../../tools/pr-report/bin/pr-report'
 import { checkBareDigits } from '../../tools/body-bare-digits-logic'
 import {
   buildReport,
@@ -843,4 +843,152 @@ describe.each(INNER_FORMS)('a read of a hostile worktree by the test receipts (i
       rmSync(hold, { recursive: true, force: true })
     }
   })
+})
+
+describe('an Evidence refresh over a body that opens with a summary', () => {
+  const evidence = (text: string) => ['<!-- VINAYA:EVIDENCE:START -->', text, '<!-- VINAYA:EVIDENCE:END -->'].join('\n')
+  const report = [
+    'Closes #1',
+    '',
+    '## Decisions',
+    '',
+    'Hand-written.',
+    '',
+    '## Evidence',
+    '',
+    evidence('old'),
+    ''
+  ].join('\n')
+  const opened = `This change covers the list.\n\n# Details for the agents\n\n${report}`
+
+  it('keeps the summary and the report outside the region byte for byte', () => {
+    const spliced = spliceIntoLiveBody(opened, 'new')
+    expect(spliced).toBe(opened.replace('\nold\n', '\nnew\n'))
+  })
+
+  it('adds no summary or heading to a body of the earlier layout: only a whole write converts one', () => {
+    const spliced = spliceIntoLiveBody(report, 'new')
+    expect(spliced).toBe(report.replace('\nold\n', '\nnew\n'))
+    expect(spliced).not.toContain('# Details for the agents')
+  })
+})
+
+describe('pr report --push over a body of the earlier layout', () => {
+  it('converts it only through the whole-body checks: a refusal there leaves the live body untouched', async () => {
+    const cwd = tempCwd()
+    const store = join(cwd, 'live.md')
+    const writes = join(cwd, 'writes.log')
+    const live = ['## Evidence', '', '<!-- VINAYA:EVIDENCE:START -->', 'old', '<!-- VINAYA:EVIDENCE:END -->', ''].join(
+      '\n'
+    )
+    writeFileSync(store, live)
+    writeFileSync(writes, '')
+    writeFileSync(
+      join(cwd, 'gh'),
+      `#!/bin/sh
+if [ "$1 $2" = "pr view" ]; then
+  case "$*" in *title*) echo 'Fix: x' ;; *) cat '${store}' ;; esac
+  exit 0
+fi
+if [ "$1 $2" = "pr edit" ]; then echo "$@" >> '${writes}'; exit 0; fi
+exit 1
+`,
+      { mode: 0o755 }
+    )
+    writeFileSync(
+      join(cwd, 'vinaya.config.json'),
+      JSON.stringify({
+        briefSchema: { pr: { sections: [] } },
+        checks: {
+          'fixture/always-refuse-body': {
+            run: 'node',
+            args: [ALWAYS_REFUSE_BODY_CHECK],
+            scope: 'full',
+            validates: 'body'
+          }
+        }
+      })
+    )
+    fixtureGit(cwd, 'init', '-q', '-b', 'main')
+    fixtureGit(cwd, 'commit', '-q', '--allow-empty', '-m', 'init')
+    fixtureGit(cwd, 'checkout', '-q', '-b', 'fix/clean-body')
+    const originalCwd = process.cwd()
+    const saved = { PATH: process.env.PATH, PR_BODY: process.env.PR_BODY, PR_NUMBER: process.env.PR_NUMBER }
+    process.chdir(cwd)
+    process.env.PATH = `${cwd}:${saved.PATH ?? ''}`
+    delete process.env.PR_NUMBER
+    try {
+      await expect(
+        callNeverExiting(() => prReportCommand(['--push', '383'], { gateRunner: () => PASSING_GATES }))
+      ).rejects.toThrow('process.exit(1)')
+      expect(readFileSync(writes, 'utf8')).toBe('')
+      expect(readFileSync(store, 'utf8')).toBe(live)
+    } finally {
+      process.chdir(originalCwd)
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }, 30000)
+})
+
+describe('pr report --push converting a body whose Evidence is stale', () => {
+  it('sends one whole write, the summary and the new block together', async () => {
+    const cwd = tempCwd()
+    const store = join(cwd, 'live.md')
+    const writes = join(cwd, 'writes.log')
+    const live = ['## Evidence', '', '<!-- VINAYA:EVIDENCE:START -->', 'old', '<!-- VINAYA:EVIDENCE:END -->', ''].join(
+      '\n'
+    )
+    writeFileSync(store, live)
+    writeFileSync(writes, '')
+    writeFileSync(
+      join(cwd, 'gh'),
+      `#!/bin/sh
+if [ "$1 $2" = "pr view" ]; then
+  case "$*" in *title*) echo 'Fix: x' ;; *) cat '${store}' ;; esac
+  exit 0
+fi
+if [ "$1 $2" = "pr edit" ]; then
+  echo write >> '${writes}'
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--body-file" ]; then cp "$2" '${store}'; fi
+    shift
+  done
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 }
+    )
+    writeFileSync(
+      join(cwd, 'vinaya.config.json'),
+      JSON.stringify({ rings: { ring1_forgeWriteInterception: false, ring2_asyncAudits: false } })
+    )
+    fixtureGit(cwd, 'init', '-q', '-b', 'main')
+    fixtureGit(cwd, 'commit', '-q', '--allow-empty', '-m', 'init')
+    fixtureGit(cwd, 'checkout', '-q', '-b', 'fix/clean-body')
+    const originalCwd = process.cwd()
+    const saved = { PATH: process.env.PATH, PR_BODY: process.env.PR_BODY, PR_NUMBER: process.env.PR_NUMBER }
+    process.chdir(cwd)
+    process.env.PATH = `${cwd}:${saved.PATH ?? ''}`
+    delete process.env.PR_NUMBER
+    try {
+      await expect(
+        callNeverExiting(() => prReportCommand(['--push', '383'], { gateRunner: () => PASSING_GATES }))
+      ).rejects.toThrow('process.exit(0)')
+      expect(readFileSync(writes, 'utf8')).toBe('write\n')
+      const sent = readFileSync(store, 'utf8')
+      expect(sent.startsWith('This change covers x.\n\n# Details for the agents\n\n## Evidence'), sent).toBe(true)
+      expect(sent).toContain('Head:')
+      expect(sent).not.toContain('\nold\n')
+    } finally {
+      process.chdir(originalCwd)
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }, 30000)
 })

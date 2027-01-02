@@ -749,6 +749,8 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       resolveSecurityScanCommand: () => null,
       // The pull request body the loop reads and writes, and the live check's host.
       fetchPrBody: () => world.body,
+      readLinkedTask: async () => ({ title: '[sample] 1 — Feat(sample): Do the thing', body: '' }),
+      validateLiveBody: async () => null,
       updatePrBody: async (input) => {
         world.bodyWriteAttempts += 1
         if (scenario.bodyWriteFails?.(world.bodyWriteAttempts)) throw new Error('the forge refused the body write')

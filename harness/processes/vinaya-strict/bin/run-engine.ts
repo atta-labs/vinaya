@@ -429,7 +429,7 @@ import {
   engineDeveloperOperations
 } from '../loops/dev-review/actions/engine-developer-operations'
 import { pushBranchClassified, worktreeCheckEnv } from '../loops/dev-review/driver/developer-defaults'
-import { withoutSummary } from '@harness/workflow/tools/task-contract/issue-sections.js'
+import { reportOf } from '@harness/workflow/loops/dev-review/v2/pull-request-summary.js'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import {
   checkTaskDispatchReadiness,
@@ -4700,8 +4700,8 @@ export function engineLiveDevToolsContext(input: {
       ? { repairPlan: () => servingDeveloperToolCall(() => attribution.driverToolCall(input.repairPlan!)) }
       : {}),
     publishChanges: (header) => servingDeveloperToolCall(() => turn.publishChanges(header)),
-    openPullRequest: (title, body) => servingDeveloperToolCall(() => turn.openPullRequest(title, body)),
-    updatePullRequestBody: (body) => servingDeveloperToolCall(() => turn.updatePullRequestBody(body)),
+    openPullRequest: (title, body, task) => servingDeveloperToolCall(() => turn.openPullRequest(title, body, task)),
+    updatePullRequestBody: (body, task) => servingDeveloperToolCall(() => turn.updatePullRequestBody(body, task)),
     refreshEvidence: () => servingDeveloperToolCall(() => turn.refreshEvidence()),
     readPullRequest: () => servingDeveloperToolCall(() => turn.readPullRequest()),
     runChecks: () => servingDeveloperToolCall(() => turn.runChecks()),
@@ -5458,11 +5458,11 @@ export async function liveTaskInput(
     brief: () => tracker.fetchFrozenBrief(args.task),
     prBody: () => {
       const pr = forge.findOpenPrForBranch(branch)
-      // In version 2 the driver writes the body's `## Summary`, for the person who merges: no reviewer is handed it.
-      if (pr) return args.flow === 'v2' ? withoutSummary(forge.prBody(pr.number)) : forge.prBody(pr.number)
+      // The summary above the report is for the person who merges: a reviewer is handed the report alone.
+      if (pr) return reportOf(forge.prBody(pr.number))
       // Version 2 opens no pull request before approval: the reviewers read the body the Developer staged.
       return args.flow === 'v2'
-        ? withoutSummary(stagedPullRequestStore(runDirectory(runtimeDir, args.task)).read()?.body ?? '')
+        ? reportOf(stagedPullRequestStore(runDirectory(runtimeDir, args.task)).read()?.body ?? '')
         : ''
     },
     diff: (base, head) => readReviewDiff(base, head, worktreePath),
@@ -6539,8 +6539,8 @@ async function runLive(
         return { passed: res.status === 0, output: `${res.stdout}${res.stderr}` }
       },
       branch: taskInput.branch,
-      // Read at each save, one attempt: a failed read only leaves the Summary out of that text.
-      readIssueBody: async () => (await engineTracker().fetchIssueStart(args.task)).body ?? '',
+      // Read once at each body write: a failed read stops that write.
+      readTask: () => engineTracker().fetchIssue(args.task),
       validateBody: async (title, body) => {
         let changedFiles: string[]
         try {

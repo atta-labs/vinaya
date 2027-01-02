@@ -16,9 +16,12 @@ import {
   replaceEvidenceBlock,
   type ReportResult,
   runReportForOpenPr,
+  spliceIntoLiveBody,
   UnresolvableMergeBaseError
 } from '../pr-report-engine.js'
 import { runBodyChecks } from '../../task-contract/forge/forge-write'
+import { completeForWriting } from '../../pull-request/linked-body'
+import { isEarlierLayout } from '@harness/workflow/loops/dev-review/v2/pull-request-summary'
 
 // Re-exported so every existing import of this command file's own path
 // (`harness/processes/vinaya-strict/checks/bin/check-evidence-fresh.ts`'s `agentCommandText`/
@@ -137,6 +140,49 @@ function failureAccount(result: ReportResult): string {
 
 const USAGE = 'Usage: vinaya-pr-report [--write <body-file> | --push <pr> [--body-file <path>]]'
 
+/** `body` completed for a write to pull request `pr`, or the command's refusal with nothing pushed. */
+async function completedOrExit(body: string, pr: string): Promise<string> {
+  let title: string
+  try {
+    title = await gh(['pr', 'view', pr, '--json', 'title', '-q', '.title'])
+  } catch (err) {
+    console.error(
+      `vinaya pr report: refused — could not read PR ${pr}'s title: ${err instanceof Error ? err.message : String(err)}. Nothing was pushed.`
+    )
+    process.exit(1)
+  }
+  const completed = await completeForWriting(body, title.trim())
+  if (completed.ok) return completed.body
+  console.error(`vinaya pr report: refused — ${completed.reason} Nothing was pushed.`)
+  process.exit(1)
+}
+
+/** Converts a body of the earlier layout with the new block already in it, and sends it as one checked whole write; a refusal leaves the live body untouched. */
+async function convertAndPush(
+  pr: string,
+  live: string,
+  blockInner: string
+): Promise<{ kind: 'ok' } | { kind: 'splice-refused' | 'edit-failed'; message: string }> {
+  let spliced: string
+  try {
+    spliced = spliceIntoLiveBody(live, blockInner)
+  } catch (err) {
+    return { kind: 'splice-refused', message: err instanceof Error ? err.message : String(err) }
+  }
+  const converted = await completedOrExit(spliced, pr)
+  await runBodyChecks(converted, process.env.BRANCH ?? '', Number(pr), `vinaya-pr-report --push ${pr}`)
+  try {
+    await ghEditBody(pr, converted)
+  } catch (err) {
+    const cause = err instanceof Error ? err.message : String(err)
+    return {
+      kind: 'edit-failed',
+      message: `vinaya pr report: refused — \`gh pr edit ${pr}\` failed: ${cause}. Nothing was pushed.`
+    }
+  }
+  return { kind: 'ok' }
+}
+
 export async function prReportCommand(args: string[], testOverrides?: { gateRunner?: GateRunner }): Promise<void> {
   const writeIdx = args.indexOf('--write')
   const writePath = writeIdx !== -1 ? args[writeIdx + 1] : undefined
@@ -208,7 +254,9 @@ export async function prReportCommand(args: string[], testOverrides?: { gateRunn
   // sends — never the stale live body fetched just above, which exists
   // here only so the live-splice branch (no `--body-file`) has something to
   // splice into.
-  const bodyFileSource = bodyFilePath !== undefined ? readFileSync(bodyFilePath, 'utf8') : undefined
+  let bodyFileSource = bodyFilePath !== undefined ? readFileSync(bodyFilePath, 'utf8') : undefined
+  // A whole body pushed from a file is completed like any other write, before a gate grades it or `gh` receives it.
+  if (pushPr && bodyFileSource !== undefined) bodyFileSource = await completedOrExit(bodyFileSource, pushPr)
   if (bodyFileSource !== undefined) {
     process.env.PR_BODY = bodyFileSource
   }
@@ -307,7 +355,10 @@ export async function prReportCommand(args: string[], testOverrides?: { gateRunn
 
     process.stdout.write(`Pushed the whole body from ${bodyFilePath} to PR ${pushPr}\n`)
   } else if (pushPr) {
-    const outcome = await runReportForOpenPr(pushPr, preEditBody as string, result)
+    // A region-only write never converts a body of the earlier layout: such a body goes as one whole write.
+    const outcome = isEarlierLayout(preEditBody as string)
+      ? await convertAndPush(pushPr, preEditBody as string, result.blockInner)
+      : await runReportForOpenPr(pushPr, preEditBody as string, result)
     switch (outcome.kind) {
       case 'splice-refused':
         console.error(`vinaya pr report: refused — ${outcome.message}`)

@@ -544,6 +544,8 @@ describe('a saved text always has the Evidence section', () => {
   const added = `Closes #1\n\n## Evidence\n\n${block}\n\n## Scope\n\nmore\n`
   const already = `Closes #1\r\n\r\n## Evidence\r\n${block}\r\n\r\n\r\n## Scope\r\nmore`
 
+  const composed = (body: string) => `This change covers y.\n\n# Details for the agents\n\n${body}`
+
   const staging = () => {
     const dir = repo()
     const store = stagedPullRequestStore(join(dir, 'run'))
@@ -555,6 +557,7 @@ describe('a saved text always has the Evidence section', () => {
       store,
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       validateBody: async (_title, body) => {
         validated.push(body)
         return { ok: true }
@@ -566,222 +569,197 @@ describe('a saved text always has the Evidence section', () => {
   test('open saves a text sent without the section with one placeholder block under an Evidence heading', async () => {
     const { store, tools } = staging()
     await tools.openPullRequest('t', bare)
-    expect(store.read()?.body).toBe(added)
+    expect(store.read()?.body).toBe(composed(added))
   })
 
   test('update saves a text sent without the section with one placeholder block under an Evidence heading', async () => {
     const { store, tools } = staging()
     await tools.openPullRequest('t', already)
     await tools.updatePullRequestBody(bare)
-    expect(store.read()).toEqual({ title: 't', body: added })
+    expect(store.read()).toEqual({ title: 't', body: composed(added) })
   })
 
   test('the validation receives the same text that is saved', async () => {
     const { store, tools, validated } = staging()
     await tools.openPullRequest('t', bare)
-    expect(validated).toEqual([added])
+    expect(validated).toEqual([composed(added)])
     expect(store.read()?.body).toBe(validated[0])
   })
 
   test('a text that has the block is saved byte for byte by open and by update', async () => {
     const { store, tools, validated } = staging()
     await tools.openPullRequest('t', already)
-    expect(store.read()?.body).toBe(already)
-    expect(validated).toEqual([already])
+    expect(store.read()?.body).toBe(composed(already))
+    expect(validated).toEqual([composed(already)])
     await tools.updatePullRequestBody(`${already}\r\n`)
-    expect(store.read()?.body).toBe(`${already}\r\n`)
+    expect(store.read()?.body).toBe(composed(`${already}\r\n`))
   })
 })
 
-describe('the pull request carries the plain summary of its task', () => {
-  const issue = '## Summary\n\nYou can now save the list.\n\n## Objectives\nO1. x\n'
-  const written = 'Closes #1\n\n## Decisions\n\n- kept it small\n'
-  const section = '## Summary\n\nYou can now save the list.\n'
-  const completed = (body: string) => body.replace('## Decisions', `${section}\n## Decisions`)
-
-  const setUp = (input: {
-    open?: boolean
-    issueBody?: () => string
-    validate?: (body: string) => { ok: true } | { ok: false; reason: string; outage?: boolean }
-    gate?: (body: string) => boolean
-  }) => {
-    const dir = repo()
-    const store = stagedPullRequestStore(join(dir, 'run'))
-    const sent: string[] = []
-    const send = async (body: string) => {
-      sent.push(body)
-      if (input.gate && !input.gate(body))
-        return { ok: false, error: { check: 'pr-body-gate', retryDisposition: 'same_attempt' } }
-      return { ok: true, result: { prNumber: 9 } }
-    }
-    const open = { number: 9 }
-    let isOpen = input.open ?? false
-    const openPr = () => {
-      isOpen = true
-    }
-    const tools = withV2DevTools(
-      {
-        openPullRequest: (_title: string, body: string) => send(body),
-        updatePullRequestBody: send
-      } as unknown as DevToolContext,
-      {
-        worktreePath: dir,
-        runId: 'run-1',
-        branch: 'task/1',
-        store,
-        findOpenPullRequest: () => (isOpen ? open : null),
-        onStoragePush: () => {},
-        readIssueBody: input.issueBody ?? (() => issue),
-        ...(input.validate ? { validateBody: async (_title: string, body: string) => input.validate!(body) } : {})
-      }
-    )
-    return { store, tools, sent, openPr }
+describe('every body opens with the plain summary of its task', () => {
+  const saved = 'You can now save the list.'
+  const task = {
+    title: '[t] 1 — Fix(x): Keep the list saved',
+    body: `## Summary\n\n${saved}\n\n## Objectives\nO1. x\n`
   }
-  const count = (body: string) => body.split('## Summary').length - 1
+  const written = 'Closes #1\n\n## Decisions\n\n- kept it small\n'
+  const composed = (body: string, preamble: string = saved) => `${preamble}\n\n# Details for the agents\n\n${body}`
+  const titleSentence = 'This change covers keep the list saved.'
+
+  /** Version 2's tools over the Developer's real context, before or after the pull request is open. */
+  const setUp = (
+    agent: 'claude' | 'codex',
+    input: {
+      open?: boolean
+      readTask?: () => unknown
+      validate?: (body: string) => { ok: true } | { ok: false; reason: string; outage?: boolean }
+    } = {}
+  ) => {
+    const dir = repo()
+    const world = makeWorld(input.open ? { pr: { number: 9 } } : {})
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const readTask = input.readTask ?? (() => task)
+    const context = createLiveDeveloperContext({
+      d: { ...fakeDeps(world), readLinkedTask: async () => readTask() as { title: string; body: string } },
+      task: 8,
+      branch: BRANCH,
+      repo: null,
+      worktree: '/worktree',
+      runtimeRoot: join(dir, 'run'),
+      loopLogPath: join(dir, 'driver.log'),
+      state,
+      agent,
+      round: () => 1,
+      helpers: {
+        ownChangesRangeBase: (_worktree, base) => base,
+        defaultGitWorktreeUntrackedPaths: () => [],
+        worktreeCheckEnv: () => ({})
+      }
+    })
+    const store = stagedPullRequestStore(join(dir, 'run'))
+    const tools = withV2DevTools(context, {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: BRANCH,
+      store,
+      findOpenPullRequest: () => (input.open ? { number: 9 } : null),
+      onStoragePush: () => {},
+      readTask,
+      ...(input.validate ? { validateBody: async (_title: string, body: string) => input.validate!(body) } : {})
+    })
+    return { tools, context, store, world }
+  }
 
   for (const agent of ['claude', 'codex'] as const) {
-    test(`${agent}: the Developer context’s own write of an open pull request holds the Summary once`, async () => {
-      const dir = repo()
-      const world = makeWorld({ pr: { number: 9 } })
-      const state = createLivePublicationState(BASE)
-      state.turnPreHead = world.head
-      const context = createLiveDeveloperContext({
-        d: fakeDeps(world),
-        task: 8,
-        branch: BRANCH,
-        repo: null,
-        worktree: '/worktree',
-        runtimeRoot: join(dir, 'run'),
-        loopLogPath: join(dir, 'driver.log'),
-        state,
-        agent,
-        round: () => 1,
-        helpers: {
-          ownChangesRangeBase: (_worktree, base) => base,
-          defaultGitWorktreeUntrackedPaths: () => [],
-          worktreeCheckEnv: () => ({})
+    test(`${agent}: a saved text opens with the summary, once, however often it is sent`, async () => {
+      const { tools, store } = setUp(agent)
+      expect((await tools.openPullRequest('t', written)).ok).toBe(true)
+      const first = store.read()?.body ?? ''
+      expect(first).toBe(composed(addEvidenceSection(written)))
+      await tools.openPullRequest('t', first)
+      expect(store.read()?.body).toBe(first)
+      await tools.updatePullRequestBody(written)
+      expect(store.read()?.body).toBe(first)
+    })
+
+    test(`${agent}: a summary the Developer wrote, in either layout, is replaced by the task's`, async () => {
+      const { tools, store } = setUp(agent)
+      await tools.openPullRequest('t', composed(written, 'My own words.'))
+      expect(store.read()?.body).toBe(composed(addEvidenceSection(written)))
+      await tools.updatePullRequestBody(written.replace('## Decisions', '## Summary\n\nMy own words.\n\n## Decisions'))
+      expect(store.read()?.body).toBe(composed(addEvidenceSection(written)))
+    })
+
+    test(`${agent}: a write to an open pull request, and a live open, carry the summary`, async () => {
+      const updated = setUp(agent, { open: true })
+      expect((await updated.tools.updatePullRequestBody(written)).ok).toBe(true)
+      expect(updated.world.prBody.startsWith(`${saved}\n\n# Details for the agents\n\nCloses #1`)).toBe(true)
+      expect(updated.world.prBody.split('# Details for the agents')).toHaveLength(2)
+      const opened = setUp(agent)
+      expect((await opened.context.openPullRequest('t', written)).ok).toBe(true)
+      expect(opened.world.prBody.startsWith(`${saved}\n\n# Details for the agents\n\n`)).toBe(true)
+    })
+
+    test(`${agent}: a task with no summary gets a sentence from its title`, async () => {
+      const { tools, store } = setUp(agent, { readTask: () => ({ ...task, body: '## Objectives\nO1. x\n' }) })
+      await tools.openPullRequest('t', written)
+      expect(store.read()?.body).toBe(composed(addEvidenceSection(written), titleSentence))
+    })
+
+    test(`${agent}: a task that cannot be read stops the write, and the same write succeeds once it can`, async () => {
+      for (const open of [false, true]) {
+        let reads = 0
+        let failing = true
+        const readTask = () => {
+          reads++
+          if (failing) throw new Error('gh: could not resolve host')
+          return task
         }
-      })
-      const tools = withV2DevTools(context, {
-        worktreePath: dir,
-        runId: 'run-1',
-        branch: BRANCH,
-        store: stagedPullRequestStore(join(dir, 'run')),
-        findOpenPullRequest: () => ({ number: 9 }),
-        onStoragePush: () => {},
-        readIssueBody: () => issue
-      })
-      for (const body of [written, written]) {
-        expect((await tools.updatePullRequestBody(body)).ok).toBe(true)
-        expect(world.prBody).toContain(`${section}\n## Decisions`)
-        expect(count(world.prBody)).toBe(1)
+        const { tools, store, world } = setUp(agent, { open, readTask })
+        for (const result of [await tools.openPullRequest('t', written), await tools.updatePullRequestBody(written)]) {
+          expect(result.ok).toBe(false)
+          if (result.ok) continue
+          expect(result.error.output).toContain('could not resolve host')
+          expect(result.error.output).toContain('Try the same write again')
+        }
+        expect(store.read()).toBeNull()
+        expect(world.prBody).toBe('')
+        expect(world.bodyWrites).toEqual([])
+        failing = false
+        reads = 0
+        expect((await tools.updatePullRequestBody(written)).ok).toBe(true)
+        expect(reads).toBe(1)
       }
     })
 
-    test(`${agent}: a saved and a written text hold the Summary once, above the Decisions`, async () => {
-      const { store, tools, sent, openPr } = setUp({})
-      const saved = completed(addEvidenceSection(written))
-      expect((await tools.openPullRequest('t', written)).ok).toBe(true)
-      expect(store.read()?.body).toBe(saved)
-      await tools.openPullRequest('t', saved)
-      expect(store.read()?.body).toBe(saved)
-      await tools.updatePullRequestBody(written)
-      expect(store.read()?.body).toBe(saved)
-      await tools.updatePullRequestBody(written.replace('## Decisions', '## Summary\n\nMy own words.\n\n## Decisions'))
-      expect(store.read()?.body).toBe(saved)
-      openPr()
-      await tools.updatePullRequestBody(written)
-      await tools.openPullRequest('t', completed(written))
-      expect(sent).toEqual([completed(written), completed(written)])
-      expect(sent.map(count)).toEqual([1, 1])
+    test(`${agent}: an answer with no title is no read`, async () => {
+      const { tools, store } = setUp(agent, { readTask: () => ({ body: '' }) })
+      expect((await tools.openPullRequest('t', written)).ok).toBe(false)
+      expect(store.read()).toBeNull()
     })
   }
 
-  test('no Summary, or an Issue that cannot be read, saves the text without the section', async () => {
-    for (const issueBody of [
-      () => '## Objectives\nO1. x\n',
-      () => {
-        throw new Error('gh: could not resolve host')
-      }
-    ]) {
-      const { store, tools, sent, openPr } = setUp({ issueBody })
-      expect((await tools.openPullRequest('t', written)).ok).toBe(true)
-      expect(store.read()?.body).toBe(addEvidenceSection(written))
-      await tools.updatePullRequestBody(written)
-      expect(store.read()?.body).toBe(addEvidenceSection(written))
-      openPr()
-      expect((await tools.updatePullRequestBody(written)).ok).toBe(true)
-      expect(sent).toEqual([written])
-    }
-  })
-
-  test('a Summary the Developer wrote is dropped when the driver adds none', async () => {
-    const own = written.replace('## Decisions', '## Summary\n\nMy own words.\n\n## Decisions')
-    const { store, tools, sent, openPr } = setUp({ issueBody: () => '## Objectives\nO1. x\n' })
-    await tools.openPullRequest('t', own)
-    expect(store.read()?.body).toBe(addEvidenceSection(written))
-    await tools.updatePullRequestBody(own)
-    expect(store.read()?.body).toBe(addEvidenceSection(written))
-    openPr()
-    await tools.updatePullRequestBody(own)
-    await tools.openPullRequest('t', own)
-    expect(sent).toEqual([written, written])
-  })
-
-  test('a tag in the Summary leaves the Decisions scanned and the Evidence pair found', async () => {
-    const { store, tools } = setUp({
-      issueBody: () => '## Summary\n\nShows <details> and &lt;details> blocks.\n'
+  test('a check that refuses the completed text saves nothing and keeps the earlier body', async () => {
+    let refusing = false
+    const { tools, store } = setUp('claude', {
+      validate: () => (refusing ? { ok: false, reason: 'refused' } : { ok: true })
     })
-    await tools.openPullRequest('t', written.replace('kept it small', 'kept 7 of them'))
-    const body = store.read()?.body ?? ''
-    expect(body).toContain('Shows `<details>` and `&lt;details>` blocks.')
-    expect(checkBareDigits(body).violations.map((v) => v.text)).toContain('- kept 7 of them')
-    expect(ScanContext.from(body, REGION_PREFIXES).rawResolutionAgrees('EVIDENCE')).toBe(true)
-    expect(realEvidenceBlock(body)).not.toBeNull()
+    await tools.openPullRequest('t', written)
+    const first = store.read()?.body
+    refusing = true
+    const result = await tools.updatePullRequestBody(written.replace('small', 'smaller'))
+    expect(JSON.stringify(result)).toContain('refused')
+    expect(store.read()?.body).toBe(first)
   })
 
-  test('a check that refuses only the completed text drops the section on every way in', async () => {
-    const { store, tools, sent, openPr } = setUp({
-      validate: (body) => (body.includes(section) ? { ok: false, reason: 'refused' } : { ok: true })
-    })
-    expect((await tools.openPullRequest('t', written)).ok).toBe(true)
-    expect(store.read()?.body).toBe(addEvidenceSection(written))
-    await tools.updatePullRequestBody(written)
-    expect(store.read()?.body).toBe(addEvidenceSection(written))
-    openPr()
-    expect((await tools.updatePullRequestBody(written)).ok).toBe(true)
-    expect((await tools.openPullRequest('t', written)).ok).toBe(true)
-    expect(sent).toEqual([written, written])
-  })
-
-  test('a refusal by the open pull request’s own body check hands the Developer’s text on', async () => {
-    const { tools, sent } = setUp({ open: true, gate: (body) => !body.includes(section) })
-    expect((await tools.updatePullRequestBody(written)).ok).toBe(true)
-    expect(sent).toEqual([completed(written), written])
-  })
-
-  test('a text the checks refuse with and without the section answers for the Developer’s text', async () => {
-    const { store, tools } = setUp({
-      validate: (body) => ({ ok: false, reason: body.includes(section) ? 'with summary' : 'own text' })
-    })
-    const result = await tools.openPullRequest('t', written)
-    expect(JSON.stringify(result)).toContain('own text')
-    expect(JSON.stringify(result)).not.toContain('with summary')
+  test('a folded block is refused, and one quoted in code is kept', async () => {
+    const { tools, store } = setUp('claude')
+    const folded = written.replace('- kept it small', '<details>\n<summary>more</summary>\n\nmore words\n</details>')
+    const result = await tools.openPullRequest('t', folded)
+    expect(JSON.stringify(result)).toContain('folded')
     expect(store.read()).toBeNull()
+    const quoted = written.replace('- kept it small', '- shows `<details>` blocks')
+    expect((await tools.openPullRequest('t', quoted)).ok).toBe(true)
+    expect(store.read()?.body).toContain('`<details>` blocks')
   })
 
-  test('numbers and Issue references are copied as code, and the bare-digit check finds nothing', async () => {
-    const { store, tools } = setUp({
-      issueBody: () =>
-        '## Summary\n\nSaves 3 lists (up to 40). Closes #12, fixes owner/repo#7 and `v2`.\n<!-- VINAYA:EVIDENCE:START -->\n'
+  test('numbers, Issue references and Markdown shapes are shown as plain text', async () => {
+    const { tools, store } = setUp('claude', {
+      readTask: () => ({
+        title: 't',
+        body: '## Summary\n\n- Saves 3 lists (up to 40). Closes #12, fixes owner/repo#7 and `v2`.\n<!-- VINAYA:EVIDENCE:START -->\n'
+      })
     })
     const closes = '<!-- VINAYA:CLOSES:START -->\nCloses #1\n<!-- VINAYA:CLOSES:END -->'
     await tools.openPullRequest('t', written.replace('Closes #1', closes))
     const body = store.read()?.body ?? ''
-    expect(body).toContain(
-      'Saves `3` lists (up to `40`). `Closes #\u206012`, `fixes owner/repo#\u20607` and `v2`.\n`<!--` VINAYA:EVIDENCE:START -->\n'
+    expect(body).toStartWith(
+      '\\- Saves `3` lists (up to `40`). `Closes #\u206012`, `fixes owner/repo#\u20607` and `v2`.\n`<!--` VINAYA:EVIDENCE:START -->\n\n# Details'
     )
     expect(checkBareDigits(body).violations).toEqual([])
+    expect(ScanContext.from(body, REGION_PREFIXES).rawResolutionAgrees('EVIDENCE')).toBe(true)
+    expect(realEvidenceBlock(body)).not.toBeNull()
   })
 })
 
@@ -824,7 +802,7 @@ describe('a check for a person keeps the words of the task', () => {
       store,
       findOpenPullRequest: () => (open ? { number: 9 } : null),
       onStoragePush: () => {},
-      readIssueBody
+      readTask: () => ({ title: 't', body: readIssueBody() })
     })
     /** What the Developer's text reached: the saved one before the pull request is open, its own body after. */
     const reached = () => (open ? world.prBody : (store.read()?.body ?? ''))
@@ -927,14 +905,11 @@ describe('a check for a person keeps the words of the task', () => {
     await taken(() => issueWith(line), bodyWith(exact, own), [`${exact}\n${own}`])
   })
 
-  test('no person’s check, no Test plan or an Issue that cannot be read leaves the text as before', async () => {
+  test('no person’s check or no Test plan leaves the text as before', async () => {
     const body = bodyWith('- [ ] **[principal]** After merge, anything.')
     for (const readIssueBody of [
       () => issueWith('```', 'bun test ./a.test.ts → 0 fail (O1)', '```'),
-      () => '## Objectives\nO1. x\n',
-      (): string => {
-        throw new Error('gh: could not resolve host')
-      }
+      () => '## Objectives\nO1. x\n'
     ])
       await taken(readIssueBody, body, ['After merge, anything.'])
   })
@@ -952,7 +927,8 @@ describe('withV2DevTools', () => {
       branch: 'task/1',
       store,
       findOpenPullRequest: () => null,
-      onStoragePush: (head) => pushes.push(head)
+      onStoragePush: (head) => pushes.push(head),
+      readTask: () => ({ title: 'Feat(x): y', body: '' })
     })
     expect((await tools.publishChanges('Feat(x): y')).ok).toBe(true)
     expect(pushes).toEqual(['h1'])
@@ -960,7 +936,10 @@ describe('withV2DevTools', () => {
     const opened = await tools.openPullRequest('Feat(x): y', 'Closes #1')
     expect(opened.ok && (opened.result as unknown as { staged: boolean }).staged).toBe(true)
     await tools.updatePullRequestBody('Closes #1\n\nmore')
-    expect(store.read()).toEqual({ title: 'Feat(x): y', body: addEvidenceSection('Closes #1\n\nmore') })
+    expect(store.read()).toEqual({
+      title: 'Feat(x): y',
+      body: `This change covers y.\n\n# Details for the agents\n\n${addEvidenceSection('Closes #1\n\nmore')}`
+    })
     expect(calls).toEqual(['publish'])
   })
 
@@ -974,7 +953,8 @@ describe('withV2DevTools', () => {
       branch: 'task/1',
       store: stagedPullRequestStore(join(dir, 'run')),
       findOpenPullRequest: () => ({ number: 9 }),
-      onStoragePush: (head) => pushes.push(head)
+      onStoragePush: (head) => pushes.push(head),
+      readTask: () => ({ title: 'Feat(x): y', body: '' })
     })
     await tools.publishChanges('Feat(x): y')
     await tools.openPullRequest('t', 'b')
@@ -996,6 +976,7 @@ describe('withV2DevTools', () => {
       store,
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       branch: 'task/issue-1',
       runLocalChecks: (env) => {
         seen.push(env)
@@ -1039,6 +1020,7 @@ describe('withV2DevTools', () => {
           store: stagedPullRequestStore(join(dir, 'run')),
           findOpenPullRequest: () => null,
           onStoragePush: () => {},
+          readTask: () => ({ title: 'Feat(x): y', body: '' }),
           runLocalChecks: () => {
             started.push('local checks')
             return { passed: true, output: 'local' }
@@ -1071,6 +1053,7 @@ describe('withV2DevTools', () => {
       store,
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       validateBody: async () => ({ ok: false, reason: 'closes-n: no Closes line', code: 'bare-digits' })
     })
     const result = await tools.openPullRequest('t', 'no closes')
@@ -1093,6 +1076,7 @@ describe('withV2DevTools', () => {
       store,
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       validateBody: async () => ({ ok: false, reason: 'unreadable', code: 'changed-files-unreadable' })
     })
     const result = await tools.openPullRequest('t', 'body')
@@ -1113,6 +1097,7 @@ describe('withV2DevTools', () => {
       store,
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       validateBody: async () => ({
         ok: false,
         reason: 'task-issue-comments: could not read the comments\ngh: Service Unavailable (HTTP 503)',
@@ -1140,6 +1125,7 @@ describe('withV2DevTools', () => {
       store: stagedPullRequestStore(join(dir, 'run')),
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       validateBody: async () => ({
         ok: false,
         reason: 'body-bare-digits: a bare number; task-issue-comments: gh: Service Unavailable (HTTP 503)',
@@ -1211,6 +1197,7 @@ describe('controller-generated output through the version 2 publication tools', 
       store: stagedPullRequestStore(join(dir, 'run')),
       findOpenPullRequest: () => openPr,
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       ...(baseline
         ? {
             checkBaseline: baseline,
@@ -2462,6 +2449,7 @@ describe('a driver-owned repair push on the run’s own open pull request', () =
       store: stagedPullRequestStore(join(dir, 'run')),
       findOpenPullRequest: () => ({ number: 9 }),
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       readyTestsPolicy: () => POLICY_CI,
       checkBaseline: () => ({ ok: true })
     })
@@ -2497,6 +2485,7 @@ describe('a driver-owned repair push on the run’s own open pull request', () =
         store: stagedPullRequestStore(join(dir, 'run')),
         findOpenPullRequest: () => open,
         onStoragePush: () => {},
+        readTask: () => ({ title: 'Feat(x): y', body: '' }),
         readyTestsPolicy: policy
       })
       await tools.publishChanges('Fix(x): y')
@@ -2514,6 +2503,7 @@ describe('a driver-owned repair push on the run’s own open pull request', () =
       store: stagedPullRequestStore(join(dir, 'run')),
       findOpenPullRequest: () => ({ number: 9 }),
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       readyTestsPolicy: () => POLICY_CI,
       checkBaseline: () => ({ ok: false, reason: 'refresh the baseline' })
     })
@@ -4923,6 +4913,7 @@ describe('a deferred repair push leaves a receipt for each approved explicit Tes
       store,
       findOpenPullRequest: () => (input.open === false ? null : { number: 9 }),
       onStoragePush: () => {},
+      readTask: () => ({ title: 'Feat(x): y', body: '' }),
       readyTestsPolicy: () => POLICY_CI,
       checkBaseline: () => ({ ok: true }),
       commandCache: cache,

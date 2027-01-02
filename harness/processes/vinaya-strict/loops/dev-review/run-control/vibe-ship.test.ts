@@ -60,6 +60,8 @@ import { readForgeLogin } from './planner-seat.js'
 import { recordVibeWork, trackerIssueStart } from './vibe-record.js'
 import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 
+import { SUMMARY_WORD_LIMIT } from '@harness/workflow/tools/task-contract/issue-sections.js'
+
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
 /** The short record a Planner writes: a few lines on what changed and why, then its outcome sentences. */
@@ -3990,5 +3992,62 @@ await listPullRequestRestComments('o/r', 5)\n`
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the summary on a shipped pull request', () => {
+  const ACCOUNT = 'Adds the shine feature so the page can glow. It reads no configuration.'
+  const opensWith = (body: string, summary: string) => {
+    expect(body.replace(/\r\n/g, '\n').startsWith(`${summary}\n\n# Details for the agents\n\n`), body).toBe(true)
+    expect(body.split('# Details for the agents')).toHaveLength(2)
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, the Issue and the first pull request carry the account, and an update keeps it`, async () => {
+      const w = world()
+      await shipFirst(w, agent)
+      expect(w.issues.get(ISSUE)?.body).toContain(`## Summary\n\n${ACCOUNT}\n`)
+      opensWith(w.programCwds.created ?? '', ACCOUNT)
+      opensWith(w.pull?.body ?? '', ACCOUNT)
+
+      commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind, result.message).toBe('updated')
+      expect(w.issues.get(ISSUE)?.body).toContain(`## Summary\n\n${ACCOUNT}\n`)
+      opensWith(w.pull?.body ?? '', ACCOUNT)
+    })
+
+    it(`on ${agent}, an unchanged commit still moves an old pull request under a summary from the title`, async () => {
+      const w = world()
+      await shipFirst(w, agent)
+      const issue = w.issues.get(ISSUE)!
+      w.issues.set(ISSUE, { ...issue, body: issue.body.replace(`## Summary\n\n${ACCOUNT}\n\n`, '') })
+      expect(w.issues.get(ISSUE)?.body).not.toContain('## Summary')
+      const pull = w.pull!
+      pull.body = pull.body.slice(pull.body.indexOf('# Details for the agents') + '# Details for the agents\n\n'.length)
+      const calls = w.calls.length
+
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind, result.message).toBe('updated')
+      expect(w.calls.slice(calls)).toContain('program pr-report --push --body-file')
+      opensWith(w.pull?.body ?? '', 'This change covers the feature.')
+      expect(w.issues.get(ISSUE)?.body).not.toContain('## Summary')
+    })
+  }
+
+  it('refuses an account over the word limit at the real whole-draft check', async () => {
+    const w = world()
+    const dispatch = w.deps.dispatch
+    const long = Array.from({ length: SUMMARY_WORD_LIMIT + 1 }, () => 'glow').join(' ')
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      expect(prompt).toContain(`at most \`${SUMMARY_WORD_LIMIT}\` words`)
+      const handle = await dispatch(role, agent, prompt, opts)
+      const stored = w.drafts.get(vibeDraftName('feature/shine'))
+      if (stored) stored.draft.tasks[0]!.body = SHORT_BODY.replace('It reads no configuration.', `${long}.`)
+      return handle
+    }
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('stopped')
+    expect((await wholeDraftBlocking(w)).join('\n')).toContain('Summary')
   })
 })

@@ -21,7 +21,8 @@ import {
   type Agent,
   type EngineRunOptions
 } from '../bin/run-engine'
-import { createActions, type TaskInput } from '../executing/actions'
+import { createActions, type TaskInput, writeLiveRecord } from '../executing/actions'
+import { linkedIssueGh } from './linked-issue-gh'
 import { developerPrompt, type DeveloperPromptFacts } from '../executing/developer-prompt'
 import { createVinayaLogProducers } from '../executing/log-events'
 import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
@@ -194,6 +195,8 @@ async function runFlow(agent: Agent, scenario: Scenario = {}): Promise<Observed>
       bound: {
         findOpenPrForBranch: () => ({ number: 70, branch: 'task/issue-9' }),
         fetchPrBody: () => prBody,
+        readLinkedTask: async () => ({ title: '[completion] 1 — Feat(b): Add the second file', body: '' }),
+        validateLiveBody: async () => null,
         updatePrBody: async (input: { body: string }) => {
           prBody = input.body
         },
@@ -618,5 +621,35 @@ describe.each(AGENTS)('the reviewer prompts (%s)', (agent) => {
     expect(forSecurity).not.toBeNull()
     expect(reviewer).toContain(forReviewer as string)
     expect(security).toContain(forSecurity as string)
+  })
+})
+
+describe('the live record write reads its task through the tracker', () => {
+  test('an Issue with no body is a read that succeeded: the title gives the summary', async () => {
+    const forge = linkedIssueGh({ body: '' })
+    const saved = { PATH: process.env.PATH, GH_REPO: process.env.GH_REPO }
+    Object.assign(process.env, forge.env)
+    let written = ''
+    try {
+      const task = {
+        issueNumber: 1,
+        bound: {
+          fetchPrBody: () => 'Closes #1',
+          validateLiveBody: async () => null,
+          updatePrBody: async (input: { body: string }) => {
+            written = input.body
+          }
+        }
+      } as unknown as TaskInput
+      await writeLiveRecord(task, 70, [
+        { command: 'bun test a.test.ts', head: 'a'.repeat(40), outcome: 'passed', passCount: 1 }
+      ])
+    } finally {
+      process.env.PATH = saved.PATH
+      if (saved.GH_REPO === undefined) delete process.env.GH_REPO
+      else process.env.GH_REPO = saved.GH_REPO
+      forge.cleanup()
+    }
+    expect(written.startsWith('This change covers keep the list saved.')).toBe(true)
   })
 })
