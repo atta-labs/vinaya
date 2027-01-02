@@ -2,13 +2,16 @@ import { describe, expect, it } from 'bun:test'
 import type { ReadRecord } from '@attalabs/test-selection'
 import {
   type ChangeResult,
+  exitStatus,
   judgeMisses,
   junitSuiteOf,
+  measureChange,
   missEvidence,
   mutationTexts,
   reportLines,
+  run,
   type TreeName,
-  unmeasuredReason,
+  unmeasuredChange,
   vitestFailureTexts
 } from './safety-check.ts'
 
@@ -76,19 +79,34 @@ describe('judgeMisses', () => {
   })
 })
 
-describe('unmeasuredReason', () => {
+describe('unmeasuredChange', () => {
   const record = { schema: 'x', schemaVersion: 2, commit: 'c', platform: 'linux', tests: {} } as unknown as ReadRecord
+  const empty = { mutated: [], unparsed: [] }
+  const broken = { ...empty, mutated: [{ file: 'src/a.ts', functions: [{ name: 'f', line: 4, functionLine: 3 }] }] }
 
   it('reports a change with no reachable record as unmeasured, with why', () => {
-    expect(unmeasuredReason({ record: null, recordNote: 'no run for c', mutated: 3 })).toContain('no run for c')
+    const unmeasured = unmeasuredChange({ record: null, recordNote: 'no run for c', mutation: broken })
+    expect(unmeasured).toEqual({ kind: 'no-record', reason: 'no read record is reachable (no run for c)' })
   })
 
-  it('reports a change the mutation tool changed nothing of as unmeasured', () => {
-    expect(unmeasuredReason({ record, recordNote: '', mutated: 0 })).toContain('changed no function')
+  it('reports a change with nothing to break even when no record is reachable', () => {
+    const unmeasured = unmeasuredChange({ record: null, recordNote: 'no run for c', mutation: empty })
+    expect(unmeasured?.kind).toBe('no-mutation')
+    expect(unmeasured?.reason).toContain('changed no function')
+  })
+
+  it('counts a refused mutation as a failed step when it left no mutation to run', () => {
+    const unmeasured = unmeasuredChange({
+      record,
+      recordNote: '',
+      mutation: { ...empty, unparsed: [{ file: 'src/a.ts', error: 'invalid syntax' }] }
+    })
+    expect(unmeasured?.kind).toBe('failed-step')
+    expect(unmeasured?.reason).toContain('src/a.ts: invalid syntax')
   })
 
   it('measures a change that has a record and a mutation', () => {
-    expect(unmeasuredReason({ record, recordNote: '', mutated: 1 })).toBeNull()
+    expect(unmeasuredChange({ record, recordNote: '', mutation: broken })).toBeNull()
   })
 })
 
@@ -183,8 +201,66 @@ describe('reportLines', () => {
   })
 
   it('never reports an unmeasured change as passing', () => {
-    const [line] = reportLines({ ...base, unmeasured: 'no read record is reachable' })
+    const unmeasured = { kind: 'no-record', reason: 'no read record is reachable' } as const
+    const [line] = reportLines({ ...base, unmeasured })
     expect(line).toStartWith('UNMEASURED')
     expect(line).not.toStartWith('ok')
+  })
+
+  it('reports the end of both output streams from a failed command', () => {
+    const result = { ...base }
+    try {
+      run(process.cwd(), process.execPath, [
+        '-e',
+        [
+          'console.log("stdout start\\n" + "o".repeat(10000) + "\\nstdout penultimate\\nstdout end")',
+          'console.error("stderr start\\n" + "e".repeat(10000) + "\\nstderr penultimate\\nstderr end")',
+          'process.exitCode = 7'
+        ].join('; ')
+      ])
+    } catch (error) {
+      result.unmeasured = { kind: 'failed-step', reason: (error as Error).message }
+    }
+    const [first, ...rest] = reportLines(result)
+    expect(first).toStartWith('UNMEASURED')
+    expect(first).toContain('failed (exit 7)')
+    const output = rest.join('\n')
+    expect(output).toContain('stdout tail:')
+    expect(output).toContain('  stdout penultimate\n  stdout end')
+    expect(output).toContain('stderr tail:')
+    expect(output).toContain('  stderr penultimate\n  stderr end')
+    expect(output).not.toContain('  stdout start')
+    expect(output).not.toContain('  stderr start')
+    expect(exitStatus([result])).toBe(2)
+  })
+
+  it('reports a failed commit lookup and assigns it the unmeasured exit status', async () => {
+    const result = await measureChange(process.cwd(), 'refs/test/selection-safety-missing')
+    expect(reportLines(result)[0]).toStartWith('UNMEASURED')
+    expect(result.unmeasured?.reason).toContain('git log')
+    expect(reportLines(result)).toContain('  stderr tail:')
+    expect(exitStatus([result])).toBe(2)
+  })
+
+  it('exits successfully for measured clean changes and changes with nothing to break', () => {
+    const noMutation = { ...base, unmeasured: { kind: 'no-mutation', reason: 'nothing to break' } } as const
+    expect(reportLines(noMutation)[0]).toStartWith('UNMEASURED')
+    expect(exitStatus([base])).toBe(0)
+    expect(exitStatus([noMutation])).toBe(0)
+  })
+
+  it('exits with an unmeasured status when a read record was needed and unreachable', () => {
+    const noRecord = { ...base, unmeasured: { kind: 'no-record', reason: 'no read record' } } as const
+    expect(exitStatus([base, noRecord])).toBe(2)
+  })
+
+  it('gives misses priority without hiding other changes that could not be measured', () => {
+    const missed = { ...base, misses: [{ test: 'a.test.ts', evidence: 'src/a.ts:4 f' }] }
+    const failed = { ...base, unmeasured: { kind: 'failed-step', reason: 'build failed' } } as const
+    expect(reportLines(missed)[0]).toStartWith('MISS')
+    expect(reportLines(failed)[0]).toStartWith('UNMEASURED')
+    expect(exitStatus([missed])).toBe(1)
+    expect(exitStatus([missed, failed])).toBe(1)
+    expect(exitStatus([failed, missed])).toBe(1)
   })
 })

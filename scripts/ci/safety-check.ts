@@ -17,9 +17,11 @@
  *    and passes alone on the unmutated head. A test that does not fail again alone was flaky; one that also fails on
  *    the unmutated head was already broken. Neither is a miss.
  *
- * A change whose read record cannot be reached, or whose mutation changed no function, is reported as unmeasured,
- * never as passing. The command exits non-zero when any change has a selection miss, naming each change, each missed
- * test and the mutated line its failure message names (`mutate-changes: <path>:<line> <function>`, read from the
+ * The command reports UNMEASURED when there is nothing to break, no reachable read record, or a failed step.
+ * For a failed command it includes the tail of both output streams. It exits 1 for any selection miss, 2 if
+ * measurement was blocked and there were no misses, or 0 if every change was measured without a miss or had
+ * nothing to break. A MISS names the change, each missed test and the mutated line its failure message names
+ * (`mutate-changes: <path>:<line> <function>`, read from the
  * runner's own report) or, when the report names none, the mutated functions in the files the test read; and for each
  * change it prints how many tests the selection held against how many the suite holds.
  *
@@ -85,15 +87,25 @@ export async function judgeMisses(input: {
   }))
 }
 
-/** A change that could not be measured, and why — reported, never counted as passing. */
-export function unmeasuredReason(input: {
+type Unmeasured = { kind: 'no-mutation' | 'no-record' | 'failed-step'; reason: string }
+
+/** Distinguishes a change with nothing to break from a measurement blocked before the tests could run. */
+export function unmeasuredChange(input: {
   record: ReadRecord | null
   recordNote: string
-  mutated: number
-}): string | null {
-  if (input.record === null) return `no read record is reachable (${input.recordNote})`
-  if (input.mutated === 0)
-    return 'the mutation tool changed no function (nothing in the change is TypeScript code a test can run)'
+  mutation: Pick<MutationReport, 'mutated' | 'unparsed'>
+}): Unmeasured | null {
+  if (input.mutation.mutated.length === 0) {
+    if (input.mutation.unparsed.length > 0) {
+      const errors = input.mutation.unparsed.map(({ file, error }) => `${file}: ${error}`).join('\n')
+      return { kind: 'failed-step', reason: `the mutation tool could not parse its changes:\n${errors}` }
+    }
+    return {
+      kind: 'no-mutation',
+      reason: 'the mutation tool changed no function (nothing in the change is TypeScript code a test can run)'
+    }
+  }
+  if (input.record === null) return { kind: 'no-record', reason: `no read record is reachable (${input.recordNote})` }
   return null
 }
 
@@ -199,12 +211,10 @@ export type ChangeResult = {
   selected: number
   total: number
   /** `null` when measured. */
-  unmeasured: string | null
+  unmeasured: Unmeasured | null
   misses: { test: string; evidence: string }[]
   /** Failures outside the selection that were not misses, with why. */
   notMisses: Judgement[]
-  /** Set when the check itself failed (checkout, install, build, runner): nothing was measured, and the run fails. */
-  crashed?: boolean
 }
 
 function cleanEnv(): NodeJS.ProcessEnv {
@@ -213,12 +223,23 @@ function cleanEnv(): NodeJS.ProcessEnv {
   return out
 }
 
-function run(cwd: string, command: string, args: string[]): string {
+const COMMAND_TAIL_CHARS = 4096
+
+/** Runs one step, retaining the tail of each stream independently if it fails. */
+export function run(cwd: string, command: string, args: string[]): string {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: cleanEnv(), maxBuffer: 1 << 30 })
-  if (result.status !== 0)
-    throw new Error(
-      `${command} ${args.join(' ')} failed: ${(result.stderr || result.error?.message || '').slice(-600)}`
-    )
+  if (result.status !== 0) {
+    const failure = result.error?.message ?? (result.signal ? `signal ${result.signal}` : `exit ${result.status}`)
+    const details = [`${[command, ...args].join(' ')} failed (${failure})`]
+    for (const [stream, output] of [
+      ['stdout', result.stdout],
+      ['stderr', result.stderr]
+    ]) {
+      const tail = output?.trimEnd().slice(-COMMAND_TAIL_CHARS)
+      if (tail) details.push(`${stream} tail:\n${tail}`)
+    }
+    throw new Error(details.join('\n'))
+  }
   return result.stdout
 }
 
@@ -301,11 +322,11 @@ function installAndBuild(dir: string): void {
 
 /** Measures one change. Never throws: a change that cannot be measured is returned as unmeasured with why. */
 export async function measureChange(repoRoot: string, head: string): Promise<ChangeResult> {
-  const subject = run(repoRoot, 'git', ['log', '-1', '--format=%s', head]).trim()
-  const result: ChangeResult = { head, subject, selected: 0, total: 0, unmeasured: null, misses: [], notMisses: [] }
-  const scratch = mkdtempSync(join(tmpdir(), 'selection-safety-'))
+  const result: ChangeResult = { head, subject: '', selected: 0, total: 0, unmeasured: null, misses: [], notMisses: [] }
+  let scratch: string | undefined
   const trees: string[] = []
   try {
+    result.subject = run(repoRoot, 'git', ['log', '-1', '--format=%s', head]).trim()
     const base = run(repoRoot, 'git', ['rev-parse', '--verify', `${head}^1`]).trim()
     const selection = ciSelection(repoRoot, base, head, (root, commit) => nearestReachableRecord(root, commit))
     const selected = new Set(plannedTests(selection.plan))
@@ -316,18 +337,16 @@ export async function measureChange(repoRoot: string, head: string): Promise<Cha
 
     // The mutation runs on the fresh checkout, before the install: the tool refuses a worktree that differs from the
     // head, and installing and building change no tracked file, but this keeps the order its contract states.
-    const mutatedDir = join(scratch, 'mutated')
+    const directory = mkdtempSync(join(tmpdir(), 'selection-safety-'))
+    scratch = directory
+    const mutatedDir = join(directory, 'mutated')
     say(`${head.slice(0, 12)}: mutating`)
     checkout(repoRoot, mutatedDir, head)
     trees.push(mutatedDir)
     const mutation = JSON.parse(
       run(repoRoot, 'bun', ['scripts/ci/mutate-changes.ts', '--base', base, '--head', head, '--worktree', mutatedDir])
     ) as MutationReport
-    result.unmeasured = unmeasuredReason({
-      record,
-      recordNote: selection.recordNote,
-      mutated: mutation.mutated.reduce((n, m) => n + m.functions.length, 0)
-    })
+    result.unmeasured = unmeasuredChange({ record, recordNote: selection.recordNote, mutation })
     if (result.unmeasured !== null) return result
 
     installAndBuild(mutatedDir)
@@ -341,7 +360,7 @@ export async function measureChange(repoRoot: string, head: string): Promise<Cha
       let root = mutatedDir
       if (tree === 'head') {
         if (headDir === null) {
-          headDir = join(scratch, 'head')
+          headDir = join(directory, 'head')
           checkout(repoRoot, headDir, head)
           trees.push(headDir)
           installAndBuild(headDir)
@@ -373,13 +392,17 @@ export async function measureChange(repoRoot: string, head: string): Promise<Cha
     }
     return result
   } catch (error) {
-    result.crashed = true
-    result.unmeasured = `the check itself failed: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`
+    result.unmeasured = {
+      kind: 'failed-step',
+      reason: `the check itself failed: ${error instanceof Error ? error.message : String(error)}`
+    }
     return result
   } finally {
     for (const tree of trees) spawnSync('git', ['worktree', 'remove', '--force', tree], { cwd: repoRoot })
-    spawnSync('git', ['worktree', 'prune'], { cwd: repoRoot })
-    rmSync(scratch, { recursive: true, force: true })
+    if (scratch !== undefined) {
+      spawnSync('git', ['worktree', 'prune'], { cwd: repoRoot })
+      rmSync(scratch, { recursive: true, force: true })
+    }
   }
 }
 
@@ -387,9 +410,12 @@ export async function measureChange(repoRoot: string, head: string): Promise<Cha
 
 /** The report lines of one measured or unmeasured change. */
 export function reportLines(result: ChangeResult): string[] {
-  const name = `${result.head.slice(0, 12)} ${result.subject}`
+  const name = [result.head.slice(0, 12), result.subject].filter(Boolean).join(' ')
   const counts = `selected ${result.selected} of ${result.total} tests`
-  if (result.unmeasured !== null) return [`UNMEASURED ${name} — ${counts}; ${result.unmeasured}`]
+  if (result.unmeasured !== null) {
+    const [reason, ...details] = result.unmeasured.reason.split('\n')
+    return [`UNMEASURED ${name} — ${counts}; ${reason}`, ...details.map((line) => `  ${line}`)]
+  }
   if (result.misses.length === 0)
     return [
       `ok ${name} — ${counts}; no selection miss` +
@@ -399,6 +425,13 @@ export function reportLines(result: ChangeResult): string[] {
     `MISS ${name} — ${counts}; ${result.misses.length} test(s) the selection left out fail on the mutated change`,
     ...result.misses.map((m) => `  ${m.test}: ${m.evidence}`)
   ]
+}
+
+/** A miss takes precedence when another change in the same run was unmeasured. */
+export function exitStatus(results: readonly ChangeResult[]): 0 | 1 | 2 {
+  if (results.some((result) => result.misses.length > 0)) return 1
+  if (results.some(({ unmeasured }) => unmeasured !== null && unmeasured.kind !== 'no-mutation')) return 2
+  return 0
 }
 
 function parseArgs(argv: readonly string[]): { count: number; only: number | null; summary: string | null } | null {
@@ -424,15 +457,15 @@ async function main(argv: readonly string[]): Promise<number> {
     .split('\n')
     .filter(Boolean)
   const chosen = options.only === null ? commits : commits.slice(options.only, options.only + 1)
-  let missed = false
+  const results: ChangeResult[] = []
   for (const head of chosen) {
     const result = await measureChange(repoRoot, head)
+    results.push(result)
     const lines = reportLines(result)
     for (const line of lines) process.stdout.write(`${line}\n`)
-    if (options.summary) appendFileSync(options.summary, `${lines.map((l) => `- ${l}`).join('\n')}\n`)
-    if (result.misses.length > 0 || result.crashed === true) missed = true
+    if (options.summary) appendFileSync(options.summary, `- ${lines.join('\n')}\n`)
   }
-  return missed ? 1 : 0
+  return exitStatus(results)
 }
 
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2))

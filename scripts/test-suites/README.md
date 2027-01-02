@@ -173,3 +173,30 @@ works under the same policy. This opens no file and grants no network access.
 The live suite checks an immediate refusal inside each generated role, and the
 parent still requires a structured verdict as well as the refusal exit status;
 missing output never counts as proof that a boundary held.
+
+## Nightly selection safety check
+
+<!-- VINAYA:CLAIM: scripts/ci/mutate-changes.ts contains:if (true as boolean) throw new Error -->
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:installAndBuild(mutatedDir) -->
+The nightly check breaks the changed functions in each measured revision, then
+installs, builds, and runs the suite on that tree. The inserted guard always
+throws when reached. TypeScript still checks the original body with its usual
+type narrowing and return inference, and the insertions preserve line numbers.
+
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:const COMMAND_TAIL_CHARS = 4096 -->
+Each change reports how many tests the selection kept out of the suite total.
+A `MISS` names a test left out of the selection that fails alone on the broken
+tree and passes alone on the original revision. It also names the mutation
+location when the test report supplies it, or lists the mutated functions in the
+files the test read. An `UNMEASURED` line gives the reason measurement did not
+run or finish. If an install, build, or other command fails, the report includes
+up to the last 4,096 characters of each of standard output and standard error.
+
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:if (results.some((result) => result.misses.length > 0)) return 1 -->
+<!-- VINAYA:CLAIM: scripts/ci/safety-check.ts contains:unmeasured.kind !== 'no-mutation')) return 2 -->
+- Exit `0` means every change either measured clean or had nothing to break.
+  A change with nothing to break still prints `UNMEASURED`.
+- Exit `1` means at least one selection miss. Any unmeasured changes are
+  reported as well.
+- Exit `2` means there were no misses, but a failed step or a missing read
+  record prevented a measurement.
