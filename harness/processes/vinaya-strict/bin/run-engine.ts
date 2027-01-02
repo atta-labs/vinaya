@@ -15,6 +15,7 @@ import { detectVendoredVinaya } from '../tools/self-host'
 import { briefCliInvocation } from '../tools/own-version'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
+import { readDefaultBranchFile } from '@harness/kernel/config/loader/default-branch-copy'
 import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -2216,11 +2217,9 @@ function liveCouncilStart(
     input.fetchConfig ??
     (() => {
       if (input.repository === null) throw new Error('no repository')
-      return execFileSync('gh', ['api', `repos/${input.repository}/contents/vinaya.config.json`, '--jq', '.content'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: NEXT_INVESTIGATION_READ_LIMIT_MS,
-        killSignal: 'SIGKILL'
+      return readDefaultBranchFile(input.repository, 'vinaya.config.json', {
+        cwd: input.repoRoot,
+        timeout: NEXT_INVESTIGATION_READ_LIMIT_MS
       })
     })
   return () => {
@@ -6345,11 +6344,7 @@ async function liveRuntimeDir(repoRoot: string, flow?: string, task?: number): P
 /** Ready policies must describe the same repository whose ref the controller verifies. */
 export function publicationReadyPolicies(
   repository: string,
-  fetch: (repository: string) => string = (slug) =>
-    execFileSync('gh', ['api', `repos/${slug}/contents/vinaya.config.json`, '--jq', '.content'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    }),
+  fetch: (repository: string) => string = (slug) => readDefaultBranchFile(slug, 'vinaya.config.json'),
   run?: { task: number; env?: Readonly<Record<string, string | undefined>> }
 ) {
   const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))

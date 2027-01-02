@@ -16,6 +16,12 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { z } from 'zod'
 import type { GlobalOnlyKey } from '../schema/process-config-section.js'
+import {
+  readDefaultBranchFile,
+  readDefaultBranchFileAsync,
+  repoSlugFromRemoteUrl,
+  wellFormedRepoSlug
+} from './default-branch-copy.js'
 
 // Reading the configuration file: the repository-local file found by walking
 // up from the working directory, the machine-wide file, the local override
@@ -107,20 +113,9 @@ export function fetchFailureReason(err: unknown): string {
 /** What both trust-anchor fetchers throw when no repository identity resolves. */
 export const NO_TRUST_ANCHOR_REPO_MESSAGE = 'could not resolve repo identity for the trust-anchor read'
 
-// One shape gate both identity sources pass through: a crafted remote must not
-// produce an `owner/a/b`-shaped value that lands on another contents endpoint.
-function wellFormedRepoSlug(slug: string): string | null {
-  return /^[^/\s]+\/[^/\s]+$/.test(slug) ? slug : null
-}
-
 function trustAnchorRepoFromRunner(): string | null {
   const fromRunner = process.env.GITHUB_REPOSITORY?.trim()
   return fromRunner ? wellFormedRepoSlug(fromRunner) : null
-}
-
-function trustAnchorRepoFromRemoteUrl(url: string): string | null {
-  const m = url.trim().match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/)
-  return m?.[1] && m[2] ? wellFormedRepoSlug(`${m[1]}/${m[2]}`) : null
 }
 
 /**
@@ -137,7 +132,7 @@ export function trustAnchorRepo(): string | null {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return trustAnchorRepoFromRemoteUrl(url)
+    return repoSlugFromRemoteUrl(url)
   } catch {
     return null
   }
@@ -155,7 +150,7 @@ export async function trustAnchorRepoAsync(): Promise<string | null> {
       timeout: 10_000,
       killSignal: 'SIGKILL'
     })
-    return trustAnchorRepoFromRemoteUrl(stdout)
+    return repoSlugFromRemoteUrl(stdout)
   } catch {
     return null
   }
@@ -578,20 +573,19 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
   }
 
   /**
-   * Fetches the file from the repository's default branch through the forge
-   * API, with no `ref`, so the forge picks the default branch from server-side
-   * settings. The content never comes from local git or the working tree; the
-   * pre-merge probe is the one exception, inert outside its one job.
+   * Reads the file from the repository's default branch through the forge API,
+   * with no `ref`, so the forge picks the default branch from server-side
+   * settings. A local copy's bytes are returned only when the forge answers
+   * that they are the file it holds (`default-branch-copy.ts`); the pre-merge
+   * probe is the one read of local git without that answer, inert outside its
+   * one job.
    */
   function fetchTrustAnchorConfig(): string {
     const probeRef = resolveCiTrustAnchorProbeRef(process.env, options.probeRefVariable)
     if (probeRef) return readTrustAnchorConfigAtRef(probeRef)
     const repo = trustAnchorRepo()
     if (!repo) throw new Error(NO_TRUST_ANCHOR_REPO_MESSAGE)
-    return execFileSync('gh', ['api', `repos/${repo}/contents/${localFileName}`, '--jq', '.content'], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    return readDefaultBranchFile(repo, localFileName)
   }
 
   /**
@@ -600,29 +594,31 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
    * `TRUST_ANCHOR_FETCH_TIMEOUT_MS`.
    */
   async function fetchTrustAnchorConfigAsync(): Promise<string> {
-    let kill = () => {}
+    const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        // `SIGKILL` so a hung or unauthenticated client is not left holding the event loop open.
-        kill()
+        // Reject first, so the deadline's words are the failure and not the killed child's.
         reject(new Error(`the read did not answer within ${TRUST_ANCHOR_FETCH_TIMEOUT_MS / 1000} seconds`))
+        // Kills the running child with `SIGKILL`, so a hung or unauthenticated client is not left holding the event
+        // loop open, and starts no other.
+        abort.abort()
       }, TRUST_ANCHOR_FETCH_TIMEOUT_MS)
     })
-    const run = async (command: string, args: string[]): Promise<string> => {
-      const child = execFileAsync(command, args, { encoding: 'utf-8', env: process.env })
-      kill = () => child.child.kill('SIGKILL')
-      return (await child).stdout
-    }
     const read = async (): Promise<string> => {
       const probeRef = resolveCiTrustAnchorProbeRef(process.env, options.probeRefVariable)
       if (probeRef) {
-        const raw = await run('git', ['show', `${probeRef}:${localFileName}`])
-        return Buffer.from(raw, 'utf-8').toString('base64')
+        const { stdout } = await execFileAsync('git', ['show', `${probeRef}:${localFileName}`], {
+          encoding: 'utf-8',
+          env: process.env,
+          signal: abort.signal,
+          killSignal: 'SIGKILL'
+        })
+        return Buffer.from(stdout, 'utf-8').toString('base64')
       }
       const repo = await trustAnchorRepoAsync()
       if (!repo) throw new Error(NO_TRUST_ANCHOR_REPO_MESSAGE)
-      return run('gh', ['api', `repos/${repo}/contents/${localFileName}`, '--jq', '.content'])
+      return readDefaultBranchFileAsync(repo, localFileName, { signal: abort.signal })
     }
     try {
       return await Promise.race([read(), expired])

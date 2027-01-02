@@ -16,7 +16,8 @@ import { configProvider } from '@harness/kernel/config/loader/config-provider.js
 import { repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { ghApiGetAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
-import { type AsyncForgeRunner, ghRunner, timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { type AsyncForgeRunner, timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { readDefaultBranchFile } from '@harness/kernel/config/loader/default-branch-copy'
 import { readPullRequestConversation } from '@harness/kernel/adapters/code-host/github/pull-request-comments'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
@@ -595,10 +596,7 @@ export function liveTaskComments(repository: string, runner?: AsyncForgeRunner):
 /** The reads of GitHub a search makes, through `gh` in the current repository. */
 export function liveLessonsForge(repository: string, runner: AsyncForgeRunner = readTaskEvidence): LessonsForge {
   return {
-    principals: () =>
-      resolveTrustedPrincipals(() =>
-        ghRunner(['api', `repos/${repository}/contents/vinaya.config.json`, '--jq', '.content'], 4 * 1024 * 1024)
-      ),
+    principals: () => resolveTrustedPrincipals(() => readDefaultBranchFile(repository, 'vinaya.config.json')),
     // One page at a time: the shared list reader would read every closed pull request.
     closedPage: (page) =>
       ghApiGetAsync(`repos/${repository}/pulls?state=closed&sort=created&direction=desc&per_page=100&page=${page}`),
