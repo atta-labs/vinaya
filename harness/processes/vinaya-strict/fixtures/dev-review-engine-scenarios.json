@@ -38,7 +38,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts",
-        "sha256": "515562b37383e82c2109e5e4e87d7dea0ac1e23ce5e9921b9699e885253252c4"
+        "sha256": "46b994c3d15ecf124e12f3e71cbe9bb12210e10105257ef4d86daedd5c37712e"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts",
@@ -66,7 +66,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/stop-decision.ts",
-        "sha256": "ec1c51ab07286957b7aeea20e8e557b72e0af505d38217fd57a33890d7df7341"
+        "sha256": "4dd23df049be5358116b37e3bf0c402a0f00f6bd28bfeb96db8a3fc650f0337b"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/turn-result.ts",
@@ -78,7 +78,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/cancel.ts",
-        "sha256": "1b9ec9136864ce33c75d1aa5b70c86af505a3528c68225c98810783e4c322043"
+        "sha256": "53e94f32e06350fce7f71fa02395af0fd3e016ef6af09aeffaa8a7149e8a36bd"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-defaults.ts",
