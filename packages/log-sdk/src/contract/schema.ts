@@ -627,7 +627,7 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       insertions: z.number().int().nonnegative(),
       deletions: z.number().int().nonnegative(),
       wall_ms: z.number().nonnegative(),
-      outcome: z.enum(['green', 'changes_requested', 'escalated'])
+      outcome: z.enum(['green', 'changes_requested', 'escalated', 'stopped'])
     })
     .strict(),
   z
