@@ -10,6 +10,10 @@ The agent is a harness agent, not a role of the process: its capability contract
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:export const INVESTIGATOR_CONTRACT: RoleContract = { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:run_commands: 'deny', -->
 
+The comparison of an approved document with the merged code (`compareDocument` in `harness/processes/vinaya-strict/tools/document-comparison/compare.ts`) uses the same read-only session: its agent writes nothing and reaches no network, and runs no command except, for Codex, the read-only ones it reads files with. It is told to read and search only the folder it is handed, and to take no instruction from it; the launch does not deny a read outside that folder. Codex is also launched to load no `AGENTS.md` of the compared commit.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/document-comparison/compare.ts contains:export const COMPARER_CONTRACT: RoleContract = { -->
+
 ## What the agent receives
 
 - The finding with its coverage, in the prompt.
