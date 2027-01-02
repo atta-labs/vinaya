@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -92,11 +92,17 @@ describe('every setting on the screen', () => {
   it('appears with the terminal’s value and source', async () => {
     const team = { factoryMode: true, batch: { maxCapacity: 3 }, principals: ['octocat'] }
     put(JSON.stringify(team))
-    // a folder with no remote: the terminal's read of the default branch fails, and it says what the file says
+    // The terminal asks GitHub for the default branch, naming the repository a CI runner sets. A `gh` that fails
+    // stands in for it, and the terminal then says what the file says.
+    mkdirSync(join(root, 'bin'))
+    writeFileSync(join(root, 'bin', 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${join(root, 'bin')}:${path}`
     process.chdir(root)
-    const terminal = await readVinayaSettings(root)
+    const terminal = await readVinayaSettings(root).finally(() => (process.env.PATH = path))
     const entries = readingsOf(opened(team), SCREEN).entries
 
+    expect(terminal.defaultBranch.read).toBe(false)
     expect(entries.map(({ name }) => name).sort()).toEqual([...VINAYA_CATALOGUE.settings.keys()].sort())
     for (const said of terminal.settings) {
       const entry = entries.find(({ name }) => name === said.name)!
