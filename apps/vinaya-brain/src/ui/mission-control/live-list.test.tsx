@@ -1235,6 +1235,68 @@ describe('the connected list', () => {
     }
   })
 
+  const asked = {
+    asked: true,
+    open: false,
+    reason: null,
+    decision: null,
+    advisor: { ...unstartedAdvice, state: 'done' as const, outcome: 'person' as const },
+    checker: unstartedAdvice
+  }
+  const seats = [{ seat: 'developer', state: 'done' as const }]
+
+  async function shown(
+    view: 'clock' | 'console',
+    tasks: TaskView[],
+    links: Record<string, unknown>,
+    see: (container: HTMLElement) => void | Promise<void>
+  ) {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', view)
+    try {
+      const state = stateOf([repo('widgets', tasks)])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true, links })))
+      await see(container)
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  }
+
+  it('gives each question of a round a lane inside its Clock box', async () => {
+    const base = round(1, seats)
+    const rounds = [{ ...base, startedAt: NOW - 10 * MIN, advice: [asked, asked] }]
+    await shown('clock', [task(1, { rounds })], {}, (container) => {
+      expect(container.querySelectorAll('[data-advice-trail]')).toHaveLength(2)
+      expect(container.textContent).toContain('no ruling')
+    })
+  })
+
+  it('leaves an unrecorded round start off the card, and a question with nothing to say', async () => {
+    const silent = { ...asked, advisor: unstartedAdvice }
+    const rounds = [{ ...round(1, seats), startedAt: null, advice: [silent] }]
+    await shown('console', [task(1, { rounds })], {}, (container) => {
+      const picked = container.querySelector('[data-console-task]') as HTMLElement
+      expect(picked.textContent).toContain('Round 1')
+      expect(picked.textContent).not.toContain('started')
+      expect(picked.querySelector('[data-round-advice]')).toBeNull()
+    })
+  })
+
+  it('holds Overview and Terminal tabs on a pinned bar with Open task', async () => {
+    const links = { readTerminal: () => () => new Promise(() => {}) }
+    await shown('console', [task(1)], links, (container) => {
+      const bar = container.querySelector('[data-slot="frame-bar"]') as HTMLElement
+      expect([...bar.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Terminal'])
+      expect(bar.textContent).toContain('Open task')
+      expect(bar.className).toContain('sticky')
+    })
+    await shown('console', [task(1)], {}, (container) => {
+      expect([...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview'])
+    })
+  })
+
   it('narrows the Console list to the state of a pressed count', async () => {
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
