@@ -313,7 +313,7 @@ Each Log setting is declared once in `@attalabs/vinaya-log-sdk/settings-catalogu
 - `logs.events` — the declared custom events and their fields.
 - `logs: false`, or `destination: false` — the handle records nothing and keeps every function.
 
-<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/settings.ts contains:message: 'logs: readHeaders requires otlp or url' -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/settings-catalogue.ts contains:message: 'logs: readHeaders requires otlp or url' -->
 
 A passed destination still replaces a file's `logs: false`, so a caller that passes one reads the off switch itself. The Vinaya harness does: with `logs: false` it opens no handle and passes no destination, also for a process handed its runtime directory and for an unattended process, which is also turned off by the default branch's settings.
 
