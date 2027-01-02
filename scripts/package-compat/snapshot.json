@@ -870,7 +870,7 @@
             "CustomEventSchema": ["sha256:69bde04441976c520bd265e5e47561cb01d0d84e4ea1325719cfc7e6d4fbb44e"],
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
-            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: number"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
             "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
@@ -2064,9 +2064,7 @@
             "otlpUrlSchema"
           ],
           "declarations": {
-            "LOG_SETTINGS": [
-              "const LOG_SETTINGS: { readonly folder: LogSetting<string | undefined>; readonly url: LogSetting<string | undefined>; readonly otlpUrl: LogSetting<string | undefined>; readonly otlpHeaders: LogSetting<Record<string, string> | undefined>; readonly headers: LogSetting<Record<string, string> | undefined>; readonly readHeaders: LogSetting<Record<string, string> | undefined>; readonly keepDays: LogSetting<number>; readonly keepUnsentDays: LogSetting<number>; readonly sendSeconds: LogSetting<number>; readonly events: LogSetting<CustomEventDeclarations | undefined>; readonly logs: LogSetting<false | { url?: string | undefined; otlp?: { url: string; headers?: Record<string, string> | undefined; } | undefined; events?: unknown; headers?: Record<string, string> | undefined; folder?: string | undefined; readHeaders?: Record<string, string> | undefined; keepDays?: number | undefined; keepUnsentDays?: number | undefined; sendSeconds?: number | undefined; } | undefined>; }"
-            ],
+            "LOG_SETTINGS": ["sha256:ad1c8a7c11740010223fddacd16ed47712701c8c41a3308c3816c12328a6c06a"],
             "LogSetting": [
               "type LogSetting<T> = { /** The dotted path of the setting inside a settings file. */ name: string; help: string; group: string; schema: z.ZodType<T, z.ZodTypeDef, unknown>; /** The value when no file sets one; `undefined` when there is none. */ default: T; /** * The team's file in the checkout. A caller that runs unattended also reads the default branch's copy and honours a * destination, or a header, only as both copies give it. */ readFrom: 'checkout'; machineFile: 'may-set'; ownFile: { may: 'nothing'; }; writtenBy: 'team'; public: boolean; };"
             ],
@@ -2218,7 +2216,7 @@
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
             "ConnectOptions": ["sha256:430997fa83ac5fac4fc8b2dc8f00a547b35e4a8dc2a65c150aa7c32061a17155"],
-            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: number"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: 90"],
             "EndRound": [
               "type EndRound = EndOptions & { filesChanged?: number; linesAdded?: number; linesRemoved?: number; outcome?: string; };"
             ],
