@@ -57,6 +57,8 @@ import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-do
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { printedCommit } from './init.js'
 import {
+  allowBrokenSettings,
+  brokenSettingsMessage,
   isDefaultedAgentVendorPath,
   MANAGED_MANIFEST_VERSION,
   type ManagedManifest,
@@ -1009,7 +1011,9 @@ export type ManagedWritesResult = { ok: true; changed: string[] } | { ok: false;
 export function regenerateManagedFiles(scratchRoot: string): ManagedWritesResult {
   const read = readManifest(scratchRoot)
   if (read.kind === 'missing' || read.kind === 'not-initialized') return { ok: true, changed: [] }
-  if (read.kind === 'invalid') return { ok: false, reason: `vinaya.config.json is invalid — ${read.error}` }
+  if (read.kind === 'invalid') {
+    return { ok: false, reason: brokenSettingsMessage({ path: join(scratchRoot, CONFIG_PATH), detail: read.error }) }
+  }
   const { manifest } = read
   if (manifest.version > MANAGED_MANIFEST_VERSION)
     return { ok: false, reason: `the manifest is version ${manifest.version}, newer than this package understands` }
@@ -1389,7 +1393,7 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     return 1
   }
   if (read.kind === 'invalid') {
-    console.error(`Error: vinaya.config.json is invalid — ${read.error}`)
+    console.error(`Error: ${brokenSettingsMessage({ path: join(repo.repoRoot, CONFIG_PATH), detail: read.error })}`)
     console.error('Fix it before upgrading (upgrade never guesses at a corrupt manifest).')
     return 1
   }
@@ -1591,6 +1595,7 @@ function renderRingsMigration(migration: RingsMigration): string {
 export const REGENERATE_MANAGED_FLAG = '--regenerate-managed'
 
 export async function upgradeCommand(args: string[]): Promise<void> {
+  allowBrokenSettings()
   const at = args.indexOf(REGENERATE_MANAGED_FLAG)
   if (at >= 0) {
     // Driver mode: no repository detection, no prompt, no host or forge call. One JSON line says what changed.
@@ -1611,5 +1616,5 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  upgrade: { date: '2026-09-08', callsToday: 33, retiresVia: 'sharedCommandShell' }
+  upgrade: { date: '2026-09-08', callsToday: 35, retiresVia: 'sharedCommandShell' }
 }

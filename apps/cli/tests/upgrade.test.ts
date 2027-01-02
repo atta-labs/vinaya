@@ -1577,7 +1577,7 @@ describe('regenerateManagedFiles — the review-loop controller’s deterministi
     writeFileSync(join(root, CONFIG_PATH), '{ not json')
     const refused = regenerateManagedFiles(root)
     expect(refused.ok).toBe(false)
-    if (!refused.ok) expect(refused.reason).toContain('vinaya.config.json is invalid')
+    if (!refused.ok) expect(refused.reason).toContain('vinaya.config.json is not a valid Vinaya configuration')
   })
 
   it('names the flag the driver passes', () => {

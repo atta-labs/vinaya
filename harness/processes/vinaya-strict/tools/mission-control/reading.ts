@@ -330,7 +330,7 @@ const REASON_SENTENCES: Record<string, string> = {
   stale_driver: 'paused: the base branch moved past the driver code',
   brief_superseded: 'paused: the brief was replaced during the round',
   policy_changed: 'paused: the review policy changed during the round',
-  sandbox_refused: "paused: the agent's sandbox refused a command",
+  sandbox_refused: 'paused: this machine needs a repair before the run can go on',
   missing_source: 'paused: a required source could not be prepared',
   principal_stop: 'stopped: a person must decide',
   cancelled: 'stopped: cancelled',

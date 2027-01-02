@@ -5,6 +5,20 @@ type IntegrationModule = typeof import('./process/process-integration.js')
 type ConfigProviderModule = typeof import('@harness/kernel/config/loader/config-provider.js')
 type OutsideLogModule = typeof import('@harness/kernel/log/outside-log.js')
 type OperationLogModule = typeof import('@harness/kernel/log/client/cli-operation-log.js')
+type ComposeModule = typeof import('./config/compose.js')
+
+/** The commands that run with a broken settings file: they report on it, or repair the installation around it. */
+function runsWithBrokenSettings(command: string, args: readonly string[]): boolean {
+  if (args.includes('--help') || args.includes('-h')) return true
+  if (command === 'init') return args[0] !== 'product'
+  return command === 'version' || command === 'doctor' || command === 'upgrade'
+}
+
+/** Stops every other command on a broken settings file, before it does anything. */
+export function assertCommandSettings(command: string, args: readonly string[]): void {
+  if (runsWithBrokenSettings(command, args)) return
+  ;(require('./config/compose.js') as ComposeModule).assertSettingsValid()
+}
 
 let servicesInstalled = false
 
@@ -35,9 +49,7 @@ export function registerOperationRecord(argv: readonly string[]): void {
     record: (record) => {
       installServices()
       // The invocation's settings are read as the process reads them, so a setting it ignores is reported once.
-      ;(require('@harness/kernel/config/loader/config-provider.js') as ConfigProviderModule)
-        .configProvider()
-        .loadConfig()
+      ;(require('@harness/kernel/config/loader/config-provider.js') as ConfigProviderModule).readConfigIfValid()
       ;(require('@harness/kernel/log/outside-log.js') as OutsideLogModule).writeCommand(record)
     }
   })

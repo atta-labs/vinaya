@@ -479,8 +479,7 @@ describe('config', () => {
       'utf-8'
     )
 
-    // Invalid schema — loadConfig reports the file on stderr and returns null
-    expect(loadConfig()).toBeNull()
+    expect(() => loadConfig()).toThrow('rings.ring1_forgeWriteInterception')
   })
 
   it('accepts a declarative checks entry with glob scoping', () => {
@@ -499,20 +498,15 @@ describe('config', () => {
     expect(result?.checks?.['my-check']?.include).toEqual(['src/**/*.ts'])
   })
 
-  it('loadConfig returns null for an invalid checks entry and reports it on stderr (callers still fall back to defaults)', () => {
+  it('loadConfig throws on an invalid checks entry instead of falling back to defaults', () => {
     const localPath = join(tmpDir, 'vinaya.config.json')
     // Fixture has a "scop" typo — schema requires "scope".
     copyFileSync(INVALID_CHECKS_FIXTURE, localPath)
 
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      expect(loadConfig()).toBeNull()
-    } finally {
-      errorSpy.mockRestore()
-    }
+    expect(() => loadConfig()).toThrow('is not a valid Vinaya configuration')
   })
 
-  describe('an invalid config file is reported, not ignored in silence', () => {
+  describe('an invalid config file stops the read', () => {
     let savedCheckName: string | undefined
     beforeEach(() => {
       savedCheckName = process.env.VINAYA_CHECK_NAME
@@ -523,27 +517,27 @@ describe('config', () => {
       else process.env.VINAYA_CHECK_NAME = savedCheckName
     })
 
-    it('returns null and prints exactly one line naming the file and the failing key, however often it loads', () => {
+    const refusal = (): string => {
+      try {
+        loadConfig()
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('loadConfig did not throw')
+    }
+
+    it('names the file and the failing key in one line, every time it loads', () => {
       const localPath = join(tmpDir, 'vinaya.config.json')
       writeFileSync(localPath, JSON.stringify({ rings: { ring1_forgeWriteInterception: 'yes' } }), 'utf-8')
 
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        expect(loadConfig()).toBeNull()
-        expect(loadConfig()).toBeNull()
-        expect(loadConfig()).toBeNull()
-        expect(errorSpy).toHaveBeenCalledTimes(1)
-        const line = String(errorSpy.mock.calls[0]?.[0])
-        expect(line).not.toContain('\n')
-        expect(line).toContain(configPath() as string)
-        expect(line).toContain('rings.ring1_forgeWriteInterception:')
-        expect(line).toContain('built-in defaults')
-      } finally {
-        errorSpy.mockRestore()
-      }
+      const line = refusal()
+      expect(refusal()).toBe(line)
+      expect(line).not.toContain('\n')
+      expect(line).toContain(configPath() as string)
+      expect(line).toContain('rings.ring1_forgeWriteInterception:')
     })
 
-    it('rejects dispatch.agent gemini and names dispatch.agent in the invalid-configuration report', () => {
+    it('rejects dispatch.agent gemini and names dispatch.agent in the refusal', () => {
       const config = { dispatch: { agent: 'gemini' } }
       const parsed = VinayaConfigSchema.safeParse(config)
       expect(parsed.success).toBe(false)
@@ -552,76 +546,13 @@ describe('config', () => {
         expect(VinayaConfigSchema.safeParse({ dispatch: { agent } }).success).toBe(true)
       }
       writeFileSync(join(tmpDir, 'vinaya.config.json'), JSON.stringify(config))
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        expect(loadConfig()).toBeNull()
-        expect(errorSpy).toHaveBeenCalledTimes(1)
-        expect(String(errorSpy.mock.calls[0]?.[0])).toContain('dispatch.agent:')
-      } finally {
-        errorSpy.mockRestore()
-      }
+      expect(refusal()).toContain('dispatch.agent:')
     })
 
-    it('reports a file that is not valid JSON', () => {
+    it('refuses a file that is not valid JSON', () => {
       writeFileSync(join(tmpDir, 'vinaya.config.json'), '{ not json', 'utf-8')
 
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        expect(loadConfig()).toBeNull()
-        expect(errorSpy).toHaveBeenCalledTimes(1)
-        expect(String(errorSpy.mock.calls[0]?.[0])).toContain('invalid JSON')
-      } finally {
-        errorSpy.mockRestore()
-      }
-    })
-
-    it('a different offending file still prints its own report', () => {
-      const first = join(tmpDir, 'a')
-      const second = join(tmpDir, 'b')
-      mkdirSync(first)
-      mkdirSync(second)
-      writeFileSync(join(first, 'vinaya.config.json'), JSON.stringify({ rings: { ring2_asyncAudits: 1 } }), 'utf-8')
-      writeFileSync(join(second, 'vinaya.config.json'), JSON.stringify({ rings: { ring2_asyncAudits: 1 } }), 'utf-8')
-
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        process.chdir(first)
-        expect(loadConfig()).toBeNull()
-        process.chdir(second)
-        expect(loadConfig()).toBeNull()
-        expect(errorSpy).toHaveBeenCalledTimes(2)
-        expect(String(errorSpy.mock.calls[0]?.[0])).toContain(join('a', 'vinaya.config.json'))
-        expect(String(errorSpy.mock.calls[1]?.[0])).toContain(join('b', 'vinaya.config.json'))
-      } finally {
-        errorSpy.mockRestore()
-      }
-    })
-
-    it('inside a spawned check (VINAYA_CHECK_NAME set) the report is one warning check-error line naming that check', () => {
-      const localPath = join(tmpDir, 'vinaya.config.json')
-      copyFileSync(INVALID_CHECKS_FIXTURE, localPath)
-      process.env.VINAYA_CHECK_NAME = 'my-check'
-
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-      const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true)
-      try {
-        expect(loadConfig()).toBeNull()
-        expect(errorSpy).not.toHaveBeenCalled()
-        expect(stderrSpy).toHaveBeenCalledTimes(1)
-        const written = String(stderrSpy.mock.calls[0]?.[0])
-        expect(written.trimEnd().split('\n')).toHaveLength(1)
-        const parsed = JSON.parse(written)
-        expect(parsed.schema).toBe(1)
-        expect(parsed.check).toBe('my-check')
-        expect(parsed.severity).toBe('warning')
-        expect(parsed.message).toContain(configPath() as string)
-        expect(parsed.message).toContain('checks.')
-        expect(typeof parsed.agent_recovery_prompt).toBe('string')
-        expect(parsed.agent_recovery_prompt).not.toBe(parsed.message)
-      } finally {
-        stderrSpy.mockRestore()
-        errorSpy.mockRestore()
-      }
+      expect(refusal()).toContain('invalid JSON')
     })
   })
 
