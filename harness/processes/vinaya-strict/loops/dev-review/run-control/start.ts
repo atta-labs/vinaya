@@ -146,7 +146,9 @@ import {
   type ProcessSnapshot
 } from '../dispatch/dispatch.js'
 import {
-  escalationIdFor,
+  answersPause,
+  escalationIdOfPause,
+  rulingBaselineOfPause,
   isDriverPidAlive,
   type PauseState,
   pauseStatePath,
@@ -162,6 +164,7 @@ import {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
   fetchRulingKind,
+  fetchRulingOrdinalsAround,
   fetchRulings,
   findOpenPrForBranch
 } from '../driver/developer-dispatch.js'
@@ -801,13 +804,13 @@ export function readHeldPauseResolution(issue: number, root: string = runtimeDir
   if (pauseOver(root, issue, held, newestPublication(root, issue))) return { status: 'none' }
 
   const csDeps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
-  const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
+  const escalationId = escalationIdOfPause(held)
   const resolution = readResolution(csDeps, issue, escalationId)
   // `absent` is a real answer — nobody has decided yet. `corrupt` is not:
   // a resolution that will not parse might be the `cancel` this gate
   // exists to protect, so it is never read as "no decision recorded".
   if (resolution.status === 'corrupt') return { status: 'unreadable' }
-  if (resolution.status === 'ok') {
+  if (resolution.status === 'ok' && answersPause(held, resolution.value)) {
     return { status: 'resolved', decision: resolution.value.decision, consumedAt: resolution.value.consumedAt }
   }
   return { status: 'undecided', held, csDeps }
@@ -916,6 +919,8 @@ export type PauseRulingDeps = {
   fetchNewestIssueRulingOrdinal: (issue: number) => number | Promise<number>
   /** The kind of the ruling an identity names; absent, the forge's own (`fetchRulingKind`). */
   fetchRulingKind?: (id: string) => Awaited<ReturnType<typeof fetchRulingKind>> | ReturnType<typeof fetchRulingKind>
+  /** The ordinals around a pause's start; absent, the forge's own. */
+  fetchRulingOrdinalsAround?: typeof fetchRulingOrdinalsAround
 }
 
 export const defaultPauseRulingDeps: PauseRulingDeps = {
@@ -923,7 +928,8 @@ export const defaultPauseRulingDeps: PauseRulingDeps = {
   fetchNewestRulingOrdinal,
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
-  fetchRulingKind
+  fetchRulingKind,
+  fetchRulingOrdinalsAround
 }
 
 /**
@@ -960,14 +966,20 @@ async function assessPostedRuling(
   if (held === null) return null
   const pr = typeof held.prNumber === 'number' && held.prNumber > 0 ? held.prNumber : null
   const csDeps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
-  const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
+  const escalationId = escalationIdOfPause(held)
   const escalation = readEscalationRecord(issue, escalationId, csDeps)
   if (escalation === null) return null
   const rulings = pr === null ? await deps.fetchIssueRulings(issue) : deps.fetchRulings(pr)
   const newestOrdinal =
     pr === null ? await deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(pr)
+  const baseline = await rulingBaselineOfPause(
+    // Read where this pause's rulings are read above.
+    { ...held, prNumber: pr, boundAt: undefined },
+    escalation.rulingOrdinal,
+    deps.fetchRulingOrdinalsAround ?? fetchRulingOrdinalsAround
+  )
   return {
-    authenticated: rulingAuthenticatesResume(rulings.length, newestOrdinal, escalation.rulingOrdinal),
+    authenticated: rulingAuthenticatesResume(rulings.length, newestOrdinal, baseline),
     placement: { pr, issue, nextOrdinal: newestOrdinal + 1 }
   }
 }

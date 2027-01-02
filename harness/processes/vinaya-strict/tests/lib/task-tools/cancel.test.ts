@@ -17,7 +17,7 @@ import {
   writeEscalation
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
-import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
+import { createTaskCancelHandler, type TaskCancelDeps } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
 import { cancelPausedTask, type CancelInput } from '@harness/workflow/loops/dev-review/driver/cancel.js'
 import { CodeHostBudgetsSpentError } from '@harness/workflow/loops/dev-review/driver/developer-dispatch.js'
 import {
@@ -167,6 +167,7 @@ function harness(
     issueRulings?: string[]
     newestIssueRulingOrdinal?: number
     hostname?: string
+    rulingsAround?: TaskCancelDeps['fetchRulingOrdinalsAround']
     cancelResult?: { escalationId: string; fencedEffectKeys: string[] }
     cancelError?: Error
     /** Replaces the capturing writer, so a test can write through the run's own handle. */
@@ -177,6 +178,7 @@ function harness(
   const prRulingReads: number[] = []
   const events: Array<{ operation: string; target: string; result: string; error_class: string | null }> = []
   const handler = createTaskCancelHandler({
+    ...(overrides.rulingsAround ? { fetchRulingOrdinalsAround: overrides.rulingsAround } : {}),
     runtimeDir: () => outbox,
     resolveIssueForRef: () => ISSUE,
     fetchRulings: (pr) => {
@@ -406,6 +408,19 @@ describe('task_cancel handler', () => {
     const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
     expect(result.ok).toBe(false)
     expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(ESCALATION_ID)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses the ruling an earlier pause used, for a pause without a record of its own', async () => {
+    writePause({ escalationId: undefined })
+    writeEscalationFixture({ host: 'test-host' })
+    const { handler, calls } = harness({
+      hostname: 'test-host',
+      newestRulingOrdinal: 1,
+      rulingsAround: async () => ({ atPause: 1, newest: 1 })
+    })
+    const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+    expect(result.ok).toBe(false)
     expect(calls).toHaveLength(0)
   })
 

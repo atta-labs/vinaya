@@ -1022,7 +1022,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         error instanceof Error ? error.message : String(error),
         'the read gave no error text'
       )
-      return {
+      const refused = {
         ok: false as const,
         error: devToolError(
           'dependency_unavailable',
@@ -1033,6 +1033,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           'Make the same call again once the task Issue can be read.'
         )
       }
+      // The error itself, for the run's own pause: not enumerable, so it never reaches the agent's tool result.
+      return Object.defineProperty(refused, 'cause', { value: error })
     }
     const blocking = blockingPaths(protectedPaths, surface)
     if (blocking.length === 0) return null

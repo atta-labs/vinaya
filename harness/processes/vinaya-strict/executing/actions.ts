@@ -147,7 +147,8 @@ import {
   rerunFailedWorkflowJobs,
   type GatePoll
 } from '../loops/dev-review/driver/gate-reading'
-import { CI_PARENT_WAIT_POLL_MS, decideStop } from '../loops/dev-review/driver/stop-decision'
+import { readinessRefusedForLimit } from '../loops/dev-review/run-control/start-readiness'
+import { CI_PARENT_WAIT_POLL_MS, decideStop, forgeRateLimitErrorOf } from '../loops/dev-review/driver/stop-decision'
 import {
   buildManifestRecord,
   decideSecurityScan,
@@ -991,10 +992,13 @@ export async function judgeBeforeMechanicalGates(task: TaskInput) {
   const { check, errorClass, output, fix } = refusal.error
   const detail = `${check}: ${output}\n\n${fix}`
   if (errorClass === 'policy_refusal') return { exitCode: BACK, stdout: `${WORKTREE_POLICY_GATE_HEADER}\n\n${detail}` }
+  // The refusal's words are shortened to one line, so the request limit is read from the error behind it.
+  const refused = forgeRateLimitErrorOf(refusal.cause)
   return refuseThrough(task, 'run-mechanical-gates', {
     reason: 'infrastructure',
     detail,
-    cause: 'forge-unreadable'
+    cause: 'forge-unreadable',
+    ...(refused === undefined ? {} : { error: refused })
   })
 }
 
@@ -3044,7 +3048,16 @@ async function validateReviewerOutputs(
 
   // Both reviews stand only for inputs that did not move while the reviewers ran.
   if (inputs !== null && task.currentManifest !== undefined) {
-    const current = await safeReadLater(task.currentManifest)
+    let unread: unknown
+    const readManifest = task.currentManifest
+    const current = await safeReadLater(async () => {
+      try {
+        return await readManifest()
+      } catch (error) {
+        unread = error
+        throw error
+      }
+    })
     const changed = current === null ? null : changedReviewInputs(inputs.manifest, current, task.isToolBriefRepair)
     if (changed === null || changed.length > 0) {
       ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, round)
@@ -3057,9 +3070,10 @@ async function validateReviewerOutputs(
             ? 'the review inputs could not be read again before the verdicts were held, so neither verdict is kept'
             : await inputsChangedDetail(task, reason, inputs.manifest, current!, round)
         // Inputs that could not be read again are a forge read that failed; any other infrastructure reason names none.
+        const refused = forgeRateLimitErrorOf(unread)
         const cause =
           reason === 'infrastructure'
-            ? pauseCauseOf(changed === null ? { siteCause: 'forge-unreadable' } : {})
+            ? pauseCauseOf(changed === null ? { siteCause: 'forge-unreadable', error: refused } : {})
             : undefined
         events.push(
           ...driverDecidedPauseEvents(
@@ -3075,7 +3089,7 @@ async function validateReviewerOutputs(
           reason,
           detail,
           ...(reason === 'infrastructure' && cause !== undefined ? { cause } : {}),
-          ...(reason === 'infrastructure' ? { error: new Error(detail) } : {})
+          ...(reason === 'infrastructure' ? { error: refused ?? new Error(detail) } : {})
         })
         return out(BACK, 'pause', { type: 'pause', reason })
       }
@@ -3704,6 +3718,7 @@ export async function refreshEvidenceStep(
   const sleep = task.bound?.evidenceRetrySleep ?? ((ms: number) => Bun.sleepSync(ms))
   const key = `evidence-refresh-${prNumber}-${head}-${base ?? 'no-base'}`
   let lastError = ''
+  let limited: Error | undefined
   for (let attempt = 1; attempt <= EVIDENCE_WRITE_ATTEMPTS; attempt += 1) {
     try {
       let reused = true
@@ -3715,13 +3730,15 @@ export async function refreshEvidenceStep(
       return ok(JSON.stringify({ evidence: reused ? 'reused' : 'written', head, base }))
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
+      limited = forgeRateLimitErrorOf(error)
       if (attempt < EVIDENCE_WRITE_ATTEMPTS) sleep(EVIDENCE_WRITE_SPACING_MS)
     }
   }
   return refuseThrough(task, 'refresh-evidence', {
     reason: 'infrastructure',
     detail: `the Evidence block for head ${head} never reached pull request ${prNumber} after ${EVIDENCE_WRITE_ATTEMPTS} attempts: ${lastError}`,
-    cause: 'evidence-not-written'
+    cause: 'evidence-not-written',
+    ...(limited === undefined ? {} : { error: limited })
   })
 }
 
@@ -3823,6 +3840,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         (r) => !r.ready && readinessWaitsForDependency(r.output),
         task.bound?.dependencyClock
       )
+      const limited = readiness.ready ? undefined : readinessRefusedForLimit(readiness.output)
+      if (limited !== undefined)
+        return refuse({
+          reason: 'infrastructure',
+          detail: `the task's readiness could not be read: ${limited.message}`,
+          cause: 'forge-unreadable',
+          error: limited
+        })
       if (!readiness.ready)
         return refuse({
           reason: 'escalation',

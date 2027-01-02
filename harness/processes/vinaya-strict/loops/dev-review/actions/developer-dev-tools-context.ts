@@ -43,7 +43,7 @@ import type { LinkedTask } from '../v2/pull-request-summary.js'
 export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }
 
 /** The refusal of a protected change the task's Surface does not name, or `null` when there is none. */
-export type ProtectedChangeRefusal = () => Promise<{ ok: false; error: DevToolRefusal } | null>
+export type ProtectedChangeRefusal = () => Promise<{ ok: false; error: DevToolRefusal; cause?: unknown } | null>
 
 /**
  * The Developer's tools context with the judgement a call asks before anything of the branch runs. Each wrapper that

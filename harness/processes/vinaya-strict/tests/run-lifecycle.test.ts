@@ -143,7 +143,9 @@ import {
   fenceCancelledEffects,
   readEscalationRecord,
   readResolutionRecord,
-  resolveEscalation
+  reraiseSpentEscalation,
+  resolveEscalation,
+  writeEscalationRecord
 } from '../loops/dev-review/driver/pause-resume'
 import {
   heldPullRequestConflictsLive,
@@ -151,6 +153,7 @@ import {
   liveTaskInput,
   readStartupRateLimitReset,
   runEngine,
+  liveLateEscalation,
   type EngineLifecycleOptions,
   type EngineRunOptions,
   type RunTrace
@@ -5367,5 +5370,138 @@ describe('a waiting run reads the kind of a newer ruling', () => {
     expect(run.result).toEqual({ kind: 'cancelled', byRuling: true })
     expect(run.read).toHaveLength(3)
     expect(run.claims).toEqual(['cancel'])
+  })
+})
+
+describe('a pause without a record keeps apart from the answer an earlier pause was given', () => {
+  const OLD_TASK = 61
+  const NATURAL = `${OLD_TASK}-2-abc`
+
+  /** An earlier pause at the same head, answered, then a pause of now whose own record could not be written. */
+  async function scene(spent: number, over: Partial<PauseState> = {}) {
+    const root = fixtureDir('older-answer-')
+    const store = defaultControlStoreDeps(() => root)
+    const facts = {
+      task: OLD_TASK,
+      round: 2,
+      head: 'abc',
+      branch: `task/issue-${OLD_TASK}`,
+      pr: null,
+      runId: 'run-1',
+      agent: 'claude',
+      reason: 'infrastructure' as const,
+      detail: 'an earlier hiccup',
+      briefHash: 'brief',
+      objectivesVersion: 'objectives',
+      rulingOrdinal: 0,
+      policyDigest: 'policy',
+      retriedByItself: true
+    }
+    writeEscalationRecord(facts, store)
+    await resolveEscalation(OLD_TASK, NATURAL, null, 'resume', 'principal', 'issue-61-1', store)
+    const older = readResolutionRecord(OLD_TASK, NATURAL, store)
+    await new Promise((done) => setTimeout(done, 5))
+    const held: PauseState = {
+      task: OLD_TASK,
+      round: 2,
+      head: 'abc',
+      branch: facts.branch,
+      prNumber: null,
+      reason: 'infrastructure',
+      detail: 'a hiccup of now',
+      pausedAt: new Date().toISOString(),
+      agent: 'claude',
+      infrastructureRetries: spent,
+      ...over
+    }
+    writePauseState(root, held)
+    const claims: string[] = []
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      fenceCancelledEffects: () => [],
+      readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
+      readResolution: (task, id) => readResolutionRecord(task, id, store),
+      resolveEscalation: (task, id, pr, decision, by, from) => {
+        claims.push(id)
+        return resolveEscalation(task, id, pr, decision, by, from, store)
+      },
+      infrastructureRetries: () => spent,
+      fetchPrState: () => 'OPEN',
+      fetchNewestIssueRulingOrdinal: () => 0,
+      fetchRulingOrdinalsAround: () => ({ atPause: 0, newest: 0 })
+    }
+    const narrated: string[] = []
+    const watch = async (lateEscalation?: LateEscalation) => {
+      const stop = new AbortController()
+      let polls = 0
+      return watchForRuling(
+        root,
+        OLD_TASK,
+        {
+          deps,
+          ...(lateEscalation ? { lateEscalation } : {}),
+          pollMs: 1,
+          sleep: async () => {
+            if (++polls > 4) stop.abort()
+          }
+        },
+        stop.signal,
+        (line) => narrated.push(line)
+      )
+    }
+    return { root, store, held, older, claims, narrated, watch }
+  }
+
+  test('the run goes on by its automatic retry and the older answer is unchanged', async () => {
+    const run = await scene(1)
+    expect(await run.watch()).toEqual({ kind: 'recovered', escalationId: NATURAL })
+    expect(run.claims).toEqual([])
+    expect(readResolutionRecord(OLD_TASK, NATURAL, run.store)).toEqual(run.older)
+  })
+
+  test('with the retries spent it gets a record of its own and waits for a ruling', async () => {
+    const run = await scene(MAX_INFRASTRUCTURE_RETRIES)
+    const late = liveLateEscalation({
+      runtimeDir: run.root,
+      loopId: 'late-run',
+      agent: 'claude',
+      inputVersions: async () => ({
+        briefHash: 'brief',
+        objectivesVersion: 'objectives',
+        rulingOrdinal: 0,
+        policyDigest: 'policy'
+      }),
+      store: run.store
+    })
+    expect(await run.watch(late)).toEqual({ kind: 'stopped' })
+    expect(run.narrated.some((line) => line.includes('retries are spent'))).toBe(true)
+    expect(readPauseState(run.root, OLD_TASK)?.escalationId).toStartWith(`${NATURAL}-`)
+    expect(run.claims).toEqual([])
+    expect(readResolutionRecord(OLD_TASK, NATURAL, run.store)).toEqual(run.older)
+  })
+
+  test('an answer claimed after the pause began ends the run as another claimant', async () => {
+    const run = await scene(1)
+    writePauseState(run.root, { ...run.held, pausedAt: '2000-01-01T00:00:00.000Z' })
+    expect(await run.watch()).toEqual({ kind: 'consumed' })
+  })
+
+  test('the older answer does not end a usage-limit wait either', async () => {
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
+    const limit = { agent: 'claude', resetAtMs: Date.now() - 60_000, message: 'limit' } as never
+    const detail = usageLimitPauseDetail(limit, Date.now(), { engine: true })
+    const run = await scene(1, { detail, prNumber: 70 })
+    expect(await run.watch()).toEqual({ kind: 'recovered', escalationId: NATURAL })
+    expect(run.claims).toEqual([])
+    expect(readResolutionRecord(OLD_TASK, NATURAL, run.store)).toEqual(run.older)
+  })
+
+  test('a cancel still works: the pause moves onto a record of its own', async () => {
+    const run = await scene(1)
+    const moved = reraiseSpentEscalation(run.root, run.held, NATURAL, run.store)
+    expect(moved).toStartWith(`${NATURAL}-`)
+    await resolveEscalation(OLD_TASK, moved as string, null, 'cancel', 'principal', 'issue-61-1', run.store)
+    expect(await run.watch()).toEqual({ kind: 'cancelled' })
+    expect(readResolutionRecord(OLD_TASK, NATURAL, run.store)).toEqual(run.older)
   })
 })

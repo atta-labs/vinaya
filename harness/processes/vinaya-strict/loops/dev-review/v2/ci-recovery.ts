@@ -79,7 +79,7 @@ export type RequiredCiRead =
   | { state: 'pending'; detail: string }
   | { state: 'red'; runId: number; runAttempt?: number; runUrl: string | null; failures: ClassifiedFailure[] }
   | { state: 'stalled'; bound: 'queue' | 'execution'; job: string; jobId: number; url: string | null; detail: string }
-  | { state: 'unreadable'; detail: string }
+  | { state: 'unreadable'; detail: string; error?: unknown }
 
 const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required'])
 
@@ -469,12 +469,13 @@ export function readRequiredCiLive(
   } catch (error) {
     return {
       state: 'unreadable',
-      detail: `the workflow runs could not be read: ${error instanceof Error ? error.message : String(error)}`
+      detail: `the workflow runs could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      error
     }
   }
   const run = latestWorkflowRun(runs, request.workflow, request.head)
   let jobs: CiJob[] | null = null
-  let jobsFailure: string | null = null
+  let jobsFailure: { error: unknown } | null = null
   if (run !== null) {
     try {
       jobs = retried('the run attempt jobs list', () =>
@@ -491,7 +492,7 @@ export function readRequiredCiLive(
       )
     } catch (error) {
       jobs = null
-      jobsFailure = error instanceof Error ? error.message : String(error)
+      jobsFailure = { error }
     }
   }
   if (observe) {
@@ -508,9 +509,13 @@ export function readRequiredCiLive(
     classify: (job) => classifyFailedJobLive(job, forge.readLog ?? readStepLog)
   })
   // An unreadable verdict says which read failed and what it spent, never only that the jobs were unavailable.
-  return judged.state === 'unreadable' && jobsFailure !== null
-    ? { state: 'unreadable', detail: `${judged.detail}: ${jobsFailure}` }
-    : judged
+  if (judged.state !== 'unreadable' || jobsFailure === null) return judged
+  const { error } = jobsFailure
+  return {
+    state: 'unreadable',
+    detail: `${judged.detail}: ${error instanceof Error ? error.message : String(error)}`,
+    error
+  }
 }
 
 /**

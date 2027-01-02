@@ -907,6 +907,30 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
       expect(await resolvePauseDisposition(TASK, root, stale)).toBe('awaiting_ruling')
     })
 
+    it('never upgrades a ruling posted before a pause without a record of its own', async () => {
+      const root = tempDir()
+      writePause(root, TASK, 2, 'escalation')
+      writeControlFile(root, TASK, 'pause-state.json', {
+        task: TASK,
+        round: 2,
+        head: 'abc123',
+        branch: `task/issue-${TASK}`,
+        prNumber: 900,
+        reason: 'escalation',
+        pausedAt: '2026-09-27T00:00:00.000Z'
+      })
+      const deps = (newest: number): PauseRulingDeps => ({
+        fetchRulingKind: () => 'continue' as const,
+        fetchRulings: () => ['RULING: resume.'],
+        fetchNewestRulingOrdinal: () => newest,
+        fetchIssueRulings: () => [],
+        fetchNewestIssueRulingOrdinal: () => 0,
+        fetchRulingOrdinalsAround: async () => ({ atPause: 1, newest })
+      })
+      expect(await resolvePauseDisposition(TASK, root, deps(1))).toBe('awaiting_ruling')
+      expect(await resolvePauseDisposition(TASK, root, deps(2))).toBe('ruled')
+    })
+
     it('leaves every non-awaiting disposition untouched, making no forge read for it', async () => {
       // Only a genuinely undecided pause pays for the ruling read; a resolved or
       // self-resuming one is returned as-is, so a thrown fetcher is never called.
