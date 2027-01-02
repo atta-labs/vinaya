@@ -143,6 +143,7 @@ test('declares the seven part entries in the root entry shape, each naming its s
     './catalogue',
     './custom',
     ...PART_ENTRIES.map((entry) => entry.subpath),
+    './settings-catalogue',
     './package.json'
   ])
   for (const entry of PART_ENTRIES) {
@@ -326,4 +327,15 @@ test('the packed package holds the built files the contract entry names', () => 
   expect(entry.types).toBe(`${built}.d.ts`)
   expect(entry.import).toBe(`${built}.js`)
   for (const path of Object.values(entry)) expect(manifest.files).toContain(path.replace(/^\.\//, '').split('/')[0])
+})
+
+// The settings entry: the Log's catalogue, for a part that lists or reads settings. It is no part of the root entry.
+test('declares the settings catalogue entry', () => {
+  expect(manifest.exports['./settings-catalogue']).toEqual({
+    source: './src/settings-catalogue.ts',
+    bun: './src/settings-catalogue.ts',
+    types: './dist/settings-catalogue.d.ts',
+    import: './dist/settings-catalogue.js',
+    default: './dist/settings-catalogue.js'
+  })
 })

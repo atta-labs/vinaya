@@ -374,3 +374,48 @@ describe('a file that cannot be used', () => {
     expect(open(repo).get(size)).toBe(3)
   })
 })
+
+describe('a group that is a setting itself', () => {
+  const log = defineSetting({
+    ...common,
+    name: 'log',
+    schema: z
+      .literal(false)
+      .or(z.object({ days: z.number().optional() }))
+      .optional(),
+    default: undefined,
+    readFrom: 'checkout',
+    machineFile: 'may-set',
+    ownFile: { may: 'nothing' }
+  })
+  const days = defineSetting({
+    ...common,
+    name: 'log.days',
+    schema: z.number(),
+    default: 9,
+    readFrom: 'checkout',
+    machineFile: 'may-set',
+    ownFile: { may: 'nothing' }
+  })
+  const grouped = createCatalogue({ ...FILES, lockList: undefined }, [days, log])
+  const read = (team: unknown) => {
+    const repo = repository()
+    write(repo.root, 'team.json', team)
+    return openTrustedSettingsSync(grouped, {
+      folder: repo.root,
+      home: repo.home,
+      env: {},
+      fetchDefaultBranch: missing
+    })
+  }
+
+  it('may hold a value of its own, and the settings inside it are not set', () => {
+    const opened = read({ log: false })
+    expect(opened.get(log)).toBe(false)
+    expect(opened.get(days)).toBe(9)
+  })
+
+  it('still refuses a value its own schema does not accept', () => {
+    expect(failure(() => read({ log: 5 })).settings).toEqual(['log'])
+  })
+})

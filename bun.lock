@@ -160,6 +160,7 @@
         "@attalabs/test-selection": "workspace:*",
         "@attalabs/vinaya-engine": "workspace:*",
         "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@attalabs/vinaya-settings": "workspace:*",
         "@octokit/graphql": "^8.1.1",
         "gray-matter": "^4.0.3",
         "yaml": "2.9.0",
@@ -214,6 +215,7 @@
       "dependencies": {
         "@attalabs/harness": "workspace:*",
         "@attalabs/process-vinaya": "workspace:*",
+        "@attalabs/vinaya-log-sdk": "workspace:*",
       },
       "devDependencies": {
         "typescript": "^5.7.0",

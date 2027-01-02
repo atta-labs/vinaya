@@ -221,6 +221,7 @@
         "dist/types/harness/kernel/config/loader/config-loader.d.ts",
         "dist/types/harness/kernel/config/loader/config-provider.d.ts",
         "dist/types/harness/kernel/config/schema/config-schema.d.ts",
+        "dist/types/harness/kernel/config/schema/mission-control-defaults.d.ts",
         "dist/types/harness/kernel/config/schema/process-config-section.d.ts",
         "dist/types/harness/kernel/connectors/checkpoint/control-store/index.d.ts",
         "dist/types/harness/kernel/connectors/checkpoint/control-store/local.d.ts",
@@ -870,7 +871,7 @@
             "CustomEventSchema": ["sha256:69bde04441976c520bd265e5e47561cb01d0d84e4ea1325719cfc7e6d4fbb44e"],
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
-            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
             "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
@@ -2047,6 +2048,20 @@
             "sendLocalCopy": ["function sendLocalCopy(options: SendLocalCopyOptions): Promise<LocalCopyReport>;"]
           }
         },
+        "./settings-catalogue": {
+          "symbols": ["LOG_SETTINGS", "LogSetting", "absolutePathSchema", "logsValueSchema"],
+          "runtimeExports": ["LOG_SETTINGS", "absolutePathSchema", "logsValueSchema"],
+          "declarations": {
+            "LOG_SETTINGS": ["sha256:cd07a68d06ea980ebb164a03d52d2ac7874b943a4dc4f2b388f1d1bb937f500c"],
+            "LogSetting": [
+              "type LogSetting<T> = { /** The dotted path of the setting inside a settings file. */ name: string; help: string; group: string; schema: z.ZodType<T, z.ZodTypeDef, unknown>; /** The value when no file sets one; `undefined` when there is none. */ default: T; /** The team's file in the checkout. */ readFrom: 'checkout'; /** * What a caller running with nobody at it must do beyond that. `both-copies`: a value the checkout gives counts * only when the default branch gives the same. `default-branch`: take the default branch's. `default`: take the * default. Absent, no such rule. */ unattended?: 'both-copies' | 'default-branch' | 'default'; machineFile: 'may-set'; ownFile: { may: 'nothing'; }; writtenBy: 'team'; public: boolean; };"
+            ],
+            "absolutePathSchema": [
+              "const absolutePathSchema: (label: string) => z.ZodEffects<z.ZodString, string, string>"
+            ],
+            "logsValueSchema": ["sha256:707ebbe2ae483471e3a102359381cdd1896e6350a4951bdcdaef15d220844da6"]
+          }
+        },
         "./writer": {
           "symbols": [
             "ActionVerified",
@@ -2187,7 +2202,7 @@
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
             "ConnectOptions": ["sha256:430997fa83ac5fac4fc8b2dc8f00a547b35e4a8dc2a65c150aa7c32061a17155"],
-            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS: 90"],
             "EndRound": [
               "type EndRound = EndOptions & { filesChanged?: number; linesAdded?: number; linesRemoved?: number; outcome?: string; };"
             ],
@@ -2391,6 +2406,8 @@
         "dist/sender-entry.js",
         "dist/sender/send.d.ts",
         "dist/sender/send.js",
+        "dist/settings-catalogue.d.ts",
+        "dist/settings-catalogue.js",
         "dist/writer-entry.d.ts",
         "dist/writer-entry.js",
         "dist/writer/agent.d.ts",
@@ -2471,6 +2488,7 @@
         "src/reader/trust.ts",
         "src/sender-entry.ts",
         "src/sender/send.ts",
+        "src/settings-catalogue.ts",
         "src/writer-entry.ts",
         "src/writer/agent.ts",
         "src/writer/attributes.ts",

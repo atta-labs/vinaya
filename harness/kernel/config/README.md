@@ -6,6 +6,7 @@ Reading and validating harness configuration. Belongs to the "Any Process, One H
 - `schema/process-config-section.ts` — the interface a process's configuration section implements: its keys, its object fragment, its cross-key refinements, its machine-wide-only keys and its resolvers.
 - `loader/config-loader.ts` — the loader a process's composition creates for its composed schema: the repository-local, machine-wide, local-override and trust-anchor reads, and a writer that replaces a file in one step. <!-- VINAYA:CLAIM: harness/kernel/config/loader/config-loader.ts contains:function replaceFile(path: string, text: string): void { -->
 - `loader/config-provider.ts` — the provider kernel code reads configuration through, installed by a composition root.
+- `catalogue.ts` — one entry for each setting of the kernel's keys, which the readers here do not answer from yet.
 - `settings.md` — the catalogue, reading order, trust rules and changing of the settings library in `packages/settings`, which these readers do not use yet.
 
 ## A broken file

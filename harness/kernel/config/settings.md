@@ -14,6 +14,7 @@ A setting is declared as one entry:
 | `schema` | its valid values |
 | `default` | the value when no file sets one, or `undefined` |
 | `readFrom` | which copy of the team's file holds it: `checkout` or `default-branch` |
+| `unattended` | what a caller with nobody at it must do beyond `readFrom`: `both-copies`, `default-branch` or `default`; absent when there is no such rule |
 | `machineFile` | whether the machine-wide file may set it (`may-set`) or is ignored for it (`ignored`) |
 | `ownFile` | what a developer's own file may do |
 | `writtenBy` | who writes it: `team`, `developer` or `vinaya`, never an agent |
@@ -21,6 +22,18 @@ A setting is declared as one entry:
 
 <!-- VINAYA:CLAIM: packages/settings/src/entry.ts contains:if (byName.has(name)) throw new Error(`setting "${name}" is declared twice`) -->
 `createCatalogue` takes the three file names and the entries. It refuses a name declared twice, an empty help or group, and a default outside the valid values. It may also name one setting as the lock list: that setting must be read from the default branch and take no own value.
+
+<!-- VINAYA:CLAIM: packages/settings/src/values.ts contains:function hasDeclaredGroup(catalogue: Catalogue, name: string): boolean { -->
+A group may be a setting itself, beside the settings inside it, as `logs` is. Its own schema then says what may stand there, such as `false`; the settings inside it are then not set and take their defaults.
+
+## The harness and Log settings
+
+<!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:export function kernelSettings< -->
+`kernelSettings` in [catalogue.ts](catalogue.ts) gives the entries of the kernel's keys. A process passes it the same names it passes `kernelConfigFragment`, and the valid values are that schema's own. The Log's entries are `LOG_SETTINGS` of `@attalabs/vinaya-log-sdk/settings-catalogue`, beside the Log's code; `kernelSettings` gives each of them the schema's valid values. A key of the schema with no entry fails `catalogue.test.ts`.
+
+<!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:const checkout = <T>(facts: Facts<T>) => entry<T, 'checkout'>('checkout', facts) -->
+<!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:entry<T | boolean | undefined, 'default-branch'>('default-branch', { -->
+`council.automatic` and `council.advisor` are read from the default branch. Every other entry is `checkout`, the `logs` keys and `runtimeDir` among them. Today's readers also read the default branch for a run with nobody at it, and the entry's `unattended` records the rule. A `logs.folder`, `logs.url` or `runtimeDir` the checkout gives counts only when the default branch gives the same; when the checkout names no destination, the default branch's applies, while a `runtimeDir` it does not name stays unset. `logs: false` in either copy turns recording off. The server's headers, and the OpenTelemetry address and its headers, come from the default branch. The keep and send times take their defaults. `logs.readHeaders` has no such rule; it is sent only to the `logs.url` of the same configuration. No opening applies any of this, so it stays the caller's.
 
 ## The openings
 

@@ -1,5 +1,7 @@
-import { isAbsolute } from 'node:path'
 import { z } from 'zod'
+import { MISSION_CONTROL_DEFAULT_MINUTES } from './mission-control-defaults.js'
+
+export { MISSION_CONTROL_DEFAULT_MINUTES }
 
 // The kernel's configuration keys: the ones that name no process — checks and
 // their environment declarations, enforcement rings, the managed-file
@@ -31,6 +33,12 @@ const EnvEntrySchema = z.union([
  * (`checkEntrySchema`), so the order an entry's issues are reported in stays one
  * fixed sequence.
  */
+
+/** `path.isAbsolute` of the platform the program runs on, without `node:path`, so a website can load this file. */
+function isAbsolutePath(path: string): boolean {
+  const windows = (globalThis as { process?: { platform?: string } }).process?.platform === 'win32'
+  return windows ? /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path) : path.startsWith('/')
+}
 
 /** The Engine runner's name before it was renamed; still accepted wherever a runner name is read. */
 export const LEGACY_ENGINE_RUNNER = 'atta-engine'
@@ -229,55 +237,60 @@ export function resolveAgentVendors<Vendor extends string>(
   return new Set(manifest.agents)
 }
 
+/** The keys of the `logs` object, each with its valid values, for one log-event grammar. */
+export function logsKeys<Events extends z.ZodTypeAny>(events: Events) {
+  return {
+    // Must be absolute: each process would otherwise resolve a relative
+    // folder against its own working directory.
+    folder: z
+      .string()
+      .min(1)
+      .refine((v) => isAbsolutePath(v), { message: 'logs.folder: must be an absolute path' })
+      .optional(),
+    url: z.string().url().optional(),
+    otlp: z
+      .object({
+        url: z
+          .string()
+          .url()
+          .regex(/^https?:\/\//i),
+        headers: z.record(z.string()).optional()
+      })
+      .strict()
+      .optional(),
+    // Header values may reference `${VAR_NAME}`, resolved at delivery time
+    // (`resolveLogsHeaderValues`), so a credential never sits in the file.
+    headers: z.record(z.string()).optional(),
+    // The read credential, distinct from the write-only ingest `headers`;
+    // the same `${VAR_NAME}` resolution.
+    readHeaders: z.record(z.string()).optional(),
+    // Whole days a run's local copy is kept after its last write; 90 when absent.
+    keepDays: z
+      .number({ invalid_type_error: 'must be a whole number of days' })
+      .int({ message: 'must be a whole number of days' })
+      .min(1, { message: 'must be at least 1' })
+      .optional(),
+    // Days a file with a record not yet delivered is kept, when records are sent; 30 when absent.
+    keepUnsentDays: z
+      .number({ invalid_type_error: 'must be a whole number of days' })
+      .int({ message: 'must be a whole number of days' })
+      .min(1, { message: 'must be at least 1' })
+      .optional(),
+    // Seconds a process's exit waits on sending the local copy; 3 when absent.
+    sendSeconds: z
+      .number({ invalid_type_error: 'must be a number of seconds' })
+      .min(1, { message: 'must be at least 1' })
+      .max(60, { message: 'must be at most 60' })
+      .optional(),
+    // The repository's own log events, declared by name.
+    events: events.optional()
+  }
+}
+
 /** The `logs` key's schema for one log-event grammar. */
 export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
   return z
-    .object({
-      // Must be absolute: each process would otherwise resolve a relative
-      // folder against its own working directory.
-      folder: z
-        .string()
-        .min(1)
-        .refine((v) => isAbsolute(v), { message: 'logs.folder: must be an absolute path' })
-        .optional(),
-      url: z.string().url().optional(),
-      otlp: z
-        .object({
-          url: z
-            .string()
-            .url()
-            .regex(/^https?:\/\//i),
-          headers: z.record(z.string()).optional()
-        })
-        .strict()
-        .optional(),
-      // Header values may reference `${VAR_NAME}`, resolved at delivery time
-      // (`resolveLogsHeaderValues`), so a credential never sits in the file.
-      headers: z.record(z.string()).optional(),
-      // The read credential, distinct from the write-only ingest `headers`;
-      // the same `${VAR_NAME}` resolution.
-      readHeaders: z.record(z.string()).optional(),
-      // Whole days a run's local copy is kept after its last write; 90 when absent.
-      keepDays: z
-        .number({ invalid_type_error: 'must be a whole number of days' })
-        .int({ message: 'must be a whole number of days' })
-        .min(1, { message: 'must be at least 1' })
-        .optional(),
-      // Days a file with a record not yet delivered is kept, when records are sent; 30 when absent.
-      keepUnsentDays: z
-        .number({ invalid_type_error: 'must be a whole number of days' })
-        .int({ message: 'must be a whole number of days' })
-        .min(1, { message: 'must be at least 1' })
-        .optional(),
-      // Seconds a process's exit waits on sending the local copy; 3 when absent.
-      sendSeconds: z
-        .number({ invalid_type_error: 'must be a number of seconds' })
-        .min(1, { message: 'must be at least 1' })
-        .max(60, { message: 'must be at most 60' })
-        .optional(),
-      // The repository's own log events, declared by name.
-      events: events.optional()
-    })
+    .object(logsKeys(events))
     .refine((v) => [v.folder, v.url].filter((x) => x !== undefined).length <= 1, {
       message: 'logs: set at most one of folder/url'
     })
@@ -311,9 +324,14 @@ function missionControlSchema() {
       presumedDeadMinutes: minutes('missionControl.presumedDeadMinutes')
     })
     .strict()
-    .refine((v) => (v.quietMinutes ?? 5) < (v.presumedDeadMinutes ?? 10), {
-      message: 'missionControl: quietMinutes must be less than presumedDeadMinutes'
-    })
+    .refine(
+      (v) =>
+        (v.quietMinutes ?? MISSION_CONTROL_DEFAULT_MINUTES.quiet) <
+        (v.presumedDeadMinutes ?? MISSION_CONTROL_DEFAULT_MINUTES.presumedDead),
+      {
+        message: 'missionControl: quietMinutes must be less than presumedDeadMinutes'
+      }
+    )
     .optional()
 }
 
@@ -405,12 +423,8 @@ function councilSchema() {
     .optional()
 }
 
-/** The kernel's top-level keys, each the schema the composed configuration places under it. */
-export function kernelConfigFragment<
-  Vendors extends Readonly<[string, ...string[]]>,
-  Events extends z.ZodTypeAny,
-  CheckFields extends z.ZodRawShape
->(leaves: KernelConfigLeaves<Vendors, Events, CheckFields>) {
+/** The kernel's keys that need no name from a process. */
+export function fixedKernelFragment() {
   return {
     // Declarative booleans only; ring 0 (git hooks) and the branch-protection
     // guarantee are never represented here.
@@ -420,10 +434,6 @@ export function kernelConfigFragment<
         ring2_asyncAudits: z.boolean()
       })
       .optional(),
-    // Custom-check registration: every entry produces the same check shape the
-    // built-in registry does, with no privileged field on either side.
-    checks: z.record(z.string(), checkEntrySchema(leaves.checkEntryFields)).optional(),
-    managed: managedManifestSchemas(leaves.agentVendors, leaves.hookBlockPrefixes).manifest.optional(),
     // A shell command emitted verbatim as a step of the generated workflows
     // that run the repository's checks, read at generation time from the
     // repository-root file only. Absent, the workflows carry no setup step.
@@ -441,7 +451,7 @@ export function kernelConfigFragment<
     runtimeDir: z
       .string()
       .min(1)
-      .refine((v) => isAbsolute(v), { message: 'runtimeDir: must be an absolute path' })
+      .refine((v) => isAbsolutePath(v), { message: 'runtimeDir: must be an absolute path' })
       .optional(),
     // The Engine is the only runner; the removed runner's name is refused with what to do instead.
     runner: z
@@ -451,15 +461,38 @@ export function kernelConfigFragment<
         })
       })
       .optional(),
-    // Where the log delivers events live: a folder (the default when absent)
-    // or a server, never both. Default-branch only for an unattended caller
-    // (`resolveTrustAnchorLogsDestination`).
-    logs: logsSchema(leaves.logEvents),
     // The thresholds `vinaya findings` judges counts against; each a positive number, a documented default when absent.
     findings: findingsSchema(),
     missionControl: missionControlSchema(),
     // How many runs one `vinaya council investigate` reads at most; a positive whole number, 20 when absent.
     council: councilSchema()
+  }
+}
+
+/** The kernel's top-level keys, each the schema the composed configuration places under it. */
+export function kernelConfigFragment<
+  Vendors extends Readonly<[string, ...string[]]>,
+  Events extends z.ZodTypeAny,
+  CheckFields extends z.ZodRawShape
+>(leaves: KernelConfigLeaves<Vendors, Events, CheckFields>) {
+  const fixed = fixedKernelFragment()
+  return {
+    rings: fixed.rings,
+    // Custom-check registration: every entry produces the same check shape the
+    // built-in registry does, with no privileged field on either side.
+    checks: z.record(z.string(), checkEntrySchema(leaves.checkEntryFields)).optional(),
+    managed: managedManifestSchemas(leaves.agentVendors, leaves.hookBlockPrefixes).manifest.optional(),
+    ci: fixed.ci,
+    logPublish: fixed.logPublish,
+    runtimeDir: fixed.runtimeDir,
+    runner: fixed.runner,
+    // Where the log delivers events live: a folder (the default when absent)
+    // or a server, never both. Default-branch only for an unattended caller
+    // (`resolveTrustAnchorLogsDestination`).
+    logs: logsSchema(leaves.logEvents),
+    findings: fixed.findings,
+    missionControl: fixed.missionControl,
+    council: fixed.council
   }
 }
 
@@ -586,6 +619,9 @@ export function resolveLogsHeaderValues(
 /** The one runner a task runs on. */
 export type TaskRunner = 'vinaya-engine'
 
+/** The runner of a configuration that names none. */
+export const DEFAULT_TASK_RUNNER: TaskRunner = 'vinaya-engine'
+
 /**
  * The runner for one invocation: always the Engine. An absent setting or flag runs it, and the Engine's earlier name
  * is still read as the Engine, so a configuration or command written before the rename keeps working. The removed
@@ -596,7 +632,7 @@ export function resolveTaskRunner(
   override: string | undefined,
   config: Pick<KernelConfig, 'runner'> | null
 ): TaskRunner {
-  const runner = engineRunnerName(override ?? config?.runner ?? 'vinaya-engine')
+  const runner = engineRunnerName(override ?? config?.runner ?? DEFAULT_TASK_RUNNER)
   if (runner === REMOVED_RUNNER) throw new Error(REMOVED_RUNNER_MESSAGE)
   if (runner !== 'vinaya-engine') throw new Error(UNKNOWN_RUNNER_MESSAGE)
   return runner
