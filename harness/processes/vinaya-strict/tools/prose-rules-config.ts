@@ -64,6 +64,24 @@ export const RepoRelativePathSchema = z
     if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: reason })
   })
 
+/**
+ * One entry of `proseGates.productExceptions`: a file, folder or path pattern
+ * the product rules leave alone, or one cited text they accept — exactly one of
+ * the two, always with the reason it is there.
+ */
+export const ProductExceptionSchema = z
+  .object({
+    path: RepoRelativePathSchema.optional(),
+    text: z.string().min(1).optional(),
+    reason: z.string().refine((reason) => reason.trim().length > 0, 'an exception needs a reason')
+  })
+  .strict()
+  .superRefine((entry, ctx) => {
+    if ((entry.path === undefined) === (entry.text === undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'needs exactly one of `path` and `text`' })
+    }
+  })
+
 function pathListIssues(value: unknown, path: (string | number)[], issues: Issue[]): void {
   if (!Array.isArray(value)) {
     issues.push({ path, message: 'must be a list of repository-relative paths' })

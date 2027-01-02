@@ -67,9 +67,12 @@ import {
   checkReaderResolvableProse,
   checkSourceComments,
   DEFAULT_SPEC_PATHS,
+  isExceptedProductFile,
+  matchesExceptionPath,
   normalizeSpecPath,
   parseGlossaryTerms,
   PRODUCT_SLUG_SCOPE,
+  type ProductException,
   type ProseFinding,
   type ProseSourceFile,
   specGrandfatherPaths
@@ -171,6 +174,9 @@ const SPEC_GRANDFATHER = proseSetting<ProseGates['specGrandfather']>('specGrandf
 
 /** The product class's file set: `proseGates.productPaths`, or `PRODUCT_SLUG_SCOPE` when unset. */
 const PRODUCT_PATHS: readonly string[] = proseSetting<string[]>('productPaths') ?? PRODUCT_SLUG_SCOPE
+
+/** What the product class alone leaves unread or accepts. */
+const PRODUCT_EXCEPTIONS = proseSetting<ProductException[]>('productExceptions') ?? []
 
 /**
  * `decisionRecords.path`, when set: the repository's decision-record folder.
@@ -292,29 +298,43 @@ const PRODUCT_SCOPE_EXTENSIONS = new Set(['.ts', '.tsx', '.yml', '.md'])
  * resolves via `repoRoot()` on this repo).
  */
 function collectProductScopeFiles(root: string): string[] {
-  const out: string[] = []
-  for (const prefix of PRODUCT_PATHS) {
-    const abs = join(root, prefix)
-    let isDir: boolean
-    try {
-      isDir = statSync(abs).isDirectory()
-    } catch {
-      continue
-    }
-    if (isDir) {
-      for (const f of collect(abs)) {
-        const rel = f.slice(root.length + 1)
-        if (PRODUCT_SCOPE_EXTENSIONS.has(extname(rel))) out.push(rel)
-      }
-    } else if (PRODUCT_SCOPE_EXTENSIONS.has(extname(prefix))) {
-      out.push(prefix)
-    }
+  return PRODUCT_PATHS.flatMap((prefix) => filesAt(root, prefix, PRODUCT_SCOPE_EXTENSIONS))
+}
+
+/** The files with one of `extensions` that one configured entry names: the file itself, or everything under the folder. */
+function filesAt(root: string, prefix: string, extensions: ReadonlySet<string>): string[] {
+  let isDir: boolean
+  try {
+    isDir = statSync(join(root, prefix)).isDirectory()
+  } catch {
+    return []
   }
-  return out
+  if (!isDir) return extensions.has(extname(prefix)) ? [prefix] : []
+  return collect(join(root, prefix))
+    .map((f) => f.slice(root.length + 1))
+    .filter((rel) => extensions.has(extname(rel)))
 }
 
 function readProductFiles(root: string, relPaths: string[]): ProseSourceFile[] {
   return relPaths.map((rel) => ({ path: rel, content: readFileSync(join(root, rel), 'utf8') }))
+}
+
+/** The markdown files one contained spec entry names: the file itself, or everything under the folder. */
+function specFilesAt(root: string, rel: string): string[] {
+  const abs = join(root, rel)
+  let isDir: boolean
+  try {
+    isDir = statSync(abs).isDirectory()
+  } catch {
+    return []
+  }
+  if (!isDir) return rel.endsWith('.md') ? [rel] : []
+  const out: string[] = []
+  for (const f of collect(abs)) {
+    const child = containedRelativePath(root, f)
+    if (child?.endsWith('.md')) out.push(child)
+  }
+  return out
 }
 
 /**
@@ -345,21 +365,7 @@ function collectSpecFiles(root: string, specPaths: readonly string[]): string[] 
       )
       continue
     }
-    const abs = join(root, rel)
-    let isDir: boolean
-    try {
-      isDir = statSync(abs).isDirectory()
-    } catch {
-      continue
-    }
-    if (isDir) {
-      for (const f of collect(abs)) {
-        const child = containedRelativePath(root, f)
-        if (child?.endsWith('.md')) out.push(child)
-      }
-    } else if (rel.endsWith('.md')) {
-      out.push(rel)
-    }
+    out.push(...specFilesAt(root, rel))
   }
   const appsDir = join(root, 'apps')
   let appNames: string[]
@@ -400,25 +406,50 @@ function collectSpecFiles(root: string, specPaths: readonly string[]): string[] 
  * not a shell glob syntax this function implements.
  */
 function collectSourceCommentFiles(root: string, globs: readonly string[]): string[] {
-  const out: string[] = []
-  for (const prefix of globs) {
-    const abs = join(root, prefix)
-    let isDir: boolean
-    try {
-      isDir = statSync(abs).isDirectory()
-    } catch {
-      continue
-    }
-    if (isDir) {
-      for (const f of collect(abs)) {
-        const rel = f.slice(root.length + 1)
-        if (extname(rel) === '.ts') out.push(rel)
-      }
-    } else if (extname(prefix) === '.ts') {
-      out.push(prefix)
-    }
+  return globs.flatMap((prefix) => filesAt(root, prefix, SOURCE_COMMENT_EXTENSIONS))
+}
+
+const SOURCE_COMMENT_EXTENSIONS = new Set(['.ts'])
+
+/**
+ * Every entry a project wrote that matches nothing, as the key and the entry.
+ * The built-in default paths are never reported: they match nothing in most
+ * repositories. An exception is judged against the files the product paths
+ * hold, and a text against what the product rules cite in them. A spec entry
+ * outside the repository is left to the message `collectSpecFiles` gives it.
+ */
+function deadEntries(
+  root: string,
+  productRelPaths: readonly string[],
+  sourceCommentRelPaths: readonly string[],
+  citedInProduct: ReadonlySet<string>
+): { key: string; entry: string }[] {
+  const dead: { key: string; entry: string }[] = []
+  const judge = (key: string, entries: readonly string[], matches: (entry: string) => boolean): void => {
+    for (const entry of new Set(entries)) if (!matches(entry)) dead.push({ key: `proseGates.${key}`, entry })
   }
-  return out
+  judge('productPaths', proseSetting<string[]>('productPaths') ?? [], (entry) =>
+    Boolean(filesAt(root, entry, PRODUCT_SCOPE_EXTENSIONS).length)
+  )
+  judge(
+    'productExceptions',
+    PRODUCT_EXCEPTIONS.flatMap((exception) => exception.path ?? []),
+    (entry) => productRelPaths.some((path) => matchesExceptionPath(path, entry))
+  )
+  judge(
+    'productExceptions',
+    PRODUCT_EXCEPTIONS.flatMap((exception) => exception.text ?? []),
+    (entry) => citedInProduct.has(entry)
+  )
+  judge('sourceComments.globs', SOURCE_COMMENTS_GLOBS, (entry) =>
+    Boolean(filesAt(root, entry, SOURCE_COMMENT_EXTENSIONS).length)
+  )
+  judge('sourceComments.allowlist', SOURCE_COMMENTS_ALLOWLIST, (entry) => sourceCommentRelPaths.includes(entry))
+  judge('specPaths', proseSetting<string[]>('specPaths') ?? [], (entry) => {
+    const rel = containedRelativePath(root, normalizeSpecPath(entry))
+    return rel === null || specFilesAt(root, rel).length > 0
+  })
+  return dead
 }
 
 /**
@@ -546,6 +577,7 @@ function main(): void {
     READER_FACING_ACTIVE && READER_FACING_PREFIX !== null ? `${READER_FACING_PREFIX}/` : '/no-reader-facing-surface'
   const readerFacingSuffix = READER_FACING_ACTIVE && READER_FACING_SUFFIX !== null ? READER_FACING_SUFFIX : '/page.tsx'
 
+  const citedInProduct = new Set<string>()
   const findings = checkReaderResolvableProse(
     files,
     glossaryTerms,
@@ -555,7 +587,12 @@ function main(): void {
     shipsPrefix,
     SPEC_GRANDFATHER,
     SPEC_PATHS,
-    { rules, productPaths: PRODUCT_PATHS }
+    {
+      rules,
+      productPaths: PRODUCT_PATHS,
+      productExceptions: PRODUCT_EXCEPTIONS,
+      onProductCitation: (cited) => citedInProduct.add(cited)
+    }
   )
 
   // `resolveChangedFiles()` returns absolute paths, resolved against the
@@ -608,6 +645,17 @@ function main(): void {
     }
   }
 
+  // Outside the diff filter for the same reason: a dead entry sits on no line of any change.
+  for (const { key, entry } of deadEntries(productRoot, productRelPaths, sourceCommentRelPaths, citedInProduct)) {
+    emitCheckError({
+      schema: CHECK_SCHEMA_VERSION,
+      check: CHECK_NAME,
+      severity: 'warning',
+      message: `${key} entry "${entry}" matches nothing`,
+      agent_recovery_prompt: `Correct the entry of ${key} in vinaya.config.json so that it names what it is meant to, or remove it.`
+    })
+  }
+
   const sourceCommentFindings = checkSourceComments(sourceCommentFiles, SOURCE_COMMENTS_ALLOWLIST, { rules })
   const reportableSourceComments = findingsInThisDiff(sourceCommentFindings)
 
@@ -618,7 +666,7 @@ function main(): void {
   console.log(
     `${CHECK_NAME}: doctrine root "${DOCTRINE_ROOT}"; reader-facing class ${READER_FACING_ACTIVE ? 'ran' : 'dormant — proseGates.readerFacingPrefix/readerFacingSuffix not both set'}; ` +
       `legacy-slug class ${legacySlugsDormant ? `dormant — ${legacySlugDir} is absent` : `ran (${slugs.length} slug(s))`}; ` +
-      `product class ran (${productRelPaths.length} file(s) swept); ` +
+      `product class ran (${productRelPaths.filter((path) => !isExceptedProductFile(path, PRODUCT_EXCEPTIONS, PRODUCT_PATHS)).length} file(s) swept); ` +
       `spec class ran (${specRelPaths.length} file(s) swept, ${specGrandfatherPaths(SPEC_GRANDFATHER).length} grandfathered); ` +
       `source-comment class ${SOURCE_COMMENTS_GLOBS.length === 0 ? 'dormant — proseGates.sourceComments.globs not set' : `ran (${sourceCommentRelPaths.length} file(s) swept, severity: ${SOURCE_COMMENTS_SEVERITY})`}; ` +
       `${rulesOfGroup(rules, 'reader-resolvable').length} rule(s) (${customIds.size} custom); ` +

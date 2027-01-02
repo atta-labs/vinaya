@@ -72,6 +72,31 @@ function isProductScopeFile(path: string, productPaths: readonly string[]): bool
 }
 
 /**
+ * One entry of `proseGates.productExceptions`: a file, folder or path pattern
+ * the product rules leave alone, or one cited text they accept.
+ */
+export type ProductException = { reason: string; path?: string; text?: string }
+
+/** Whether an exception's `path` covers `path`: a pattern when it holds `*`, else that file or anything under that folder. */
+export function matchesExceptionPath(path: string, exceptionPath: string): boolean {
+  const entry = normalizeRepoPath(exceptionPath)
+  return entry.includes('*') ? globToRegex(entry).test(path) : isConfiguredExempt(path, [entry])
+}
+
+/**
+ * Whether the product rules leave `path` unread. A file the product paths name
+ * by its own full path is always read, whatever an exception matches.
+ */
+export function isExceptedProductFile(
+  path: string,
+  exceptions: readonly ProductException[],
+  productPaths: readonly string[] = PRODUCT_SLUG_SCOPE
+): boolean {
+  if (productPaths.some((entry) => normalizeRepoPath(entry) === path)) return false
+  return exceptions.some((exception) => exception.path !== undefined && matchesExceptionPath(path, exception.path))
+}
+
+/**
  * The doctrine map's tree, `harness/processes/vinaya-strict/`, by default —
  * what this repo's own package carries and `/docs` publishes. Every caller below takes `shipsPrefix` as its LAST,
  * defaulted parameter so an adopter whose installed doctrine tree lives
@@ -246,6 +271,7 @@ function lineAt(content: string, index: number): number {
 /** `#NNN`-shaped — a PR/Issue number cited bare, resolvable only inside this repo's own tracker. */
 import {
   DEFAULT_PROSE_RULE_SET,
+  isConfiguredExempt,
   normalizeRepoPath,
   type ProseRuleSet,
   type ResolvedProseRule,
@@ -254,6 +280,7 @@ import {
   rulesInScope
 } from './prose-rules'
 import { DOCTRINE_TREE, isDoctrineRepoPath } from './doctrine/doctrine-map'
+import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
 
 const readerRules = rulesForGroup('reader-resolvable')
 const readerPattern = (id: string, scope = 'prose'): RegExp => {
@@ -337,6 +364,10 @@ export function specGrandfatherPaths(specGrandfather: SpecGrandfather): string[]
 export type ProseSweepOptions = {
   rules?: ProseRuleSet
   productPaths?: readonly string[]
+  /** `proseGates.productExceptions` — read by the product class alone. */
+  productExceptions?: readonly ProductException[]
+  /** Told every text a product rule cites, whether or not an exception then drops it. */
+  onProductCitation?: (cited: string) => void
 }
 
 /** The file classes the reference sweep reads, each the scope of the same name. */
@@ -389,6 +420,8 @@ export function checkUnresolvableReferences(
 ): ProseFinding[] {
   const set = options.rules ?? DEFAULT_PROSE_RULE_SET
   const productPaths = options.productPaths ?? PRODUCT_SLUG_SCOPE
+  const exceptions = options.productExceptions ?? []
+  const exceptedTexts = new Set(exceptions.flatMap((exception) => exception.text ?? []))
   const findings: ProseFinding[] = []
   const legacyPattern = legacySlugPattern(legacySlugs)
   const grandfatheredWhole = new Set(Array.isArray(specGrandfather) ? (specGrandfather as readonly string[]) : [])
@@ -428,6 +461,8 @@ export function checkUnresolvableReferences(
     const scrubbed =
       cls === 'product' ? stripNonProseForProduct(file.path, file.content) : stripNonProse(file.path, file.content)
     const fileFindings: ProseFinding[] = []
+    // An excepted file's citations are still walked, so `onProductCitation` hears them.
+    const excepted = cls === 'product' && isExceptedProductFile(file.path, exceptions, productPaths)
     for (const rule of referenceRulesFor(set, cls)) {
       if (!ruleReads(set, rule, file.path)) continue
       const pattern = !rule.custom && rule.id === 'legacy-batch-name' ? legacyPattern : rule.patternFor(cls)
@@ -441,6 +476,10 @@ export function checkUnresolvableReferences(
         // citation, and where that character is the newline ending the
         // previous line — a citation that opens a line — the match begins on
         // the previous line and a finding sent the reader there instead.
+        if (cls === 'product') {
+          options.onProductCitation?.(cited)
+          if (excepted || exceptedTexts.has(cited)) continue
+        }
         fileFindings.push({
           file: file.path,
           line: lineAt(scrubbed, index),

@@ -4,7 +4,12 @@ import { z } from 'zod'
 import { AGENT_VENDORS } from '@harness/kernel/adapters/agents/agent-vendors.js'
 import { isSafeRepoRelPath, KERNEL_CHECK_ENTRY_FIELDS } from '@harness/kernel/config/schema/config-schema.js'
 import { CustomEventDeclarationsSchema } from '@harness/kernel/log/custom'
-import { ProseRulesSchema, PublishedProseSchema, RepoRelativePathSchema } from '../../tools/prose-rules-config.js'
+import {
+  ProductExceptionSchema,
+  ProseRulesSchema,
+  PublishedProseSchema,
+  RepoRelativePathSchema
+} from '../../tools/prose-rules-config.js'
 import { isExactGeneratedOutputPath } from '../../tools/task-contract/generated-output'
 
 // Vinaya's keys of the configuration file as schemas, the names of its files and the leaves it supplies to the
@@ -402,6 +407,9 @@ export const VINAYA_CONFIG_FRAGMENT = {
       // `PRODUCT_SLUG_SCOPE` (this repository's CLI source, workflows,
       // `.vinaya` and the two package READMEs) when set; never added to it.
       productPaths: z.array(RepoRelativePathSchema).optional(),
+      // What the product class leaves alone: a file, folder or path pattern,
+      // or one cited text, each with its reason. The other classes ignore it.
+      productExceptions: z.array(ProductExceptionSchema).optional(),
       // The published pass (the documentation gate's C7) — see
       // `PublishedProseSchema`.
       published: PublishedProseSchema.optional(),
