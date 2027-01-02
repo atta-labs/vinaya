@@ -10,6 +10,7 @@ import {
   openingPosition,
   type ServerFeedOptions,
   type BrainRepository,
+  taskView,
   terminalPage
 } from './index'
 
@@ -53,37 +54,80 @@ async function runOf(task: number, write: (log: LogHandle) => void = () => {}): 
     .sort((a, b) => sequenceOf(a) - sequenceOf(b))
 }
 
+/** A chat session's own records, as the Log SDK's session hooks write them, marked with a task or with none. */
+async function sessionOf(task: number | undefined): Promise<string[]> {
+  runs += 1
+  const root = join(scratch, `run-${runs}`)
+  mkdirSync(join(root, 'repo'), { recursive: true })
+  const log = connect({
+    runId: `chat-${runs}`,
+    repository: 'acme/widgets',
+    repoRoot: join(root, 'repo'),
+    runtimeDir: join(root, 'runtime'),
+    destination: { folder: join(root, 'logs') },
+    processName: 'claude-code',
+    ...(task === undefined ? {} : { workRef: String(task) })
+  })
+  for (let turn = 0; turn < 2; turn += 1) {
+    log.agent.sent({ seat: 'main' })
+    log.agent.returned({ outcome: 'done' })
+  }
+  await log.shutdown()
+  const folder = join(root, 'logs', 'acme-widgets')
+  return readdirSync(folder)
+    .sort()
+    .filter((file) => file.endsWith('.jsonl'))
+    .flatMap((file) => readFileSync(join(folder, file), 'utf8').split('\n'))
+    .filter((line) => line.trim() !== '')
+    .sort((a, b) => sequenceOf(a) - sequenceOf(b))
+}
+
 /** A document's place among its writer's records: a run's log and trace files arrive interleaved, not one after the other. */
 function sequenceOf(document: string): number {
   return Number(/"vinaya\.seq","value":\{"intValue":"?(\d+)/.exec(document)?.[1])
 }
 
+const traceOf = (document: string) => /"traceId":"([0-9a-f]{32})"/.exec(document)?.[1] ?? ''
+
 /** A records route over `documents`: the route's own answer shape, a record's position its place in the list. */
-function recordsRoute(documents: string[], receivedAt?: (record: string) => number) {
+function recordsRoute(
+  documents: string[],
+  receivedAt?: (record: string) => number,
+  options: { ignoresTrace?: boolean; before?: (trace: string | null) => Promise<number | undefined> } = {}
+) {
   const asked: number[] = []
+  /** Each request for one trace: the trace and the position it read after. */
+  const traced: { trace: string; after: number }[] = []
   const fetchImpl: ServerFeedOptions['fetchImpl'] = async (url) => {
     const query = new URL(url).searchParams
     const after = Number(query.get('after'))
-    asked.push(after)
-    const page = documents.slice(after, after + Number(query.get('limit')))
+    const trace = query.get('trace')
+    if (trace === null) asked.push(after)
+    else traced.push({ trace, after })
+    const status = (await options.before?.(trace)) ?? 200
+    const page = documents
+      .map((record, index) => ({ record, seq: index + 1 }))
+      .filter((line) => line.seq > after)
+      .filter((line) => trace === null || options.ignoresTrace || traceOf(line.record) === trace)
+      .slice(0, Number(query.get('limit')))
     const headers: Record<string, string> = {
-      'vinaya-log-next-after': String(after + page.length),
+      'vinaya-log-next-after': String(page.at(-1)?.seq ?? after),
       'vinaya-log-last-seq': String(documents.length)
     }
     return {
-      ok: true,
-      status: 200,
+      ok: status === 200,
+      status,
       headers: { get: (name) => headers[name] ?? null },
       text: async () =>
         page
-          .map((record) => {
+          .map(({ record, seq }) => {
             const received = receivedAt ? `"received_at":${receivedAt(record)},` : ''
-            return `{${received}"record":${record}}\n`
+            return `{"seq":${seq},${received}"record":${record}}\n`
           })
           .join('')
     }
   }
-  return { asked, fetchImpl }
+  return { asked, traced, fetchImpl }
 }
 
 const URL_OF_LOG = 'https://log.example/v1/repos/acme/widgets/otlp'
@@ -102,10 +146,13 @@ function serviceOver(
     keepLeft?: number
     clock?: () => number
     receivedAt?: (record: string) => number
+    pageSize?: number
+    earlier?: ServerFeedOptions['earlier']
+    route?: ReturnType<typeof recordsRoute>
   } = {}
 ) {
-  const { keepLeft, clock, receivedAt, ...feed } = options
-  const route = recordsRoute(documents, receivedAt)
+  const { keepLeft, clock, receivedAt, route: given, ...feed } = options
+  const route = given ?? recordsRoute(documents, receivedAt)
   const service = createPictureService({
     repositories: [REPOSITORY],
     ...(clock ? { clock } : {}),
@@ -187,6 +234,211 @@ describe('the tasks that left the board', () => {
     await service.start()
     expect(snapshot().picture.tasks).toEqual([])
     expect(snapshot()).not.toHaveProperty('left')
+  })
+})
+
+describe('a task whose run started before the newest records', () => {
+  const now = Date.now() + 60_000
+  const turn = (log: LogHandle, round: number) => {
+    log.agent.sent({ seat: 'developer', round })
+    log.agent.returned({ outcome: 'done' })
+  }
+  const twoRounds = (log: LogHandle) => {
+    turn(log, 1)
+    log.round.started({ number: 2 })
+    turn(log, 2)
+  }
+
+  /** A Log with the first records of `run` before `others`, and its last `kept` records after them. */
+  function straddling(run: string[], others: string[], kept: number) {
+    return { documents: [...run.slice(0, -kept), ...others, ...run.slice(-kept)], stretch: others.length + kept }
+  }
+
+  async function opened(documents: string[], options: Parameters<typeof serviceOver>[1] = {}) {
+    const over = serviceOver(documents, { clock: () => now, ...options })
+    await over.service.start()
+    return over
+  }
+
+  const viewOf = (over: Awaited<ReturnType<typeof opened>>, task: number) => {
+    const found = over.snapshot().picture.tasks.find((t) => t.task === task)
+    if (!found) throw new Error(`task ${task} is on the board`)
+    return taskView(found, 'UTC')
+  }
+
+  test('is shown with its start, sources and both rounds, as the whole Log shows it', async () => {
+    const long = await runOf(1, twoRounds)
+    const { documents, stretch } = straddling(long, [...(await runOf(2)), ...(await runOf(3))], 3)
+    const recent = await opened(documents, { stretch })
+    const whole = await opened(documents)
+    expect(viewOf(recent, 1)).toEqual(viewOf(whole, 1))
+    expect(viewOf(recent, 1).startedAt).not.toBeNull()
+    expect(viewOf(recent, 1).rounds.map((round) => round.n)).toEqual([1, 2])
+    expect(recent.snapshot().partialTasks).toEqual([])
+    expect(recent.snapshot().coverage.limits.map((limit) => limit.kind)).toEqual(['opening-limited'])
+  })
+
+  test('that paused for a person needs one, though only signs of life and the end of its process are new', async () => {
+    const paused = await runOf(4, (log) => {
+      turn(log, 1)
+      log.run.paused({ why: 'developer_turn_needs_ruling', round: 1 })
+      log.run.alive()
+      log.run.alive()
+      log.run.exited({ kind: 'paused' })
+    })
+    const { documents, stretch } = straddling(paused, await runOf(5), 3)
+    expect(paused.slice(-3).join('')).not.toContain('vinaya.run.id')
+    const recent = await opened(documents, { stretch })
+    const whole = await opened(documents)
+    expect(viewOf(recent, 4).state).toBe('needs_you')
+    expect(viewOf(recent, 4).nowLine).toBe(viewOf(whole, 4).nowLine)
+    expect(viewOf(recent, 4)).toEqual(viewOf(whole, 4))
+  })
+
+  test('that merged is shown merged, with its model and its rounds', async () => {
+    const merged = await runOf(6, (log) => {
+      twoRounds(log)
+      log.change.merged()
+      log.run.alive()
+    })
+    const { documents, stretch } = straddling(merged, await runOf(7), 2)
+    const recent = await opened(documents, { stretch })
+    expect(viewOf(recent, 6)).toEqual(viewOf(await opened(documents), 6))
+    expect(viewOf(recent, 6)).toMatchObject({ state: 'merged', model: 'opus' })
+    expect(viewOf(recent, 6).rounds).toHaveLength(2)
+  })
+
+  test('is asked for alone, up to where the newest records begin, and no record is applied twice', async () => {
+    const long = await runOf(11, twoRounds)
+    const chat = await sessionOf(12)
+    const unnamed = await sessionOf(undefined)
+    const started = await runOf(13)
+    const documents = [
+      ...long.slice(0, -3),
+      ...chat.slice(0, 2),
+      ...unnamed.slice(0, 2),
+      ...started,
+      ...chat.slice(2),
+      ...unnamed.slice(2),
+      ...long.slice(-3)
+    ]
+    const stretch = started.length + chat.length - 2 + (unnamed.length - 2) + 3
+    const recent = await opened(documents, { stretch, pageSize: 2 })
+    const trace = traceOf(long[0] as string)
+    expect(new Set(recent.route.traced.map((request) => request.trace))).toEqual(new Set([trace]))
+    const afters = recent.route.traced.map((request) => request.after)
+    expect(afters).toEqual([...new Set(afters)].sort((a, b) => a - b))
+    expect(Math.max(...afters)).toBeLessThan(documents.length - stretch)
+    expect(recent.snapshot().diagnostics.duplicates).toBe(0)
+    expect(recent.snapshot().diagnostics.applied).toBe(stretch + long.length - 3)
+    // Following reads on from the end of the newest records, and asks for no run again.
+    const requests = recent.route.traced.length
+    await recent.service.poll()
+    expect(recent.route.asked.at(-1)).toBe(documents.length)
+    expect(recent.route.traced).toHaveLength(requests)
+  })
+
+  /** Three runs that started before the newest records, the third with the newest of them, and one that did not. */
+  async function threeLongRuns() {
+    const long = [await runOf(21, twoRounds), await runOf(22, twoRounds), await runOf(23, twoRounds)]
+    const started = await runOf(24)
+    const documents = [...long.flatMap((run) => run.slice(0, -2)), ...started, ...long.flatMap((run) => run.slice(-2))]
+    return { documents, stretch: started.length + 6, traces: long.map((run) => traceOf(run[0] as string)) }
+  }
+
+  const kindsOf = (over: Awaited<ReturnType<typeof opened>>) =>
+    over.snapshot().coverage.limits.map((limit) => limit.kind)
+
+  test('is left out by the bound on runs or records, newest runs first, and the board says so', async () => {
+    const { documents, stretch, traces } = await threeLongRuns()
+    const few = await opened(documents, { stretch, earlier: { runs: 1 } })
+    expect(few.route.traced.map((request) => request.trace)).toEqual([traces[2] as string])
+    expect(few.snapshot().partialTasks).toEqual([21, 22])
+    expect(kindsOf(few)).toEqual(['opening-limited', 'earlier-records-missing'])
+    expect(few.snapshot().status.live).toBe(true)
+
+    const size = documents.filter((document) => traceOf(document) === traces[2]).length - 2
+    const small = await opened(documents, { stretch, earlier: { records: size * 2 + 1 } })
+    expect(small.snapshot().partialTasks).toEqual([21])
+    expect(kindsOf(small)).toContain('earlier-records-missing')
+
+    const short = await opened(documents, { stretch, earlier: { runRecords: 1 } })
+    expect(short.snapshot().partialTasks).toEqual([21, 22, 23])
+    expect(kindsOf(short)).toContain('earlier-records-missing')
+  })
+
+  test('whose request is refused or fails leaves the opening and the other tasks whole', async () => {
+    const { documents, stretch, traces } = await threeLongRuns()
+    for (const failure of [
+      async () => 403,
+      async (): Promise<number> => {
+        throw new Error('socket hang up')
+      }
+    ]) {
+      const route = recordsRoute(documents, undefined, {
+        before: async (trace) => (trace === traces[1] ? failure() : undefined)
+      })
+      const over = await opened(documents, { stretch, route })
+      expect(over.snapshot().status).toEqual({ live: true, connection: 'live', reason: null })
+      expect(over.snapshot().partialTasks).toEqual([22])
+      expect(kindsOf(over)).toEqual(['opening-limited', 'earlier-records-missing'])
+    }
+  })
+
+  test('may be missed when a later page of the newest records fails, and the board says so', async () => {
+    const { documents, stretch } = await threeLongRuns()
+    const route = recordsRoute(documents)
+    const opening = await createServerFeed({
+      url: URL_OF_LOG,
+      readHeaders: {},
+      env: {},
+      stretch,
+      pageSize: 2,
+      fetchImpl: async (url, init) => {
+        const query = new URL(url).searchParams
+        if (!query.has('trace') && Number(query.get('after')) > documents.length - stretch) {
+          throw new Error('socket hang up')
+        }
+        return route.fetchImpl(url, init)
+      }
+    }).open()
+    expect(opening.limits.map((limit) => limit.kind)).toEqual(['opening-limited', 'earlier-records-missing'])
+  })
+
+  test('is shown as today by a server that does not know the parameter, which is asked once', async () => {
+    const { documents, stretch } = await threeLongRuns()
+    const route = recordsRoute(documents, undefined, { ignoresTrace: true })
+    const over = await opened(documents, { stretch, route })
+    expect(route.traced).toHaveLength(1)
+    expect(over.snapshot().partialTasks).toEqual([21, 22, 23])
+    expect(over.snapshot().diagnostics.applied).toBe(stretch)
+    expect(kindsOf(over)).toEqual(['opening-limited', 'earlier-records-missing'])
+    expect(over.snapshot().status.live).toBe(true)
+  })
+
+  test('is read the same by two feeds, whatever order the answers arrive in', async () => {
+    const { documents, stretch } = await threeLongRuns()
+    const feedWith = (delay: (call: number) => number) => {
+      let calls = 0
+      const route = recordsRoute(documents, undefined, {
+        before: async (trace) => {
+          if (trace !== null) await Bun.sleep(delay(calls++))
+          return undefined
+        }
+      })
+      return createServerFeed({
+        url: URL_OF_LOG,
+        readHeaders: {},
+        env: {},
+        fetchImpl: route.fetchImpl,
+        stretch,
+        earlier: { runs: 2 }
+      }).open()
+    }
+    const first = await feedWith((call) => call * 10)
+    const second = await feedWith((call) => (3 - call) * 10)
+    expect(second.records).toEqual(first.records)
+    expect(second.limits).toEqual(first.limits)
   })
 })
 
