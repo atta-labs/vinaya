@@ -1,6 +1,6 @@
 /**
- * `dispatchRole`'s spawn/timeout/attribution behavior (task 3,
- * `vinaya-log-v1`, Issue #406) — exercised through the real `vinaya dispatch`
+ * `dispatchRole`'s spawn/timeout/attribution behavior — exercised through the real
+ * `vinaya dispatch`
  * CLI entry point (`execFileSync('bun', [INDEX, ...])`, same discipline as
  * `apps/cli/tests/commands/issue.test.ts`'s fake `gh`), never by importing
  * `dispatchRole` in-process: `harness/processes/vinaya-strict/integration/config/compose.ts`'s
@@ -237,7 +237,7 @@ describe('addCodexWritableDirs — reviewer hand-off directories', () => {
 })
 
 /**
- * O1/O2/O4 (Issue #456). A caller-named model reaches the chosen vendor
+ * A caller-named model reaches the chosen vendor
  * through that vendor's own `--model` flag, the log records the model
  * rather than the vendor, and a model shaped for a different vendor is
  * refused before any spawn.
@@ -288,7 +288,7 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
         `${binDir}:${pathWithoutRealVendors()}`
       )
       expect(r.status).toBe(0)
-      // O1 (#543): claude alone gets a trailing `--settings <path>` pair.
+      // claude alone gets a trailing `--settings <path>` pair.
       const actualArgv = readArgv(argvOut)
       if (fixture.agent === 'claude') {
         expect(actualArgv.slice(-2, -1)).toEqual(['--settings'])
@@ -321,7 +321,7 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
       `${binDir}:${pathWithoutRealVendors()}`
     )
     expect(r.status).toBe(0)
-    // O1 (#543): claude alone gets a trailing `--settings <path>` pair.
+    // claude alone gets a trailing `--settings <path>` pair.
     const actualArgv = readArgv(argvOut)
     expect(actualArgv.slice(-2, -1)).toEqual(['--settings'])
     expect(withoutTurnResultFlag(actualArgv.slice(0, -2), '--json-schema')).toEqual([
@@ -616,7 +616,7 @@ describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
     expect(settings.env.BASH_DEFAULT_TIMEOUT_MS).toBe(settings.env.BASH_MAX_TIMEOUT_MS)
 
     const preToolUse = settings.hooks.PreToolUse
-    // Issue #663 adds a second entry (`Write|Edit`, the write-access grant) —
+    // The write-access grant adds a second entry (`Write|Edit`) —
     // a developer dispatch always carries one, since a directory scope is
     // never null for this role. This block only cares about the first.
     expect(preToolUse.length).toBeGreaterThanOrEqual(1)
@@ -1186,7 +1186,7 @@ describe('buildRolePermissions — Issue #663, O1: an explicit per-role Bash all
 })
 
 /**
- * Issue #865 — the machine's own keychain, services and global settings are
+ * The machine's own keychain, services and global settings are
  * not a dispatched role's to change. One layer only: `permissions.deny`
  * entries in the host's own `Bash(<command>:*)` grammar, which the host
  * matches against each part of a compound command itself. There is no
@@ -1635,7 +1635,7 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
     }
     expect(insideOut.hookSpecificOutput.permissionDecision).toBe('allow')
 
-    // O4 (`#680`): a `directory`-scoped path outside the written scope now
+    // A `directory`-scoped path outside the written scope now
     // DENIES — before this task it fell through silently (the assertion this
     // test used to make), which is the exact gap the origin incident (a
     // developer session writing in the shared main checkout instead of its
@@ -2321,7 +2321,7 @@ describe('codexSpawnEnvExtras — round 6 security review, CRITICAL (Issue #676)
   })
 })
 
-// Round 5 Principal ruling: `bun install` failed under Codex's own sandbox
+// By a Principal ruling: `bun install` failed under Codex's own sandbox
 // with "bun is unable to write files to tempdir: EPERM" — this function is
 // now the ONE shared place both a real Codex dispatch (`dispatchRole`) and
 // the sandbox-conformance suite's own `codexSession()` get TMPDIR/TMP/TEMP
@@ -2338,7 +2338,7 @@ describe('codexSpawnEnvExtras — TMPDIR/TMP/TEMP pointed at the writable scratc
       // O4: turbo's cache-miss write goes inside the granted scratch, never
       // the repo-root `.turbo/` the sandbox denies.
       TURBO_CACHE_DIR: '/tmp/scratch/codex-tmp/turbo-cache',
-      // O5 (#1046): turbo's telemetry ping is disabled so the confined egress
+      // turbo's telemetry ping is disabled so the confined egress
       // allowlist does not fail `bun run typecheck`.
       TURBO_TELEMETRY_DISABLED: '1'
     })

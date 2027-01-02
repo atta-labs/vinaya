@@ -199,7 +199,7 @@ Request, as typed after the command. Its first word is the role's name; act on w
       rmSync(marker, { force: true })
       // Closes the double quote this template opens, runs an injected
       // command, then reopens a matching double quote so the rest of the
-      // line still parses — the same class Issue #150 cites, just aimed at
+      // line still parses — the same shell-injection class, just aimed at
       // whichever quote character the template happens to use.
       const shellCmd = spliceTyped(`developer";touch\${IFS}${marker};ROLE="safe`)
 

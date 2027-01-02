@@ -74,7 +74,7 @@ afterAll(() => {
 })
 
 /**
- * O2 (task-run-v1 task 11) — a dispatch not-found message names the title
+ * A dispatch not-found message names the title
  * form, the label, and the count of open Issues carrying it, so the three
  * distinct causes (no Issue yet, wrong label, wrong title) are
  * distinguishable from the message alone.
@@ -136,8 +136,8 @@ function git(cwd: string, args: string[]): string {
 }
 
 /**
- * `resolveBoundaryPaths` — the impure-adjacent half of task 5 (Issue #447,
- * O3): resolving `extractBoundaryFilePaths` tokens (tested purely in
+ * `resolveBoundaryPaths` — the impure-adjacent half of the Boundary path
+ * work: resolving `extractBoundaryFilePaths` tokens (tested purely in
  * `harness/processes/vinaya-strict/tools/task-contract/brief-render.test.ts`) against a real `git
  * ls-files` snapshot. The snapshot is injected here so this stays a fast,
  * network-free unit test.
@@ -191,7 +191,7 @@ describe('resolveBoundaryPaths', () => {
 })
 
 /**
- * task-run-v1 task 4, Issue #483, O1 — Part 1's own Test plan sentence:
+ * The Test plan sentence:
  * "proven with a fixture repo in both states." A real remote/local repo
  * pair, no network, no mocked `git` — `resolveRemoteDefaultBranch`/
  * `checkStaleAgainstRemote`/`checkDirtyPinnedFiles` are the exact functions
@@ -279,7 +279,7 @@ describe('checkStaleAgainstRemote / checkDirtyPinnedFiles — fixture repo, both
 })
 
 /**
- * Issue #839, O1/O2/O3 — `fastForwardToRemoteIfSafe` on a real remote/local
+ * `fastForwardToRemoteIfSafe` on a real remote/local
  * repo pair, no network, no mocked `git`. A clean default-branch checkout that
  * is only behind is fast-forwarded to the remote tip; the three unsafe cases
  * (another branch, uncommitted tracked change, local commits the remote lacks)
@@ -1287,7 +1287,7 @@ describe('resolveTrancheTaskId', () => {
 })
 
 /**
- * Issue #807 — a brief's commands are written the way the repository it is
+ * A brief's commands are written the way the repository it is
  * rendered for reaches the CLI, so an adopter never receives one naming a path
  * only this repository has.
  */

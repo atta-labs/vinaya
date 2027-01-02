@@ -296,7 +296,7 @@ describe('buildManifestRecord / persistManifestRecord — the parent-built store
   })
 })
 
-// --- the banned-framing lint reads driver text only (#736, O1/O2) ----------
+// --- the banned-framing lint reads driver text only ----------
 
 describe('the reviewer prompt — the banned-framing lint checks only the text the driver writes', () => {
   const MANIFEST: ReviewInputManifest = {
@@ -396,7 +396,7 @@ describe('the reviewer prompt — the banned-framing lint checks only the text t
   })
 })
 
-// --- the reviewer prompt carries its role doctrine (role-reach-v1 task 1) ----
+// --- the reviewer prompt carries its role doctrine ----
 
 describe('renderReviewerDispatchPrompt — carries the role doctrine as a fact', () => {
   const MANIFEST: ReviewInputManifest = {
@@ -631,7 +631,7 @@ describe('a bug fix shows its failing test', () => {
   })
 })
 
-// --- the driver-staged pull-request inputs: no gh, no forge credential (task 992, O1/O2/O3) ---
+// --- the driver-staged pull-request inputs: no gh, no forge credential ---
 
 describe('candidateInputPieces / renderReviewerDispatchPrompt — the driver-staged brief/PR body/diff/prior-findings', () => {
   const MANIFEST: ReviewInputManifest = {
@@ -810,7 +810,7 @@ describe("buildPriorRoundFindingsText — the prior round's held verdict text, s
   })
 })
 
-// --- the deferral rules the loop's classifier applies (convergence-v1 task 1, #853) ---
+// --- the deferral rules the loop's classifier applies ---
 
 describe('deferral helpers (O2/O3)', () => {
   it('parseFindingLocation splits file:line, tolerates a bare file and a file:line:col', () => {

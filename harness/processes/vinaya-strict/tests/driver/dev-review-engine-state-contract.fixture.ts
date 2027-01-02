@@ -8,7 +8,7 @@
  * Engine", revision 7, section 16), not the standalone implementation: it
  * names no file in `apps/cli/src` or the process package's source, because this
  * task specifies the contract production execution must satisfy, and does
- * not build that execution. It consumes Task 1's frozen, now fully
+ * not build that execution. It consumes the frozen, now fully
  * Principal-ruled ambiguity register
  * (`harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json`) —
  * every `AMB-*` ruling it cites below is this model's only license to

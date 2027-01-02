@@ -43,13 +43,13 @@ type CliResult = { status: number; stdout: string; stderr: string }
 /**
  * `cwd` defaults to this repo's own root (the historical behavior every
  * pre-existing test here relies on) — but that root now declares
- * `dispatch.agent` in its own `vinaya.config.json` (O10, task-run-v1 13,
- * `#508`), so a test asserting the NO-config `--agent` refusal must pass an
- * isolated `cwd` carrying no such file, same as `O10`'s own fallback test
+ * `dispatch.agent` in its own `vinaya.config.json`, so a test asserting the
+ * NO-config `--agent` refusal must pass an
+ * isolated `cwd` carrying no such file, same as the config-fallback test
  * below passes one that deliberately does.
  */
 /**
- * Issue #660, O3 round 3 — `task run` reaches `task-run-background.ts`'s
+ * `task run` reaches `task-run-background.ts`'s
  * `acquireOwnership`, the same driver-lock/control-store surface
  * `apps/cli/tests/lib/dispatch.test.ts`'s own `stripVinayaEnv` + budget
  * already guards: a leaked `VINAYA_RUNTIME_DIR` from a dispatched session's
@@ -65,7 +65,7 @@ function stripVinayaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Left in place, a leaked GITHUB_ACTIONS makes a spawned child's own
   // log() resolve its destination to 'none' (log-sink.ts's
   // resolveLogDestinationFrom) instead of the folder/server a test expects
-  // — the same leak #721 fixed for the in-process loop harness.
+  // — the same leak the in-process loop harness guards against.
   delete out.GITHUB_ACTIONS
   return out
 }
@@ -98,8 +98,8 @@ function runCli(args: string[], opts?: { cwd?: string; home?: string }): CliResu
 /**
  * A directory with no `vinaya.config.json` up its tree (unlike this repo's
  * own root) AND, passed as `home` too, no `~/.vinaya/config.json` either —
- * full isolation from both this repo's own `dispatch.agent` default (O10,
- * task-run-v1 13, `#508`) and whatever the real machine's global config
+ * full isolation from both this repo's own `dispatch.agent` default and
+ * whatever the real machine's global config
  * carries.
  */
 function isolatedCwd(): string {
@@ -187,7 +187,7 @@ describe('vinaya task run — argv parsing', () => {
   })
 })
 
-// issue-661, round 2 (O1): `--model` is a known flag, parsed through to
+// `--model` is a known flag, parsed through to
 // `runTask`'s own `RunTaskInput.model` — never refused as unrecognized, and
 // never required (its absence resolves through the library's own
 // class-to-model precedence, out of this command's own concern).
@@ -211,7 +211,7 @@ describe('vinaya task run --model — argv parsing (issue-661, round 2, O1)', ()
   })
 })
 
-// task-run-v1 task 15, O1: `--issue <n>` is `task run`'s tranche-less form —
+// `--issue <n>` is `task run`'s tranche-less form —
 // argv parsing only, mirroring the `<tranche> <n>` block above.
 describe('vinaya task run --issue — argv parsing (task-run-v1 task 15, O1)', () => {
   it('refuses both --issue and a positional tranche/n together', () => {

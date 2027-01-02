@@ -42,7 +42,7 @@ const VENDORED = { dir: 'apps/cli', bin: 'apps/cli/dist/index.js' }
  * `collisionResistantKey`/`transcriptPointerPath` — reimplemented here (not
  * imported across the package boundary; that file is a `bin/` adapter, not
  * this package's public export) directly from that file's own source, read
- * at Dig time (task 10; re-confirmed `#315`, which added the digest suffix).
+ * at Dig time (and re-confirmed when the digest suffix was added).
  * Any future drift between the two is exactly what "round-trips through the
  * real parser" below would catch, since it asserts against the SAME
  * algorithm restated independently.
@@ -276,7 +276,7 @@ describe('claude-stop-hook-emitter', () => {
       }
     })
 
-    // CWE-59 regression (security review, this task's own PR): the pointer
+    // CWE-59 regression (found by security review): the pointer
     // path is fully predictable from CLAUDE_PROJECT_DIR + TMPDIR. A hostile
     // co-resident process that pre-plants a symlink there, pointing at a
     // file the victim can write, must never get that file overwritten — the

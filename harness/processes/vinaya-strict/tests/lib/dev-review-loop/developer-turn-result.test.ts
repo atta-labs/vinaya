@@ -1,5 +1,5 @@
 /**
- * The Developer's turn result in production (Issue #1125): each CLI's native
+ * The Developer's turn result in production: each CLI's native
  * structured output, read by the adapter, accepted only by the loop's
  * controller (`dev-review-loop/turn-result.ts`), recorded once per attempt,
  * and read by every consumer — confidence, the round marker comment and

@@ -1,6 +1,6 @@
 /**
- * `dispatchRole`'s spawn/timeout/attribution behavior (task 3,
- * `vinaya-log-v1`, Issue #406) — exercised through the real `vinaya dispatch`
+ * `dispatchRole`'s spawn/timeout/attribution behavior — exercised through the real
+ * `vinaya dispatch`
  * CLI entry point (`execFileSync('bun', [INDEX, ...])`, same discipline as
  * `apps/cli/tests/commands/issue.test.ts`'s fake `gh`), never by importing
  * `dispatchRole` in-process: `harness/processes/vinaya-strict/integration/config/compose.ts`'s
@@ -283,7 +283,7 @@ describe('dispatchRole — a successful dispatch', () => {
 
     // `--task` is given (to confirm `VINAYA_TASK` propagates) but no `gh` is
     // provided on PATH and `cwd` is not a git repo, so `dispatchCommand`'s
-    // trailing `flushOutbox` call (task 3, `#482`, O1) refuses locally —
+    // trailing `flushOutbox` call refuses locally —
     // safely, before any network call (confirmed live: `gh issue comment`
     // outside a git repo fails on repo resolution alone). That refusal is
     // deliberate here — a SUCCEEDING flush would truncate the very outbox
@@ -914,7 +914,7 @@ describe('dispatchRole — timeout ceiling', () => {
     // The child ignores SIGTERM and marks itself ready only once it does, and
     // the ceiling fires only on that mark — so the SIGTERM always reaches a
     // child that ignores it, and only the SIGKILL that follows the grace
-    // window can end it. `killGraceMs` (task-run-v1 20, O2) keeps that window
+    // window can end it. `killGraceMs` keeps that window
     // short without faking any signal.
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')
@@ -1354,7 +1354,7 @@ describe('terminateLaunchedChildOnShutdown — driver shutdown termination (O1, 
     const binDir = tempDir('vinaya-dispatch-bin-')
     const promptFile = join(cwd, 'prompt.txt')
     writeFileSync(promptFile, PROMPT_FILE_CONTENT)
-    // Identity-stable (round 5, CI flake fix — see the helper's own doc
+    // Identity-stable (a CI flake fix — see the helper's own doc
     // comment) and, like `sleep`, terminates on a plain `SIGTERM` with no
     // grandchild left behind to reparent.
     writeIdentityStableFakeBinary(binDir, 'claude')
@@ -1886,8 +1886,8 @@ describe('dispatchRole — resume identifier (round-trip, per vendor)', () => {
         path
       )
       expect(second.status).toBe(0)
-      // O1 (#543): claude alone gets a trailing `--settings <path>` pair
-      // (see the dedicated O1 describe block below) — stripped here so this
+      // claude alone gets a trailing `--settings <path>` pair
+      // (see the dedicated describe block below) — stripped here so this
       // test keeps asserting the vendor-specific resume shape it always has.
       const actualArgv = readArgv(argvOut)
       if (fixture.agent === 'claude') {
@@ -1903,7 +1903,7 @@ describe('dispatchRole — resume identifier (round-trip, per vendor)', () => {
 })
 
 /**
- * O8 (Issue #454). Answering a stopped agent goes through the resume path
+ * Answering a stopped agent goes through the resume path
  * that already exists (`--resume <id> --prompt-file <answer>`) — the gap
  * this closes is that the id it needs was never recorded anywhere a later,
  * separate invocation could find it, only printed to the window that ran
@@ -2110,7 +2110,7 @@ describe('dispatchRole — resume state durably recorded (O8)', () => {
     // the vendor never reported one — the honest "there is genuinely no
     // session to resume" case, distinct from "no launch ever happened."
     //
-    // Issue #636, O5: this exact case — exited, never bound a session — is
+    // This exact case — exited, never bound a session — is
     // named `'unbound'`, not the generic `'crash'` every other non-zero exit
     // gets, so recovery can tell "the vendor never came up at all" apart from
     // "the vendor did real work, then died."
@@ -2447,7 +2447,7 @@ describe('dispatch role log — each agent’s stream through its translator', (
 })
 
 /**
- * Role-prefixed, per-role-coloured terminal output (Issue #491, O1/O2/O3).
+ * Role-prefixed, per-role-coloured terminal output.
  * `colourEnabled`/`colourAgentLine`/`colourLoopLine` are exported for
  * exactly this reason — asserting the TTY/`NO_COLOR` predicate and the
  * per-role prefix needs no real vendor process, just a fixture stream.
@@ -2588,7 +2588,7 @@ describe('terminal colour — role prefix and TTY/NO_COLOR gating (#491)', () =>
 })
 
 /**
- * Streaming the agent's own output (Issue #447, O5). The cause is
+ * Streaming the agent's own output. The cause is
  * vendor-agnostic — the child is spawned on pipes, sees no TTY, and every
  * vendor falls back to a buffered mode that prints nothing until exit — so
  * these cover the rendering contract each vendor plugs into, plus the two
