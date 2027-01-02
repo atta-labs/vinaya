@@ -1,12 +1,17 @@
 /**
  * What `vinaya config` reads: every setting of `vinaya.config.json` with its value, source, default, lock and own
- * values left out, with every value that may hold a credential already replaced. It only reads.
+ * values left out, with every value that may hold a credential already replaced. Reading only reads. A change is
+ * planned here and written only when the plan's `apply` is called, in the working copy, with nothing committed.
  */
 import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import {
+  applyChange,
+  type ChangeFile,
+  type ChangeRequest,
   type Explanation,
   openTrustedSettings,
+  planChange,
   openTrustedSettingsSync,
   type Setting,
   SettingsError,
@@ -14,7 +19,7 @@ import {
 } from '@attalabs/vinaya-settings'
 import { openTrustedSettingsText } from '@attalabs/vinaya-settings/text'
 import { VINAYA_CATALOGUE } from './config/catalogue-all.js'
-import { fetchDefaultTrustAnchorConfigAsync, findTeamConfigFile } from './config/compose.js'
+import { fetchDefaultTrustAnchorConfigAsync, findTeamConfigFile, VinayaConfigSchema } from './config/compose.js'
 import { openVinayaSettings } from './config/settings.js'
 
 export type SettingReport = {
@@ -170,4 +175,125 @@ export async function readVinayaSettings(folder: string): Promise<VinayaSettings
     groups.set(group, [...(groups.get(group) ?? []), report])
   }
   return { defaultBranch: { read: unread === null, reason: unread }, settings: [...groups.values()].flat() }
+}
+
+/** A change a person asked for: `text` is the value as typed, and its absence removes the setting. */
+export type SettingChangeRequest = { name: string; file: 'team' | 'own'; text?: string }
+
+export type PlannedSettingChange =
+  | {
+      ok: true
+      path: string
+      /** The lines removed and added, with credentials replaced; empty when there is nothing to change. */
+      diff: string
+      notices: readonly string[]
+      /** Writes the change; `null` once written, else why nothing was. */
+      apply: () => string | null
+    }
+  | { ok: false; reason: string }
+
+/** The value typed: JSON where the setting accepts it, else the words themselves. */
+function typedValue(setting: Setting, text: string): unknown {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return text
+  }
+  return !setting.schema.safeParse(parsed).success && setting.schema.safeParse(text).success ? text : parsed
+}
+
+/** The rules that join two keys, which the catalogue's entries do not hold. An own file is only part of one. */
+function wholeFileProblem(file: ChangeFile, content: Record<string, unknown>): string | null {
+  if (file === 'own') return null
+  const parsed = VinayaConfigSchema.safeParse(content)
+  if (parsed.success) return null
+  return parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`).join('; ')
+}
+
+/** A library refusal without a parser's words, and without naming every setting a whole file bears on. */
+const shortReason = (reason: string): string =>
+  reason
+    .replace(/(not valid JSON(?: at line \d+, column \d+)?) — .*$/s, '$1')
+    .replace(/: [\w.-]+(?:, [\w.-]+){3,}: /, ': ')
+
+/** Each string of a file's text that may hold a credential, with what is shown in its place. */
+function credentialsIn(text: string | null, found: Map<string, string>): void {
+  const walk = (path: readonly string[], value: unknown): void => {
+    if (typeof value === 'string') {
+      const dotted = path.join('.')
+      if (holdsCredential(path, value)) found.set(value, REDACTED)
+      else if (dotted === 'logs.url' || dotted === 'logs.otlp.url') {
+        const shown = redactAddress(value)
+        if (shown !== value) found.set(value, shown)
+      }
+    } else if (value !== null && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) walk([...path, key], child)
+    }
+  }
+  if (text !== null) walk([], JSON.parse(text))
+}
+
+/** The difference as it is shown: a line can carry a credential of a setting beside the one that changes. */
+function redactDiff(diff: string, before: string | null, after: string | null): string {
+  const found = new Map<string, string>()
+  credentialsIn(before, found)
+  credentialsIn(after, found)
+  return diff.replace(/"(?:[^"\\\n]|\\.)*"/g, (literal) => {
+    let held: string
+    try {
+      held = JSON.parse(literal)
+    } catch {
+      return literal
+    }
+    const shown = found.get(held)
+    return shown === undefined ? literal : JSON.stringify(shown)
+  })
+}
+
+/** The default branch's copy read once, with a limit on the wait, for the library's synchronous ask. */
+async function defaultBranchCopy(): Promise<() => string> {
+  try {
+    const content = await fetchDefaultTrustAnchorConfigAsync()
+    return () => content
+  } catch (error) {
+    return () => {
+      throw error
+    }
+  }
+}
+
+/** The change `request` asks for in the files of `folder`, or why it is refused. Writes nothing. */
+export async function planVinayaSettingChange(
+  folder: string,
+  { name, file, text }: SettingChangeRequest
+): Promise<PlannedSettingChange> {
+  // Before anything is read or asked for: the library refuses it too, but only once it is planning.
+  if (process.env.VINAYA_ROLE) return { ok: false, reason: `${name}: an agent never changes a setting` }
+  const setting = VINAYA_CATALOGUE.settings.get(name)
+  if (!setting) return { ok: false, reason: `${name}: no such setting` }
+  const request: ChangeRequest =
+    text === undefined ? { name, file, remove: true } : { name, file, value: typedValue(setting, text) }
+  const planned = planChange(VINAYA_CATALOGUE, request, {
+    folder,
+    // Only an own value is measured against what the team says.
+    ...(file === 'own' ? { fetchDefaultBranch: await defaultBranchCopy() } : {}),
+    checkFile: wholeFileProblem
+  })
+  if (!planned.ok) return { ok: false, reason: shortReason(planned.reason) }
+  const { plan } = planned
+  return {
+    ok: true,
+    path: plan.path,
+    diff: redactDiff(plan.diff, plan.before, plan.after),
+    notices: plan.notices,
+    apply: () => {
+      try {
+        const applied = applyChange(plan)
+        return applied.ok ? null : applied.reason
+      } catch (error) {
+        return `${plan.path}: it could not be written — ${(error as Error).message}`
+      }
+    }
+  }
 }
