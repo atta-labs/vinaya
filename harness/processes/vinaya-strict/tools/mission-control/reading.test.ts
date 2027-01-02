@@ -3703,7 +3703,7 @@ describe('the record reading — a refused start', () => {
     const task = only(readOn(refused, await recordsOf(runId, T0 + 5 * MIN)))
     expect(task).toMatchObject({ state: 'running', reason: null, waitedMs: 0, attentionSince: null })
     expect(task.loopIds).toHaveLength(1)
-    expect(task.signals).not.toHaveProperty('refusal')
+    expect(task.signals).not.toHaveProperty('start')
     const text = [task.nowLine, ...task.feed.map((entry) => entry.text)].join(' ')
     expect(text).not.toContain('refused')
   })
@@ -3715,7 +3715,7 @@ describe('the record reading — a refused start', () => {
     log.command.completed({ action: 'task_start', target: 'issue:964', result: 'ok' })
     await log.shutdown()
     const task = only(readOn(refused, await recordsOf(runId, T0 + MIN)))
-    expect(task).toMatchObject({ state: 'running', reason: null, nowLine: 'Running.' })
+    expect(task).toMatchObject({ state: 'running', reason: null, waitedMs: 0, nowLine: STARTING })
   })
 
   it.each(['running', 'needs_you', 'presumed_dead'] as const)(
@@ -3773,5 +3773,135 @@ describe('the record reading — a refused start', () => {
     const merged = readOn(fromNothing(), await recordsOf(run.runId))
     const left = tick(merged, T0 + CHANGE_LEAVES_AFTER_MS).picture
     expect(readOn(left, await refusedStart(968)).tasks).toEqual([])
+  })
+})
+
+const STARTING = 'Starting. Its first round begins soon.'
+const FAILED = 'The start failed before the first round.'
+
+describe('the record reading — a start that went on', () => {
+  const fromNothing = () => tick(emptyPicture(), T0).picture
+  const readOn = (picture: Picture, events: RecordEvent[]): Picture =>
+    reduceAllRecords(
+      picture,
+      events.map((event, i) => ({ ...event, position: (picture.readThrough ?? 0) + 1 + i }))
+    )
+
+  /** The record of one start that went on, and of its command's failed end on the same trace, which names no task. */
+  async function startedCommand(task: number, at = T0) {
+    const runId = `start-${task}-${++runCounter}`
+    const start = openLog(runId, task)
+    start.command.completed({ action: 'task_start', target: `issue:${task}`, result: 'ok' })
+    await start.shutdown()
+    const end = openLog(runId, null)
+    end.command.completed({ action: 'cli_command', target: 'task run', result: 'error', errorType: '1' })
+    await end.shutdown()
+    const written = await recordsOf(runId, at)
+    const of = (action: string) => written.find((e) => e.record.attributes[A.action] === action) as RecordEvent
+    const started = { ...of('task_start'), receivedAt: at }
+    const failed = { ...of('cli_command'), receivedAt: at + 1000 }
+    expect(failed.record.traceId).toBe(started.record.traceId)
+    expect(failed.record.attributes[A.workRef]).toBeUndefined()
+    return { runId, started, failed }
+  }
+
+  it('says that the task is starting, and presumes it dead only after the usual silence', async () => {
+    const { started } = await startedCommand(1100)
+    const picture = readOn(fromNothing(), [started])
+    expect(only(picture)).toMatchObject({ state: 'running', amber: false, reason: null, nowLine: STARTING })
+    const later = only(tick(picture, T0 + 11 * MIN).picture)
+    expect(later.state).toBe('presumed_dead')
+  })
+
+  it('reads as any running task once the run writes', async () => {
+    const { started } = await startedCommand(1101)
+    const run = startRun(1101)
+    run.log.round.started({ number: 1 })
+    const records = await recordsOf(run.runId, T0 + MIN)
+    const after = only(readOn(readOn(fromNothing(), [started]), records))
+    expect(after.nowLine).toBe(only(readOn(fromNothing(), records)).nowLine)
+    expect(after.nowLine).not.toBe(STARTING)
+    expect(after.signals).not.toHaveProperty('start')
+  })
+
+  it('needs a look at once and for good when its command fails, until a new start', async () => {
+    const { started, failed } = await startedCommand(1102)
+    const picture = readOn(fromNothing(), [started, failed])
+    for (const task of [only(picture), only(tick(picture, T0 + 60 * MIN).picture)]) {
+      expect(task).toMatchObject({
+        state: 'needs_a_look',
+        reason: 'the start failed before the first round',
+        nowLine: FAILED,
+        whoActs: 'the Principal',
+        command: null,
+        decision: null
+      })
+    }
+    const again = await startedCommand(1102, T0 + 5 * MIN)
+    const restarted = only(readOn(picture, [again.started]))
+    expect(restarted).toMatchObject({ state: 'running', nowLine: STARTING, waitedMs: 0, attentionSince: null })
+  })
+
+  it('changes nothing when the command of a run that worked ends with an error', async () => {
+    const { runId, started, failed } = await startedCommand(1103)
+    const leg = openLog(runId, 1103)
+    leg.run.started({ process: 'vinaya-strict', work: { title: 'Task 1103' } })
+    leg.round.started({ number: 1 })
+    await leg.shutdown()
+    const run = (await recordsOf(runId, T0)).filter((e) => e.record.attributes[A.action] === undefined)
+    const worked = only(readOn(fromNothing(), [started, ...run]))
+    const after = only(readOn(readOn(fromNothing(), [started, ...run]), [failed]))
+    expect(after).toMatchObject({ state: worked.state, nowLine: worked.nowLine, reason: worked.reason })
+    expect(after.state).toBe('running')
+  })
+
+  it('keeps a starting row when a second start is refused, and takes the refusal over a failed one', async () => {
+    const { started, failed } = await startedCommand(1104)
+    const runId = `refused-1104-${++runCounter}`
+    const log = openLog(runId, 1104)
+    log.command.completed({ action: 'task_start', target: 'issue:1104', result: 'refused', errorType: 'task_held' })
+    await log.shutdown()
+    const refused = await recordsOf(runId, T0 + MIN)
+    expect(only(readOn(readOn(fromNothing(), [started]), refused)).nowLine).toBe(STARTING)
+    expect(only(readOn(readOn(fromNothing(), [started, failed]), refused)).nowLine).toBe(
+      `The start was refused ${reading.START_REFUSAL_WORDS.task_held}.`
+    )
+  })
+})
+
+describe('the record reading — the end of a process that still writes', () => {
+  const stopped = async (task: number) => {
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    log.run.exited({ kind: 'signal' })
+    log.run.retried({ failed: 'forge', tries: 2, recovered: false })
+    await log.shutdown()
+    return { runId, picture: reduceAllRecords(tick(emptyPicture(), T0).picture, await recordsOf(runId)) }
+  }
+
+  it('names the stop, however long the task is silent', async () => {
+    const { picture } = await stopped(1110)
+    for (const task of [only(picture), only(tick(picture, T0 + 60 * MIN).picture)]) {
+      expect(task).toMatchObject({ state: 'needs_a_look', nowLine: 'The driver was stopped by a signal.' })
+    }
+  })
+
+  it('reads a new process of the same run that goes on as running', async () => {
+    const { runId, picture } = await stopped(1111)
+    const leg = openLog(runId, 1111)
+    leg.round.started({ number: 2 })
+    await leg.shutdown()
+    const seen = new Set<string>()
+    const all = await recordsOf(runId)
+    const legWriter = all.find((e) => e.record.attributes[A.roundNumber] === 2)?.record.writerId
+    for (const e of all) if (e.record.writerId === legWriter) seen.add(e.record.name)
+    const next = reduceAllRecords(
+      picture,
+      all
+        .filter((e) => e.record.writerId === legWriter)
+        .map((e, i) => ({ ...e, position: (picture.readThrough ?? 0) + 1 + i, receivedAt: T0 + MIN }))
+    )
+    expect(seen.size).toBeGreaterThan(0)
+    expect(only(next).state).toBe('running')
   })
 })

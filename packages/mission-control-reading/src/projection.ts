@@ -194,6 +194,8 @@ export function taskView(task: TaskPicture, timeZone: string = machineTimeZone()
   return {
     task: task.task,
     title: nullableText(task.title),
+    // A refused start is not sent: its task is drawn as any other.
+    ...(task.signals.start && task.signals.start.as !== 'refused' ? { start: task.signals.start.as } : {}),
     trackerUrl: trackerLink(task.trackerUrl),
     tracker: task.tracker ?? null,
     group: task.group ?? null,

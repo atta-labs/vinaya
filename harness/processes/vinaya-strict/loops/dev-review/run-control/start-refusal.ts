@@ -1,7 +1,7 @@
 /**
  * The record of a start (`harness/kernel/log/log.md`): one `log.command.completed` record for a task that was
  * refused before its run existed, or that went on. It names the task and the kind of the refusal from a fixed list,
- * and never a word of the error.
+ * and never a word of the error. A start that went on also carries the task's title, when the start has read it.
  *
  * {@link recordStart} is the only writer of these records. The four places that can refuse a start call it: the
  * `task run` command, the `task_start` tool, the batch before and around that tool, and `batch run`.
@@ -130,7 +130,13 @@ export function startRefusalKind(error: unknown): StartRefusalKind {
 /** What a record is about: a batch by its name, or a task by whichever of its two addresses are known. */
 export type StartSubject =
   | { batch: string }
-  | { tranche?: string | undefined; n?: number | string | undefined; issue?: number | undefined }
+  | {
+      tranche?: string | undefined
+      n?: number | string | undefined
+      issue?: number | undefined
+      /** The task's title, as the start read it; recorded for a start that went on. */
+      title?: string | undefined
+    }
 
 /** Records one start: `null` for a task that went on, a kind for a refusal. */
 export type StartRecorder = (subject: StartSubject, refusal: StartRefusalKind | null) => void
@@ -202,7 +208,9 @@ export function recordStart(
         result: refusal === null ? 'ok' : 'refused',
         ...(refusal === null ? {} : { errorType: refusal })
       },
-      'batch' in subject || subject.issue === undefined ? undefined : { task: subject.issue }
+      'batch' in subject || subject.issue === undefined
+        ? undefined
+        : { task: subject.issue, ...(refusal === null && subject.title ? { title: subject.title } : {}) }
     )
   } catch {
     // The start goes on, or stays refused, exactly as it would have.

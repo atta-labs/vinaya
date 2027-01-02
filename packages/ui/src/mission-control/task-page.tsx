@@ -33,7 +33,7 @@ import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
 import { countedTo, roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
-import { isVibeTask } from './task-words'
+import { isVibeTask, notBegun } from './task-words'
 import { type Reconnect, useReconnect } from './use-reconnect'
 import { useRoomBelow } from '../lib/use-room-below'
 
@@ -117,15 +117,23 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
         {repository}
       </Text>
       <RecordedLink href={trackerHref(task.trackerUrl)}>task {task.task}</RecordedLink>
-      {task.pr !== null && <RecordedLink href={prHref}>{prHref ? `pull request ${task.pr}` : task.pr}</RecordedLink>}
-      <Fact>{task.model ?? 'model unknown'}</Fact>
-      <Fact>{task.machine ?? 'machine unknown'}</Fact>
-      <Fact>started {updateTimeText(task.startedAt ?? null, task.timeZone)}</Fact>
-      <Fact>running {durationText(runningMs(task, now))}</Fact>
-      <Fact>
-        round {latestRound}
-        {isVibeTask(task) ? null : ` of ${task.roundLimit ?? UNKNOWN}`}
-      </Fact>
+      {notBegun(task) ? (
+        task.machine && <Fact>{task.machine}</Fact>
+      ) : (
+        <>
+          {task.pr !== null && (
+            <RecordedLink href={prHref}>{prHref ? `pull request ${task.pr}` : task.pr}</RecordedLink>
+          )}
+          <Fact>{task.model ?? 'model unknown'}</Fact>
+          <Fact>{task.machine ?? 'machine unknown'}</Fact>
+          <Fact>started {updateTimeText(task.startedAt ?? null, task.timeZone)}</Fact>
+          <Fact>running {durationText(runningMs(task, now))}</Fact>
+          <Fact>
+            round {latestRound}
+            {isVibeTask(task) ? null : ` of ${task.roundLimit ?? UNKNOWN}`}
+          </Fact>
+        </>
+      )}
     </div>
   )
 }
@@ -158,7 +166,9 @@ const Rounds = memo(function Rounds({
             </Text>
           ) : null}
         </div>
-        {rounds.length === 0 ? <StatePanel size='line' state='empty' title='No rounds recorded.' /> : null}
+        {rounds.length === 0 ? (
+          <StatePanel size='line' state='empty' title={notBegun(task) ? task.nowLine : 'No rounds recorded.'} />
+        ) : null}
         <ScrollBox
           className={cn(
             'flex gap-2 overflow-x-auto rounded-xl -outline-offset-2',
@@ -362,13 +372,13 @@ function TaskPageBody({
             <div className='flex min-w-0 flex-1 flex-col gap-1'>
               <div className='flex flex-wrap items-center gap-x-4 gap-y-1'>
                 <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
-                  {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
+                  {taskSentence(task?.title ?? null, taskNumber)}
                 </PageHeading>
                 {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
               </div>
               {task && <TaskFactsLine repository={repository} task={task} now={now} />}
             </div>
-            {task && <TaskDetails repository={repository} task={task} now={now} />}
+            {task && !notBegun(task) && <TaskDetails repository={repository} task={task} now={now} />}
           </FrameSurface>
         </Frame>
         {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
