@@ -11,9 +11,8 @@
 import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { homedir } from 'node:os'
-import { dirname } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import { operatorCodexAuthPath } from './codex/auth.js'
+import { codexLoginDirectory } from './codex/auth.js'
 
 /** Every reason the reader can give for having no reading. None holds text from Claude Code or Codex. */
 export const LIMIT_REASONS = {
@@ -332,7 +331,7 @@ export function readCodexLimits(inputs: CodexLimitInputs): Promise<LimitResult> 
   const source = inputs.env ?? process.env
   const env: Record<string, string | undefined> = {
     ...source,
-    CODEX_HOME: dirname(operatorCodexAuthPath(source, inputs.home ?? homedir())),
+    CODEX_HOME: codexLoginDirectory(source, inputs.home ?? homedir()),
     OPENAI_API_KEY: undefined,
     CODEX_API_KEY: undefined
   }
