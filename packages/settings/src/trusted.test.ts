@@ -291,6 +291,6 @@ describe('opening from text', () => {
       }
     }
     walk('text.ts')
-    expect([...outside].sort()).toEqual(['jsonc-parser'])
+    expect([...outside].sort()).toEqual(['jsonc-parser/lib/esm/main.js'])
   })
 })

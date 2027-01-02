@@ -42,11 +42,12 @@ import { deriveTrancheFromForge } from '../../tools/task-contract/forge/derive-f
 import { hasTrancheIntentsSection } from '../../tools/task-contract/forge/fetch-milestone'
 import { detectGitRepo, type RepoInfo } from '@harness/kernel/connectors/git/detect.js'
 import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
-import { PrincipalsUnresolvedError, type VinayaConfig } from '../../integration/config/compose.js'
+import { PrincipalsUnresolvedError } from '../../integration/config/compose.js'
 import { checkoutSettings, trustedPrincipals } from '../../integration/config/read-settings.js'
 import { declaredTranches, milestoneCloseDecision, type TrancheLifecycle } from '../archivist/milestone-close-hold.js'
 import { realDeps as meteringRealDeps } from '../../tools/pr-report/tokens/bin/tokens.js'
 import { runRecorder, type RunRecorder } from '@harness/kernel/log/run-recorder.js'
+import { settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveProcessOtlpAddress } from '@harness/kernel/log/log-sink.js'
 
 // `rings.ring2_asyncAudits` means what it says: `true` (the default — an
@@ -162,7 +163,7 @@ function realDeps(): ArchiveDeps {
     principalAllowlist: () => trustedPrincipals(),
     resolveLogAddress: () =>
       resolveProcessOtlpAddress({
-        readConfig: () => ({ logs: checkoutSettings().get('logs') as VinayaConfig['logs'] }),
+        readSettings: () => settingsFrom({ logs: checkoutSettings().get('logs') }),
         env: () => process.env
       }),
     recorder: () => runRecorder(),

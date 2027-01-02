@@ -1,3 +1,4 @@
+import { defaultBranchSettingsFrom, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -189,7 +190,7 @@ test("the local copy's synchronous default-branch read never stands in for the a
   try {
     process.env.VINAYA_ROLE = 'developer'
     expect(processLocalCopyPlace('a/b')).toBeDefined()
-    expect(await resolveProcessOtlpAddress({ readConfig: () => null, env: () => ({}) })).toEqual({
+    expect(await resolveProcessOtlpAddress({ readSettings: () => settingsFrom(null), env: () => ({}) })).toEqual({
       kind: 'none',
       reason: 'default branch settings unavailable'
     })
@@ -278,16 +279,39 @@ describe('which address answer the sender keeps', () => {
   const settled: [string, Parameters<typeof resolveOtlpAddress>[0]][] = [
     [
       'an address',
-      { localConfig: { logs: { otlp: { url: found.url } } }, trustAnchorConfig: null, unattended: false, env: {} }
+      {
+        localSettings: settingsFrom({ logs: { otlp: { url: found.url } } }),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
+        unattended: false,
+        env: {}
+      }
     ],
-    ['recording off', { localConfig: { logs: false }, trustAnchorConfig: null, unattended: false, env: {} }],
-    ['no configured address', { localConfig: {}, trustAnchorConfig: null, unattended: false, env: {} }],
+    [
+      'recording off',
+      {
+        localSettings: settingsFrom({ logs: false }),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
+        unattended: false,
+        env: {}
+      }
+    ],
+    [
+      'no configured address',
+      {
+        localSettings: settingsFrom({}),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
+        unattended: false,
+        env: {}
+      }
+    ],
     [
       'a missing credential',
       {
         // biome-ignore lint/suspicious/noTemplateCurlyInString: the ${VAR} reference is the settings syntax under test
-        localConfig: { logs: { otlp: { url: found.url, headers: { authorization: 'Bearer ${TOKEN}' } } } },
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({
+          logs: { otlp: { url: found.url, headers: { authorization: 'Bearer ${TOKEN}' } } }
+        }),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: {}
       }
@@ -326,7 +350,7 @@ describe('which address answer the sender keeps', () => {
       process.env.VINAYA_ROLE = 'developer'
       setSystemTime(new Date(clock))
       await run({
-        ...copy(() => resolveProcessOtlpAddress({ readConfig: () => null, env: () => ({}) })),
+        ...copy(() => resolveProcessOtlpAddress({ readSettings: () => settingsFrom(null), env: () => ({}) })),
         reads: () => reads,
         pass: () => {
           clock += LOG_DESTINATION_ANCHOR_RETRY_INTERVAL_MS
@@ -384,7 +408,7 @@ describe('the sink writes the earlier format only', () => {
     outboxRoot: () => join(dir, 'outbox'),
     resolveLogDestination: () => destination,
     unresolvedLogDestination: () => destination,
-    readConfig: () => null,
+    readSettings: () => settingsFrom(null),
     home: () => dir,
     hostname: () => 'test-host',
     cwd: () => dir,

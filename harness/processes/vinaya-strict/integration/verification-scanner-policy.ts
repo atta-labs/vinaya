@@ -172,6 +172,20 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     trigger: 'content'
   },
   {
+    test: 'harness/kernel/config/settings-readers.test.ts',
+    roots: [
+      'harness/kernel/log/',
+      'harness/kernel/telemetry/',
+      'harness/kernel/gates/checks/',
+      'harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.ts',
+      'harness/kernel/run-paths.ts',
+      'harness/kernel/isolation/trial.ts',
+      'harness/kernel/adapters/code-host/github/gh-path.ts',
+      'harness/processes/vinaya-strict/integration/bin/'
+    ],
+    trigger: 'content'
+  },
+  {
     test: 'harness/processes/vinaya-strict/integration/log/client/log-callers.test.ts',
     roots: ['.'],
     trigger: 'content'
