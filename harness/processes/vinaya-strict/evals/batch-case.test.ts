@@ -149,10 +149,21 @@ describe('the batch case has one known answer', () => {
 })
 
 /**
- * Runs `script` as its own program with a `gh` that answers from no code host,
- * so the product's checks read this repository and nothing else.
+ * A full checkout of the branch `branch` of `from`. The product's checks run
+ * here read the made-up change and the base commit's settings, never the diff
+ * of the checkout this test runs in.
  */
-function productProgram(script: string, data: unknown): unknown {
+function reviewCheckout(from: string, branch: string): string {
+  const dir = join(fixtureDir('batch-review'), 'review')
+  git(ROOT, 'clone', '--quiet', '--shared', '--branch', branch, from, dir)
+  return dir
+}
+
+/**
+ * Runs `script` as its own program in `cwd`, with a `gh` that answers from no
+ * code host, so the product's checks read that repository and nothing else.
+ */
+function productProgram(script: string, data: unknown, cwd: string = ROOT): unknown {
   const dir = fixtureDir('batch-product')
   const principals = Buffer.from(JSON.stringify({ principals: ['someone'] })).toString('base64')
   program(
@@ -167,14 +178,11 @@ function productProgram(script: string, data: unknown): unknown {
     VINAYA_REPO: 'atta-labs/vinaya',
     GH_REPO: 'atta-labs/vinaya',
     GITHUB_REPOSITORY: 'atta-labs/vinaya',
+    // A base set by the surrounding run would name another diff.
+    BASE_SHA: 'origin/main',
     VINAYA_RUNTIME_DIR: join(dir, 'runtime')
   }
-  const result = run(
-    process.execPath,
-    [join(dir, 'check.ts'), join(dir, 'data.json'), join(dir, 'out.json')],
-    ROOT,
-    env
-  )
+  const result = run(process.execPath, [join(dir, 'check.ts'), join(dir, 'data.json'), join(dir, 'out.json')], cwd, env)
   if (result.status !== 0) throw new Error(`the product program failed: ${result.stderr || result.stdout}`)
   return JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8'))
 }
@@ -444,18 +452,26 @@ writeFileSync(join(dir, 'body.json'), JSON.stringify({ number: issue, title: tas
 writeFileSync(process.argv[3], JSON.stringify(await validatePrBodyForCreate(pullRequest)))
 process.exit(0)
 `
-    const errors = productProgram(script, {
-      task: taskNumbered(1),
-      drafts: batch.tasks.map((task) => ({ id: String(task.number), issue: null })),
-      issue: 101,
-      pullRequest: {
-        body: addEvidenceSection(opened.args.body as string),
-        title: opened.args.title,
-        changedFiles: Object.keys(taskNumbered(1).solution ?? {}),
-        branch: `task/${batch.tranche}/1`,
-        baseBranch: 'main'
-      }
-    })
+    const review = reviewCheckout(remote, `task/${batch.tranche}/1`)
+    const changedFiles = Object.keys(taskNumbered(1).solution ?? {})
+    // The diff the documentation check reads there is the made-up change.
+    expect(git(review, 'diff', '--name-only', 'origin/main...HEAD').split('\n').filter(Boolean)).toEqual(changedFiles)
+    const errors = productProgram(
+      script,
+      {
+        task: taskNumbered(1),
+        drafts: batch.tasks.map((task) => ({ id: String(task.number), issue: null })),
+        issue: 101,
+        pullRequest: {
+          body: addEvidenceSection(opened.args.body as string),
+          title: opened.args.title,
+          changedFiles,
+          branch: `task/${batch.tranche}/1`,
+          baseBranch: 'main'
+        }
+      },
+      review
+    )
     expect(errors).toEqual([])
   }, 120_000)
 
