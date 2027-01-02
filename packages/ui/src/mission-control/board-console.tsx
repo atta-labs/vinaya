@@ -318,7 +318,7 @@ export function ConsoleView({
       data-board-part='console'
     >
       {/* the list and the picked task each stand in a container of their own, with the page between them */}
-      <Frame className='flex min-h-0 flex-col' data-console-pane='list'>
+      <Frame className='flex min-h-0 flex-col'>
         <ScrollBox
           as='section'
           aria-label='Task list'
@@ -327,7 +327,7 @@ export function ConsoleView({
           <TaskList rows={rows} picked={keyOf(row)} now={now} onPick={setPick} />
         </ScrollBox>
       </Frame>
-      <Frame className='flex min-h-0 min-w-0 flex-col' data-console-pane='task'>
+      <Frame className='flex min-h-0 min-w-0 flex-col'>
         {/* a box of its own for each task, so a pick shows it from the top */}
         <ScrollBox
           as='section'
