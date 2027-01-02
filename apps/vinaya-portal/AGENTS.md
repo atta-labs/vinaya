@@ -13,7 +13,7 @@ For design work handed to a helper, Claude Code has the `portal-designer` agent,
 
 ## When a merge reaches the site
 
-A push to `main` deploys nothing by itself. The job `.github/workflows/site-publish.yml` pushes the branch `site`, which Vercel builds as the public site, when a file the site is built from changed since the commit the site shows: a visible file (below), a file the site's code imports directly or through others, or the root's lockfile or build configuration. Never push `site` by hand. Any other merge deploys nothing.
+A push to `main` deploys nothing by itself. The job `.github/workflows/site-publish.yml` pushes the branch `site`, which Vercel builds as the public site, when a file the site is built from changed since the commit the site shows: a visible file (below), a file the site's code imports directly or through others, or the root's lockfile or build configuration. Never push `site` by hand: what it holds is published without review, and only a GitHub ruleset, kept outside the repository, can stop such a push. Any other merge deploys nothing.
 
 A publication that Vercel refuses, cancels, fails or leaves without an end is tried again by the next merge and once an hour. The first one opens an Issue labelled `site-publish-failed` with the commit and Vercel's words; the publication that succeeds is noted there, and closing it is a person's act. When the Issue says Vercel made a preview, the Vercel project's production branch is not `site`.
 

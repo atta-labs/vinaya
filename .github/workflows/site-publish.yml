@@ -17,10 +17,12 @@ on:
 
 permissions: {}
 
-# One run at a time; a newer one waits and never cancels a running one.
+# One run at a time; a newer one waits and never cancels a running one, nor one that is waiting:
+# a merge's run publishes where the hourly run would not.
 concurrency:
   group: site-publish
   cancel-in-progress: false
+  queue: max
 
 jobs:
   publish:
@@ -42,8 +44,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
       - name: Publish the site when it changed
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

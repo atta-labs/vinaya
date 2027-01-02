@@ -16,7 +16,7 @@
 import { spawnSync } from 'node:child_process'
 import { isBuiltin } from 'node:module'
 import { posix } from 'node:path'
-import { codeBlock } from './nightly-report.js'
+import { codeBlock } from './code-block.js'
 import {
   type Api,
   ApiError,
@@ -306,13 +306,18 @@ type Outcome = { published: true } | { published: false; words?: string; preview
 
 type Failure = { source: string; sha: string | null; by: 'vercel' | 'github' | 'setting'; words: string }
 
-type Note = { state: 'failed' | 'published'; source: string }
+/** `before` is the deployed commit the public site showed when the publication failed. */
+type Note = { state: 'failed' | 'published'; source: string; before?: string }
+
+/** The commit of the default branch the public site shows, and the commit Vercel deployed for it. */
+type Shown = { source: string; deployed: string }
 
 type FailureIssue = { number: number; last: Note | null }
 
-const NOTE = /^<!-- vinaya:site-publish:(failed|published) source=([0-9a-f]+) -->\r?$/m
+const NOTE = /^<!-- vinaya:site-publish:(failed|published) source=([0-9a-f]+)(?: before=([0-9a-f]+))? -->\r?$/m
 
-const note = (state: Note['state'], source: string) => `<!-- vinaya:site-publish:${state} source=${source} -->`
+const note = ({ state, source, before }: Note) =>
+  `<!-- vinaya:site-publish:${state} source=${source}${before ? ` before=${before}` : ''} -->`
 
 function sourceIn(message: string): string | null {
   return /^Vinaya-Site-Source: ([0-9a-f]+)$/m.exec(message)?.[1] ?? null
@@ -342,8 +347,8 @@ function github(deps: Deps) {
     return statuses.find((s) => ['success', 'failure', 'error'].includes(s.state)) ?? null
   }
 
-  /** The commit of the default branch the public site shows now. */
-  async function shown(attempt: Attempt | null): Promise<string> {
+  /** What the public site shows now. */
+  async function shown(attempt: Attempt | null): Promise<Shown> {
     for (let page = 1; page <= DEPLOYMENT_PAGES; page++) {
       const list = await api<Deployment[]>(
         'GET',
@@ -353,8 +358,9 @@ function github(deps: Deps) {
         if (deployment.environment !== 'Production' || deployment.creator?.login !== VERCEL_AUTHOR) continue
         if ((await finished(deployment))?.state !== 'success') continue
         if ((await vercelRefusal(api, deployment.sha)) !== null) continue
-        if (deployment.sha === attempt?.sha) return attempt.source
-        return (await source(deployment.sha)) ?? deployment.sha
+        const deployed = deployment.sha
+        if (deployed === attempt?.sha) return { source: attempt.source, deployed }
+        return { source: (await source(deployed)) ?? deployed, deployed }
       }
       if (list.length < DEPLOYMENT_PAGE) break
     }
@@ -399,7 +405,7 @@ function github(deps: Deps) {
     }
     const notes = bodies.flatMap((body) => {
       const found = NOTE.exec(body)
-      return found ? [{ state: found[1] as Note['state'], source: found[2] as string }] : []
+      return found ? [{ state: found[1] as Note['state'], source: found[2] as string, before: found[3] }] : []
     })
     return { number: issue.number, last: notes.at(-1) ?? null }
   }
@@ -455,7 +461,7 @@ export async function publish(deps: Deps): Promise<boolean> {
     const issue = await forge.openIssue()
     if (issue?.last?.state === 'failed') return
     const text = [
-      note('failed', failure.source),
+      note({ state: 'failed', source: failure.source, before: deployed }),
       '**The publication of the website failed.**',
       '',
       `- Commit: ${failure.source}${failure.sha ? ` (pushed to \`${SITE_BRANCH}\` as ${failure.sha})` : ''}`,
@@ -490,7 +496,7 @@ export async function publish(deps: Deps): Promise<boolean> {
   async function noteSuccess(issue: FailureIssue, source: string): Promise<void> {
     await tell(() =>
       api('POST', `issues/${issue.number}/comments`, {
-        body: `${note('published', source)}\n**The website is published again**, with commit ${source}, ${time()}.`
+        body: `${note({ state: 'published', source })}\n**The website is published again**, with commit ${source}, ${time()}.`
       })
     )
   }
@@ -498,11 +504,13 @@ export async function publish(deps: Deps): Promise<boolean> {
   // What was published last, and what came of it.
   const attempt = await read(forge.lastAttempt)
   const listed = await read(() => forge.shown(attempt.ok ? attempt.value : null))
-  let shown = listed.ok && repo.has(listed.value) ? listed.value : null
+  let shown = listed.ok && repo.has(listed.value.source) ? listed.value.source : null
+  const deployed = listed.ok ? listed.value.deployed : undefined
   const contains = (source: string) => shown !== null && repo.has(source) && repo.isAncestor(source, shown)
 
   let failed: Failure | null = null
-  if (attempt.ok && attempt.value && !contains(attempt.value.source)) {
+  // Unless the site shows that very commit: a publication of a commit it already shows can fail too.
+  if (attempt.ok && attempt.value && attempt.value.sha !== deployed) {
     const last = attempt.value
     const came = await read(() => forge.outcome(last.sha))
     if (!came.ok) warn(`What came of the last publication cannot be read: ${came.why}`)
@@ -514,9 +522,11 @@ export async function publish(deps: Deps): Promise<boolean> {
   if (!issue.ok) warn(`The Issue about failed publications cannot be read: ${issue.why}`)
   let owed = false
   if (issue.ok && issue.value?.last?.state === 'failed') {
-    const { source } = issue.value.last
-    // A commit that is no longer in the history counts as published with whatever the site shows.
-    if (shown !== null && (contains(source) || !repo.has(source))) await noteSuccess(issue.value, shown)
+    const { source, before } = issue.value.last
+    // A publication succeeded only when the site shows another deployment than at the failure. A commit that is no
+    // longer in the history counts as published with whatever the site shows.
+    const since = contains(source) && (before === undefined || deployed !== before)
+    if (!failed && shown !== null && (since || !repo.has(source))) await noteSuccess(issue.value, shown)
     else owed = true
   }
   if (failed) await report(failed)
@@ -525,7 +535,7 @@ export async function publish(deps: Deps): Promise<boolean> {
   if (byHand) why = 'it was started by hand'
   else if (failed || owed) why = 'the last publication failed'
   else if (shown === null) {
-    const cause = listed.ok ? `the commit ${listed.value} is not in the history` : listed.why
+    const cause = listed.ok ? `the commit ${listed.value.source} is not in the history` : listed.why
     if (merge) why = `what the site shows now cannot be told: ${cause}`
     else warn(`What the site shows now cannot be told: ${cause}`)
   } else if (shown !== head) {

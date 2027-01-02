@@ -390,6 +390,26 @@ describe('a refused publication', () => {
     expect(github.comments[1]?.body).toContain('Build failed')
   })
 
+  for (const by of ['Vercel', 'GitHub'] as const) {
+    it(`tries a failed start by hand again when ${by} refused a commit the site already shows`, async () => {
+      const github = new FakeGitHub()
+      if (by === 'Vercel') github.vercel = 'refused'
+      else github.refuse = (method, path) => (method === 'POST' && path === 'git/commits' ? [403, 'no'] : undefined)
+      expect((await github.run('workflow_dispatch')).ok).toBe(false)
+      expect((await github.run('schedule')).ok).toBe(false)
+      expect(github.told()).toHaveLength(1)
+
+      github.vercel = 'online'
+      github.refuse = null
+      expect((await github.run('schedule')).ok).toBe(true)
+      const published = github.pushed().length
+      await github.run('schedule')
+      expect(github.pushed()).toHaveLength(published)
+      expect(github.told()).toHaveLength(2)
+      expect(github.told()[1]).toContain('published again')
+    })
+  }
+
   it('tries again also while the Issue cannot be written, and opens it later', async () => {
     const github = new FakeGitHub()
     github.vercel = 'refused'
@@ -488,9 +508,14 @@ describe('the workflow file', () => {
     })
   })
 
+  it('installs nothing while it holds write rights', () => {
+    const runs = workflow.jobs.publish.steps.flatMap((step: any) => step.run ?? [])
+    expect(runs).toEqual(['bun scripts/ci/site-publish.ts'])
+  })
+
   it('takes the newest commit with its history, one run at a time, and cancels none', () => {
     const checkout = workflow.jobs.publish.steps.find((step: any) => step.uses?.startsWith('actions/checkout@'))
     expect(checkout.with).toEqual({ ref: 'main', 'fetch-depth': 0, 'persist-credentials': false })
-    expect(workflow.concurrency).toEqual({ group: 'site-publish', 'cancel-in-progress': false })
+    expect(workflow.concurrency).toEqual({ group: 'site-publish', 'cancel-in-progress': false, queue: 'max' })
   })
 })
