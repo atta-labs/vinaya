@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { shownFile } from './file'
+import { shownFile } from '@vinaya/configuration/reading'
 
 test('shows the file without anything the screen hides elsewhere', () => {
   const file = shownFile({
