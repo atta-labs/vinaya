@@ -62,6 +62,7 @@ export const GENERATOR_OWN_CODE_PATHS: Readonly<Record<string, readonly string[]
     CONFIG_GOLDEN_PROGRAM_REL,
     'harness/processes/vinaya-strict/integration/config/compose.ts',
     'harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts',
+    'harness/processes/vinaya-strict/integration/config/vinaya-config-fragment.ts',
     'harness/processes/vinaya-strict/integration/claude-command-emitter.ts',
     'harness/processes/vinaya-strict/integration/gemini-command-emitter.ts',
     'harness/processes/vinaya-strict/tools',

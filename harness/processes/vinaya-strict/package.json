@@ -19,6 +19,7 @@
     "@attalabs/test-selection": "workspace:*",
     "@attalabs/vinaya": "workspace:*",
     "@attalabs/vinaya-engine": "workspace:*",
+    "@attalabs/vinaya-settings": "workspace:*",
     "@langchain/langgraph": "0.2.74",
     "@octokit/graphql": "^8.1.1",
     "@types/bun": "latest",

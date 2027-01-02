@@ -35,6 +35,18 @@ A group may be a setting itself, beside the settings inside it, as `logs` is. It
 <!-- VINAYA:CLAIM: harness/kernel/config/catalogue.ts contains:entry<T | boolean | undefined, 'default-branch'>('default-branch', { -->
 `council.automatic` and `council.advisor` are read from the default branch. Every other entry is `checkout`, the `logs` keys and `runtimeDir` among them. Today's readers also read the default branch for a run with nobody at it, and the entry's `unattended` records the rule. A `logs.folder`, `logs.url` or `runtimeDir` the checkout gives counts only when the default branch gives the same; when the checkout names no destination, the default branch's applies, while a `runtimeDir` it does not name stays unset. `logs: false` in either copy turns recording off. The server's headers, and the OpenTelemetry address and its headers, come from the default branch. The keep and send times take their defaults. `logs.readHeaders` has no such rule; it is sent only to the `logs.url` of the same configuration. No opening applies any of this, so it stays the caller's.
 
+## The Vinaya settings
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/catalogue.ts contains:export const VINAYA_SETTINGS = { -->
+`VINAYA_SETTINGS`, in the Vinaya process's `integration/config/catalogue.ts`, holds the entries of Vinaya's own keys. Their valid values are the schemas of `vinaya-config-fragment.ts`, which the configuration's composition reads too. Each entry is `default-branch` where the code reads the key from the default branch. `gateCutovers.objectivesSinceIssue` is read from both copies in different places, so it is `default-branch`.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/catalogue-all.ts contains:export const VINAYA_CATALOGUE = createCatalogue( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/settings.ts contains:export function openVinayaSettings( -->
+`VINAYA_CATALOGUE`, in `catalogue-all.ts`, joins them once with the harness and Log entries, with `hardSettings` as the lock list. `openVinayaSettings`, in `settings.ts`, opens a folder against it: with `fetchDefaultBranch` for every setting, without it for the `checkout` ones. Loading the catalogue loads nothing that runs the factory.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/catalogue.ts contains:schema: z.number().int().min(least), -->
+The five `reviewPolicy` entries accept only what `resolveReviewPolicy` accepts, so a value it would refuse stops the whole opening. The openings apply no rule that joins two keys, such as `prePush.roundTests` needing `prePush.readyTests`. They do not require the keys of a group, such as `securityScan.command`, or refuse an unknown key. The configuration's schema keeps those rules. A time or capacity that the running code supplies itself, such as `dispatch.timeoutMs`, has no default in its entry.
+
 ## The openings
 
 An opening reads every file once and gives its settings their values. The result is a snapshot; a caller that must see a later change opens again. A **protected** setting is one read from the default branch.
