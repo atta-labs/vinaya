@@ -139,6 +139,12 @@ function Round({
   )
 }
 
+// whole class strings, for Tailwind; a mask reads only how solid each stop is
+const FADE_START = '[mask-image:linear-gradient(to_right,transparent,currentColor_4rem)]'
+const FADE_END = '[mask-image:linear-gradient(to_left,transparent,currentColor_4rem)]'
+const FADE_BOTH =
+  '[mask-image:linear-gradient(to_right,transparent,currentColor_4rem,currentColor_calc(100%-4rem),transparent)]'
+
 /** The rounds, newest in view: side by side they scroll sideways when they outgrow their room, stacked they do not. */
 export function Rounds({ task, animated }: { task: TaskView; animated: boolean }) {
   const strip = useRef<HTMLDivElement>(null)
@@ -174,7 +180,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
   }, [adviceStations, count, measure])
   const step = (direction: 1 | -1) => strip.current?.scrollBy({ left: direction * 184, behavior: 'smooth' })
   const place =
-    'col-span-3 col-start-1 row-start-3 flex min-w-0 items-start gap-1 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:shrink @min-[1100px]/board:grow-0'
+    'col-span-3 col-start-1 row-start-3 flex min-w-0 items-start gap-3 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:shrink @min-[1100px]/board:grow-0'
   if (count === 0)
     return (
       <div className={place}>
@@ -183,7 +189,8 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         </Text>
       </div>
     )
-  // both arrows stand while there is anywhere to go, so a step never changes the strip's width under the reader
+  // both arrows keep their place while there is anywhere to go, so a step never changes the strip's width under the
+  // reader; the one with nowhere to go is not drawn
   const scrolls = edges.earlier || edges.later
   return (
     <div className={place}>
@@ -191,7 +198,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         <Button
           variant='ghost'
           size='icon-xs'
-          className='mt-3.5'
+          className='mt-3.5 aria-disabled:invisible'
           aria-label='Earlier rounds'
           disabled={!edges.earlier}
           accessibleWhenDisabled
@@ -203,7 +210,13 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
       <div
         ref={strip}
         onScroll={measure}
-        className='-m-1.5 flex min-w-0 flex-col gap-2 overflow-x-auto p-1.5 [scrollbar-width:none]! @min-[700px]/board:flex-row @min-[700px]/board:gap-0 [&::-webkit-scrollbar]:hidden'
+        className={cn(
+          '-m-1.5 flex min-w-0 flex-col gap-2 overflow-x-auto p-1.5 [scrollbar-width:none]! @min-[700px]/board:flex-row @min-[700px]/board:gap-0 [&::-webkit-scrollbar]:hidden',
+          // the rounds fade out towards a side that holds more of them, never cut at a hard edge
+          edges.earlier && edges.later && FADE_BOTH,
+          edges.earlier && !edges.later && FADE_START,
+          !edges.earlier && edges.later && FADE_END
+        )}
         data-round-strip=''
       >
         {rounds.map((round, at) => {
@@ -224,7 +237,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         <Button
           variant='ghost'
           size='icon-xs'
-          className='mt-3.5'
+          className='mt-3.5 aria-disabled:invisible'
           aria-label='Later rounds'
           disabled={!edges.later}
           accessibleWhenDisabled
@@ -255,8 +268,8 @@ export function LineEnd({ task }: { task: TaskView }) {
   const budget = roundBudget(task)
   const state = task.prState ?? null
   return (
-    <div className='col-span-2 col-start-1 row-start-4 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:min-w-34 @min-[1100px]/board:flex-1 @min-[1100px]/board:flex-nowrap @min-[1100px]/board:items-start @min-[1100px]/board:gap-0'>
-      <div className='flex min-w-0 flex-col items-center @min-[1100px]/board:min-w-16 @min-[1100px]/board:flex-1'>
+    <div className='col-span-2 col-start-1 row-start-4 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:min-w-48 @min-[1100px]/board:flex-1 @min-[1100px]/board:flex-nowrap @min-[1100px]/board:items-start @min-[1100px]/board:gap-0'>
+      <div className='flex min-w-0 flex-col items-center @min-[1100px]/board:min-w-30 @min-[1100px]/board:flex-1'>
         <Wire
           done={prLanded(task)}
           // reaches over the pull request column's margin, to touch its tile
