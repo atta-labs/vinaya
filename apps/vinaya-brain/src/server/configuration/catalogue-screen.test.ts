@@ -8,13 +8,12 @@ import { createCatalogue, defineSetting } from '@attalabs/vinaya-settings'
 import { VINAYA_CATALOGUE } from '@harness/workflow/integration/config/catalogue-all'
 import { readVinayaSettings } from '@harness/workflow/integration/config-command'
 import { z } from 'zod'
-import type { ConfigurationAnswer, SettingValue } from './answer'
-import { createGitHubConfigReader, openTeamText, readingsOf } from './reading'
-import { configurationParts } from './settings'
+import { type ConfigurationAnswer, configurationParts, type SettingValue } from '@vinaya/configuration'
+import { createGitHubConfigReader, openTeamText, readingsOf } from '@vinaya/configuration/reading'
 
-const REPOSITORY = resolve(import.meta.dir, '../../..')
+const REPOSITORY = resolve(import.meta.dir, '../../../../..')
 
-// The two web apps' readers, named as the tests run: a package does not depend on an app that depends on it.
+// The two web apps' readers, named as the tests run: one app does not depend on the other.
 type Repository = { root: string; remote: { owner: string; repo: string } }
 type Fetching = { fetch: () => Promise<Response> }
 type Brain = {
@@ -164,7 +163,7 @@ describe('the public site', () => {
   })
 
   it('keeps no copy of a default beside the catalogue', () => {
-    const readings = readFileSync(join(import.meta.dir, 'readings.ts'), 'utf-8')
+    const readings = readFileSync(join(REPOSITORY, 'packages/configuration/src/readings.ts'), 'utf-8')
     expect(readings).not.toMatch(/FACTORY_DEFAULTS|\bDEFAULT_[A-Z_]+\b|\.default\s*\?\?|14_400_000|1_200_000|900_000/)
   })
 })

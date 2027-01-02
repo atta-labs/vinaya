@@ -100,14 +100,6 @@
       "preload": "scripts/test-no-log-token.ts"
     },
     {
-      "id": "configuration",
-      "owner": "@vinaya/configuration",
-      "kind": "workspace",
-      "dir": "packages/configuration",
-      "runner": "bun",
-      "preload": "scripts/test-no-log-token.ts"
-    },
-    {
       "id": "kernel",
       "owner": "@attalabs/harness",
       "kind": "workspace",
@@ -176,6 +168,10 @@
   ],
   "typeInputs": [
     {
+      "path": "packages/configuration",
+      "role": "The Configuration screen's React-free package (settings, answer types, reading of the configuration) with no tests of its own; the Brain's and the portal's configuration suites run its code"
+    },
+    {
       "path": "packages/mission-control",
       "role": "Mission Control's React-free data package (wire format, board picture, seat titles, mock engine) with no tests of its own; the Brain's suite runs its code through the components that import it"
     },
@@ -231,7 +227,6 @@
             "test-selection",
             "log-sdk",
             "vinaya-engine",
-            "configuration",
             "kernel",
             "process-vinaya",
             "repository",
@@ -260,7 +255,7 @@
       "readers": [
         {
           "kind": "code",
-          "tests": ["packages/configuration/src/catalogue-screen.test.ts"]
+          "tests": ["apps/vinaya-brain/src/server/configuration/catalogue-screen.test.ts"]
         }
       ],
       "reason": "The test loads the two web apps' setting readers from paths built as it runs, outside any static import, and reads their sources."
