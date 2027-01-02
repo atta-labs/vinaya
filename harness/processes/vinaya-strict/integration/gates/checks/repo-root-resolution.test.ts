@@ -11,8 +11,8 @@ import { coreCheckRegistry } from '@harness/workflow/checks/registry.js'
 import { packageRoot } from '../../../../../../apps/cli/src/lib/package-root.js'
 
 // Regression coverage for all three root
-// causes a live [principal] test-plan run found two layers deep in code this
-// PR's own diff didn't originally touch: `demo break` (and therefore any real
+// causes a live [principal] test-plan run found two layers deep in code the
+// original change didn't touch: `demo break` (and therefore any real
 // `npx vinaya check` an installed hook runs) failed once bundled, and leaked
 // THIS repo's own forge/tranche facts into whatever repo actually invoked it.
 
@@ -179,14 +179,14 @@ describe('RC3 — reader-resolvable-prose/retired-vocabulary are part of the ado
   it("unconfigured doctrineRoot resolves via resolveDoctrineRoot() (the package's own copy), not a cwd-relative literal — task vinaya-adopter-portability-v1 2, Issue #232", () => {
     // The pre-232 default was the bare literal of the retired doctrine-root name, cwd-relative —
     // permanently empty for every `vinaya init` adopter, none of whom ever
-    // gets a repo-relative retired doctrine root (settled by experiment, see this
-    // task's PR body). Spawning THIS repo's own dev source against an
+    // gets a repo-relative retired doctrine root (settled by experiment).
+    // Spawning THIS repo's own dev source against an
     // unrelated fixture cwd proves the new default is package-identity
     // resolved, not cwd-resolved: it's expected, not a leak, that it lands
     // on this monorepo's own real doctrine folder here — an installed adopter
     // copy runs from inside its OWN `node_modules/@attalabs/vinaya`, where
     // the identical resolution lands on that adopter's own bundled copy
-    // instead (proven separately by this task's real npm-install fixture,
+    // instead (proven separately by a real npm-install fixture,
     // not reproducible from dev source without a real package boundary).
     const root = initFixture('rc3-doctrine-root')
     try {
@@ -270,7 +270,7 @@ describe('RC2 — coherence/dispatch-readiness evaluate the CALLER’s repo, nev
     }
   }, 20_000)
 
-  // Correction 3: the identical chdir(REPO_ROOT) leak, missed by Correction 2,
+  // The identical chdir(REPO_ROOT) leak, missed by an earlier fix,
   // still live in check-doc-coverage.ts — this is the test that should have
   // existed there and would have caught it. Mirrors the coherence/
   // dispatch-readiness tests above exactly: a real fixture repo, a real

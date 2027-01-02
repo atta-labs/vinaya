@@ -2301,7 +2301,7 @@ function starterDocOwners(): string {
 // creation path in `harness/processes/vinaya-strict/thinking/planner/tools/open-issue.ts` instead. Metadata
 // is a `Record` keyed by every literal `LabelKey`, so a future addition to
 // `LABELS` fails to typecheck here until it is given a color + description —
-// the exact 6-of-16 gap this task closes cannot silently reopen.
+// so no label can silently ship without them.
 // ---------------------------------------------------------------------------
 type LabelMeta = { color: string; description: string }
 

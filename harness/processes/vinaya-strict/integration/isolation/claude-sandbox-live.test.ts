@@ -61,8 +61,7 @@ function tempDir(prefix: string): string {
  * actually occurs in production.
  *
  * Deliberately NOT in `apps/cli/tests/conformance/` as a standalone
- * hand-run script (this task's own surface is `apps/cli/tests/lib`, and
- * every surface file already existed when this task was cut) — instead
+ * hand-run script: it is
  * gated inline, behind an explicit opt-in environment variable, so `bun
  * test` never spends a real model call by default and this describe block
  * reports 0 fail (skipped, not run) on every host that does not set it,

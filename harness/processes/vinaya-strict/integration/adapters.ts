@@ -28,8 +28,7 @@
  * was verified live on the authoring host; the Codex CLI was not installed
  * there, so its adapter records the documented config format it targets and is
  * explicit (`verifiedLiveOnAuthoringHost: false`) that no `codex --version` was
- * captured — this task's PR body discloses the same, rather than inventing a
- * version the host could not confirm.
+ * captured, rather than inventing a version the host could not confirm.
  */
 
 import { ownVersion } from './artifacts.js'

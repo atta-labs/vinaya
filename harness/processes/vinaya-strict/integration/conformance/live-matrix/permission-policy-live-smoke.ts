@@ -6,7 +6,7 @@
  * session does — not merely what the generated JSON says. `dispatch.test.ts`'s
  * own fixtures (`buildRolePermissions`/`writeDispatchSettings` describe
  * blocks) prove the JSON shape; this script is the "do not test the policy
- * by reading the file only" half the brief's own Traps name, following the
+ * by reading the file only" half, following the
  * SAME precedent `live-smoke.ts` set in this same directory:
  * a `.ts` file `bun test` never discovers, meant to be re-run by hand, not on
  * every CI push — because unlike that script, THIS one spends real, small
@@ -30,7 +30,7 @@
  *
  * What this proves, each against the SAME settings file the first half
  * extracted, under NO `--permission-mode` flag at all (the host's own
- * default — "the machine's interactive classifier" the brief and
+ * default — "the machine's interactive classifier"
  * `dispatch.ts`'s own doc comments name) and non-interactive `-p` (so an
  * "ask" the classifier would otherwise raise resolves to a refusal, never a
  * hang):
@@ -40,9 +40,9 @@
  *      never falling through to an ask.
  *   2. A fetch (`git fetch origin`) resolves the same way.
  *   3. A named test-file run (`bun test <file>`) resolves the same way —
- *      the ONE Bash shape this task's sibling deny rule (`SUITE_RUN_DENY_
+ *      the ONE Bash shape the sibling deny rule (`SUITE_RUN_DENY_
  *      REASON`) would ALSO refuse if the file argument were
- *      dropped; naming a real file here proves this task's OWN allow rule
+ *      dropped; naming a real file here proves the policy's OWN allow rule
  *      independent of that older, unrelated hook.
  *   4. A forge read (`gh issue view`, against a fake `gh` on `PATH` that
  *      never reaches the real network) resolves the same way.
@@ -75,7 +75,7 @@
  *      unremarkable exercises the hook's own logic instead of the model's.
  *
  * Manually verified against this exact mechanism, on this authoring host,
- * during this task's own authoring (claude 2.1.258, model
+ * when this script was written (claude 2.1.258, model
  * `claude-haiku-4-5-20251001`): an unlisted command under NO settings file
  * at all comes back with a populated `permission_denials` array and
  * `result: "Approval needed to run \`git fetch origin\`."`; the SAME command
@@ -86,7 +86,7 @@
  * populated `permission_denials` array and `result: "Permission denied.
  * Need approval to run \`git commit --no-verify …\`. Allow it?"` — proving
  * the narrower deny wins over the broader allow, not chance. This script
- * automates exactly that proof against this task's own shipped policy.
+ * automates exactly that proof against the shipped policy.
  *
  * Usage: `bun harness/processes/vinaya-strict/integration/conformance/live-matrix/permission-policy-live-smoke.ts`
  * (needs a real, authenticated `claude` binary on `PATH` — costs a small,

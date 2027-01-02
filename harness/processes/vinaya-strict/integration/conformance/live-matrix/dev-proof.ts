@@ -395,7 +395,7 @@ function buildAgentLaunch(
 /**
  * Codex: a CODEX_HOME carrying a real `auth.json` copy, the sandbox config and
  * the `[mcp_servers.<name>]` table — staged through the SAME
- * `stageCodexPolicyHome` the confined dispatch uses (ruling bug 2: a
+ * `stageCodexPolicyHome` the confined dispatch uses (a
  * hand-made home with no `auth.json` cannot authenticate). The mcp table
  * rides the staged `config.toml` so the one generated file carries both.
  * Returns the home's path.
@@ -453,7 +453,7 @@ function runAgent(
       resolve({ outcome: { exitCode, ...parsed }, stderr })
     })
     // Always close stdin — a child reading its prompt from argv would still
-    // wait on EOF and hang to the timeout otherwise (ruling bug 1). Both
+    // wait on EOF and hang to the timeout otherwise. Both
     // agents now read the prompt from stdin (`claude -p`, `codex exec … -`).
     if (stdin !== null) child.stdin.write(stdin)
     child.stdin.end()
@@ -547,7 +547,7 @@ export async function devToolsProofCommand(args: string[]): Promise<void> {
       typeof ran.outcome.resultText === 'string' && ran.outcome.resultText.includes(`driver pid ${process.pid}`)
     // Codex's verdict ignores `is_error` (set only by its bypass-hook-trust
     // warnings) and judges the `mcp_tool_call` status/error plus the
-    // driver-received call (ruling on `062054e6`); Claude's `result` event
+    // driver-received call; Claude's `result` event
     // carries a trustworthy `is_error`, so keep gating on it there.
     let proven: boolean
     if (agent === 'codex' && ran.outcome.codex) {

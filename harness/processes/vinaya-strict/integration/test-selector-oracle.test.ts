@@ -357,8 +357,8 @@ describe('selectAffectedTestFiles replayed against the two recorded 2026-09-19 i
 // static `import` of any `src/` file), so reachability alone could never
 // reach it regardless of what changed — confirmed by grep: this file's own
 // import list is `node:child_process`/`node:fs`/`node:os`/`node:path`/
-// `node:url`/`bun:test` only. `alwaysRun` was the escape hatch this task's
-// own fix carried at the time, for a structurally different reason than
+// `node:url`/`bun:test` only. `alwaysRun` was the escape hatch the
+// fix carried at the time, for a structurally different reason than
 // log-callers (no edge existed to walk, rather than an edge that
 // deliberately isn't one) — and it explicitly escalated "a broader audit of
 // every CLI end-to-end test sharing this same blind spot" as out of its own
@@ -550,10 +550,10 @@ describe('Issue #702, O2 — the exact regression: a log-sink.ts-only change now
 })
 
 describe('Issue #702, O2 — every test file the Origin’s own grep identifies is now selected', () => {
-  // Re-run live, never special-cased by path (the retired doctrine-root trap for this task):
+  // Re-run live, never special-cased by path (the retired doctrine-root trap):
   // the same pattern the Origin's own grep used, so this test still passes
   // when a new spawning test is added tomorrow and still fails honestly if
-  // this task's own edge regresses.
+  // the spawn edge regresses.
   const ORIGIN_PATTERN =
     'Bun\\.spawn(Sync)?\\(\\[[^]]*[\'"]bun[\'"]|execFileSync\\([\'"]bun[\'"]|spawnSync\\([\'"]bun[\'"]'
 

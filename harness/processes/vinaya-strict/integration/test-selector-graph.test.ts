@@ -1172,7 +1172,7 @@ describe('a relative specifier written with an output extension resolves to its 
     }
   })
 
-  // The brief's own O1 fixture, on the REAL tree rather than a constructed one:
+  // The O1 fixture, on the REAL tree rather than a constructed one:
   // `apps/cli/tests/command-args.test.ts` imports `'../src/lib/command-args.js'`, and before
   // this resolution existed a change to `command-args.ts` selected nothing but the
   // always-run list.
@@ -1581,8 +1581,8 @@ describe('`import x = require(...)` degrades to the coarse edge under BOTH resol
 // The classifier's own unit tests (below) prove what `cliSpawnEdgeOf` decides
 // in isolation; the `selectAffectedTestFiles` suites after it prove how the
 // selector CONSUMES each outcome. Kept in this already-sharded file rather
-// than a new one — `apps/cli/tests/ci-shards/*.txt` is out of this task's
-// surface, and a new `*.test.ts` file needs a matching shard-list edit or CI
+// than a new one — `apps/cli/tests/ci-shards/*.txt` lists the shards,
+// and a new `*.test.ts` file needs a matching shard-list edit or CI
 // silently drops it (`ci-shards.test.ts`'s own purpose).
 describe('cliSpawnEdgeOf classifies a test file’s own spawn shapes (Issue #702, O1/O3)', () => {
   const ts = loadTypeScript(REPO_ROOT) as NonNullable<ReturnType<typeof loadTypeScript>>
