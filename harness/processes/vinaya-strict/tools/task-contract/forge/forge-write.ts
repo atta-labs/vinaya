@@ -1240,11 +1240,12 @@ const CONFIG_REFERENCE_FILES = [
   'harness/processes/vinaya-strict/integration/config-reference.ts',
   'harness/processes/vinaya-strict/integration/config/compose.ts'
 ]
-/** The modules the one composed configuration schema is built from: the kernel fragment, the ordered-shape helper, Vinaya's section and the composition. */
+/** The modules the one composed configuration schema is built from: the kernel fragment, the ordered-shape helper, Vinaya's schemas and section, and the composition. */
 const CONFIG_SCHEMA_SOURCE_FILES = [
   'harness/kernel/config/schema/config-schema.ts',
   'harness/kernel/config/schema/process-config-section.ts',
   'harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts',
+  'harness/processes/vinaya-strict/integration/config/vinaya-config-fragment.ts',
   'harness/processes/vinaya-strict/integration/config/compose.ts'
 ]
 /** The CLI binary an invocation in an Issue is written with. */

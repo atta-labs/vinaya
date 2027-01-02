@@ -74,6 +74,7 @@
  */
 
 import { isPrincipal, isWaiverLabelActorVerified, WAIVER_LABEL_REVIEW } from './task-contract/waiver-label'
+import { DEFAULT_RELEASE_ACTOR } from './task-contract/release-actor'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict,
@@ -796,7 +797,7 @@ export const CHANGESET_RELEASE_BRANCH = 'changeset-release/main'
  * author (the token's owner) and must set `releaseActor` in its
  * `vinaya.config.json`.
  */
-export const DEFAULT_RELEASE_ACTOR = 'github-actions[bot]'
+export { DEFAULT_RELEASE_ACTOR }
 
 /**
  * True only for the Changesets release PR. `branch` and `author` must both
