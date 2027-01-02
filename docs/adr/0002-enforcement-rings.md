@@ -33,4 +33,4 @@ Every new obligation must be written as a check that runs identically in two pla
 
 ## Where it is applied
 
-The ring model and every check behind it are listed in `aeg-root/enforcement.md`. Ring 0 runs through the hooks in `.vinaya/hooks` (`pre-commit`, `commit-msg`, `pre-push`). Ring 1 runs through `.github/workflows/vinaya-checks.yml` and `.github/workflows/vinaya-body-checks.yml`. Ring 2 runs through the scheduled jobs in `.github/workflows/vinaya-archivist.yml`. The `rings` block of `vinaya.config.json` holds the two opt-out flags, and `AGENTS.md` describes the rings for every adopter.
+The ring model and every check behind it are listed in `harness/processes/vinaya-strict/doctrine/enforcement.md`. Ring 0 runs through the hooks in `.vinaya/hooks` (`pre-commit`, `commit-msg`, `pre-push`). Ring 1 runs through `.github/workflows/vinaya-checks.yml` and `.github/workflows/vinaya-body-checks.yml`. Ring 2 runs through the scheduled jobs in `.github/workflows/vinaya-archivist.yml`. The `rings` block of `vinaya.config.json` holds the two opt-out flags, and `AGENTS.md` describes the rings for every adopter.

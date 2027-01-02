@@ -12,7 +12,7 @@ A status written down separately, in a file, an Issue field or a label, has to b
 
 ## Decision
 
-We will derive all live execution status from the forge's Issue, branch, pull-request, review and merge state, and never store it. A task is a forge Issue. There is no status field and no status label; labels carry only tier, blocked and input-needed markers. No file in the repository records progress.
+We will derive all live execution status from the forge's Issue, branch, pull-request, review and merge state, and never store it. A task is a forge Issue. There is no status field and no status label. The labels a task Issue or its pull request carries mark only what the forge cannot show by itself: the tranche it belongs to (`vinaya/tranche:<slug>`), its impact tier (`vinaya/tier:*`), its kind of change (`vinaya/type:*`), that it is blocked (`vinaya/blocked`) or deliberately unplanned (`vinaya/backlog`), who has to answer or correct something (`vinaya/needs:*`), a gate a Principal excused on the pull request (`vinaya/waiver:*`, `vinaya/override:docs`), an anomaly a person has to look at (`vinaya/incoherent`), and that the Issue was written from finished pair-programming work (`vinaya/vibe`). No file in the repository records progress.
 
 Anything that cannot be derived, such as a pending manual operation, is an ordinary open Issue that is closed when resolved.
 
@@ -31,4 +31,4 @@ Reading status needs forge access and costs forge queries, which a sandboxed age
 
 ## Where it is applied
 
-`aeg-root/skills/aeg/SKILL.md` states the rule and lists the session-start forge queries. `vinaya check` derives task status from the forge, and `vinaya task status` (`apps/cli/src/commands/task-status.ts`) reports a task's state from its Issue, branch and pull request. `AGENTS.md` tells every adopter that live task status is never written into a file.
+`harness/processes/vinaya-strict/doctrine/skills/vinaya/SKILL.md` states the rule and lists the session-start forge queries. `vinaya task status` (`apps/cli/src/commands/task-status.ts`) reports a task's state from its Issue, branch and pull request. `harness/processes/vinaya-strict/tools/task-contract/forge/labels.ts` holds the label vocabulary, and `harness/processes/vinaya-strict/doctrine/state-machine.md` says who applies each label. `AGENTS.md` tells every adopter that live task status is never written into a file.

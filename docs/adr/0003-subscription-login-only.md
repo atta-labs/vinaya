@@ -30,4 +30,4 @@ A vendor without a subscription login route cannot be dispatched unattended; tha
 
 ## Where it is applied
 
-`apps/cli/src/lib/dispatch.ts` refuses an unattended dispatch of an agent with no subscription login (`hasSubscriptionLogin`, `NO_SUBSCRIPTION_LOGIN_REASON`) and names a missing login with `missingSubscriptionLoginReason`. `apps/cli/src/lib/worker-boundary.ts` stages and checks the Codex subscription login for a confined run.
+`harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts` refuses a confined Codex dispatch that finds no subscription login, with a reason from `missingSubscriptionLoginReason`, and refuses an unattended Claude dispatch in container mode when the subscription token in `CLAUDE_CODE_OAUTH_TOKEN` is unset. `harness/kernel/adapters/agents/codex/auth.ts` stages the Codex subscription login for a run.
