@@ -74,3 +74,4 @@ apps/vinaya-portal/src/app/(site)/_components/hero-tiles/TilesStage.tsx  apps/vi
 apps/vinaya-portal/src/app/design-system/layout.tsx  apps/vinaya-portal/design/DESIGN.md
 apps/vinaya-portal/src/app/design-system/_components/shell/DesignSystemShell.tsx  apps/vinaya-portal/design/DESIGN.md
 apps/vinaya-portal/src/app/(site)/_components/loop-page/loop-kit.tsx  apps/vinaya-portal/design/DESIGN.md
+packages/settings/src/**  harness/kernel/config/settings.md

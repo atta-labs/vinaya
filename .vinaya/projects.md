@@ -24,6 +24,7 @@ is derived from the folder tree.
 | ui | `packages/ui` | `packages/ui/specs/` | (state tracked globally) |
 | cms | `packages/cms` | `packages/cms/specs/` | (state tracked globally) |
 | log-sdk | `packages/log-sdk` | `packages/log-sdk/specs/` | (state tracked globally) |
+| settings | `packages/settings` | `packages/settings/specs/` | (state tracked globally) |
 
 Each workspace package that is a work surface gets its own row, so a task's
 `Project:` names the package it actually touches rather than the repository
