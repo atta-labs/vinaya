@@ -1768,6 +1768,72 @@ describe('the package snapshot trigger reads pinned inputs', () => {
     ).toBe(false)
   })
 
+  const PROCESS = 'harness/processes/vinaya-strict'
+  const SHIPPED = JSON.stringify({
+    schema: 's',
+    schemaVersion: 1,
+    packages: {
+      '@x/pkg': {
+        dir: 'packages/pkg',
+        internalModules: [],
+        subpaths: {},
+        files: [
+          'dist/types/harness/kernel/loader.d.ts',
+          'dist/types/harness/kernel/view.d.ts',
+          'dist/vinaya-strict/executing/developer/doctrine.md',
+          'dist/vinaya-strict/process.yaml'
+        ]
+      }
+    }
+  })
+  const against = (path: string, head: string | null, base: string | null) =>
+    decide([path], head === null ? {} : { [path]: head }, base === null ? {} : { [path]: base }, SHIPPED)
+
+  test('trigger: a changed or removed file whose type file the snapshot lists starts the rebuild and is named', async () => {
+    for (const path of ['harness/kernel/loader.ts', 'harness/kernel/view.tsx']) {
+      for (const head of ['b', null]) {
+        expect(await against(path, head, 'a')).toEqual({
+          triggered: true,
+          reasons: [`${path}: its type file is shipped`]
+        })
+      }
+    }
+  })
+
+  test.each([
+    'harness/processes/vinaya-strict/checks/bin/check-new.ts',
+    'harness/processes/vinaya-strict/doctrine/new-page.md'
+  ])('trigger: adding or removing %s starts the rebuild', async (path) => {
+    expect((await against(path, 'a', null)).reasons).toEqual([`${path}: a harness file was added or removed`])
+    expect((await against(path, null, 'a')).triggered).toBe(true)
+  })
+
+  test('trigger: a changed program table starts the rebuild', async () => {
+    const path = `${PROCESS}/tools/programs.ts`
+    expect((await against(path, 'b', 'a')).reasons).toEqual([`${path}: the table of shipped programs changed`])
+  })
+
+  test.each([`${PROCESS}/executing/developer/new.test.ts`, `${PROCESS}/new.test.ts`])(
+    'trigger: adding or removing the test %s in a shipped folder starts the rebuild',
+    async (path) => {
+      expect((await against(path, 'a', null)).reasons).toEqual([
+        `${path}: a test was added to or removed from a shipped folder`
+      ])
+      expect((await against(path, null, 'a')).triggered).toBe(true)
+    }
+  )
+
+  test('trigger: an unlisted harness edit, an edited test and a test of an unshipped folder start nothing', async () => {
+    const quiet = { triggered: false, reasons: [] }
+    expect(await against('harness/kernel/other.ts', 'b', 'a')).toEqual(quiet)
+    expect(await against(`${PROCESS}/doctrine/page.md`, 'b', 'a')).toEqual(quiet)
+    expect(await against(`${PROCESS}/executing/developer/old.test.ts`, 'b', 'a')).toEqual(quiet)
+    for (const path of [`${PROCESS}/tools/new.test.ts`, 'harness/kernel/new.test.ts']) {
+      expect(await against(path, 'a', null)).toEqual(quiet)
+      expect(await against(path, null, 'a')).toEqual(quiet)
+    }
+  })
+
   test('the snapshot, the release group and an unreadable snapshot fire', async () => {
     expect((await decide(['scripts/package-compat/snapshot.json'])).triggered).toBe(true)
     expect((await decide(['.changeset/config.json'])).triggered).toBe(true)
