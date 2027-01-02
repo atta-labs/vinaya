@@ -22,6 +22,8 @@
       "council decide",
       "council send",
       "council advise",
+      "config list",
+      "config get",
       "lessons find",
       "lessons list",
       "lessons show",
@@ -50,6 +52,7 @@
     "human-command": [
       "src/commands/batch.ts",
       "src/commands/build.ts",
+      "src/commands/config.ts",
       "src/commands/doctor.ts",
       "src/commands/doctrine.ts",
       "src/commands/eject.ts",
@@ -103,6 +106,7 @@
     "ci-shard-lists": ["tests/ci-shards/"],
     "tests-and-fixtures": [
       "scripts/bundle-doctrine.test.ts",
+      "src/commands/config.test.ts",
       "src/commands/doctor-metering-io.test.ts",
       "tests/ci-shards.test.ts",
       "tests/cli-allowlist.test.ts",

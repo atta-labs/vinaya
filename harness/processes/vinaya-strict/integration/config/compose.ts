@@ -471,6 +471,12 @@ export const loadTrustAnchorConfigRead: (fetcher?: () => Promise<string>) => Pro
 
 export const fetchDefaultTrustAnchorConfig: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
 
+/** `fetchDefaultTrustAnchorConfig` for a caller that can wait: the same read, ended when it does not answer. */
+export const fetchDefaultTrustAnchorConfigAsync: () => Promise<string> = loader.fetchTrustAnchorConfigAsync
+
+/** The team's file `cwd` is under, never past the enclosing repository's root, or `null`. */
+export const findTeamConfigFile: (cwd: string) => string | null = loader.findLocalConfig
+
 /** A switch as it counts on this computer. `personal` says why the personal file holds off one the team has on. */
 export type SwitchReading = { on: boolean; personal?: string }
 

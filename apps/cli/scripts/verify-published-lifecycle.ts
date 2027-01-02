@@ -892,6 +892,25 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     }
   },
 
+  'config list': ({ bin, fixtureDir, homeDir }) => {
+    // Read only: the fixture has no forge repository, so the list says the default branch was not read and exits 0.
+    const r = run(bin, ['config', 'list'], fixtureDir, isolatedEnv(homeDir))
+    const ok = r.status === 0 && /rings\.ring2_asyncAudits/.test(r.stdout)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
+  'config get': ({ bin, fixtureDir, homeDir }) => {
+    const r = run(bin, ['config', 'get', 'rings.ring2_asyncAudits'], fixtureDir, isolatedEnv(homeDir))
+    const ok = r.status === 0 && /default\s+true/.test(r.stdout)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
   'council list': ({ bin, fixtureDir, homeDir }) => {
     // Read only: under the scratch `HOME` no proposal is stored, so the command says so and exits 0.
     const r = run(bin, ['council', 'list'], fixtureDir, isolatedEnv(homeDir))
@@ -1274,6 +1293,8 @@ export const RUN_ORDER = [
   'brain',
   'vinaya-log-emit',
   'vinaya-sync',
+  'config list',
+  'config get',
   'doctor',
   'stats',
   'findings',
