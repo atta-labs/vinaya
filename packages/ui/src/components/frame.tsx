@@ -91,7 +91,7 @@ export function FrameSurface({
   className,
   children
 }: {
-  /** No material, for a surface on a `textured` frame. */
+  /** No material, for a surface on a `textured` frame: drawn as a card is, with its fill and its line. */
   plain?: boolean
   /** A line round the surface in the dark scheme, where its own fill barely parts it from the frame behind it. */
   edged?: boolean
@@ -104,7 +104,7 @@ export function FrameSurface({
       data-texture={plain ? undefined : CONTAINER_MATERIAL}
       className={cn(
         'rounded-xl',
-        plain ? 'bg-background' : textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
+        plain ? 'border bg-card text-card-foreground' : textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
         edged && 'dark:border dark:border-muted-foreground/30',
         className
       )}
