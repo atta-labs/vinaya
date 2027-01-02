@@ -304,6 +304,7 @@ import {
   type ResumeDeps,
   type RulingWatch
 } from './run-lifecycle'
+import { createLimitReadings, liveLimitReadings, type LimitReadings, type LimitReadingsOptions } from './limit-readings'
 import {
   conflictReentryEvent,
   createDriverExitRecorder,
@@ -1349,6 +1350,25 @@ export function withReviewerWorkingDirectory(
   }
 }
 
+/** Reads each role launch's subscription limits for its seat and round; a run with no readings is left as it is. */
+function withLimitReadings(
+  spawnFn: SpawnFn,
+  readings: LimitReadings | undefined,
+  generatedRoot: string,
+  round: () => number
+): SpawnFn {
+  if (readings === undefined) return spawnFn
+  const roots = {
+    developer: join(generatedRoot, 'developer'),
+    'code-reviewer': join(generatedRoot, 'code-reviewer'),
+    security: join(generatedRoot, 'security-reviewer')
+  } as const
+  return readings.watch(spawnFn, (args, env) => {
+    const seat = launchRoleOf(roots, args, env)
+    return seat === undefined ? undefined : { seat, round: round() }
+  })
+}
+
 /**
  * Builds the renderer for one agent launch from the vendor and the directory the launch runs in; `observe` takes the
  * steps the stream shows, to record them under the launch's agent turn.
@@ -2312,6 +2332,8 @@ export interface EngineRunOptions {
   /** Told every Engine event, unaltered, before the trace and the Log see it. */
   observe?: (event: NodeLifecycle) => void
   spawnFn?: SpawnFn
+  /** Saves the subscription limits of the run's agents on this computer; absent, none is read or asked for. */
+  limitReadings?: LimitReadingsOptions
   control?: RunControl
   out?: (line: string) => void
   execPath?: string
@@ -2593,12 +2615,15 @@ export async function runEngine(options: EngineRunOptions): Promise<EngineRunRes
   if (saved.host === undefined) process.env.VINAYA_HOST = 'loop'
   delete process.env.VINAYA_PR
   const sweeping = startSweep(options)
+  const readings = startLimitReadings(options)
   let stopped = false
   try {
-    return await runEngineLegs(options, () => {
+    return await runEngineLegs(options, readings, () => {
       stopped = true
     })
   } finally {
+    // Every agent has ended by now: a question still open is stopped, never waited for.
+    readings?.close()
     // A stopped run ends now: the process's exit cuts the unfinished sweep, and a later run does what it left.
     if (!stopped) await sweeping
     for (const [key, value] of [
@@ -2610,6 +2635,19 @@ export async function runEngine(options: EngineRunOptions): Promise<EngineRunRes
       else process.env[key] = value
     }
   }
+}
+
+/** The run's limit readings, saved under its runtime folder; none when the run was given no way to read them. */
+function startLimitReadings(options: EngineRunOptions): LimitReadings | undefined {
+  if (options.limitReadings === undefined) return undefined
+  const logPath = loopLogPathFor(null, options.args.task, options.runtimeDir)
+  return createLimitReadings({
+    options: options.limitReadings,
+    runtimeDir: options.runtimeDir,
+    task: options.args.task,
+    run: options.sink.runId ?? options.loopId,
+    log: (line) => appendLoopLogLine(logPath, `${new Date().toISOString()}  ${line}`)
+  })
 }
 
 /** Starts the run's sweep without waiting for it. The returned promise never rejects: a failure is a driver-log line. */
@@ -2635,7 +2673,11 @@ function startSweep(options: EngineRunOptions): Promise<void> {
  * Runs the task's legs. The host is closed and the sink drained on every way out. `onStopped` is told when the legs'
  * own signal handler stops the run.
  */
-async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): Promise<EngineRunResult> {
+async function runEngineLegs(
+  options: EngineRunOptions,
+  readings: LimitReadings | undefined,
+  onStopped: () => void
+): Promise<EngineRunResult> {
   continuationFlow(options.runtimeDir, options.args.task, options.process.flowKey)
   if (options.process.flowKey === 'v2') await sweepReadyGateRuns()
   const out = options.out ?? ((line: string) => process.stdout.write(`${line}\n`))
@@ -3851,10 +3893,16 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
                     withDispatchUsage(
                       withUsageLimitWatch(
                         // Innermost of all, so each capability is bound to the very process a launch spawned.
-                        withDispatchCapabilities(
-                          withAgentTurnMemoBypass(reaper.spawnFn),
+                        // The limit readings only listen to that same process.
+                        withLimitReadings(
+                          withDispatchCapabilities(
+                            withAgentTurnMemoBypass(reaper.spawnFn),
+                            join(runDir, 'generated'),
+                            roleDispatches
+                          ),
+                          readings,
                           join(runDir, 'generated'),
-                          roleDispatches
+                          () => options.taskInput?.reviewRound?.() ?? 1
                         ),
                         args.agent,
                         onUsageLimit,
@@ -6608,6 +6656,7 @@ async function runLive(
     allowLocalPorts: readTrustedAgentLocalPorts(),
     packageServers: readTrustedAgentPackageServers(),
     sweepTasks: liveSweepTasks,
+    limitReadings: liveLimitReadings(args.agent),
     lifecycle: {
       ...(opts.source ? { source: opts.source } : {}),
       ...(opts.supervised ? { supervised: opts.supervised } : {}),
