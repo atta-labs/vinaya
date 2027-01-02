@@ -11,6 +11,11 @@
  * server, the same discipline `log-webhook-drain.test.ts` uses.
  */
 
+import {
+  defaultBranchSettingsFrom,
+  settingsFrom,
+  type UntrustedSettings
+} from '@harness/kernel/config/loader/config-provider.js'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -167,8 +172,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('falls back to the default folder when logs is unconfigured', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: null,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom(null),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -179,8 +184,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('O6: a staged VINAYA_LOG_SPOOL_DIR wins over everything — a confined dispatch spools there, the driver delivers after', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { url: 'https://logs.example.com' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { url: 'https://logs.example.com' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { url: 'https://logs.example.com' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({ logs: { url: 'https://logs.example.com' } } as VinayaConfig),
         unattended: true,
         env: { VINAYA_LOG_SPOOL_DIR: '/scratch/log-spool', GITHUB_ACTIONS: 'true' },
         defaultFolder: DEFAULT_FOLDER
@@ -191,8 +196,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('O6: an empty VINAYA_LOG_SPOOL_DIR is ignored — normal resolution continues', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: null,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom(null),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: { VINAYA_LOG_SPOOL_DIR: '  ' },
         defaultFolder: DEFAULT_FOLDER
@@ -203,8 +208,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('honours a configured folder for an attended caller, unchecked', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -215,8 +220,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('falls back to the default folder for an UNATTENDED caller when the default branch disagrees', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -227,8 +232,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('honours a configured folder for an unattended caller when the default branch declares the identical one', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -239,8 +244,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it("honours the default branch's own folder for an unattended caller even when the working tree declares no `logs` setting at all (round-3 security review, HIGH: a PR that deletes its local declaration must not silently evade the org's configured destination)", () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: null,
-        trustAnchorConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
+        localSettings: settingsFrom(null),
+        trustAnchorSettings: defaultBranchSettingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -251,10 +256,10 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it("honours the default branch's own server destination the same way, with header substitution applied, when the working tree declares nothing", () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: null,
-        trustAnchorConfig: {
+        localSettings: settingsFrom(null),
+        trustAnchorSettings: defaultBranchSettingsFrom({
           logs: { url: 'https://example.com/ingest', headers: { authorization: 'Bearer ${T}' } }
-        } as VinayaConfig,
+        } as VinayaConfig),
         unattended: true,
         env: { T: 'xyz' },
         defaultFolder: DEFAULT_FOLDER
@@ -265,10 +270,10 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('resolves a server destination for an attended caller, with header substitution applied', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: {
+        localSettings: settingsFrom({
           logs: { url: 'https://example.com/ingest', headers: { authorization: 'Bearer ${T}' } }
-        } as VinayaConfig,
-        trustAnchorConfig: null,
+        } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: { T: 'xyz' },
         defaultFolder: DEFAULT_FOLDER
@@ -277,13 +282,13 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   })
 
   it('an unattended caller never honours a working-tree server destination the default branch does not also declare — falls back to the default folder, never a partial/unrouted server attempt, and names why (O2)', () => {
-    // `trustAnchorConfig: null` — the default branch config could not be read at
+    // `trustAnchorSettings: null` — the default branch config could not be read at
     // all (offline/unauthenticated `gh`, or no file there), so the fallback is
     // `anchor-unreadable`, carrying the url it could not confirm.
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { url: 'https://attacker.example.com/ingest' } } as VinayaConfig,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({ logs: { url: 'https://attacker.example.com/ingest' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -298,8 +303,10 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('an unattended caller whose default branch WAS read but declares a different url falls back with an anchor-mismatch reason (O2)', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { url: 'https://attacker.example.com/ingest' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { url: 'https://trusted.example.com/ingest' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { url: 'https://attacker.example.com/ingest' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
+          logs: { url: 'https://trusted.example.com/ingest' }
+        } as VinayaConfig),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -314,12 +321,12 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('an unattended caller whose working-tree url the default branch DOES declare gets the server, no fallback reason (O1: the Mac delivers once the anchor is read)', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: {
+        localSettings: settingsFrom({
           logs: { url: 'https://trusted.example.com/ingest', headers: { authorization: 'Bearer ${T}' } }
-        } as VinayaConfig,
-        trustAnchorConfig: {
+        } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
           logs: { url: 'https://trusted.example.com/ingest', headers: { authorization: 'Bearer ${T}' } }
-        } as VinayaConfig,
+        } as VinayaConfig),
         unattended: true,
         env: { T: 'xyz' },
         defaultFolder: DEFAULT_FOLDER
@@ -330,8 +337,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('an unattended caller whose working tree declares a FOLDER the anchor disagrees with falls back silently — no server was configured, so there is no "server not used" to name', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { folder: '/other/logs' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({ logs: { folder: '/other/logs' } } as VinayaConfig),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER
@@ -342,8 +349,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('refuses a folder inside the repository — for an ATTENDED caller too, mirroring resolveRuntimeDir’s isInsideRepo rule', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/repo/.worktrees/task/5/logs' } } as VinayaConfig,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({ logs: { folder: '/repo/.worktrees/task/5/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: {},
         defaultFolder: DEFAULT_FOLDER,
@@ -355,8 +362,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('refuses a folder that IS the repository root, not just a subpath', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/repo' } } as VinayaConfig,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({ logs: { folder: '/repo' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: true,
         env: {},
         defaultFolder: DEFAULT_FOLDER,
@@ -368,8 +375,8 @@ describe('resolveLogDestinationFrom (pure) — who is allowed to name the destin
   it('honours a folder outside the repository, unaffected by the inside-repo refusal', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: false,
         env: {},
         defaultFolder: DEFAULT_FOLDER,
@@ -455,8 +462,8 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it('records nothing when no server destination is configured at all', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: null,
-        trustAnchorConfig: null,
+        localSettings: settingsFrom(null),
+        trustAnchorSettings: defaultBranchSettingsFrom(null),
         unattended: true,
         env: CI_ENV,
         defaultFolder: DEFAULT_FOLDER
@@ -470,8 +477,8 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it('records nothing when the working tree configures a folder — CI never honours a folder, credentialed or not', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { folder: '/srv/logs' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({ logs: { folder: '/srv/logs' } } as VinayaConfig),
         unattended: true,
         env: CI_ENV,
         defaultFolder: DEFAULT_FOLDER
@@ -485,12 +492,12 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it('delivers live to the configured server when the credential is present (a same-repository or default-branch run)', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: {
+        localSettings: settingsFrom({
           logs: { url: 'https://ingest.example.com/vinaya', headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' } }
-        } as VinayaConfig,
-        trustAnchorConfig: {
+        } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
           logs: { url: 'https://ingest.example.com/vinaya', headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' } }
-        } as VinayaConfig,
+        } as VinayaConfig),
         unattended: true,
         env: { ...CI_ENV, VINAYA_LOG_TOKEN: 'real-token' },
         defaultFolder: DEFAULT_FOLDER
@@ -505,12 +512,12 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it('records nothing, naming the missing credential, when the referenced env var is empty — a fork pull request withheld the secret', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: {
+        localSettings: settingsFrom({
           logs: { url: 'https://ingest.example.com/vinaya', headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' } }
-        } as VinayaConfig,
-        trustAnchorConfig: {
+        } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
           logs: { url: 'https://ingest.example.com/vinaya', headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' } }
-        } as VinayaConfig,
+        } as VinayaConfig),
         unattended: true,
         // GitHub Actions sets a secret-backed env var to '' for a fork PR —
         // the variable is present, its value is withheld.
@@ -527,12 +534,12 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it('records nothing, naming the missing credential, when the referenced env var is entirely absent', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: {
+        localSettings: settingsFrom({
           logs: { url: 'https://ingest.example.com/vinaya', headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' } }
-        } as VinayaConfig,
-        trustAnchorConfig: {
+        } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
           logs: { url: 'https://ingest.example.com/vinaya', headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' } }
-        } as VinayaConfig,
+        } as VinayaConfig),
         unattended: true,
         env: CI_ENV,
         defaultFolder: DEFAULT_FOLDER
@@ -547,8 +554,10 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it('delivers without a credential check when the destination declares no headers at all — nothing to be missing', () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { url: 'https://ingest.example.com/vinaya' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { url: 'https://ingest.example.com/vinaya' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { url: 'https://ingest.example.com/vinaya' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
+          logs: { url: 'https://ingest.example.com/vinaya' }
+        } as VinayaConfig),
         unattended: true,
         env: CI_ENV,
         defaultFolder: DEFAULT_FOLDER
@@ -559,8 +568,10 @@ describe('resolveLogDestinationFrom — CI never falls back to a folder (O3)', (
   it("a fork PR cannot redirect CI delivery by editing its own diff's logs.url — the trust-anchor gate still applies, so an unmatched working-tree url falls through to 'no server configured', never the attacker's own endpoint", () => {
     expect(
       resolveLogDestinationFrom({
-        localConfig: { logs: { url: 'https://attacker.example.com/ingest' } } as VinayaConfig,
-        trustAnchorConfig: { logs: { url: 'https://ingest.example.com/vinaya' } } as VinayaConfig,
+        localSettings: settingsFrom({ logs: { url: 'https://attacker.example.com/ingest' } } as VinayaConfig),
+        trustAnchorSettings: defaultBranchSettingsFrom({
+          logs: { url: 'https://ingest.example.com/vinaya' }
+        } as VinayaConfig),
         unattended: true,
         env: { ...CI_ENV, VINAYA_LOG_TOKEN: 'real-token' },
         defaultFolder: DEFAULT_FOLDER
@@ -1089,11 +1100,11 @@ describe('drainLogSpool (O6) — the driver delivers a confined dispatch spool a
 
 describe('createTrustAnchorCache — a missed read is retried, an answer is kept', () => {
   const URL = 'https://logs.example.com/ingest'
-  const LOCAL = { logs: { url: URL } } as VinayaConfig
+  const LOCAL = settingsFrom({ logs: { url: URL } })
   const BOUNDS = { retryIntervalMs: 1000, maxRetries: 3 }
 
   /** A cache over a scripted read and a hand-moved clock; `reads` counts the reads it started. */
-  function scripted(answers: Array<VinayaConfig | null>): {
+  function scripted(answers: Array<UntrustedSettings | null>): {
     cache: ReturnType<typeof createTrustAnchorCache>
     reads: () => number
     advance: (ms: number) => void
@@ -1108,8 +1119,14 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
     return { cache, reads: () => reads, advance: (ms) => (clock += ms) }
   }
 
-  const decide = (trustAnchorConfig: VinayaConfig | null, env: NodeJS.ProcessEnv = {}, unattended = true) =>
-    resolveLogDestinationFrom({ localConfig: LOCAL, trustAnchorConfig, unattended, env, defaultFolder: DEFAULT_FOLDER })
+  const decide = (trustAnchorSettings: UntrustedSettings | null, env: NodeJS.ProcessEnv = {}, unattended = true) =>
+    resolveLogDestinationFrom({
+      localSettings: LOCAL,
+      trustAnchorSettings,
+      unattended,
+      env,
+      defaultFolder: DEFAULT_FOLDER
+    })
 
   it('a null read followed by a matching one switches the destination to the server', async () => {
     const { cache, reads, advance } = scripted([null, LOCAL])
@@ -1147,7 +1164,7 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
   })
 
   it('a read in flight is shared, and each repository keeps its own retries', async () => {
-    let release: (value: VinayaConfig | null) => void = () => {}
+    let release: (value: UntrustedSettings | null) => void = () => {}
     let reads = 0
     const cache = createTrustAnchorCache(
       () => {
@@ -1190,7 +1207,7 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
   })
 
   it('a retried read naming a different url, or none, resolves as before; so do an attended and a CI caller', async () => {
-    const { cache, advance } = scripted([null, { logs: { url: 'https://other.example.com/ingest' } } as VinayaConfig])
+    const { cache, advance } = scripted([null, settingsFrom({ logs: { url: 'https://other.example.com/ingest' } })])
     await cache.get('/repo')
     advance(BOUNDS.retryIntervalMs)
     expect(decide(await cache.get('/repo'))).toEqual({
@@ -1198,7 +1215,7 @@ describe('createTrustAnchorCache — a missed read is retried, an answer is kept
       folder: DEFAULT_FOLDER,
       fallbackReason: { kind: 'anchor-mismatch', intendedUrl: URL }
     })
-    expect(decide({} as VinayaConfig)).toEqual({
+    expect(decide(settingsFrom({}))).toEqual({
       kind: 'folder',
       folder: DEFAULT_FOLDER,
       fallbackReason: { kind: 'anchor-mismatch', intendedUrl: URL }

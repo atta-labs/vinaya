@@ -47,7 +47,14 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { CONTROL_AREA_DIRNAME, mkdirNoSymlinks } from './connectors/checkpoint/control-store/index'
-import { configProvider, type ProvidedConfig } from './config/loader/config-provider.js'
+import {
+  configProvider,
+  loadDefaultBranchSettings,
+  loadDefaultBranchSettingsAsync,
+  loadSettings,
+  runtimeDirOf,
+  type UntrustedSettings
+} from './config/loader/config-provider.js'
 import { resolveRuntimeDirSetting, resolveTrustAnchorRuntimeDir } from './config/schema/config-schema.js'
 
 /** The repository a run belongs to, or `null` when it could not be resolved. */
@@ -166,7 +173,7 @@ export function defaultRuntimeDir(repo: RunPathsRepo, home: string = configProvi
  *     request cannot redirect the driver's own files by editing its own
  *     diff.
  *
- * An unattended caller that passes no `trustAnchorConfig` at all gets the
+ * An unattended caller that passes no `trustAnchorSettings` at all gets the
  * default — fail-closed, never "trust the local file because the anchor was
  * unavailable."
  *
@@ -180,17 +187,18 @@ export function defaultRuntimeDir(repo: RunPathsRepo, home: string = configProvi
  */
 export function resolveRuntimeDir(input: {
   repo: RunPathsRepo
-  localConfig: ProvidedConfig | null
-  trustAnchorConfig?: ProvidedConfig | null
+  localSettings: UntrustedSettings
+  trustAnchorSettings?: UntrustedSettings | null
   unattended: boolean
   home?: string
   repoRoot?: string | null
 }): string {
-  const local = resolveRuntimeDirSetting(input.localConfig)
+  const local = resolveRuntimeDirSetting(runtimeDirOf(input.localSettings))
   if (local === null) return defaultRuntimeDir(input.repo, input.home)
   if (isInsideRepo(local, input.repoRoot)) return defaultRuntimeDir(input.repo, input.home)
   if (!input.unattended) return local
-  const anchored = resolveTrustAnchorRuntimeDir(local, input.trustAnchorConfig ?? null)
+  const branch = input.trustAnchorSettings ? runtimeDirOf(input.trustAnchorSettings) : null
+  const anchored = resolveTrustAnchorRuntimeDir(local, branch)
   return anchored ?? defaultRuntimeDir(input.repo, input.home)
 }
 
@@ -401,7 +409,7 @@ export async function runtimeDirForRepoAsync(repo: RunPathsRepo): Promise<string
   const value = resolveRuntimeDir({
     repo,
     ...inputs.base,
-    trustAnchorConfig: inputs.needsAnchor ? await configProvider().loadTrustAnchorConfigAsync() : null
+    trustAnchorSettings: inputs.needsAnchor ? await loadDefaultBranchSettingsAsync() : null
   })
   memoized = { key, value }
   return value
@@ -413,7 +421,7 @@ function resolveRuntimeDirUncached(repo: RunPathsRepo): string {
   return resolveRuntimeDir({
     repo,
     ...inputs.base,
-    trustAnchorConfig: inputs.needsAnchor ? configProvider().loadTrustAnchorConfig() : null
+    trustAnchorSettings: inputs.needsAnchor ? loadDefaultBranchSettings() : null
   })
 }
 
@@ -427,17 +435,17 @@ function resolveRuntimeDirUncached(repo: RunPathsRepo): string {
 function runtimeDirInputs():
   | string
   | {
-      base: { localConfig: ProvidedConfig | null; unattended: boolean; repoRoot: string | null }
+      base: { localSettings: UntrustedSettings; unattended: boolean; repoRoot: string | null }
       needsAnchor: boolean
     } {
   const handedDown = process.env[RUNTIME_DIR_ENV_KEY]
   if (handedDown) return handedDown
 
-  const localConfig = configProvider().loadConfig()
+  const localSettings = loadSettings()
   const unattended = isUnattendedProcess()
   return {
-    base: { localConfig, unattended, repoRoot: repoRootSync() },
-    needsAnchor: unattended && resolveRuntimeDirSetting(localConfig) !== null
+    base: { localSettings, unattended, repoRoot: repoRootSync() },
+    needsAnchor: unattended && resolveRuntimeDirSetting(runtimeDirOf(localSettings)) !== null
   }
 }
 

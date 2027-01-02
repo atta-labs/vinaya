@@ -132,6 +132,7 @@ import {
 import { resolveLogsReadHeadersFor } from '@harness/kernel/config/schema/config-schema.js'
 import { statsUrlFrom } from '@harness/kernel/log/client/log-sync-server-source.js'
 import { resolveOtlpAddress } from '@harness/kernel/log/otlp-address.js'
+import { defaultBranchSettingsFrom, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { isUnattendedProcess, repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import {
   branchProtectionConfigured,
@@ -227,7 +228,12 @@ export function otlpAddressTargetFrom(input: {
   unattended: boolean
   env: NodeJS.ProcessEnv
 }): OtlpAddressTarget {
-  const decision = resolveOtlpAddress(input)
+  const decision = resolveOtlpAddress({
+    localSettings: settingsFrom(input.localConfig),
+    trustAnchorSettings: defaultBranchSettingsFrom(input.trustAnchorConfig),
+    unattended: input.unattended,
+    env: input.env
+  })
   const anchored = input.unattended || Boolean(input.env.GITHUB_ACTIONS || input.env.CI)
   const logs = (anchored ? input.trustAnchorConfig : input.localConfig)?.logs
   const headers = logs ? logs.otlp?.headers : undefined
@@ -311,7 +317,11 @@ export function logDestinationTargetFrom(input: {
   repoRoot?: string | null
 }): LogDestinationTarget {
   return {
-    destination: resolveLogDestinationFrom(input),
+    destination: resolveLogDestinationFrom({
+      ...input,
+      localSettings: settingsFrom(input.localConfig),
+      trustAnchorSettings: defaultBranchSettingsFrom(input.trustAnchorConfig)
+    }),
     credentialVars: credentialVarNames([
       resolveLogsSetting(input.localConfig),
       resolveLogsSetting(input.trustAnchorConfig)
@@ -1176,7 +1186,7 @@ function diagnoseEnvDeclarations(repoRoot: string, config: VinayaConfig | null):
   // linting it would diagnose a spec that cannot execute (a review
   // finding). Paths are re-rooted for config-sourced specs only — a core
   // spec's `run` is already absolute.
-  const resolved = resolveChecks(installedCheckRegistry(), config?.checks).resolved
+  const resolved = resolveChecks(installedCheckRegistry(), settingsFrom(config)).resolved
   const specs: CheckSpec[] = resolved.map((entry) =>
     entry.source === 'config' ? { ...entry.spec, run: join(repoRoot, entry.spec.run) } : entry.spec
   )
@@ -1212,7 +1222,7 @@ function diagnoseEnvDeclarations(repoRoot: string, config: VinayaConfig | null):
 // diagnostic keeps between this file and `check.ts` via `lib/env-lint.ts`.
 // ---------------------------------------------------------------------------
 function diagnoseCheckClassification(config: VinayaConfig | null): Finding[] {
-  const classification = resolveChecks(installedCheckRegistry(), config?.checks)
+  const classification = resolveChecks(installedCheckRegistry(), settingsFrom(config))
   const findings: Finding[] = []
   for (const entry of classification.resolved) {
     if (entry.state === 'overridden')

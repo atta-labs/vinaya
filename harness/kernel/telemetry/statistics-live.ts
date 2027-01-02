@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { connect, repoSegment } from '@attalabs/vinaya-log-sdk/writer'
 import { sendLocalCopy } from '@attalabs/vinaya-log-sdk/sender'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
+import { loadSettings } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
 import { resolveLocalCopySettings } from '@harness/kernel/log/local-copy-writer.js'
 import { processLocalCopyPlace, resolveProcessOtlpAddress } from '@harness/kernel/log/log-sink.js'
@@ -50,7 +50,7 @@ export async function resolveStatsPlace(env: NodeJS.ProcessEnv = process.env): P
   const repo = await resolveRepo(undefined, { quiet: true })
   const repository = repo === null ? undefined : `${repo.owner}/${repo.repo}`
   const runtimeDir = await runtimeDirForRepoAsync(repo)
-  const config = configProvider().loadConfig()
+  const settings = loadSettings()
   const root = repoRootSync() ?? process.cwd()
   const copy = resolveLocalCopySettings(
     { home: homedir(), cwd: root, handedRuntimeDir: env[RUNTIME_DIR_ENV_KEY], unattended: false },
@@ -58,14 +58,14 @@ export async function resolveStatsPlace(env: NodeJS.ProcessEnv = process.env): P
   )
   const base = copy?.folder ?? join(runtimeDir, 'logs')
   const folder = join(physicalPath(resolve(base)), repoSegment(repository))
-  const logs = config?.logs || undefined
-  const address = logs?.otlp?.url
+  const address = settings.get('logs.otlp.url') as string | undefined
+  const readHeaders = settings.get('logs.readHeaders') as Record<string, string> | undefined
   return {
     folder,
     storeDir: statisticsStoreDir(runtimeDir),
     repoRoot: root,
     ...(repository === undefined ? {} : { repository }),
-    ...(address === undefined ? {} : { server: { recordsUrl: recordsUrlOf(address), readHeaders: logs?.readHeaders } })
+    ...(address === undefined ? {} : { server: { recordsUrl: recordsUrlOf(address), readHeaders } })
   }
 }
 
@@ -77,7 +77,7 @@ export async function resolveStatsPlace(env: NodeJS.ProcessEnv = process.env): P
 export async function sendSweptEnds(repository: string, env: NodeJS.ProcessEnv): Promise<string> {
   const place = processLocalCopyPlace(repository)
   if (place === undefined) return 'not sent: recording is off'
-  const address = await resolveProcessOtlpAddress({ readConfig: () => configProvider().loadConfig(), env: () => env })
+  const address = await resolveProcessOtlpAddress({ readSettings: loadSettings, env: () => env })
   if (address.kind !== 'address') return `not sent: ${address.reason}`
   const report = await sendLocalCopy({
     folder: place.folder,

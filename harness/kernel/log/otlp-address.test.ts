@@ -1,3 +1,4 @@
+import { defaultBranchSettingsFrom, settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,8 +7,10 @@ import { resolveOtlpAddress } from './otlp-address.js'
 const url = 'https://collector.example'
 const anchor = 'https://default.example'
 const settings = {
-  localConfig: { logs: { otlp: { url } } },
-  trustAnchorConfig: { logs: { otlp: { url: anchor, headers: { authorization: 'Bearer ${TOKEN}' } } } },
+  localSettings: settingsFrom({ logs: { otlp: { url } } }),
+  trustAnchorSettings: defaultBranchSettingsFrom({
+    logs: { otlp: { url: anchor, headers: { authorization: 'Bearer ${TOKEN}' } } }
+  }),
   env: {},
   unattended: false
 }
@@ -19,14 +22,18 @@ test('interactive callers use working settings and unattended callers use the de
     url: anchor,
     headers: { authorization: 'Bearer value' }
   })
-  expect(resolveOtlpAddress({ ...settings, unattended: true, trustAnchorConfig: {} })).toEqual({
+  expect(
+    resolveOtlpAddress({ ...settings, unattended: true, trustAnchorSettings: defaultBranchSettingsFrom({}) })
+  ).toEqual({
     kind: 'none',
     reason: 'default branch has no logs.otlp address'
   })
 })
 
 test('unreadable default branch settings answer with the reason alone', () => {
-  expect(resolveOtlpAddress({ ...settings, unattended: true, trustAnchorConfig: null })).toEqual({
+  expect(
+    resolveOtlpAddress({ ...settings, unattended: true, trustAnchorSettings: defaultBranchSettingsFrom(null) })
+  ).toEqual({
     kind: 'none',
     reason: 'default branch settings unavailable'
   })
@@ -37,18 +44,22 @@ test('CI needs its credentials and a server address alone never resolves', () =>
     kind: 'none',
     reason: expect.stringContaining('credential')
   })
-  expect(resolveOtlpAddress({ ...settings, localConfig: { logs: { url } } })).toMatchObject({ kind: 'none' })
+  expect(resolveOtlpAddress({ ...settings, localSettings: settingsFrom({ logs: { url } }) })).toMatchObject({
+    kind: 'none'
+  })
 })
 
 test('an address whose credential variable is unset never resolves, so nothing is posted unauthenticated', () => {
   const withCredential = { logs: { otlp: { url, headers: { authorization: 'Bearer ${TOKEN}' } } } }
   for (const env of [{}, { TOKEN: '' }]) {
-    expect(resolveOtlpAddress({ ...settings, localConfig: withCredential, env })).toEqual({
+    expect(resolveOtlpAddress({ ...settings, localSettings: settingsFrom(withCredential), env })).toEqual({
       kind: 'none',
       reason: 'the logs.otlp headers name a credential variable that is not set'
     })
   }
-  expect(resolveOtlpAddress({ ...settings, localConfig: withCredential, env: { TOKEN: 'value' } })).toEqual({
+  expect(
+    resolveOtlpAddress({ ...settings, localSettings: settingsFrom(withCredential), env: { TOKEN: 'value' } })
+  ).toEqual({
     kind: 'address',
     url,
     headers: { authorization: 'Bearer value' }
@@ -67,16 +78,26 @@ test("this repository's committed settings resolve the Log server's OpenTelemetr
   const env = { VINAYA_LOG_TOKEN: 'from-the-environment' }
   const address = { kind: 'address' as const, url: expected, headers: { authorization: 'Bearer from-the-environment' } }
   // Interactive: the working tree's settings. Unattended and on CI: the default branch's, which are these once merged.
-  expect(resolveOtlpAddress({ localConfig: committed, trustAnchorConfig: null, unattended: false, env })).toEqual(
-    address
-  )
-  expect(resolveOtlpAddress({ localConfig: null, trustAnchorConfig: committed, unattended: true, env })).toEqual(
-    address
-  )
   expect(
     resolveOtlpAddress({
-      localConfig: null,
-      trustAnchorConfig: committed,
+      localSettings: settingsFrom(committed),
+      trustAnchorSettings: defaultBranchSettingsFrom(null),
+      unattended: false,
+      env
+    })
+  ).toEqual(address)
+  expect(
+    resolveOtlpAddress({
+      localSettings: settingsFrom(null),
+      trustAnchorSettings: defaultBranchSettingsFrom(committed),
+      unattended: true,
+      env
+    })
+  ).toEqual(address)
+  expect(
+    resolveOtlpAddress({
+      localSettings: settingsFrom(null),
+      trustAnchorSettings: defaultBranchSettingsFrom(committed),
       unattended: false,
       env: { ...env, CI: 'true' }
     })

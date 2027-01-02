@@ -273,7 +273,7 @@ function refusal(message: string): CheckError {
  */
 function resolveForRun(configResult: CheckedSettings): { result: ResolveResult; refusals: CheckError[] } {
   const base = configResult.ok
-    ? resolveChecks(installedCheckRegistry(), configResult.settings.get('checks') as VinayaConfig['checks'])
+    ? resolveChecks(installedCheckRegistry(), configResult.settings)
     : {
         resolved: resolveChecks(installedCheckRegistry(), undefined).resolved,
         failures: [

@@ -1,4 +1,5 @@
-import { type KernelConfig, resolveLogsHeaderValues } from '../config/schema/config-schema.js'
+import { logsOf, type UntrustedSettings } from '../config/loader/config-provider.js'
+import { resolveLogsHeaderValues } from '../config/schema/config-schema.js'
 import { DEFAULT_BRANCH_SETTINGS_UNAVAILABLE } from './local-copy-writer.js'
 import { logsCredentialMissing } from './log-sink.js'
 
@@ -7,19 +8,20 @@ type AddressDecision =
   | { kind: 'none'; reason: string }
 
 export function resolveOtlpAddress(input: {
-  localConfig: Pick<KernelConfig, 'logs'> | null
-  trustAnchorConfig: Pick<KernelConfig, 'logs'> | null
+  localSettings: UntrustedSettings
+  trustAnchorSettings: UntrustedSettings | null
   unattended: boolean
   env: NodeJS.ProcessEnv
 }): AddressDecision {
   const ci = Boolean(input.env.GITHUB_ACTIONS || input.env.CI)
   const anchored = input.unattended || ci
-  const config = anchored ? input.trustAnchorConfig : input.localConfig
-  if (input.localConfig?.logs === false || config?.logs === false) {
+  const settings = anchored ? input.trustAnchorSettings : input.localSettings
+  const chosen = settings === null ? null : logsOf(settings)
+  if (input.localSettings.get('logs') === false || chosen?.logs === false) {
     return { kind: 'none', reason: 'logging is disabled' }
   }
-  if (anchored && !config) return { kind: 'none', reason: DEFAULT_BRANCH_SETTINGS_UNAVAILABLE }
-  const address = config?.logs?.otlp
+  if (anchored && !chosen) return { kind: 'none', reason: DEFAULT_BRANCH_SETTINGS_UNAVAILABLE }
+  const address = chosen?.logs?.otlp
   if (!address) {
     return { kind: 'none', reason: anchored ? 'default branch has no logs.otlp address' : 'no logs.otlp address' }
   }

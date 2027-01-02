@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { schemaIssueDetail } from '../../../../harness/kernel/config/loader/config-loader.ts'
 import { resolveLogsSetting } from '../../../../harness/kernel/config/schema/config-schema.ts'
+import { logsOf, settingsFrom } from '../../../../harness/kernel/config/loader/config-provider.ts'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
 import { MISSION_CONTROL_SETTINGS } from '@harness/kernel/config/catalogue.ts'
 import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
@@ -196,14 +197,14 @@ function resolveSource(repository: LaunchRepository, deps: ResolveDeps): Reposit
     return { ok: true, spec: { kind: 'server', url: logs.otlp.url.replace(/\/+$/, ''), readHeaders } }
   }
   // Otherwise the run copies the Log SDK keeps on this machine: a configured folder, else `<runtimeDir>/logs`.
-  const setting = resolveLogsSetting(config)
+  const setting = resolveLogsSetting(logsOf(settingsFrom(config)))
   const folderRoot =
     setting && 'folder' in setting
       ? setting.folder
       : join(
           resolveRuntimeDir({
             repo: repository.remote,
-            localConfig: config,
+            localSettings: settingsFrom(config),
             unattended: false,
             home: deps.home,
             repoRoot: repository.root
@@ -229,12 +230,12 @@ export function statisticsPlaceOf(repository: LaunchRepository, deps: ResolveDep
   if (!read.ok || read.config?.logs === false) return null
   const runtimeDir = resolveRuntimeDir({
     repo: repository.remote,
-    localConfig: read.config,
+    localSettings: settingsFrom(read.config),
     unattended: false,
     home: deps.home,
     repoRoot: repository.root
   })
-  const setting = resolveLogsSetting(read.config)
+  const setting = resolveLogsSetting(logsOf(settingsFrom(read.config)))
   const folderRoot = setting && 'folder' in setting ? setting.folder : join(runtimeDir, 'logs')
   return {
     folder: join(folderRoot, repoFolderName(repository.remote)),
@@ -255,7 +256,7 @@ export function findingsPlaceOf(repository: LaunchRepository, deps: ResolveDeps 
   return {
     runtimeDir: resolveRuntimeDir({
       repo: repository.remote,
-      localConfig: read.config,
+      localSettings: settingsFrom(read.config),
       unattended: false,
       home: deps.home,
       repoRoot: repository.root

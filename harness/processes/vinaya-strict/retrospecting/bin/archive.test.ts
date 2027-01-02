@@ -83,14 +83,16 @@ echo '${encoded}'
     )
     const logSink = join(import.meta.dir, '../../../../kernel/log/log-sink.ts')
     const compose = join(import.meta.dir, '../../integration/config/compose.ts')
+    const provider = join(import.meta.dir, '../../../../kernel/config/loader/config-provider.ts')
     const resolveAddress = (stepEnv: NodeJS.ProcessEnv) => {
       const result = spawnSyncBudgeted(
         process.execPath,
         [
           '--eval',
           `import { resolveProcessOtlpAddress } from ${JSON.stringify(logSink)}
-           import { loadConfig } from ${JSON.stringify(compose)}
-           console.log(JSON.stringify(await resolveProcessOtlpAddress({ readConfig: loadConfig, env: () => process.env })))`
+           import ${JSON.stringify(compose)}
+           import { loadSettings } from ${JSON.stringify(provider)}
+           console.log(JSON.stringify(await resolveProcessOtlpAddress({ readSettings: loadSettings, env: () => process.env })))`
         ],
         {
           cwd: dir,

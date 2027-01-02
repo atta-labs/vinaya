@@ -88,6 +88,7 @@ import {
   resolveTrustedPrincipals
 } from '../../integration/config/compose.js'
 import { coreCheckRegistry } from '../../checks/registry'
+import { settingsFrom } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveChecks } from '@harness/kernel/gates/checks/resolver'
 import { briefCliInvocation } from '../own-version.js'
 import { cliPackageRoot } from '../../../../../apps/cli/src/lib/package-root.js'
@@ -175,8 +176,8 @@ export function step0InstallCommand(repoRoot: string): string | null {
  */
 export function registeredCheckNames(): string[] {
   const loaded = loadConfigChecked()
-  const configChecks = loaded.ok ? loaded.config?.checks : undefined
-  return resolveChecks(coreCheckRegistry(), configChecks).resolved.map((rc) => rc.spec.name)
+  const settings = loaded.ok ? settingsFrom(loaded.config) : undefined
+  return resolveChecks(coreCheckRegistry(), settings).resolved.map((rc) => rc.spec.name)
 }
 
 /** This checkout's git toplevel — the anchor every path in `repoBriefCommandFacts` resolves against. Falls back to the process cwd when `git` cannot answer, the same degradation `git()` itself takes. */
