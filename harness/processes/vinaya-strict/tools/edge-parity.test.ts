@@ -7,12 +7,12 @@
  * blocks a task forever while its sibling reports READY.
  *
  * Every case below is a shape that actually occurred:
- *   - `#192` merged via PR `195` — the live edge on atta-labs/vinaya#197
- *   - `vinaya-milestone-model-v1 #192` — the slug-qualified form the grammar
+ *   - an Issue edge merged via its own pull request — a live edge in this repo
+ *   - a tranche slug followed by an Issue number — the slug-qualified form the grammar
  *     sanctions as a single literal token inside a labeled `Depends-on:`/
  *     `Conflicts-with:` field's own comma list (never synthesized from a
- *     separate span — Issue #347 removed that mechanism)
- *   - `#110` closed NOT_PLANNED — a real abandoned task Issue in this repo
+ *     separate span — that mechanism was removed)
+ *   - an Issue closed NOT_PLANNED — a real abandoned task Issue in this repo
  */
 
 import { describe, expect, it } from 'bun:test'
@@ -96,7 +96,7 @@ describe('edge resolution — a failed lookup blocks, it never passes', () => {
       closedByActor: null,
       // `#NNN` is a recognized edge shape — the lookup itself failing (an
       // outage) is a different fact from the edge never matching anything at
-      // all (#196): still `resolved: true`, same conservative `merged: false`.
+      // all: still `resolved: true`, same conservative `merged: false`.
       resolved: true
     })
   })
@@ -148,7 +148,7 @@ describe('edge resolution — which edge shapes are recognised', () => {
   })
 
   /**
-   * The #196 regression: `some-tranche 2` is the documented cross-tranche
+   * The bare-id regression: `some-tranche 2` is the documented cross-tranche
    * form with a BARE task id (no `#`), the one row the pre-fix resolver
    * silently missed. `resolveSibling` is faked so this never hits the
    * network — it pins the resolution logic, not `deriveTrancheFromForge`.

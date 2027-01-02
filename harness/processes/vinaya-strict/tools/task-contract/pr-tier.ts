@@ -40,8 +40,8 @@ export function deriveTierFromDiff(changed: string[]): 0 | 1 {
  * decides what a missing tier means (PR mode treats it as an explicit error,
  * NOT a silent default).
  *
- * When the body carries an `VINAYA:TIER` anchor pair (`anchored-region.ts`,
- * task 30), the same regex runs exclusively inside that pair — a `Tier:`
+ * When the body carries an `VINAYA:TIER` anchor pair (`anchored-region.ts`),
+ * the same regex runs exclusively inside that pair — a `Tier:`
  * mention anywhere else (a pasted reference brief, a quoted example) is
  * ignored. Bodies without the pair parse exactly as before.
  */

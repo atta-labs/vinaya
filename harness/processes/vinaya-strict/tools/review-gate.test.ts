@@ -1376,7 +1376,7 @@ describe('checkReviewGate — resolved findings never block (O1/O2)', () => {
     rulingOrdinal: 0
   }
 
-  // The adopter's real round-3 shape: F1 [BLOCKER] and F5 [MAJOR], both
+  // A shape an adopter really posted: a [BLOCKER] and a [MAJOR] finding, both
   // `resolved`, beside an APPROVE, under this repo's own MAJOR/HIGH policy.
   const ADOPTER_RESOLVED_FINDINGS = [
     '1. [BLOCKER] src/foo.ts:12 — F1 correctness resolved: the off-by-one, now fixed',

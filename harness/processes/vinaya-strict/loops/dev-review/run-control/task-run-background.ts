@@ -466,7 +466,7 @@ export async function startBackgroundRun(
     'tranche' in input
       ? ['task', 'run', input.tranche, String(input.n), ...named]
       : ['task', 'run', '--issue', String(task), ...named]
-  // issue-661, round 3 (O1 BLOCKER): an explicit --model given to the
+  // An explicit --model given to the
   // foreground-facing `startBackgroundRun` caller must reach the detached
   // child too — this argv IS that child's own argv (it re-parses from
   // scratch), so dropping the flag here silently loses the operator's

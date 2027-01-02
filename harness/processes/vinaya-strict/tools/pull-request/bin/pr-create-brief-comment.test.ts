@@ -8,8 +8,8 @@ import { FROZEN_BRIEF_MARKER, REGION_PREFIX } from '../../legacy-markers'
 import { afterEach, describe, expect, it } from 'bun:test'
 
 /**
- * `vinaya pr create` no longer splits a brief section out of the body
- * (plan-brief-v1 task 2, #427) — the brief lives on the task Issue's frozen
+ * `vinaya pr create` no longer splits a brief section out of the body:
+ * the brief lives on the task Issue's frozen
  * `vinaya:brief:v1` comment (`vinaya task dispatch`), never in the PR body. This
  * file, which used to exercise the retired split end to end, now covers its
  * replacement: a body still carrying either legacy retired brief-start/
@@ -144,7 +144,7 @@ function initRepo(): string {
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo })
   // ring1_forgeWriteInterception: false opts OUT of brief-schema validation
-  // (issue-545, O2 — `false` now means "skip", `true` means "run") so these
+  // (`false` now means "skip", `true` means "run") so these
   // fixtures can focus on the legacy-marker-refusal/body-pass-through
   // behavior alone, without Tier/Test-Plan/etc. brief-schema requirements
   // getting in the way.

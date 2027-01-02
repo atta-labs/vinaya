@@ -151,7 +151,7 @@ export function readRepairsLine(body: string): { numbers: number[]; error: strin
  * `·` metadata separator.
  *
  * When `anchor` is given and the body carries that anchor pair
- * (`anchored-region.ts`, task 30), the pair replaces the header region as the
+ * (`anchored-region.ts`), the pair replaces the header region as the
  * one place the field is read from — a field-shaped line anywhere else in the
  * body is ignored. Bodies without the pair parse exactly as before.
  */
@@ -239,7 +239,7 @@ function testPlanRegion(prBody: string): string {
  * justified by the surface map.
  */
 /**
- * Presence-only Test Plan detector — three acceptable shapes since task 12
+ * Presence-only Test Plan detector — three acceptable shapes since briefs
  * rendered the `[agent]` half of a Test Plan as a fenced command list
  * rather than a checkbox: the `unit-tests-only` sentinel; a
  * `**[agent]**`/`**[principal]**`-tagged checkbox line (the older checkbox shape,
@@ -783,8 +783,7 @@ export const COMMAND_WORDS = ['export', 'bun', 'gh', 'git', 'grep', 'sed', 'cat'
  * one of these four rules as informational, never a failure. A PR at or
  * above it is held to the rule for real. `verify-brief.ts` (authoring time,
  * pre-dispatch) has no PR number and applies all four unconditionally —
- * grandfathering is a CI-only rollout concern, not a grammar relaxation
- * (round-2 ruling addendum 1).
+ * grandfathering is a CI-only rollout concern, not a grammar relaxation.
  *
  * Now this repository's own historical value, exported as the DEFAULT for
  * `partitionBriefErrorsByRollout`'s `cutovers`, not the value the gate reads:
@@ -936,7 +935,7 @@ export function partitionBriefErrorsByRollout(
  * lowercased and trimmed to its first word (` ```ts ` → `'ts'`, ` ``` ` →
  * `''`) — `doctrine-no-procedures.ts` uses it to exempt a non-shell block
  * (e.g. a TypeScript illustration whose two `export` lines are not a
- * command sequence, task 10 round-2 ruling item 2).
+ * command sequence).
  */
 export type FencedBlock = { start: number; end: number; lang: string; content: string }
 
@@ -979,17 +978,17 @@ function firstNonBlankLine(text: string): string {
 const FILE_LINE_RE = /\b[\w./-]+\.(?:tsx?|jsx?|mjs|cjs|md|mdx|json|ya?ml|sh|py|toml):\d+\b/g
 
 /**
- * Rule (i) (task 10, Issue #385) — a brief states no code fact as a bare
+ * Rule (i) — a brief states no code fact as a bare
  * `file:line` prose pointer; it either pins the fact in `Premise:` (re-
  * asserted at dispatch, `verify-dispatch --premise`) or shows the executed
  * command whose output names the line. A pointer that survives outside both
- * homes is a claim nobody re-checks — exactly the class task 9's rule
- * forbids in prose (PR #382's `security-archivist.md:88` mention, backticked
+ * homes is a claim nobody re-checks — exactly the class the unpinned-claim rule
+ * forbids in prose (one real `security-archivist.md:88` mention, backticked
  * but never pinned nor shown as command output).
  *
  * Scans `stripCode(…, { inlineSpans: 'keep' })`: fenced/indented **blocks**
  * are removed (a worked example's own line numbers are not a live claim),
- * but a single-backtick inline span is left as literal text — the PR #382
+ * but a single-backtick inline span is left as literal text — that
  * sentence was exactly an inline span, and this rule must still catch it.
  * This is why `maskCode` (which blanks inline spans too) is the wrong tool
  * here, unlike `checkClosesNPresence`/`isBriefShaped` elsewhere in this file.
@@ -1067,8 +1066,7 @@ function isStep0Block(content: string): boolean {
  * undocumented command blocks in a row pass as long as a single trailing
  * output fence sat after the last of them — each of the first two command
  * blocks' own "next fence" was itself another un-followed command, and the
- * rule never noticed (round-2 ruling, found live reviewing this PR's own
- * diff). A command block's output claim is only satisfied by the very next
+ * rule never noticed (found live in review). A command block's output claim is only satisfied by the very next
  * fence, and only if that fence is not itself a command.
  *
  * Deliberately loose about what sits *between* the two fences (the prose
@@ -1124,8 +1122,8 @@ export function packagesNamedIn(text: string): string[] {
 /**
  * Whether `text` names a test-shaped path under workspace directory
  * `consumerDir` (e.g. `apps/cli`, `packages/sources`) — either a real
- * `*.test.<ext>` FILE, or a bare `tests`/`specs` DIRECTORY reference (task
- * 17, O6: `brief-render.ts`'s `renderSection4` names the latter, never a
+ * `*.test.<ext>` FILE, or a bare `tests`/`specs` DIRECTORY reference
+ * (`brief-render.ts`'s `renderSection4` names the latter, never a
  * file, whenever `boundaryNarrowsSurface` hides individual files from §4's
  * Modify list — a directory-only brief must never fail the validator its
  * own renderer produces). Segment equality for the directory form, the same
@@ -1145,7 +1143,7 @@ function hasTestPathForConsumer(text: string, consumerDir: string): boolean {
  * depends on `@attalabs/<pkg>`, a test path proving that consumer still
  * works, or the sentinel `consumer-tests: none — <reason>` opting out with a
  * stated reason. A shared-package edit with no consumer awareness at all is
- * exactly the gap task 9's rule targets alongside the unpinned-claim and
+ * exactly the gap this rule targets alongside the unpinned-claim and
  * missing-output shapes.
  *
  * `consumersOf` is injected (never `fs`/`package.json` reads here) — the CLI

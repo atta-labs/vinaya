@@ -113,7 +113,7 @@ export function defaultCancelDeps(): CancelDeps {
  * Operator cannot author a ruling," Traps to avoid), consumes the SAME
  * `resolveEscalation` single-consumption guard (so a paused escalation
  * cannot be BOTH resumed and cancelled, nor cancelled twice), requests
- * termination of whichever role is genuinely in flight through task 3's own
+ * termination of whichever role is genuinely in flight through the
  * identity-checked shutdown path (a safe no-op when nothing is), and fences
  * any effect record left `'started'` — a late-arriving reviewer result, or
  * an in-flight forge post — as `'uncertain'` under the SAME epoch the
@@ -251,8 +251,8 @@ export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelD
       // Mutate the message in place and rethrow the SAME instance — a caller
       // (`task_cancel`'s handler) that needs `instanceof` to tell a replayed
       // cancel apart from a wrong-target/stale one must still be able to,
-      // which a fresh `new Error(...)` here would silently lose (code review,
-      // MAJOR: this used to throw a plain `Error`, so `instanceof
+      // which a fresh `new Error(...)` here would silently lose (this
+      // used to throw a plain `Error`, so `instanceof
       // ReplayedResolutionError` downstream could never match a real
       // duplicate cancel request going through this function).
       err.message = `task_cancel: ${err.message}${

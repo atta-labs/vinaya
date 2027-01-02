@@ -545,7 +545,7 @@ function renderGroupB(outcomes: GateOutcome[], gradedBodySource: GradedBodySourc
 }
 
 /**
- * Group C — the `[agent]` half of the Test Plan (task 12; per a Principal
+ * Group C — the `[agent]` half of the Test Plan (per a Principal
  * ruling: an agent never ticks a box or edits a PR body). The
  * renderer emits §9 as a fenced list of commands, one per line, each with
  * its expected observable after a literal `→`; this runs every command in
@@ -553,7 +553,7 @@ function renderGroupB(outcomes: GateOutcome[], gradedBodySource: GradedBodySourc
  * `VINAYA:EVIDENCE` block IS the evidence — never a round comment, never a
  * hand-typed paste.
  *
- * Policy, not a mirrored constant (issue-545, O5): `report.commandTimeoutMs`
+ * Policy, not a mirrored constant: `report.commandTimeoutMs`
  * in `vinaya.config.json`, defaulting to `DEFAULT_COMMAND_TIMEOUT_MS`. The
  * prior hardcoded `30_000` (mirrored from `harness/processes/vinaya-strict/checks/check.ts`'s
  * own per-check default) was far too small for a real Test Plan command — a

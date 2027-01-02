@@ -116,8 +116,8 @@ const END_PATTERN = new RegExp(`<!--\\s*${QUOTES_FILE_ANCHOR_ALTERNATION}:END\\s
 
 /**
  * A marker's `citedFile` must be a plain repo-root-relative path — never
- * absolute, never carrying a `..` traversal segment. Security finding
- * (this check's own PR, round 2): an unvalidated `citedFile` turns this
+ * absolute, never carrying a `..` traversal segment. A security
+ * finding: an unvalidated `citedFile` turns this
  * check into a file-content oracle any doc author can drive — a crafted
  * marker naming `../../../../etc/hosts` (or any path outside the repo the
  * check process can reach) gets its content read and compared against

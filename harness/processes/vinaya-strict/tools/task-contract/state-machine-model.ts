@@ -24,7 +24,7 @@
  * merge`) must precede `branch-exists`/`issue-open` — neither of those two
  * checks `issueState`, so a closed Issue whose task branch was never cleaned
  * up used to be swallowed by `branch-exists` and read as permanently
- * `in-flight` instead of `dropped`/`incoherent` (issue-545, O6). `deriveStatus`
+ * `in-flight` instead of `dropped`/`incoherent`. `deriveStatus`
  * (`derive-tranche.ts`) executes this list verbatim, so reordering entries
  * here changes real status everywhere — every gate, the Brain, and the CLI
  * read their status through it.
@@ -109,7 +109,7 @@ export const FORGE_FACT_INPUTS: ForgeFactInput[] = [
     fact: 'closedByActor',
     readsFrom: 'ClosedEvent.actor.login (most recent timeline CLOSED_EVENT)',
     meaning:
-      'GitHub login that hand-closed the Issue. No task-status derivation rule reads it — it is consumed by dispatch-gate.ts/coherence-checks.ts A1 to recognize a hand-closed dependency as resolved (task vinaya-engine-v1 21, #99), not by this status model.'
+      'GitHub login that hand-closed the Issue. No task-status derivation rule reads it — it is consumed by dispatch-gate.ts/coherence-checks.ts A1 to recognize a hand-closed dependency as resolved, not by this status model.'
   }
 ]
 
@@ -160,7 +160,7 @@ export type DerivationRule = {
 
 /**
  * The ordered chain. First match wins. No single rule here is unconditional
- * any more (issue-545, O6 narrowed `closed-without-merge`'s predicate to
+ * any more (the ordering fix narrowed `closed-without-merge`'s predicate to
  * `issueState === 'closed'` so it could move ahead of `branch-exists`/
  * `issue-open` without swallowing every open Issue too) — totality is
  * guaranteed one level up, by `deriveStatusFromModel`'s own trailing
@@ -268,7 +268,7 @@ export const DERIVATION_RULES: DerivationRule[] = [
  * of the discipline.
  *
  * The trailing `return 'incoherent'` is this function's own totality
- * guarantee (issue-545, O6): no rule in `DERIVATION_RULES` is unconditional
+ * guarantee: no rule in `DERIVATION_RULES` is unconditional
  * any more, so the type checker cannot see the list as exhaustive, and in
  * practice every real `ForgeFacts` (`issueState` is always `'open'` or
  * `'closed'`) is fully covered by the rules above it — this line exists for

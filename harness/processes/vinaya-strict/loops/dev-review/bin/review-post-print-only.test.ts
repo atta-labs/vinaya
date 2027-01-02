@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it } from 'bun:test'
 /** The default branch's `vinaya.config.json` every `gh` stub here serves to the Principal read (`gh api repos/<owner>/<repo>/contents/vinaya.config.json`), base64-encoded as the contents API returns it. */
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
 
-// `vinaya review post --print-only` (task 6, #397): renders and
+// `vinaya review post --print-only`: renders and
 // self-verifies the comment, exactly like a real post, but never calls `gh
-// pr comment` — closing atta-labs/vinaya#184 (a reviewer guessed this flag
+// pr comment` — closing a real gap (a reviewer guessed this flag
 // existed, and the old command silently posted the verdict anyway). The
 // `gh` stub below FAILS `pr comment` outright: if `--print-only` ever
 // reaches a post, the test fails on that stub's stderr, not merely on a
@@ -63,8 +63,8 @@ function runCliRaw(args: string[], cwd: string, env: Record<string, string | und
  * reconcile against), `pr view --json body` (`Closes #1` — below
  * `OBJECTIVES_SINCE_ISSUE`, so `resolveObjectivesForPr` resolves `skip` and
  * neither an `Objectives version:` line nor an `OBJECTIVES:` block renders)
- * and the task's comments as the tracker reads them (empty — `resolveBriefHashForPr`, task 4,
- * `#478`, O1, always reaches this call since `Closes #1` names a real Issue;
+ * and the task's comments as the tracker reads them (empty — `resolveBriefHashForPr`
+ * always reaches this call since `Closes #1` names a real Issue;
  * no principal-authored frozen brief here is the legitimate "nothing to
  * bind against yet" case, so `Brief hash:` renders `(none)`, never a
  * refusal); `pr comment` exits non-zero with a distinctive stderr line, so a
@@ -300,7 +300,7 @@ describe('vinaya review post --print-only (task 6, #397)', () => {
   })
 })
 
-// The judged manifest snapshot (#1853): a hand reviewer exports the review
+// The judged manifest snapshot: a hand reviewer exports the review
 // input before reading it and the post echoes that snapshot, succeeding only
 // while every current binding still matches.
 describe('vinaya review post — the judged manifest snapshot', () => {

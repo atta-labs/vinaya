@@ -147,7 +147,7 @@ export function isAlreadyDispatchedError(err: unknown): boolean {
 }
 
 /**
- * `model` — O1 (issue-661): an explicit model the operator names on the
+ * `model` — an explicit model the operator names on the
  * command line. Wins over everything else; when absent, `runTask` resolves
  * the Issue's `**Model:**` line, then its agent-class, through
  * `resolveModelForDispatch` (the SAME resolution `task dispatch` uses), and
@@ -222,7 +222,7 @@ export type RunTaskDeps = {
    */
   isDriverAlive: (task: number) => boolean
   /**
-   * issue-711 O5: true only when a pause is currently held for this task —
+   * True only when a pause is currently held for this task —
    * read from the SAME local record a resumed run
    * reads (`readPauseState`, `pause-resume.ts`). A task that was never
    * paused reads `false` here forever (the record is written only on a
@@ -390,7 +390,7 @@ function realIsDriverAlive(task: number): boolean {
   return lock !== null && isDriverPidAlive(lock.pid)
 }
 
-/** issue-711 O5: the real production check — reads the SAME on-disk `pause-state.json` a resumed run reads, rather than a second copy. */
+/** The real production check — reads the SAME on-disk `pause-state.json` a resumed run reads, rather than a second copy. */
 const HALTED_DRIVER_EXIT_WAIT_MS = 15_000
 
 function realStopHaltedDriver(task: number, escalationId: string): boolean {

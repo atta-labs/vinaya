@@ -23,8 +23,8 @@ import {
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../..')
 
 /**
- * The retired tranche-file directory's `completed/` is legitimately absent in this repo (task
- * 4's ratified boundary — attalabs' operational archive, not doctrine).
+ * The retired tranche-file directory's `completed/` is legitimately absent in this repo: it is
+ * attalabs' operational archive, not doctrine.
  * These tests' subject is the pattern's matching behavior — fires on a
  * legacy slug, does not fire on a substring inside a longer token, reports
  * only the slug — not this repo's own archive contents, so the corpus is a
@@ -93,7 +93,7 @@ describe('classifyProseFile — the three-class map', () => {
     ).toBeNull()
   })
 
-  // issue-657, O6 — a spec is swept with the doctrine-page rules, never
+  // A spec is swept with the doctrine-page rules, never
   // exempt: a fork or an export reads it with no forge to resolve a
   // citation against, the same reader `ships` already accounts for.
   it('classifies apps/*/specs/** as spec, not internal', () => {
@@ -267,7 +267,7 @@ describe('class 1 — unresolvable references — the gate can see what it bans'
     expect(findings).toEqual([])
   })
 
-  // issue-657, O6 — a spec DOES sweep now, with the same rules as a
+  // A spec DOES sweep now, with the same rules as a
   // doctrine page, and the finding blocks (like the `product` class).
   it('sweeps apps/*/specs/** with the doctrine-page rules, blocking', () => {
     const findings = checkUnresolvableReferences(
