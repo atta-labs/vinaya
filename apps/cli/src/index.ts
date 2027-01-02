@@ -171,6 +171,20 @@ try {
       await (await import('./commands/eject.js')).ejectCommand(args)
       break
     }
+    case 'config': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'list') {
+        await (await import('./commands/config.js')).configListCommand(rest)
+      } else if (subcommand === 'get') {
+        await (await import('./commands/config.js')).configGetCommand(rest)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('config')
+      } else {
+        console.error(`Unknown 'config' subcommand: ${subcommand ?? '(none)'} (expected 'list' or 'get')`)
+        process.exit(2)
+      }
+      break
+    }
     case 'doctor': {
       await (await import('./commands/doctor.js')).doctorCommand(args, await loadBunCheck())
       break
