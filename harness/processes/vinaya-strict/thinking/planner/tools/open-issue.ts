@@ -45,7 +45,7 @@
  */
 
 import { InvalidConfigError } from '@harness/kernel/config/loader/config-loader'
-import { checkoutCopyAt } from '../../../integration/config/read-settings'
+import { checkoutCopyAt } from '@harness/workflow/integration/config/read-settings.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

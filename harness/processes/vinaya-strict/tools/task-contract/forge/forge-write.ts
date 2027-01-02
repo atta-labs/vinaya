@@ -22,7 +22,7 @@
  */
 
 import { InvalidConfigError } from '@harness/kernel/config/loader/config-loader'
-import { checkoutCopyAt } from '../../../integration/config/read-settings'
+import { checkoutCopyAt } from '@harness/workflow/integration/config/read-settings.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { identifyVendorFromModelShape, isAgentVendor, type AgentVendor } from '../agent-model'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
