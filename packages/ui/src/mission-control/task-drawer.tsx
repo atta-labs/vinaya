@@ -1,5 +1,6 @@
 'use client'
 
+import { adviceWithWords } from './advice-trail'
 import {
   Button,
   Card,
@@ -40,7 +41,7 @@ import { WaitingNotice } from './waiting-notice'
 import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { type Detail, Details } from './task-panel'
 import { TaskTerminal } from './task-terminal'
-import { ADVICE_AGENTS, adviceDecision, adviceVerdict, notBegun } from './task-words'
+import { adviceAgents, adviceDecision, adviceVerdict, notBegun } from './task-words'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -174,7 +175,8 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
       </TableHeader>
       <TableBody>
         {task.rounds.map((round) => {
-          const advised = Boolean(round.advice?.length)
+          const advice = adviceWithWords(round)
+          const advised = advice.length > 0
           const roundId = `${tableId}-r${round.n}`
           return (
             <Fragment key={round.n}>
@@ -182,7 +184,11 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
                 <TableHead scope='row' id={roundId}>
                   R{round.n}
                 </TableHead>
-                <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
+                <TableCell
+                  title={
+                    round.startedAt === null ? undefined : `started ${updateTimeText(round.startedAt, task.timeZone)}`
+                  }
+                >
                   {durationText(roundLasted(task, round, now))}
                 </TableCell>
                 <TableCell>
@@ -205,13 +211,15 @@ function Rounds({ task, now }: { task: TaskView; now: number }) {
                   {/* the round's own row header names this cell too */}
                   <TableCell colSpan={3 + columns.length} headers={roundId}>
                     <div className='flex flex-col gap-3'>
-                      {round.advice?.map((entry, index) => (
+                      {advice.map((entry, index) => (
                         <Details
                           key={index}
                           className='gap-1'
                           rows={[
-                            ...ADVICE_AGENTS.map(({ role, title }): Detail => [title, adviceVerdict(entry[role])]),
-                            ["Person's decision", adviceDecision(entry)]
+                            ...adviceAgents(entry).map(
+                              ({ role, title }): Detail => [title, adviceVerdict(entry[role])]
+                            ),
+                            ...(entry.decision ? [["Person's decision", adviceDecision(entry)] as Detail] : [])
                           ]}
                         />
                       ))}

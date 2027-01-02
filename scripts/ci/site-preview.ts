@@ -1,6 +1,7 @@
 // Starts a preview of the site for a pull request, from `.github/workflows/site-preview.yml`.
 //
-// Vercel builds `main` and `preview/**` only (`apps/vinaya-portal/vercel.json`). A preview is a
+// Vercel builds `site` (the public site, written by `site-publish.ts`) and `preview/**` only
+// (`apps/vinaya-portal/vercel.json`). A preview is a
 // commit of this program's own on `preview/<number>`: the content of the pull request's newest
 // commit and one more file (`PREVIEW_FILE`), that commit as its parent and its author. A commit
 // Vercel already saw on a branch it may not build is ignored on a `preview/` branch, so each
@@ -65,7 +66,7 @@ export const PREVIEW_FILE = `${PORTAL}/src/preview-of-this-commit.txt`
 
 const COMMENT_MARKER = '<!-- vinaya:site-preview'
 const COMMENT_AUTHOR = 'github-actions[bot]'
-const VERCEL_AUTHOR = 'vercel[bot]'
+export const VERCEL_AUTHOR = 'vercel[bot]'
 const ADDRESS_SHAPE = /^https:\/\/[a-z0-9]+(-[a-z0-9]+)*\.vercel\.app\/?$/
 const ASK_EVERY_MS = 15_000
 const ASK_FOR_MS = 15 * 60_000
@@ -101,9 +102,9 @@ type Comment = { id: number; body?: string; user: { login: string } | null }
 
 type Preview = { sha: string; source: string | null; files: string | null }
 
-type Status = { state: string; description?: string | null; environment_url?: string; target_url?: string }
+export type Status = { state: string; description?: string | null; environment_url?: string; target_url?: string }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string
@@ -112,13 +113,79 @@ class ApiError extends Error {
   }
 }
 
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 /** One line of a workflow command: a line break would start a second command. */
-function escaped(text: string): string {
+export function escaped(text: string): string {
   return text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+}
+
+export type Api = <T>(method: string, path: string, body?: unknown) => Promise<T>
+
+/** GitHub's API for one repository, with the job's own token. */
+export function githubApi(deps: Pick<Deps, 'env' | 'fetch'>, userAgent: string): Api {
+  const repository = deps.env.GITHUB_REPOSITORY
+  const token = deps.env.GITHUB_TOKEN
+  if (!repository || !token) throw new Error('GITHUB_REPOSITORY and GITHUB_TOKEN must be set')
+  return async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    const url = `${deps.env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${repository}/${path}`
+    const response = await deps.fetch(url, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        'user-agent': userAgent
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000)
+    })
+    const text = await response.text()
+    if (!response.ok) {
+      throw new ApiError(response.status, `${method} ${path} answered ${response.status}: ${text.slice(0, 500)}`)
+    }
+    return (text ? JSON.parse(text) : null) as T
+  }
+}
+
+/** Vercel's words on the commit's status when it makes no finished deployment of it; else null. */
+export async function vercelRefusal(api: Api, sha: string): Promise<string | null> {
+  type CommitStatus = Status & { context: string; creator: { login: string } | null }
+  const statuses = await api<CommitStatus[]>('GET', `commits/${sha}/statuses?per_page=${PAGE}`)
+  const newest = statuses.find((s) => s.creator?.login === VERCEL_AUTHOR && s.context.startsWith('Vercel'))
+  if (!newest) return null
+  // A skipped deployment has the state `success`, as a finished one has: only its words tell them apart.
+  const none = /^(Skipped|Canceled)\b/.test(newest.description ?? '')
+  if (!none && !['failure', 'error'].includes(newest.state)) return null
+  return `Vercel says: ${newest.description || newest.state}`
+}
+
+/**
+ * A commit of a job's own on top of `source`: its content and one more file, with its author. GitHub makes the
+ * content, so nothing is checked out. The commit is not on any branch yet.
+ */
+export async function freshCommit(
+  api: Api,
+  input: { source: string; path: string; content: string; message: string }
+): Promise<string> {
+  const head = await api<{ tree: { sha: string }; author: { name: string; email: string } }>(
+    'GET',
+    `git/commits/${input.source}`
+  )
+  const tree = await api<{ sha: string }>('POST', 'git/trees', {
+    base_tree: head.tree.sha,
+    tree: [{ path: input.path, mode: '100644', type: 'blob', content: input.content }]
+  })
+  const { sha } = await api<{ sha: string }>('POST', 'git/commits', {
+    message: input.message,
+    tree: tree.sha,
+    parents: [input.source],
+    // No date: the author is kept, the commit is of now.
+    author: { name: head.author.name, email: head.author.email }
+  })
+  return sha
 }
 
 /** The visible part of a pull request's changes, one line for each file, sorted. */
@@ -146,34 +213,13 @@ async function preview(deps: Deps): Promise<void> {
   const { env, event, log } = deps
   const warn = (text: string) => log(`::warning::${escaped(text)}`)
   const repository = env.GITHUB_REPOSITORY
-  const token = env.GITHUB_TOKEN
-  if (!repository || !token) throw new Error('GITHUB_REPOSITORY and GITHUB_TOKEN must be set')
+  const api = githubApi(deps, 'site-preview')
 
   const byHand = env.GITHUB_EVENT_NAME === 'workflow_dispatch'
   const given = String((byHand ? event.inputs?.pull_request : event.pull_request?.number) ?? '').trim()
   if (!/^[1-9]\d*$/.test(given)) throw new Error('no number of a pull request was given')
   const number = Number(given)
   const branch = (n: number) => `heads/preview/${n}`
-
-  async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const url = `${env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${repository}/${path}`
-    const response = await deps.fetch(url, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        'user-agent': 'site-preview'
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000)
-    })
-    const text = await response.text()
-    if (!response.ok) {
-      throw new ApiError(response.status, `${method} ${path} answered ${response.status}: ${text.slice(0, 500)}`)
-    }
-    return (text ? JSON.parse(text) : null) as T
-  }
 
   /** Every page of a list, or the first `most` entries of it. */
   async function all<T>(path: string, most = Number.POSITIVE_INFINITY): Promise<T[]> {
@@ -281,20 +327,12 @@ async function preview(deps: Deps): Promise<void> {
   }
 
   async function commitRefusal(sha: string): Promise<string | null> {
-    type CommitStatus = Status & { context: string; creator: { login: string } | null }
-    let statuses: CommitStatus[]
     try {
-      statuses = await api<CommitStatus[]>('GET', `commits/${sha}/statuses?per_page=${PAGE}`)
+      return await vercelRefusal(api, sha)
     } catch {
       // Where GitHub gives no answer, the deployment alone decides and the next question reads again.
       return null
     }
-    const newest = statuses.find((s) => s.creator?.login === VERCEL_AUTHOR && s.context.startsWith('Vercel'))
-    if (!newest) return null
-    // A skipped deployment has the state `success`, as a finished one has: only its words tell them apart.
-    const none = /^(Skipped|Canceled)\b/.test(newest.description ?? '')
-    if (!none && !['failure', 'error'].includes(newest.state)) return null
-    return `Vercel says: ${newest.description || newest.state}`
   }
 
   /** Waits for the preview's address and puts it into the one comment. */
@@ -320,10 +358,6 @@ async function preview(deps: Deps): Promise<void> {
   }
 
   async function push(source: string, files: string, exists: boolean): Promise<string> {
-    const head = await api<{ tree: { sha: string }; author: { name: string; email: string } }>(
-      'GET',
-      `git/commits/${source}`
-    )
     const message = [
       `Preview of pull request #${number}`,
       '',
@@ -334,24 +368,11 @@ async function preview(deps: Deps): Promise<void> {
       `Vinaya-Preview-Run: ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}`
     ].join('\n')
     try {
-      // GitHub makes the content: nothing of the pull request is checked out.
-      const tree = await api<{ sha: string }>('POST', 'git/trees', {
-        base_tree: head.tree.sha,
-        tree: [
-          {
-            path: PREVIEW_FILE,
-            mode: '100644',
-            type: 'blob',
-            content: `Preview of pull request #${number}, run ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}\n`
-          }
-        ]
-      })
-      const { sha } = await api<{ sha: string }>('POST', 'git/commits', {
-        message,
-        tree: tree.sha,
-        parents: [source],
-        // No date: the author is kept, the commit is of now.
-        author: { name: head.author.name, email: head.author.email }
+      const sha = await freshCommit(api, {
+        source,
+        path: PREVIEW_FILE,
+        content: `Preview of pull request #${number}, run ${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}\n`,
+        message
       })
       if (exists) await api('PATCH', `git/refs/${branch(number)}`, { sha, force: true })
       else await api('POST', 'git/refs', { ref: `refs/${branch(number)}`, sha })

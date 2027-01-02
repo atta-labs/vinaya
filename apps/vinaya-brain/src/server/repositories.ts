@@ -1,15 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { schemaIssueDetail } from '../../../../harness/kernel/config/loader/config-loader.ts'
-import { resolveLogsSetting } from '../../../../harness/kernel/config/schema/config-schema.ts'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
-import { MISSION_CONTROL_SETTINGS } from '@harness/kernel/config/catalogue.ts'
 import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
-import {
-  GLOBAL_CONFIG_PATH,
-  LOCAL_CONFIG_FILENAME,
-  VinayaConfigSchema
-} from '../../../../harness/processes/vinaya-strict/integration/config/compose.ts'
+import { GLOBAL_CONFIG_PATH } from '../../../../harness/processes/vinaya-strict/integration/config/compose.ts'
+import { openRootSettings, type TeamSettings } from '@harness/workflow/integration/config/read-settings.ts'
 import {
   credentialVarNames,
   type LaunchRepository,
@@ -125,29 +118,27 @@ function parseRepositories(entries: unknown[]): LaunchRepository[] {
   })
 }
 
-export type ConfigRead =
-  | { ok: true; config: ReturnType<typeof VinayaConfigSchema.parse> | null }
-  | { ok: false; message: string }
+export type ConfigRead = { ok: true; team: TeamSettings } | { ok: false; message: string }
 
 /**
- * The repository's configuration, read from its own root with the checked rules: the repository file, else the
- * machine-wide file, else none. A missing file is `config: null`; an unreadable or invalid one is a failure, never a
+ * The repository's settings, read from its own root with the checked rules: the repository file, else the
+ * machine-wide file, else every default. A missing file is not a failure; an unreadable or invalid one is, never a
  * silent default. It never reads the working directory, so concurrent repositories cannot disturb each other.
  */
 export function readConfig(root: string): ConfigRead {
-  const local = join(root, LOCAL_CONFIG_FILENAME)
-  const path = existsSync(local) ? local : existsSync(GLOBAL_CONFIG_PATH) ? GLOBAL_CONFIG_PATH : null
-  if (path === null) return { ok: true, config: null }
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf-8'))
-  } catch (err) {
-    return { ok: false, message: `${path} is not readable JSON (${(err as Error).message.split('\n')[0]})` }
-  }
-  const parsed = VinayaConfigSchema.safeParse(raw)
-  if (!parsed.success)
-    return { ok: false, message: `${path} is not a valid configuration (${schemaIssueDetail(parsed.error)})` }
-  return { ok: true, config: parsed.data }
+  return openRootSettings(root, GLOBAL_CONFIG_PATH)
+}
+
+/** The runtime folder the repository's settings give it. */
+function runtimeDirOf(repository: LaunchRepository, team: TeamSettings, deps: ResolveDeps): string {
+  const runtimeDir = team.settings.get('runtimeDir') as string | undefined
+  return resolveRuntimeDir({
+    repo: repository.remote,
+    localConfig: { runtimeDir },
+    unattended: false,
+    home: deps.home,
+    repoRoot: repository.root
+  })
 }
 
 export type ResolveDeps = { env?: Record<string, string | undefined>; home?: string }
@@ -169,15 +160,15 @@ function resolveSource(repository: LaunchRepository, deps: ResolveDeps): Reposit
   const env = deps.env ?? process.env
   const read = readConfig(repository.root)
   if (!read.ok) return { ok: false, code: 'invalid_config', message: read.message }
-  const config = read.config
-  if (config?.logs === false) {
+  const { settings } = read.team
+  if (settings.get('logs') === false) {
     return { ok: false, code: 'logs_disabled', message: 'this repository configures logs: false, so it records no Log' }
   }
-  const logs = config?.logs && typeof config.logs === 'object' ? config.logs : undefined
-  // `logs.otlp` names the server the repository's records go to: they are read back from its records route with the
+  // `logs.otlp.url` names the server the repository's records go to: they are read back from its records route with the
   // read credential, never with the ingest headers `logs.otlp.headers` holds.
-  if (logs?.otlp) {
-    const readHeaders = logs.readHeaders
+  const otlpUrl = settings.get('logs.otlp.url') as string | undefined
+  if (otlpUrl !== undefined) {
+    const readHeaders = settings.get('logs.readHeaders') as Record<string, string> | undefined
     if (readHeaders === undefined || Object.keys(readHeaders).length === 0) {
       return {
         ok: false,
@@ -193,23 +184,13 @@ function resolveSource(repository: LaunchRepository, deps: ResolveDeps): Reposit
         message: `the read credential is missing — set ${credentialVarNames(readHeaders).join(', ')} in the environment the Brain is launched from (the value is never shown).`
       }
     }
-    return { ok: true, spec: { kind: 'server', url: logs.otlp.url.replace(/\/+$/, ''), readHeaders } }
+    return { ok: true, spec: { kind: 'server', url: otlpUrl.replace(/\/+$/, ''), readHeaders } }
   }
-  // Otherwise the run copies the Log SDK keeps on this machine: a configured folder, else `<runtimeDir>/logs`.
-  const setting = resolveLogsSetting(config)
-  const folderRoot =
-    setting && 'folder' in setting
-      ? setting.folder
-      : join(
-          resolveRuntimeDir({
-            repo: repository.remote,
-            localConfig: config,
-            unattended: false,
-            home: deps.home,
-            repoRoot: repository.root
-          }),
-          'logs'
-        )
+  // Otherwise the run copies the Log SDK keeps on this machine: a configured folder, else `<runtimeDir>/logs`. A
+  // configured server address has no folder of its own.
+  const configured =
+    settings.get('logs.url') === undefined ? (settings.get('logs.folder') as string | undefined) : undefined
+  const folderRoot = configured ?? join(runtimeDirOf(repository, read.team, deps), 'logs')
   return {
     ok: true,
     spec: { kind: 'folder', folderRoot, repoDir: join(folderRoot, repoFolderName(repository.remote)) }
@@ -226,18 +207,13 @@ export type StatisticsPlace = { folder: string; storeDir: string }
  */
 export function statisticsPlaceOf(repository: LaunchRepository, deps: ResolveDeps = {}): StatisticsPlace | null {
   const read = readConfig(repository.root)
-  if (!read.ok || read.config?.logs === false) return null
-  const runtimeDir = resolveRuntimeDir({
-    repo: repository.remote,
-    localConfig: read.config,
-    unattended: false,
-    home: deps.home,
-    repoRoot: repository.root
-  })
-  const setting = resolveLogsSetting(read.config)
-  const folderRoot = setting && 'folder' in setting ? setting.folder : join(runtimeDir, 'logs')
+  if (!read.ok || read.team.settings.get('logs') === false) return null
+  const { settings } = read.team
+  const runtimeDir = runtimeDirOf(repository, read.team, deps)
+  const configured =
+    settings.get('logs.url') === undefined ? (settings.get('logs.folder') as string | undefined) : undefined
   return {
-    folder: join(folderRoot, repoFolderName(repository.remote)),
+    folder: join(configured ?? join(runtimeDir, 'logs'), repoFolderName(repository.remote)),
     storeDir: statisticsStoreDir(runtimeDir)
   }
 }
@@ -245,22 +221,17 @@ export function statisticsPlaceOf(repository: LaunchRepository, deps: ResolveDep
 /** Where one repository's proposals are kept, and the limits its configuration sets for findings. */
 export type FindingsPlace = {
   runtimeDir: string
-  findings: ReturnType<typeof VinayaConfigSchema.parse>['findings']
+  findings: { minRuns: number; count: number; rounds: number; minutes: number }
 }
 
 /** The repository's findings place, from its own configuration; `null` when that configuration is unreadable. */
 export function findingsPlaceOf(repository: LaunchRepository, deps: ResolveDeps = {}): FindingsPlace | null {
   const read = readConfig(repository.root)
   if (!read.ok) return null
+  const limit = (key: string) => read.team.settings.get(`findings.${key}`) as number
   return {
-    runtimeDir: resolveRuntimeDir({
-      repo: repository.remote,
-      localConfig: read.config,
-      unattended: false,
-      home: deps.home,
-      repoRoot: repository.root
-    }),
-    findings: read.config?.findings
+    runtimeDir: runtimeDirOf(repository, read.team, deps),
+    findings: { minRuns: limit('minRuns'), count: limit('count'), rounds: limit('rounds'), minutes: limit('minutes') }
   }
 }
 
@@ -278,13 +249,12 @@ export function resolveBrainRepositories(
 /** The repository's own quiet and presumed-dead times; `undefined` when it names neither or cannot be read. */
 function silenceOf(root: string): BrainRepository['silence'] {
   const read = readConfig(root)
-  const set = read.ok ? read.config?.missionControl : undefined
-  if (!set) return undefined
-  const { quietMinutes, presumedDeadMinutes } = MISSION_CONTROL_SETTINGS
-  return {
-    quietMs: (set.quietMinutes ?? quietMinutes.default) * 60_000,
-    deadMs: (set.presumedDeadMinutes ?? presumedDeadMinutes.default) * 60_000
-  }
+  if (!read.ok) return undefined
+  const { settings } = read.team
+  const names = ['missionControl.quietMinutes', 'missionControl.presumedDeadMinutes'] as const
+  if (names.every((name) => settings.explain(name).source === 'default')) return undefined
+  const [quiet, dead] = names.map((name) => settings.get(name) as number)
+  return { quietMs: quiet! * 60_000, deadMs: dead! * 60_000 }
 }
 
 /** The browser-safe view of the resolved repositories. */

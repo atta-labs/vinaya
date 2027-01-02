@@ -16,16 +16,6 @@
   },
   {
     "file": "apps/vinaya-brain/src/server/repositories.ts",
-    "specifier": "../../../../harness/kernel/config/loader/config-loader.ts",
-    "reason": "The Brain app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
-    "file": "apps/vinaya-brain/src/server/repositories.ts",
-    "specifier": "../../../../harness/kernel/config/schema/config-schema.ts",
-    "reason": "The Brain app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
-    "file": "apps/vinaya-brain/src/server/repositories.ts",
     "specifier": "../../../../harness/kernel/run-paths.ts",
     "reason": "The Brain app's own sources keep their relative imports; they are outside the alias rewrite."
   },

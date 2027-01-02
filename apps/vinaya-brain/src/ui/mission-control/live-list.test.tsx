@@ -254,7 +254,7 @@ it.each([
   ['done', 'ruling', 'done', 'not_proven', 'done', 'changes requested'],
   ['no_word', null, 'not_started', null, 'no word back', 'not started']
 ] as const)(
-  'shows advice glyphs after the reviewers for %s / %s / %s / %s',
+  'draws every asked question under its round for %s / %s / %s / %s',
   (a, answer, c, check, advisor, checker) => {
     const base = round(1, [
       { seat: 'developer', state: 'done' },
@@ -277,20 +277,23 @@ it.each([
         ])
       ])
     )
+    // both asked questions, in order; the check only where one ran
     expect([...out.matchAll(/data-mark="([\w-]+)"/g)].map((m) => m[1])).toEqual([
       'developer',
       'reviewer',
       'advisor',
-      'advice-check'
+      ...(c === 'not_started' ? [] : ['advice-check']),
+      'advisor',
+      ...(c === 'not_started' ? [] : ['advice-check'])
     ])
     expect(out).toContain(`aria-label="Advisor: ${advisor}"`)
     expect(out).toContain(`title="Advisor: ${advisor}"`)
-    expect(out).toContain(`aria-label="Advice check: ${checker}"`)
-    expect(out).toContain(`title="Advice check: ${checker}"`)
+    expect(out.includes(`aria-label="Advice check: ${checker}"`)).toBe(c !== 'not_started')
+    expect(out.includes(`title="Advice check: ${checker}"`)).toBe(c !== 'not_started')
   }
 )
 
-it('shows the latest asked question when a later pause did not ask the Advisor', () => {
+it('keeps earlier questions and leaves out a pause that did not ask the Advisor', () => {
   const base = round(1, [{ seat: 'developer', state: 'done' }])
   const entry = {
     asked: true,
@@ -318,9 +321,10 @@ it('shows the latest asked question when a later pause did not ask the Advisor',
       ])
     ])
   )
-  expect(out).toContain('aria-label="Advisor: needs a person"')
-  expect(out).toContain('aria-label="Advice check: not started"')
-  expect(out).not.toContain('aria-label="Advisor: no word back"')
+  expect(out.match(/data-advice-trail/g)).toHaveLength(2)
+  expect(out).toContain('Advisor gave no answer')
+  expect(out).toContain('Advisor proposed no ruling')
+  expect(out).not.toContain('data-mark="advice-check"')
 })
 
 it('keeps the original round markup and station widths on older task views', () => {
@@ -1224,12 +1228,78 @@ describe('the connected list', () => {
       // the arrow with nowhere to go says so and can still hold the focus
       expect(earlier.getAttribute('aria-disabled')).toBe('true')
       expect(earlier.hasAttribute('disabled')).toBe(false)
+      // it is hidden by opacity, and the strip fades only on the side with more to scroll
+      expect(earlier.className).toContain('aria-disabled:opacity-0')
+      expect(strip.className).toContain('to_left')
+      expect(strip.className).not.toContain('to_right')
     } finally {
       await act(async () => root.unmount())
       delete (proto as unknown as Record<string, unknown>).clientWidth
       delete (proto as unknown as Record<string, unknown>).scrollWidth
       g.ResizeObserver = still
     }
+  })
+
+  const asked = {
+    asked: true,
+    open: false,
+    reason: null,
+    decision: null,
+    advisor: { ...unstartedAdvice, state: 'done' as const, outcome: 'person' as const },
+    checker: unstartedAdvice
+  }
+  const seats = [{ seat: 'developer', state: 'done' as const }]
+
+  async function shown(
+    view: 'clock' | 'console',
+    tasks: TaskView[],
+    links: Record<string, unknown>,
+    see: (container: HTMLElement) => void | Promise<void>
+  ) {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', view)
+    try {
+      const state = stateOf([repo('widgets', tasks)])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true, links })))
+      await see(container)
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  }
+
+  it('gives each question of a round a lane inside its Clock box', async () => {
+    const base = round(1, seats)
+    const rounds = [{ ...base, startedAt: NOW - 10 * MIN, advice: [asked, asked] }]
+    await shown('clock', [task(1, { rounds })], {}, (container) => {
+      expect(container.querySelectorAll('[data-advice-trail]')).toHaveLength(2)
+      expect(container.textContent).toContain('no ruling')
+    })
+  })
+
+  it('leaves an unrecorded round start off the card, and a question with nothing to say', async () => {
+    const silent = { ...asked, advisor: unstartedAdvice }
+    const rounds = [{ ...round(1, seats), startedAt: null, advice: [silent] }]
+    await shown('console', [task(1, { rounds })], {}, (container) => {
+      const picked = container.querySelector('[data-console-task]') as HTMLElement
+      expect(picked.textContent).toContain('Round 1')
+      expect(picked.textContent).not.toContain('started')
+      expect(picked.querySelector('[data-round-advice]')).toBeNull()
+    })
+  })
+
+  it('holds Overview and Terminal tabs on a pinned bar with Open task', async () => {
+    const links = { readTerminal: () => () => new Promise(() => {}) }
+    await shown('console', [task(1)], links, (container) => {
+      const bar = container.querySelector('[data-slot="frame-bar"]') as HTMLElement
+      expect([...bar.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview', 'Terminal'])
+      expect(bar.textContent).toContain('Open task')
+      expect(bar.className).toContain('sticky')
+    })
+    await shown('console', [task(1)], {}, (container) => {
+      expect([...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Overview'])
+    })
   })
 
   it('narrows the Console list to the state of a pressed count', async () => {
@@ -1264,10 +1334,13 @@ describe('the connected list', () => {
       const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
       await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
       const console = container.querySelector('[data-board-part="console"]') as HTMLElement
-      expect([...console.children].map((column) => column.getAttribute('aria-label'))).toEqual([
-        'Task list',
-        'Picked task'
-      ])
+      // each column is a container of its own, and none wraps them both
+      expect(
+        [...console.children].map((pane) => pane.querySelector('[aria-label]')?.getAttribute('aria-label'))
+      ).toEqual(['Task list', 'Picked task'])
+      expect(console.children).toHaveLength(2)
+      expect(console.parentElement?.closest('[data-slot="frame"]')).toBeNull()
+      expect([...console.children].every((pane) => pane.getAttribute('data-slot') === 'frame')).toBe(true)
       expect(container.querySelector('[data-board-part="feed"]')).toBeNull()
       expect(container.querySelector('[aria-label="Open the live feed"]')).not.toBeNull()
     } finally {

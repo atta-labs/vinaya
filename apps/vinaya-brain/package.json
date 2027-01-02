@@ -28,6 +28,8 @@
     "@vinaya/statistics": "workspace:*"
   },
   "devDependencies": {
+    "@attalabs/vinaya-settings": "workspace:*",
+    "zod": "3.25.76",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.0.0",
     "@types/react": "^19.0.0",

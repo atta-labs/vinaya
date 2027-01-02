@@ -5,7 +5,7 @@ import { Flex, Heading, Text } from '../components'
 import { tokenText } from '../lib/format'
 import { roundTokens, taskTokens, tokenWords } from './task-facts'
 import { type Detail, Details, Panel } from './task-panel'
-import { ADVICE_AGENTS } from './task-words'
+import { adviceAgents } from './task-words'
 
 /** Each role's tokens in each round, and the task's total; what the Log holds no count of is named, with why. */
 export function TaskTokens({
@@ -33,19 +33,21 @@ export function TaskTokens({
               not counted
             </Text>
           )}
-          {advice?.map((entry, index) => (
-            <Details
-              key={index}
-              className='gap-1'
-              rows={ADVICE_AGENTS.map(({ role, title }): Detail => {
-                const { inputTokens, outputTokens, cacheReadInputTokens } = entry[role]
-                return [
-                  title,
-                  `${tokenText(inputTokens)} input · ${tokenText(outputTokens)} output · ${tokenText(cacheReadInputTokens)} cache read`
-                ]
-              })}
-            />
-          ))}
+          {advice
+            ?.filter((entry) => adviceAgents(entry).length > 0)
+            .map((entry, index) => (
+              <Details
+                key={index}
+                className='gap-1'
+                rows={adviceAgents(entry).map(({ role, title }): Detail => {
+                  const { inputTokens, outputTokens, cacheReadInputTokens } = entry[role]
+                  return [
+                    title,
+                    `${tokenText(inputTokens)} input · ${tokenText(outputTokens)} output · ${tokenText(cacheReadInputTokens)} cache read`
+                  ]
+                })}
+              />
+            ))}
         </Flex>
       ))}
       <Details rows={[['Total', tokenWords(total)]]} />

@@ -78,7 +78,9 @@ Two names mislead. `Text`'s `tone='accent'` is the `ring` variable, the site's a
 | Worn, on `muted` | The footer's bar |
 | Worn, on the card colour | `Card` as `default` or `link` |
 | Worn, on the popover colour | The panel of the `compact` switch, so a pick shows on the panel itself; every `DialogContent` that does not fill the screen |
-| Never | The band of a `Frame` (plain `secondary`), `Card` in every other variant, `ChromeFrame`, `CodeWindow`, `TerminalCommand`, `CodeBlock`, `Table`, dropdown menus, dialogs that fill the screen, sheets, fields, buttons, badges |
+| Never | The band of a `Frame` (plain `secondary`, unless it is `textured`), `Card` in every other variant, `ChromeFrame`, `CodeWindow`, `TerminalCommand`, `CodeBlock`, `Table`, dropdown menus, dialogs that fill the screen, sheets, fields, buttons, badges |
+
+A `Frame` that is a whole pane may be `textured`: its band wears the material and what it holds is `plain` (`FrameSurface plain`), as the two panes of the Brain's Console are.
 
 A `FrameSurface` with `edged` has a thin line round it in dark, where its own fill barely parts it from the frame behind it. Use it for cards that stand side by side, such as the answer cards of the Brain's Statistics.
 
@@ -160,7 +162,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | Vinaya Brain’s top bar and its two windows | Mark, screens (“Soon” for one not there), live hexagon, theme button (theme, surface, scheme, motion), About (this Brain) | `BrainHeader`, `BrainAbout`, `brain/brain-about.tsx` and `brain/brain-header.tsx` | `/live` and the Brain | live |
 | One task on the board | State, title and run facts; rounds as stations on one wire; rounds left; pull request; what happens now | `LineRow`, `mission-control/line-row.tsx` | Mission Control’s Line view | live |
 | Every task on one time axis | A round as a box, each seat’s turn as a bar at its recorded time, the facts and what happens now beside it | `ClockView`, `mission-control/board-clock.tsx` | Mission Control’s Clock view | live |
-| Tasks by state beside one task in full | Two columns that scroll each on its own: the list, and the picked task’s four steps, rounds, facts and terminal | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
+| Tasks by state beside one task in full | Two columns that scroll each on its own: the list, and the picked task on Overview (rounds beside its status and facts) and Terminal tabs, each in a textured frame of its own | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
 | Every question beside the picked answer | Two columns that scroll each on its own: the questions, and the picked answer with its table | `StatisticsList`, `statistics/views.tsx` | Statistics’ List view | live |
 | Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, `/brain` | live |
 | The bar over a Brain screen | Name, what was read, filters and views in one slim bar that stays in view; two rows on a phone | `ScreenBar`, `brain/screen-bar.tsx` | Statistics and Findings; `/design-system/product` | live |

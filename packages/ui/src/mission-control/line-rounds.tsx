@@ -10,18 +10,10 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { ActivityGlyph, Button, PullRequestIcon, type StationAt, StationTile, Text, Wire } from '../components'
 import { type AgeDetail, durationText } from '../lib/format'
 import { cn } from '../lib/utils'
+import { AdviceTrail, askedAdvice } from './advice-trail'
 import { RunningLight } from './running-light'
 import { roundLasted } from './task-facts'
-import {
-  ADVICE_AGENTS,
-  adviceGlyphState,
-  PULL_REQUEST_WORDS,
-  roundBudget,
-  roundStatus,
-  type Seat,
-  seatMark,
-  stationOf
-} from './task-words'
+import { PULL_REQUEST_WORDS, roundBudget, roundStatus, type Seat, seatMark, stationOf } from './task-words'
 
 /** The page's clock and how its ages read: only what shows a time reads it, so a tick never redraws a row. */
 export const ClockContext = createContext<{ now: number; ages: AgeDetail }>({ now: 0, ages: 'unit' })
@@ -75,12 +67,6 @@ function RoundDuration({ task, round }: { task: TaskView; round: RoundView }) {
   return lasted === null ? null : durationText(lasted)
 }
 
-/** The open question takes precedence over the newest earlier question that was asked. */
-function adviceForLine(round: RoundView) {
-  const asked = round.advice?.filter((entry) => entry.asked)
-  return asked?.find((entry) => entry.open) ?? asked?.at(-1)
-}
-
 /**
  * One round: the Developer, the wire, the reviewers, and its number, time and outcome. Side by side every round is a
  * column of the same least width, whatever its row holds, so round N stands at the same place in every row; one that
@@ -102,20 +88,12 @@ function Round({
 }) {
   const developers = round.seats.filter((seat) => seatMark(seat.seat) === 'developer')
   const reviewers = round.seats.filter((seat) => seatMark(seat.seat) !== 'developer')
-  const advice = adviceForLine(round)
-  const agents = advice
-    ? ADVICE_AGENTS.map(({ role, title, mark }) => ({
-        seat: title,
-        mark,
-        state: adviceGlyphState(advice[role])
-      }))
-    : []
-  const adviceAt = stationOf(agents)
+  const advice = askedAdvice(round)
   const status = roundStatus(task, round, latest)
   return (
     <div
       className='flex shrink-0 items-center gap-3 @min-[700px]/board:min-w-48 @min-[700px]/board:flex-col @min-[700px]/board:items-stretch @min-[700px]/board:gap-2.5'
-      data-round-cell={round.seats.length > 0 || advice ? round.n : ''}
+      data-round-cell={round.seats.length > 0 || advice.length > 0 ? round.n : ''}
     >
       <div className='flex items-center'>
         {developers.length > 0 ? <Station seats={developers} animated={animated} /> : null}
@@ -131,18 +109,8 @@ function Round({
           </span>
         ) : null}
         {/* a round with no seat recorded: an empty station, dashed */}
-        {round.seats.length === 0 && !advice ? <StationTile at='idle' size='md' className='border-dashed' /> : null}
-        {advice ? (
-          <>
-            {round.seats.length > 0 ? (
-              <RoundWire done={round.seats.every((seat) => seat.state === 'done')} lit={false} />
-            ) : null}
-            <StationTile at={adviceAt} size='md' double pulse={false} className={HALOS[adviceAt]}>
-              {agents.map(({ seat, mark, state }) => (
-                <ActivityGlyph key={mark} mark={mark} state={state} seat={seat} animated={animated} size='lg' />
-              ))}
-            </StationTile>
-          </>
+        {round.seats.length === 0 && advice.length === 0 ? (
+          <StationTile at='idle' size='md' className='border-dashed' />
         ) : null}
         {/* the wire to the next round; after the last, to the pull request on a wide board */}
         <Wire
@@ -163,10 +131,19 @@ function Round({
         <Text as='span' size='xs' className={status.ink}>
           {status.word}
         </Text>
+        {advice.map((entry, index) => (
+          <AdviceTrail key={index} advice={entry} animated={animated} timeZone={task.timeZone} className='mt-1' />
+        ))}
       </div>
     </div>
   )
 }
+
+// whole class strings, for Tailwind; a mask reads only how solid each stop is
+const FADE_START = '[mask-image:linear-gradient(to_right,transparent,currentColor_4rem)]'
+const FADE_END = '[mask-image:linear-gradient(to_left,transparent,currentColor_4rem)]'
+const FADE_BOTH =
+  '[mask-image:linear-gradient(to_right,transparent,currentColor_4rem,currentColor_calc(100%-4rem),transparent)]'
 
 /** The rounds, newest in view: side by side they scroll sideways when they outgrow their room, stacked they do not. */
 export function Rounds({ task, animated }: { task: TaskView; animated: boolean }) {
@@ -185,7 +162,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
     setEdges((prev) => (prev.earlier === earlier && prev.later === later ? prev : { earlier, later }))
   }, [])
   const count = rounds.length
-  const adviceStations = rounds.filter(adviceForLine).length
+  const adviceStations = rounds.flatMap(askedAdvice).length
   useEffect(() => {
     const el = strip.current
     if (!el || count === 0) return
@@ -203,7 +180,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
   }, [adviceStations, count, measure])
   const step = (direction: 1 | -1) => strip.current?.scrollBy({ left: direction * 184, behavior: 'smooth' })
   const place =
-    'col-span-3 col-start-1 row-start-3 flex min-w-0 items-start gap-1 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:shrink @min-[1100px]/board:grow-0'
+    'col-span-3 col-start-1 row-start-3 flex min-w-0 items-start gap-3 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:shrink @min-[1100px]/board:grow-0'
   if (count === 0)
     return (
       <div className={place}>
@@ -212,7 +189,8 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         </Text>
       </div>
     )
-  // both arrows stand while there is anywhere to go, so a step never changes the strip's width under the reader
+  // both arrows keep their place while there is anywhere to go, so a step never changes the strip's width under the
+  // reader; the one with nowhere to go is not drawn
   const scrolls = edges.earlier || edges.later
   return (
     <div className={place}>
@@ -220,7 +198,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         <Button
           variant='ghost'
           size='icon-xs'
-          className='mt-3.5'
+          className='mt-3.5 aria-disabled:opacity-0'
           aria-label='Earlier rounds'
           disabled={!edges.earlier}
           accessibleWhenDisabled
@@ -232,7 +210,13 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
       <div
         ref={strip}
         onScroll={measure}
-        className='-m-1.5 flex min-w-0 flex-col gap-2 overflow-x-auto p-1.5 [scrollbar-width:none]! @min-[700px]/board:flex-row @min-[700px]/board:gap-0 [&::-webkit-scrollbar]:hidden'
+        className={cn(
+          '-m-1.5 flex min-w-0 flex-col gap-2 overflow-x-auto p-1.5 [scrollbar-width:none]! @min-[700px]/board:flex-row @min-[700px]/board:gap-0 [&::-webkit-scrollbar]:hidden',
+          // the rounds fade out towards a side that holds more of them, never cut at a hard edge
+          edges.earlier && edges.later && FADE_BOTH,
+          edges.earlier && !edges.later && FADE_START,
+          !edges.earlier && edges.later && FADE_END
+        )}
         data-round-strip=''
       >
         {rounds.map((round, at) => {
@@ -253,7 +237,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
         <Button
           variant='ghost'
           size='icon-xs'
-          className='mt-3.5'
+          className='mt-3.5 aria-disabled:opacity-0'
           aria-label='Later rounds'
           disabled={!edges.later}
           accessibleWhenDisabled
@@ -284,15 +268,21 @@ export function LineEnd({ task }: { task: TaskView }) {
   const budget = roundBudget(task)
   const state = task.prState ?? null
   return (
-    <div className='col-span-2 col-start-1 row-start-4 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:min-w-34 @min-[1100px]/board:flex-1 @min-[1100px]/board:flex-nowrap @min-[1100px]/board:items-start @min-[1100px]/board:gap-0'>
-      <div className='flex min-w-0 flex-col items-center @min-[1100px]/board:min-w-16 @min-[1100px]/board:flex-1'>
+    <div className='col-span-2 col-start-1 row-start-4 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @min-[1100px]/board:col-auto @min-[1100px]/board:row-auto @min-[1100px]/board:min-w-48 @min-[1100px]/board:flex-1 @min-[1100px]/board:flex-nowrap @min-[1100px]/board:items-start @min-[1100px]/board:gap-0'>
+      <div className='flex min-w-0 flex-col items-center @min-[1100px]/board:min-w-30 @min-[1100px]/board:flex-1'>
         <Wire
           done={prLanded(task)}
           // reaches over the pull request column's margin, to touch its tile
           className='-mr-2.5 mt-6.5 hidden self-stretch @min-[1100px]/board:block'
         />
         {budget ? (
-          <Text as='span' size='xs' tone='muted' className='mt-1.5 @min-[1100px]/board:text-center' data-rounds-left=''>
+          <Text
+            as='span'
+            size='xs'
+            tone='muted'
+            className='mt-1.5 @min-[1100px]/board:mr-2 @min-[1100px]/board:self-end @min-[1100px]/board:text-right'
+            data-rounds-left=''
+          >
             <span className='@min-[1100px]/board:hidden'>
               {task.rounds.length > 0
                 ? `${budget.of}${task.pr === null ? ', no pull request yet' : ','}`

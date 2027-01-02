@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, PLATE_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 
 // A tile on a band is rounded by the frame's radius less the band (`rounded-xl` inside an `md` frame's `rounded-3xl`), so
@@ -28,7 +28,8 @@ export const FRAME_BAND = {
  * tells them apart without a hard line, the same everywhere: a bento grid's tiles, the footer's two cards, a card laid
  * over a showcase's picture. Its padding, the gap between its parts and its radius are its own, set by `size`: `md` (the
  * default), an 8px band (a menu's panel, the footer); `xs`, the thinnest, 4px. The layout (flex or grid), width and
- * position come from `className`. The band itself wears no material: what it holds does (`FrameSurface`, a tile).
+ * position come from `className`. The band itself wears no material: what it holds does (`FrameSurface`, a tile). `textured` turns that round, for a
+ * frame that is a whole pane: the band wears the material and what it holds is `plain`.
  *
  * `grounded` stands it on the page's foot: no band along its bottom edge, and on each side its foot curves out into
  * the page instead of meeting it at a right angle. Lay a strip of the same colour (`bg-secondary`) along the bottom
@@ -37,22 +38,43 @@ export const FRAME_BAND = {
 export function Frame({
   size = 'md',
   grounded,
+  textured = false,
   className,
   children
 }: {
   size?: FrameSize
   grounded?: boolean
+  textured?: boolean
   className?: string
   children: ReactNode
 }) {
   return (
     <div
       data-slot='frame'
-      className={cn('relative bg-secondary', FRAME_SIZE[size], grounded && 'rounded-b-none pb-0', className)}
+      data-texture={textured ? CONTAINER_MATERIAL : undefined}
+      className={cn(
+        'relative bg-secondary',
+        textured && textureClass(CONTAINER_MATERIAL, PLATE_TONE),
+        FRAME_SIZE[size],
+        grounded && 'rounded-b-none pb-0',
+        className
+      )}
     >
       {/* the feet as round as a tile's corner on the band, not larger than the frame's own */}
       {grounded && <FrameFoot side='left' />}
       {grounded && <FrameFoot side='right' />}
+      {children}
+    </div>
+  )
+}
+
+/** A row pinned to the top of a `textured` frame's scroll: it wears the band's material, so what scrolls under it is hidden. */
+export function FrameBar({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div
+      data-slot='frame-bar'
+      className={cn('sticky top-0 z-20', textureClass(CONTAINER_MATERIAL, PLATE_TONE), className)}
+    >
       {children}
     </div>
   )
@@ -65,9 +87,12 @@ export function Frame({
  */
 export function FrameSurface({
   edged = false,
+  plain = false,
   className,
   children
 }: {
+  /** No material, for a surface on a `textured` frame. */
+  plain?: boolean
   /** A line round the surface in the dark scheme, where its own fill barely parts it from the frame behind it. */
   edged?: boolean
   className?: string
@@ -76,10 +101,10 @@ export function FrameSurface({
   return (
     <div
       data-slot='frame-surface'
-      data-texture={CONTAINER_MATERIAL}
+      data-texture={plain ? undefined : CONTAINER_MATERIAL}
       className={cn(
         'rounded-xl',
-        textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
+        plain ? 'bg-background' : textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
         edged && 'dark:border dark:border-muted-foreground/30',
         className
       )}

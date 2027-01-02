@@ -107,6 +107,7 @@ function FileBody({ file }: { file: Readonly<Record<string, unknown>> }) {
 export function ConfigurationView({
   answer,
   part,
+  parts: allParts,
   visitor,
   open,
   onOpen,
@@ -115,6 +116,8 @@ export function ConfigurationView({
 }: {
   answer: Read
   part: ConfigurationPart
+  /** Every part, as this answer has them. */
+  parts: readonly ConfigurationPart[]
   /** The reader is not of the team whose settings these are. */
   visitor: boolean
   /** The section named in the address; the part's first when none is. */
@@ -166,6 +169,7 @@ export function ConfigurationView({
     }
     return (
       <PartsNav
+        parts={allParts}
         // the whole file is a page of its own: no part and no section is marked beside it
         at={json === 'file' ? null : part.id}
         section={json === 'file' ? '' : section.id}

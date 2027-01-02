@@ -117,6 +117,7 @@ import {
   readCodexTurnOutput
 } from '../driver/turn-result.js'
 import { assertSettingsValid, loadConfig } from '@harness/workflow/integration/config/compose.js'
+import { VINAYA_SETTINGS } from '@harness/workflow/integration/config/catalogue.js'
 import { DISPATCHED_SESSION_MARKERS } from '../run-control/planner-seat.js'
 import {
   RUN_AREA_DIRNAMES,
@@ -699,10 +700,10 @@ export function addCodexWritableDirs(
  * an unbounded dispatch is how a hung agent runs forever unnoticed — just
  * long enough now that reaching it is a real signal, not routine noise.
  */
-export const DEFAULT_TIMEOUT_MS = 14_400_000
+export const DEFAULT_TIMEOUT_MS = VINAYA_SETTINGS['dispatch.timeoutMs'].default
 
 /** Twenty minutes — the default ceiling for the two review roles. */
-export const DEFAULT_REVIEWER_TIMEOUT_MS = 1_200_000
+export const DEFAULT_REVIEWER_TIMEOUT_MS = VINAYA_SETTINGS['dispatch.reviewerTimeoutMs'].default
 
 type DispatchTimeoutConfig = { timeoutMs?: number; reviewerTimeoutMs?: number } | undefined
 

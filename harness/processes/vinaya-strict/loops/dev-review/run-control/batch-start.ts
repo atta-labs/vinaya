@@ -1,4 +1,5 @@
 import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
+import { VINAYA_SETTINGS } from '@harness/workflow/integration/config/catalogue'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { cycleFindings, type IssueReading } from '@harness/workflow/tools/plan-draft/check'
 import { deriveTranche } from '@harness/workflow/tools/task-contract/derive-tranche'
@@ -29,7 +30,7 @@ import {
 } from './batch-record'
 
 export type BatchStartInput = Omit<BatchIdentity, 'capacity'> & { capacity?: number }
-export const DEFAULT_BATCH_CAPACITY = 1
+export const DEFAULT_BATCH_CAPACITY = VINAYA_SETTINGS['batch.maxCapacity'].default
 /** How long a start waits between two reads of a list that misses a just-published Issue. */
 export const PUBLISHED_ISSUE_PAUSE_MS = 5_000
 /** How many further reads follow the first one: with the pause, about one minute. */

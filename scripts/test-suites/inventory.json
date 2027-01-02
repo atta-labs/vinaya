@@ -150,6 +150,7 @@
         "scripts/ci/mutate-changes.test.ts",
         "scripts/ci/safety-check.test.ts",
         "scripts/ci/site-preview.test.ts",
+        "scripts/ci/site-publish.test.ts",
         "scripts/test-suites/real-replay.test.ts",
         "scripts/test-suites/alias-readers.test.ts",
         "scripts/marker-rewrite/rewrite-open-threads.test.ts",
@@ -247,6 +248,18 @@
         }
       ],
       "reason": "The test starts the probe as its own process, outside any import."
+    },
+    {
+      "id": "web-app-setting-readers",
+      "kind": "import",
+      "paths": ["apps/vinaya-brain/src/server/", "apps/vinaya-portal/src/lib/live/"],
+      "readers": [
+        {
+          "kind": "code",
+          "tests": ["apps/vinaya-brain/src/server/configuration/catalogue-screen.test.ts"]
+        }
+      ],
+      "reason": "The test loads the two web apps' setting readers from paths built as it runs, outside any static import, and reads their sources."
     },
     {
       "id": "record-due-program",
@@ -547,6 +560,30 @@
         }
       ],
       "reason": "The preview test starts the ignored-build script and the preview program as their own processes, outside any import."
+    },
+    {
+      "id": "site-publish-files",
+      "kind": "config",
+      "paths": [".github/workflows/site-publish.yml"],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": ["scripts/ci/site-publish.test.ts"]
+        }
+      ],
+      "reason": "The publication test reads the publication workflow from disk."
+    },
+    {
+      "id": "site-publish-sources",
+      "kind": "fixture",
+      "paths": ["apps/vinaya-portal/", "packages/", "harness/kernel/", "harness/processes/vinaya-strict/"],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": ["scripts/ci/site-publish.test.ts"]
+        }
+      ],
+      "reason": "The publication test follows every import of the real site, reading its manifests, compiler settings and sources from git."
     },
     {
       "id": "selection-safety-workflow",

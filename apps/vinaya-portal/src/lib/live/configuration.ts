@@ -9,8 +9,8 @@ const NOT_READ = 'The configuration file could not be read on GitHub.'
 export function createLiveConfiguration(deps: SourceDeps = {}) {
   const read = createGitHubConfigReader(deps)
   return async (): Promise<ConfigurationAnswer> => {
-    const config = await read(LIVE_REPOSITORY)
-    if (config === null) return { state: 'not-read', reason: NOT_READ }
-    return { state: 'read', source: 'github', ...readingsOf(config, { mode: 'public', own: null, logKeys: false }) }
+    const team = await read(LIVE_REPOSITORY)
+    if (team === null) return { state: 'not-read', reason: NOT_READ }
+    return { state: 'read', source: 'github', ...readingsOf(team, { mode: 'public', own: null, logKeys: false }) }
   }
 }

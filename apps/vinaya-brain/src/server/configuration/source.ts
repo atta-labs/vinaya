@@ -4,28 +4,25 @@ import {
   findPersonalFile,
   isHardSetting,
   LOCAL_CHOICE_KEYS,
-  LOCAL_CONFIG_FILENAME,
   LOCAL_NARROWING_KEYS,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_STOP_KEYS,
   personalFileKeys,
-  resolveAgentPackageServers,
-  resolveHardSettings,
   resolveLocalChoices,
   resolveLocalNarrowing,
   resolveLocalPacingOverride,
-  resolveLocalStop,
-  type VinayaConfig
+  resolveLocalStop
 } from '@harness/workflow/integration/config/compose.ts'
-import { createGitHubConfigReader, type SourceDeps } from '@vinaya/configuration/reading'
-import { type LaunchRepository, readConfig } from '../repositories.ts'
+import { createGitHubConfigReader, type SourceDeps, type TeamSettings } from '@vinaya/configuration/reading'
+import { openRootSettings } from '@harness/workflow/integration/config/read-settings.ts'
+import type { LaunchRepository } from '../repositories.ts'
 
 /**
  * Where the Configuration screen reads from: the team's file on GitHub and, when that cannot be read, the project
  * folder's own file; the page says which.
  */
 
-export type TeamConfig = { source: 'github' | 'folder'; config: VinayaConfig | null }
+export type TeamConfig = { source: 'github' | 'folder'; team: TeamSettings }
 
 export function createTeamConfigReader(deps: SourceDeps = {}) {
   const fromGitHub = createGitHubConfigReader(deps)
@@ -34,13 +31,12 @@ export function createTeamConfigReader(deps: SourceDeps = {}) {
   return async (repository: LaunchRepository): Promise<TeamConfig | null> => {
     // a repository of another host has no page on GitHub: its name is not sent there
     if (repository.remote && repository.host === undefined) {
-      const config = await fromGitHub(repository.remote)
-      if (config) return { source: 'github', config }
+      const team = await fromGitHub(repository.remote)
+      if (team) return { source: 'github', team }
     }
-    // with no file of its own, `readConfig` would answer this computer's own file, which is not the team's
-    if (!existsSync(join(repository.root, LOCAL_CONFIG_FILENAME))) return { source: 'folder', config: null }
-    const folder = readConfig(repository.root)
-    return folder.ok ? { source: 'folder', config: folder.config } : null
+    // the folder's own file alone: this computer's machine-wide file is not the team's
+    const folder = openRootSettings(repository.root)
+    return folder.ok ? { source: 'folder', team: folder.team } : null
   }
 }
 
@@ -51,9 +47,10 @@ const OWN_KEYS: readonly string[] = [
   ...LOCAL_NARROWING_KEYS
 ]
 
-/** The team's configuration as this computer's own file changes it, and what of that file does not count. */
+/** What this computer's own file changes, setting by setting, and what of that file does not count. */
 export type OwnFile = {
-  config: VinayaConfig | null
+  /** The value this computer uses in place of the team's, by the setting's name. */
+  values: ReadonlyMap<string, unknown>
   /** A limit or a choice is not valid, so the factory may not start work. */
   refused: boolean
   /** A value that can only be stricter could not be trusted, so its strictest value counts. */
@@ -66,18 +63,20 @@ export type OwnFile = {
  * What the own file at the repository root changes, asked of the same readers a run asks, so a locked setting, a looser
  * value and a file that cannot be trusted count here as they do there.
  */
-export function readOwnFile(root: string, team: VinayaConfig | null): OwnFile {
-  const hardSettings = resolveHardSettings(team)
-  const packageServers = resolveAgentPackageServers(team)
+export function readOwnFile(root: string, team: TeamSettings): OwnFile {
+  const hardSettings = team.settings.get('hardSettings') as readonly string[]
+  const packageServers = team.settings.get('agentPackageServers') as string[]
   const locked = (key: string) => isHardSetting(key, hardSettings)
-  const own = structuredClone(team ?? {}) as Record<string, unknown>
+  const values = new Map<string, unknown>()
   // the keys that count, or that hold the mistake the note already tells of: every other key of the file is not used
   const settled = new Set<string>()
   const set = (key: string, value: unknown) => {
-    const [group, name] = key.split('.') as [string, string?]
-    own[group] = name === undefined ? value : { ...(own[group] as object | undefined), [name]: value }
+    // each model of a pair is a setting of its own
+    if (key === 'planning.reviewModel') {
+      for (const [agent, model] of Object.entries(value as object)) values.set(`${key}.${agent}`, model)
+    } else values.set(key, value)
     // a group given one bare value, such as `"planning": false`, is read as the value of its switches
-    settled.add(key).add(group)
+    settled.add(key).add(key.split('.')[0]!)
   }
   let refused = false
   let strict = false
@@ -102,7 +101,7 @@ export function readOwnFile(root: string, team: VinayaConfig | null): OwnFile {
     // one at a time, so a bad value hides no other
     reading([key], () => {
       for (const value of Object.values(resolveLocalChoices([key], () => ({ hardSettings }), root, true) ?? {})) {
-        set(key, key === 'planning.reviewModel' ? { ...team?.planning?.reviewModel, ...(value as object) } : value)
+        set(key, value)
       }
     })
   }
@@ -123,7 +122,7 @@ export function readOwnFile(root: string, team: VinayaConfig | null): OwnFile {
     else if (key === 'agentPackageServers') set(key, found.held.servers)
     else set(key, key === 'agentLocalPorts' ? false : undefined)
   }
-  return { config: own as VinayaConfig, refused, strict, ignored: ignored + unusedIn(root, settled, locked) }
+  return { values, refused, strict, ignored: ignored + unusedIn(root, settled, locked) }
 }
 
 /** How many settings the file names that are not `settled`. A file that cannot be read names none. */
